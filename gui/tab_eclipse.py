@@ -67,7 +67,10 @@ from core.icc_manager import save_tiff_with_icc
 from core.config_manager import get_config_val
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from gui.widgets.drop_widgets import DropTableWidget, collect_image_files_from_mime
-from gui.theme import STYLE_RUN_IDLE, STYLE_TRANSFER_BTN, STYLE_SECONDARY_BTN, STYLE_SPECIAL_ACTION_BTN
+from gui.theme import (
+    STYLE_RUN_IDLE, STYLE_TRANSFER_BTN, STYLE_SECONDARY_BTN, STYLE_SPECIAL_ACTION_BTN,
+    apply_compact_table_style,
+)
 from gui.icons import get_icon, get_svg_pixmap, ICON_COLOR_DEFAULT, ICON_COLOR_ACTIVE, ICON_COLOR_ACCENT
 from gui.widgets.collapsible_section import CollapsibleSection
 from gui.widgets.precision_slider import PrecisionSliderRow
@@ -1138,7 +1141,6 @@ class EclipseTab(QWidget):
         # -------------------------------------------------------------
         left_panel = QWidget()
         left_panel.setMinimumWidth(420)
-        left_panel.setMaximumWidth(520)
         left_panel_layout = QVBoxLayout(left_panel)
         left_panel_layout.setContentsMargins(4, 4, 4, 4)
         left_panel_layout.setSpacing(6)
@@ -1195,6 +1197,7 @@ class EclipseTab(QWidget):
         self.table_brack.horizontalHeader().setSectionResizeMode(6, QHeaderView.ResizeToContents)
         self.table_brack.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table_brack.setMinimumHeight(160)
+        apply_compact_table_style(self.table_brack)
         self.table_brack.itemChanged.connect(self._on_table_brack_item_changed)
         self.table_brack.itemSelectionChanged.connect(self._on_table_selection_changed)
         self.table_brack.cellDoubleClicked.connect(self._on_table_cell_double_clicked)
@@ -2485,7 +2488,7 @@ class EclipseTab(QWidget):
             item_ref.setTextAlignment(Qt.AlignCenter)
             if item.get("is_ref", False):
                 item_ref.setForeground(QColor("#2f81f7"))
-                font = item_ref.font()
+                font = self.table_brack.font()
                 font.setBold(True)
                 item_ref.setFont(font)
             self.table_brack.setItem(row, 0, item_ref)

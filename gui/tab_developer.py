@@ -1194,10 +1194,14 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
         self.shortcut_clipping.setContext(Qt.WindowShortcut)
         self.shortcut_clipping.activated.connect(self._on_toggle_clipping_shortcut)
 
-        # Atajo global 'Y' para alternar la cortina divisoria Antes/Después
+        # Atajo global 'Y' y '\' para alternar la cortina divisoria Antes/Después
         self.shortcut_split = QShortcut(QKeySequence(Qt.Key_Y), self)
         self.shortcut_split.setContext(Qt.WindowShortcut)
         self.shortcut_split.activated.connect(self._on_toggle_split_shortcut)
+
+        self.shortcut_split_backslash = QShortcut(QKeySequence(Qt.Key_Backslash), self)
+        self.shortcut_split_backslash.setContext(Qt.WindowShortcut)
+        self.shortcut_split_backslash.activated.connect(self._on_toggle_split_shortcut)
 
         # Atajo global 'Shift+Y' para alternar la orientación de la cortina divisoria
         self.shortcut_split_orientation = QShortcut(QKeySequence("Shift+Y"), self)
@@ -1245,6 +1249,15 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
         self.shortcut_invert_mask = QShortcut(QKeySequence("Ctrl+I"), self)
         self.shortcut_invert_mask.setContext(Qt.WindowShortcut)
         self.shortcut_invert_mask.activated.connect(self._on_shortcut_invert_mask)
+
+        # Atajos globales de navegación 'Ctrl+0' (Ajustar) y 'Ctrl+1' (Zoom 1:1)
+        self.shortcut_zoom_fit = QShortcut(QKeySequence("Ctrl+0"), self)
+        self.shortcut_zoom_fit.setContext(Qt.WindowShortcut)
+        self.shortcut_zoom_fit.activated.connect(self._on_zoom_fit_shortcut)
+
+        self.shortcut_zoom_100 = QShortcut(QKeySequence("Ctrl+1"), self)
+        self.shortcut_zoom_100.setContext(Qt.WindowShortcut)
+        self.shortcut_zoom_100.activated.connect(self._on_zoom_100_shortcut)
 
         layout.addWidget(splitter)
 

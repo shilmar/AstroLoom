@@ -103,7 +103,7 @@ class CanvasToolsMixin:
         self.btn_split_view.setToolTip(
             "Activa la cortina divisoria interactiva para comparar el estado original ('Antes')\n"
             "con el revelado actual ('Después'). Puedes arrastrar la línea con el ratón o hacer doble clic para centrar.\n"
-            "Atajo de teclado: Y"
+            "Atajo de teclado: Y o \\"
         )
         self.btn_split_view.toggled.connect(self.on_split_view_toggled)
         tb_layout.addWidget(self.btn_split_view)
@@ -167,7 +167,8 @@ class CanvasToolsMixin:
         self.btn_toggle_zoom.setCursor(Qt.PointingHandCursor)
         self.btn_toggle_zoom.setToolTip(
             "Alterna entre vista adaptada completa y ampliación 1:1 al píxel nativo del sensor.\n"
-            "También puedes hacer clic derecho directamente sobre el lienzo."
+            "También puedes hacer clic derecho directamente sobre el lienzo.\n"
+            "Atajos de teclado: Ctrl+1 (1:1) / Ctrl+0 (Ajustar)"
         )
         self.btn_toggle_zoom.toggled.connect(self.on_toolbar_zoom_toggled)
         tb_layout.addWidget(self.btn_toggle_zoom)
@@ -1710,6 +1711,24 @@ class CanvasToolsMixin:
             return
         if hasattr(self, 'btn_split_orientation') and self.canvas.split_view_enabled:
             self.on_toggle_split_orientation()
+
+    def _on_zoom_fit_shortcut(self) -> None:
+        """Ajusta la imagen completa a la ventana con Ctrl+0."""
+        if getattr(self, 'image_32bit', None) is None:
+            return
+        if hasattr(self, 'btn_toggle_zoom'):
+            self.btn_toggle_zoom.setChecked(False)
+        else:
+            self.canvas.fit_view()
+
+    def _on_zoom_100_shortcut(self) -> None:
+        """Activa el zoom 1:1 nativo píxel a píxel con Ctrl+1."""
+        if getattr(self, 'image_32bit', None) is None:
+            return
+        if hasattr(self, 'btn_toggle_zoom'):
+            self.btn_toggle_zoom.setChecked(True)
+        else:
+            self.canvas.set_zoom_100(True)
 
     def _on_toggle_pipette_shortcut(self) -> None:
         """Alterna la pipeta de balance de blancos con la tecla 'W'."""

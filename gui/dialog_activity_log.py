@@ -19,7 +19,7 @@ from PySide6.QtGui import QTextCursor
 from core.i18n import tr
 from core.log_hub import log_hub
 from gui.icons import get_icon
-from gui.theme import apply_theme, BORDER_BASE, BG_CARD
+from gui.theme import BORDER_BASE, BG_CARD
 
 
 class ActivityLogDialog(QDialog):
@@ -31,7 +31,6 @@ class ActivityLogDialog(QDialog):
         super().__init__(parent, Qt.Window)
         self.setWindowTitle(tr("dialog.activity_log.title", "AstroLoom - Registro de Actividad y Telemetría"))
         self.setModal(False)
-        apply_theme(self)
 
         self._entries: List[Tuple[str, str, str]] = []
         self._init_ui()

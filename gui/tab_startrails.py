@@ -144,7 +144,6 @@ class StartrailsTab(QWidget):
         # -------------------------------------------------------------
         left_container = QWidget()
         left_container.setMinimumWidth(380)
-        left_container.setMaximumWidth(950)
         left_container_layout = QVBoxLayout(left_container)
         left_container_layout.setContentsMargins(4, 4, 4, 4)
         left_container_layout.setSpacing(6)

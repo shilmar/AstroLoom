@@ -27,7 +27,8 @@ from PySide6.QtGui import QColor
 from gui.widgets.drop_widgets import DropTableWidget
 from core.startrails import extract_shot_exif
 from gui.theme import (
-    BG_CANVAS, BORDER_BASE, BG_PANEL, TEXT_PRIMARY, TEXT_SECONDARY
+    BG_CANVAS, BORDER_BASE, BG_PANEL, TEXT_PRIMARY, TEXT_SECONDARY,
+    apply_compact_table_style,
 )
 
 
@@ -262,8 +263,6 @@ class SeriesFilesTableWidget(QWidget):
         self.table.setHorizontalHeaderLabels(self.headers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SingleSelection)
-        self.table.verticalHeader().setVisible(False)
-        self.table.verticalHeader().setDefaultSectionSize(22)
         self.table.setShowGrid(True)
 
         header = self.table.horizontalHeader()
@@ -315,32 +314,7 @@ class SeriesFilesTableWidget(QWidget):
             header.setSectionResizeMode(self.col_del, QHeaderView.Interactive)
             self.table.setColumnWidth(self.col_del, 28)
 
-        table_compact_style = f"""
-            QTableWidget {{
-                background-color: {BG_CANVAS};
-                border: 1px solid {BORDER_BASE};
-                border-radius: 4px;
-                gridline-color: #1a1a1e;
-                font-size: 11px;
-            }}
-            QTableWidget::item {{
-                padding: 1px 4px;
-                color: {TEXT_PRIMARY};
-            }}
-            QTableWidget::item:selected {{
-                background-color: #1e293b;
-                color: #ffffff;
-            }}
-            QHeaderView::section {{
-                background-color: {BG_PANEL};
-                color: {TEXT_SECONDARY};
-                padding: 2px 4px;
-                font-size: 10px;
-                font-weight: 600;
-                border: 1px solid {BORDER_BASE};
-            }}
-        """
-        self.table.setStyleSheet(table_compact_style)
+        apply_compact_table_style(self.table)
         self.table.itemChanged.connect(self._on_table_item_changed)
         self.table.itemSelectionChanged.connect(self._on_table_selection_changed)
         self.table.cellClicked.connect(self._on_table_cell_clicked)

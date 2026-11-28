@@ -12,13 +12,14 @@ from PySide6.QtGui import (
     QDesktopServices
 )
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, 
+    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QCheckBox,
     QLineEdit, QPushButton, QFileDialog, QMessageBox, QDoubleSpinBox,
     QSpinBox, QComboBox, QScrollArea, QSplitter, QSizePolicy, QFrame
 )
 from core import APP_VERSION
 from core.config_manager import load_config, save_config
 from core.i18n import tr, get_i18n
+from core.log_hub import get_logs_dir, is_debug_enabled, set_debug_enabled
 from gui.theme import STYLE_RUN_IDLE, BG_CARD, BG_INPUT, BORDER_BASE
 from gui.widgets.collapsible_section import CollapsibleSection
 from gui.widgets.precision_slider import PrecisionSliderRow, PrecisionSpinBox
@@ -465,6 +466,23 @@ class SettingsTab(QWidget):
         row_rust.addStretch()
         perf_layout.addLayout(row_rust)
 
+        # Diagnóstico y Modo Debug
+        row_debug = QHBoxLayout()
+        self.chk_debug_mode = QCheckBox("Modo Debug (registro detallado en logs)")
+        self.chk_debug_mode.setChecked(bool(self.cfg.get("debug_mode", False)) or is_debug_enabled())
+        self.chk_debug_mode.setToolTip(
+            "Activa el registro detallado (nivel DEBUG y mensajes QtDebug) en la carpeta de logs del usuario."
+        )
+        row_debug.addWidget(self.chk_debug_mode)
+        row_debug.addStretch()
+
+        self.btn_open_logs = QPushButton("Abrir carpeta de logs")
+        self.btn_open_logs.setIcon(get_icon("folder", size=14))
+        self.btn_open_logs.setToolTip("Abre la carpeta de registros (astroloom.log y crash.log) en el explorador.")
+        self.btn_open_logs.clicked.connect(self._open_logs_directory)
+        row_debug.addWidget(self.btn_open_logs)
+        perf_layout.addLayout(row_debug)
+
         self.sec_perf.setContentLayout(perf_layout)
         self.grp_perf = self.sec_perf
         left_layout.addWidget(self.sec_perf)
@@ -653,6 +671,12 @@ class SettingsTab(QWidget):
         os.makedirs(models_dir, exist_ok=True)
         QDesktopServices.openUrl(QUrl.fromLocalFile(models_dir))
 
+    def _open_logs_directory(self) -> None:
+        """Abre la carpeta escribible de logs del usuario en el explorador del sistema."""
+        logs_dir = get_logs_dir()
+        os.makedirs(logs_dir, exist_ok=True)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(logs_dir))
+
     def _verify_all_ai_models(self, show_dialog: bool = False) -> None:
         """Verifica la presencia e integridad de los modelos neuronales ONNX (StarNet, NAFNet, SkySeg)."""
         from core.starnet_onnx import is_starnet_onnx_available, get_starnet_model_path
@@ -739,6 +763,10 @@ class SettingsTab(QWidget):
         if new_lang:
             self.cfg["language"] = new_lang
             get_i18n().set_language(new_lang, save_to_config=False)
+
+        debug_on = self.chk_debug_mode.isChecked()
+        self.cfg["debug_mode"] = debug_on
+        set_debug_enabled(debug_on)
 
         save_config(self.cfg)
         QMessageBox.information(self, "Ajustes", "Configuración guardada correctamente en config.json.")

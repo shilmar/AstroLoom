@@ -48,7 +48,8 @@ from gui.widgets.viewer_toolbar import ViewerToolbar, CanvasFooterBar
 from gui.widgets.drop_widgets import DropTableWidget, collect_image_files_from_mime, SUPPORTED_IMAGE_EXTENSIONS
 from gui.theme import (
     STYLE_RUN_IDLE, STYLE_CANCEL_ACTIVE, STYLE_TRANSFER_BTN, STYLE_SECONDARY_BTN,
-    STYLE_SPECIAL_ACTION_BTN, BG_CANVAS, BG_CARD, BORDER_BASE, TEXT_PRIMARY, TEXT_SECONDARY
+    STYLE_SPECIAL_ACTION_BTN, BG_CANVAS, BG_CARD, BORDER_BASE, TEXT_PRIMARY, TEXT_SECONDARY,
+    apply_compact_table_style,
 )
 from gui.icons import get_icon, get_svg_pixmap, ICON_COLOR_DEFAULT, ICON_COLOR_ACTIVE, ICON_COLOR_ACCENT
 from gui.widgets.collapsible_section import CollapsibleSection
@@ -377,7 +378,6 @@ class PanoramaTab(QWidget):
         scroll_area = QScrollArea()
         scroll_area.setWidgetResizable(True)
         scroll_area.setMinimumWidth(430)
-        scroll_area.setMaximumWidth(520)
         scroll_area.setFrameShape(QFrame.NoFrame)
 
         left_container = QWidget()
@@ -422,6 +422,7 @@ class PanoramaTab(QWidget):
         self.table_panels.setSelectionBehavior(QTableWidget.SelectRows)
         self.table_panels.setAlternatingRowColors(True)
         self.table_panels.setMinimumHeight(180)
+        apply_compact_table_style(self.table_panels)
         ingest_layout.addWidget(self.table_panels)
 
         # Botones de ordenación

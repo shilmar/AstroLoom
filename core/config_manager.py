@@ -42,6 +42,7 @@ DEFAULT_CONFIG = {
     "preview_max_dim": 1500,
     "export_format_default": "TIFF 16-bit (*.tif *.tiff)",
     "language": "es",
+    "debug_mode": False,
 }
 
 CONFIG_FILE = os.path.join(APP_ROOT, "config.json")

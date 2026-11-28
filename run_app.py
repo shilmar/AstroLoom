@@ -5,6 +5,7 @@ run_app.py - Punto de entrada principal para el inicio de AstroLoom.
 import multiprocessing
 import os
 import sys
+import threading
 import traceback
 from datetime import datetime
 import faulthandler
@@ -17,17 +18,49 @@ ROOT_DIR = (
 if ROOT_DIR not in sys.path:
     sys.path.insert(0, ROOT_DIR)
 
-# Inicialización de faulthandler para capturar caídas nativas C/C++/Rust
-_logs_dir = os.path.join(ROOT_DIR, "logs")
-os.makedirs(_logs_dir, exist_ok=True)
+from core.log_hub import get_environment_summary, get_logs_dir, is_debug_enabled, log_hub, set_debug_enabled
+
+try:
+    from core.config_manager import load_config
+    if load_config().get("debug_mode", False):
+        set_debug_enabled(True)
+except Exception:
+    pass
+
+# Inicialización de faulthandler para capturar caídas nativas C/C++/Rust en ruta escribible
+_logs_dir = get_logs_dir()
 _crash_log_path = os.path.join(_logs_dir, "crash.log")
 try:
+    if os.path.exists(_crash_log_path) and os.path.getsize(_crash_log_path) > 5 * 1024 * 1024:
+        _old_crash = _crash_log_path + ".1"
+        if os.path.exists(_old_crash):
+            os.remove(_old_crash)
+        os.rename(_crash_log_path, _old_crash)
     _crash_file = open(_crash_log_path, "a", encoding="utf-8")
     _crash_file.write(f"\n--- Sesion iniciada: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')} (PID: {os.getpid()}) ---\n")
+    if is_debug_enabled():
+        env_info = get_environment_summary()
+        _crash_file.write(f"[DEBUG_ENV] {env_info}\n")
+        log_hub.log("Debug", env_info)
     _crash_file.flush()
     faulthandler.enable(file=_crash_file, all_threads=True)
 except Exception:
     _crash_file = None
+
+
+def _write_crash_entry(tag: str, tb_text: str, summary: str) -> None:
+    ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    msg = f"[{ts}] [{tag}]\n{tb_text}\n"
+    try:
+        with open(_crash_log_path, "a", encoding="utf-8") as f:
+            f.write(msg)
+            f.flush()
+    except Exception:
+        pass
+    try:
+        log_hub.log("CRASH", summary)
+    except Exception:
+        pass
 
 
 def _handle_uncaught_exception(exc_type, exc_value, exc_tb):
@@ -36,26 +69,22 @@ def _handle_uncaught_exception(exc_type, exc_value, exc_tb):
         sys.__excepthook__(exc_type, exc_value, exc_tb)
         return
 
-    ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     tb = "".join(traceback.format_exception(exc_type, exc_value, exc_tb))
-    msg = f"[{ts}] [CRITICAL_UNCAUGHT_EXCEPTION]\n{tb}\n"
-    try:
-        with open(_crash_log_path, "a", encoding="utf-8") as f:
-            f.write(msg)
-            f.flush()
-    except Exception:
-        pass
-
-    try:
-        from core.log_hub import log_hub
-        log_hub.log("CRASH", f"Excepcion no controlada: {exc_value}")
-    except Exception:
-        pass
-
+    _write_crash_entry("CRITICAL_UNCAUGHT_EXCEPTION", tb, f"Excepcion no controlada: {exc_value}")
     sys.__excepthook__(exc_type, exc_value, exc_tb)
 
 
+def _handle_thread_exception(args: threading.ExceptHookArgs) -> None:
+    """Captura excepciones no controladas en hilos secundarios."""
+    if issubclass(args.exc_type, SystemExit):
+        return
+    tb = "".join(traceback.format_exception(args.exc_type, args.exc_value, args.exc_traceback))
+    t_name = args.thread.name if args.thread else "unknown"
+    _write_crash_entry(f"THREAD_EXCEPTION:{t_name}", tb, f"Excepcion en hilo '{t_name}': {args.exc_value}")
+
+
 sys.excepthook = _handle_uncaught_exception
+threading.excepthook = _handle_thread_exception
 
 from PySide6.QtCore import Qt, qInstallMessageHandler, QtMsgType
 from PySide6.QtWidgets import QApplication
@@ -63,9 +92,10 @@ from PySide6.QtWidgets import QApplication
 
 def _qt_message_handler(mode, context, message):
     """Captura avisos internos y errores fatales de Qt en el registro de caídas."""
-    if mode == QtMsgType.QtDebugMsg:
+    if mode == QtMsgType.QtDebugMsg and not is_debug_enabled():
         return
     levels = {
+        QtMsgType.QtDebugMsg: "QtDebug",
         QtMsgType.QtInfoMsg: "QtInfo",
         QtMsgType.QtWarningMsg: "QtWarning",
         QtMsgType.QtCriticalMsg: "QtCritical",

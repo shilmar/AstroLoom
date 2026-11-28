@@ -111,6 +111,8 @@ class MaskCanvas(QWidget):
         self._gradient_initial_angle: float = 0.0
 
         # Parámetros del modo Zoom 1:1
+        self.setFocusPolicy(Qt.StrongFocus)
+        self._space_held: bool = False
         self.is_zoomed: bool = False
         self.zoom_center_img: Optional[QPoint] = None
         self.is_panning: bool = False
@@ -1898,6 +1900,13 @@ class MaskCanvas(QWidget):
                 self.setCursor(Qt.OpenHandCursor if (self.is_zoomed and not (self.layer_brush_active or self.enable_masking)) else Qt.ArrowCursor)
                 self.update()
         super().keyReleaseEvent(event)
+
+    def focusOutEvent(self, event) -> None:
+        if self._space_held:
+            self._space_held = False
+            if self.is_zoomed and not self.is_panning:
+                self.setCursor(Qt.OpenHandCursor if not (self.layer_brush_active or self.enable_masking) else Qt.ArrowCursor)
+        super().focusOutEvent(event)
 
     def _draw_layer_brush_cursor(self, painter: QPainter) -> None:
         """Renderiza los anillos interactivos del pincel (radio exterior y núcleo de dureza) centrados en el cursor."""

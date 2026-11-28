@@ -65,7 +65,10 @@ from core.eclipse_collage import (
 )
 from core.config_manager import get_config_val
 from core.log_hub import log_hub
-from gui.theme import STYLE_RUN_IDLE, STYLE_TRANSFER_BTN, STYLE_SECONDARY_BTN, STYLE_SPECIAL_ACTION_BTN
+from gui.theme import (
+    STYLE_RUN_IDLE, STYLE_TRANSFER_BTN, STYLE_SECONDARY_BTN, STYLE_SPECIAL_ACTION_BTN,
+    apply_compact_table_style,
+)
 from core.icc_manager import save_tiff_with_icc
 from gui.widgets.drop_widgets import DropTableWidget
 from gui.icons import get_icon, get_svg_pixmap, ICON_COLOR_DEFAULT, ICON_COLOR_ACTIVE, ICON_COLOR_ACCENT
@@ -341,11 +344,10 @@ class EclipseCollageTab(QWidget):
         splitter.setChildrenCollapsible(False)
 
         # -----------------------------------------------------------------
-        # Panel Izquierdo: Redimensionable con Splitter Vertical (420 - 750 px de ancho)
+        # Panel Izquierdo: Redimensionable con Splitter Vertical
         # -----------------------------------------------------------------
         left_panel = QWidget()
         left_panel.setMinimumWidth(420)
-        left_panel.setMaximumWidth(750)
         left_panel_layout = QVBoxLayout(left_panel)
         left_panel_layout.setContentsMargins(0, 0, 0, 0)
         left_panel_layout.setSpacing(0)
@@ -427,6 +429,7 @@ class EclipseCollageTab(QWidget):
         self.table_files.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table_files.setMinimumHeight(190)
         self.table_files.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        apply_compact_table_style(self.table_files)
         self.table_files.itemChanged.connect(self._on_table_item_changed)
         self.table_files.files_dropped.connect(self._on_files_dropped)
         box_files.addWidget(self.table_files, 1)
@@ -981,12 +984,12 @@ class EclipseCollageTab(QWidget):
             phase_item.setTextAlignment(Qt.AlignCenter)
             if "TOTALIDAD" in phase_text:
                 phase_item.setForeground(QColor("#2f81f7"))
-                font = phase_item.font()
+                font = self.table_files.font()
                 font.setBold(True)
                 phase_item.setFont(font)
             elif "Diamante" in phase_text or "Baily" in phase_text:
                 phase_item.setForeground(QColor("#e4e4e7"))
-                font = phase_item.font()
+                font = self.table_files.font()
                 font.setBold(True)
                 phase_item.setFont(font)
             elif "Entrada" in phase_text or "Salida" in phase_text:

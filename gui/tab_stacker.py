@@ -149,7 +149,6 @@ class StackerTab(QWidget):
         # 2. Panel lateral (Scrollable con Log y Ejecución Fijos Abajo)
         left_panel = QWidget()
         left_panel.setMinimumWidth(420)
-        left_panel.setMaximumWidth(520)
         left_panel_layout = QVBoxLayout(left_panel)
         left_panel_layout.setContentsMargins(4, 4, 4, 4)
         left_panel_layout.setSpacing(6)

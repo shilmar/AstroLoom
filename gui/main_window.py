@@ -13,7 +13,7 @@ from PySide6.QtWidgets import QMainWindow, QTabWidget, QLabel, QWidget, QHBoxLay
 
 from core import APP_VERSION
 from core.i18n import tr, get_i18n
-from gui.theme import apply_theme, STYLE_STATUS_PILL
+from gui.theme import STYLE_STATUS_PILL
 from gui.icons import get_icon
 from gui.tab_stacker import StackerTab
 
@@ -28,9 +28,6 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle(self.BASE_TITLE)
         self.resize(1360, 880)
-
-        # Aplicar el sistema de diseño global
-        apply_theme(self)
 
         self._setup_ui(splash=splash)
         self._setup_tab_bar_corner()

@@ -8,6 +8,7 @@ maestra que garantiza una identidad visual unificada en todas las pestañas.
 """
 import os
 from typing import Optional
+from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QWidget, QApplication
 
 _CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -326,10 +327,28 @@ def get_application_stylesheet() -> str:
     #1A1A1E/#222227 con bordes #2E2E35, y 10% Acento Azul Cobalto #2F81F7).
     """
     return f"""
-        /* --- VENTANA PRINCIPAL Y CONTENEDORES BASE (60%) --- */
-        QMainWindow, QWidget#centralWidget {{
+        /* --- VENTANA PRINCIPAL, DIÁLOGOS Y CONTENEDORES BASE (60%) --- */
+        QMainWindow, QWidget#centralWidget,
+        QDialog, QMessageBox, QProgressDialog, QInputDialog {{
             background-color: {BG_WINDOW};
             color: {TEXT_PRIMARY};
+        }}
+        QMessageBox QLabel, QProgressDialog QLabel {{
+            background-color: transparent;
+            color: {TEXT_PRIMARY};
+        }}
+        QAbstractItemView {{
+            background-color: {BG_INPUT};
+            color: {TEXT_PRIMARY};
+            selection-background-color: {ACCENT_COBALT};
+            selection-color: #ffffff;
+        }}
+        QTableCornerButton::section {{
+            background-color: {BG_PANEL};
+            border: 1px solid {BORDER_BASE};
+        }}
+        QAbstractScrollArea::corner {{
+            background-color: {BG_WINDOW};
         }}
         
         QWidget {{
@@ -909,15 +928,87 @@ def get_application_stylesheet() -> str:
     """
 
 
+def build_dark_palette() -> QPalette:
+    """Construye una QPalette oscura completa para evitar heredar colores claros del SO."""
+    pal = QPalette()
+    bg_win = QColor(BG_WINDOW)
+    bg_inp = QColor(BG_INPUT)
+    bg_card = QColor(BG_CARD)
+    bg_panel = QColor(BG_PANEL)
+    txt_pri = QColor(TEXT_PRIMARY)
+    txt_mut = QColor(TEXT_MUTED)
+    accent = QColor(ACCENT_COBALT)
+    white = QColor("#ffffff")
+
+    pal.setColor(QPalette.Window, bg_win)
+    pal.setColor(QPalette.WindowText, txt_pri)
+    pal.setColor(QPalette.Base, bg_inp)
+    pal.setColor(QPalette.AlternateBase, bg_card)
+    pal.setColor(QPalette.ToolTipBase, bg_panel)
+    pal.setColor(QPalette.ToolTipText, txt_pri)
+    pal.setColor(QPalette.PlaceholderText, txt_mut)
+    pal.setColor(QPalette.Text, txt_pri)
+    pal.setColor(QPalette.Button, bg_inp)
+    pal.setColor(QPalette.ButtonText, txt_pri)
+    pal.setColor(QPalette.BrightText, white)
+    pal.setColor(QPalette.Link, accent)
+    pal.setColor(QPalette.Highlight, accent)
+    pal.setColor(QPalette.HighlightedText, white)
+
+    for role in (QPalette.WindowText, QPalette.Text, QPalette.ButtonText):
+        pal.setColor(QPalette.Disabled, role, txt_mut)
+    pal.setColor(QPalette.Disabled, QPalette.Base, bg_panel)
+    pal.setColor(QPalette.Disabled, QPalette.Button, bg_panel)
+    return pal
+
+
 def apply_theme(target: Optional[QWidget] = None) -> None:
     """
-    Aplica la hoja de estilos global a la aplicación QApplication activa
-    o a un widget contenedor (e.g. QMainWindow).
+    Aplica la QPalette oscura y la hoja de estilos global a la aplicación QApplication
+    activa o a un widget contenedor (e.g. QMainWindow).
     """
+    palette = build_dark_palette()
     stylesheet = get_application_stylesheet()
     if target is not None:
+        target.setPalette(palette)
         target.setStyleSheet(stylesheet)
     else:
         app = QApplication.instance()
         if app is not None:
+            app.setPalette(palette)
             app.setStyleSheet(stylesheet)
+
+
+STYLE_COMPACT_TABLE = f"""
+    QTableWidget {{
+        background-color: {BG_CANVAS};
+        border: 1px solid {BORDER_BASE};
+        border-radius: 4px;
+        gridline-color: #1a1a1e;
+        font-size: 11px;
+    }}
+    QTableWidget::item {{
+        padding: 1px 4px;
+        color: {TEXT_PRIMARY};
+    }}
+    QTableWidget::item:selected {{
+        background-color: #1e293b;
+        color: #ffffff;
+    }}
+    QHeaderView::section {{
+        background-color: {BG_PANEL};
+        color: {TEXT_SECONDARY};
+        padding: 2px 4px;
+        font-size: 10px;
+        font-weight: 600;
+        border: 1px solid {BORDER_BASE};
+    }}
+"""
+
+
+def apply_compact_table_style(table) -> None:
+    """Aplica el estilo compacto de tabla de imágenes (mismo que el Apilador)."""
+    table.setStyleSheet(STYLE_COMPACT_TABLE)
+    table.verticalHeader().setVisible(False)
+    table.verticalHeader().setMinimumSectionSize(20)
+    table.verticalHeader().setDefaultSectionSize(22)

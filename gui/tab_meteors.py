@@ -60,7 +60,7 @@ from gui.widgets.series_table_widget import SeriesFilesTableWidget
 from gui.theme import (
     STYLE_RUN_IDLE, STYLE_RUN_ACTIVE, STYLE_RUN_CANCELLING, STYLE_TRANSFER_BTN,
     STYLE_SPECIAL_ACTION_BTN, STYLE_SECONDARY_BTN, BG_CARD, BORDER_BASE,
-    TEXT_PRIMARY, TEXT_SECONDARY
+    TEXT_PRIMARY, TEXT_SECONDARY, apply_compact_table_style,
 )
 from gui.icons import get_icon
 from gui.widgets.collapsible_section import CollapsibleSection
@@ -293,7 +293,6 @@ class MeteorTab(QWidget):
         # -------------------------------------------------------------
         left_container = QWidget()
         left_container.setMinimumWidth(410)
-        left_container.setMaximumWidth(490)
         left_layout = QVBoxLayout(left_container)
         left_layout.setContentsMargins(2, 2, 2, 2)
         left_layout.setSpacing(6)
@@ -701,6 +700,7 @@ class MeteorTab(QWidget):
         self.table_cull.horizontalHeader().setSectionResizeMode(7, QHeaderView.ResizeToContents)
         self.table_cull.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table_cull.setSelectionMode(QAbstractItemView.SingleSelection)
+        apply_compact_table_style(self.table_cull)
         self.table_cull.itemChanged.connect(self._on_cull_item_changed)
         self.table_cull.itemSelectionChanged.connect(self._on_cull_selection_changed)
         self.table_cull.cellDoubleClicked.connect(lambda r, c: self._on_center_streak_clicked())

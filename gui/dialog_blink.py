@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt, Signal, QTimer, QSize, QPointF, QRectF, QRect, QModelIndex
 from PySide6.QtGui import QImage, QPixmap, QKeyEvent, QColor, QPainter, QPen, QWheelEvent, QMouseEvent, QFont, QPalette, QBrush
 
-from gui.theme import apply_theme, BG_CARD, BORDER_BASE, TEXT_MUTED, BG_CANVAS, BG_PANEL
+from gui.theme import BG_CARD, BORDER_BASE, TEXT_MUTED, BG_CANVAS, BG_PANEL
 from gui.icons import get_icon
 
 
@@ -530,7 +530,6 @@ class BlinkDialog(QDialog):
         else:
             self.setWindowTitle("AstroLoom - Visor Rápido de Subframes (Blink & Culling)")
             self.resize(1150, 750)
-        apply_theme(self)
 
         self.file_list: List[str] = list(file_list)
         self.excluded_files: Set[str] = set(excluded_files) if excluded_files else set()
