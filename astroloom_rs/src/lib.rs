@@ -93,6 +93,7 @@ fn astroloom_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(panorama::apply_vignette_and_gain_rs, m)?)?;
     m.add_function(wrap_pyfunction!(panorama::apply_arch_curvature_rgb_rs, m)?)?;
     m.add_function(wrap_pyfunction!(panorama::apply_arch_curvature_mask_rs, m)?)?;
+    m.add_function(wrap_pyfunction!(panorama::scatter_voronoi_panel_rs, m)?)?;
 
     // 9. Fotometría Gaia (PCC), Paletas Dual-Band y Reparación Estelar - Prioridad 7 (core/dualband.py y core/pcc.py)
     m.add_function(wrap_pyfunction!(photometry::fit_theil_sen_pcc_rs, m)?)?;

@@ -1525,37 +1525,76 @@ def stitch_nightscape_panorama(
         # -------------------------------------------------------------
         # 6. Partición Voronoi y Fusión Multibanda Calibrada
         # -------------------------------------------------------------
-        best_dist = np.zeros((canvas_h, canvas_w), dtype=np.float32)
-        best_idx = np.full((canvas_h, canvas_w), -1, dtype=np.int16)
-        panel_mask = np.zeros((cur_h, cur_w), dtype=np.uint8)
-        if cur_h > 4 and cur_w > 4:
-            panel_mask[2:-2, 2:-2] = 255
+        v_scale = 0.25 if max(canvas_w, canvas_h) > 2000 else 1.0
+        if v_scale < 1.0:
+            vw = max(16, int(round(canvas_w * v_scale)))
+            vh = max(16, int(round(canvas_h * v_scale)))
+            v_focal = focal_full * v_scale
+            v_warper = cv2.PyRotationWarper(proj_type, v_focal)
+            v_cur_w = max(8, int(round(cur_w * v_scale)))
+            v_cur_h = max(8, int(round(cur_h * v_scale)))
+            v_dcx = cur_dcx * v_scale
+            v_dcy = cur_dcy * v_scale
+            K_v = np.array([
+                [v_focal, 0, v_cur_w / 2.0],
+                [0, v_focal, v_cur_h / 2.0],
+                [0, 0, 1]
+            ], dtype=np.float32)
+            v_min_x = int(round(min_x * v_scale))
+            v_min_y = int(round(min_y * v_scale))
         else:
-            panel_mask[:, :] = 255
+            vw, vh = canvas_w, canvas_h
+            v_warper = warper
+            v_cur_w, v_cur_h = cur_w, cur_h
+            v_dcx, v_dcy = cur_dcx, cur_dcy
+            K_v = np.array([
+                [focal_full, 0, cur_w / 2.0],
+                [0, focal_full, cur_h / 2.0],
+                [0, 0, 1]
+            ], dtype=np.float32)
+            v_min_x, v_min_y = min_x, min_y
+
+        best_dist_sm = np.zeros((vh, vw), dtype=np.float32)
+        best_idx_sm = np.full((vh, vw), -1, dtype=np.int16)
+        panel_mask_sm = np.zeros((v_cur_h, v_cur_w), dtype=np.uint8)
+        if v_cur_h > 4 and v_cur_w > 4:
+            panel_mask_sm[2:-2, 2:-2] = 255
+        else:
+            panel_mask_sm[:, :] = 255
 
         for i in range(n):
             if abort_flag and abort_flag():
                 raise InterruptedError("Operación cancelada por el usuario.")
             c_m, w_mask = _warp_panel_with_distortion(
-                warper, panel_mask, K, rmats_corr[i].astype(np.float32),
-                lens_k1, lens_k2, cur_dcx, cur_dcy, cv2.INTER_NEAREST
+                v_warper, panel_mask_sm, K_v, rmats_corr[i].astype(np.float32),
+                lens_k1, lens_k2, v_dcx, v_dcy, cv2.INTER_NEAREST
             )
             dist = cv2.distanceTransform(w_mask, cv2.DIST_L2, 3)
-            gx = c_m[0] - min_x
-            gy = c_m[1] - min_y
+            gx = c_m[0] - v_min_x
+            gy = c_m[1] - v_min_y
             h_w, w_w = dist.shape
-            x1, x2 = max(0, gx), min(canvas_w, gx + w_w)
-            y1, y2 = max(0, gy), min(canvas_h, gy + h_w)
-            ix1, ix2 = x1 - gx, x2 - gx
-            iy1, iy2 = y1 - gy, y2 - gy
-
-            sub_d = dist[iy1:iy2, ix1:ix2]
-            sub_best = best_dist[y1:y2, x1:x2]
-            better = sub_d > sub_best
-            sub_best[better] = sub_d[better]
-            best_dist[y1:y2, x1:x2] = sub_best
-            best_idx[y1:y2, x1:x2][better] = i
+            x1, x2 = max(0, gx), min(vw, gx + w_w)
+            y1, y2 = max(0, gy), min(vh, gy + h_w)
+            if x2 > x1 and y2 > y1:
+                ix1, ix2 = x1 - gx, x2 - gx
+                iy1, iy2 = y1 - gy, y2 - gy
+                sub_d = dist[iy1:iy2, ix1:ix2]
+                sub_best = best_dist_sm[y1:y2, x1:x2]
+                better = sub_d > sub_best
+                sub_best[better] = sub_d[better]
+                best_idx_sm[y1:y2, x1:x2][better] = i
             del c_m, w_mask, dist
+
+        del best_dist_sm, panel_mask_sm
+        use_rust_scatter = HAS_RUST and hasattr(astroloom_rs, "scatter_voronoi_panel_rs")
+        if use_rust_scatter:
+            best_idx_sm = np.ascontiguousarray(best_idx_sm, dtype=np.int16)
+            best_idx_full = None
+        else:
+            best_idx_full = (
+                cv2.resize(best_idx_sm, (canvas_w, canvas_h), interpolation=cv2.INTER_NEAREST)
+                if v_scale < 1.0 else best_idx_sm
+            )
 
         # Fusión Multibanda con Desacoplamiento Cielo / Suelo (Anti-Ghosting de horizonte)
         num_bands = max(1, min(6, settings.blend_bands if settings.blend_bands > 0 else 5))
@@ -1630,39 +1669,62 @@ def stitch_nightscape_panorama(
             gy = corner[1] - min_y
             h_w, w_w = w_img.shape[:2]
 
-            x1, x2 = max(0, gx), min(canvas_w, gx + w_w)
-            y1, y2 = max(0, gy), min(canvas_h, gy + h_w)
-            ix1, ix2 = x1 - gx, x2 - gx
-            iy1, iy2 = y1 - gy, y2 - gy
-
-            local_seam = np.zeros((h_w, w_w), dtype=np.uint8)
-            local_part = (best_idx[y1:y2, x1:x2] == i)
-            local_seam[iy1:iy2, ix1:ix2] = np.where(local_part, 255, 0).astype(np.uint8)
-            seam_dilated = cv2.dilate(local_seam, None)
-
-            w_img_16s = (np.clip(w_img, 0.0, 1.0) * BLENDER_SCALE).astype(np.int16)
-            blender_sky.feed(w_img_16s, seam_dilated, (gx, gy))
-            del w_img_16s, local_seam, seam_dilated
-
+            w_mask_sky = None
             if has_ground:
                 m_sky_full = cv2.resize(sky_masks_sm[i], (cur_w, cur_h), interpolation=cv2.INTER_LINEAR)
                 _, w_mask_sky = _warp_panel_with_distortion(
                     warper, m_sky_full, K, rmats_corr[i].astype(np.float32),
                     lens_k1, lens_k2, cur_dcx, cur_dcy, cv2.INTER_LINEAR
                 )
-                ground_canvas[y1:y2, x1:x2][local_part] = w_img[iy1:iy2, ix1:ix2][local_part]
-                sky_mask_canvas[y1:y2, x1:x2][local_part] = w_mask_sky[iy1:iy2, ix1:ix2][local_part]
-                del m_sky_full, w_mask_sky
+                del m_sky_full
 
-            del w_img
+            if use_rust_scatter:
+                w_img_c = np.ascontiguousarray(w_img, dtype=np.float32)
+                w_mask_c = np.ascontiguousarray(w_mask_sky, dtype=np.float32) if w_mask_sky is not None else None
+                seam_dilated = astroloom_rs.scatter_voronoi_panel_rs(
+                    best_idx_sm,
+                    w_img_c,
+                    int(i),
+                    int(gx),
+                    int(gy),
+                    int(canvas_w),
+                    int(canvas_h),
+                    w_mask_c,
+                    ground_canvas if has_ground else None,
+                    sky_mask_canvas if has_ground else None,
+                )
+                del w_img_c, w_mask_c
+            else:
+                x1, x2 = max(0, gx), min(canvas_w, gx + w_w)
+                y1, y2 = max(0, gy), min(canvas_h, gy + h_w)
+                ix1, ix2 = x1 - gx, x2 - gx
+                iy1, iy2 = y1 - gy, y2 - gy
+
+                local_seam = np.zeros((h_w, w_w), dtype=np.uint8)
+                if x2 > x1 and y2 > y1:
+                    local_part = (best_idx_full[y1:y2, x1:x2] == i)
+                    local_seam[iy1:iy2, ix1:ix2] = np.where(local_part, 255, 0).astype(np.uint8)
+                    if has_ground:
+                        ground_canvas[y1:y2, x1:x2][local_part] = w_img[iy1:iy2, ix1:ix2][local_part]
+                        sky_mask_canvas[y1:y2, x1:x2][local_part] = w_mask_sky[iy1:iy2, ix1:ix2][local_part]
+                seam_dilated = cv2.dilate(local_seam, None)
+                del local_seam
+
+            w_img_16s = (np.clip(w_img, 0.0, 1.0) * BLENDER_SCALE).astype(np.int16)
+            blender_sky.feed(w_img_16s, seam_dilated, (gx, gy))
+            del w_img_16s, seam_dilated, w_mask_sky, w_img
             gc.collect()
 
         dst_sky, _ = blender_sky.blend(None, None)
         stitched_sky = np.clip(dst_sky.astype(np.float32) / BLENDER_SCALE, 0.0, 1.0)
         del blender_sky, dst_sky
 
-        total_mask = (best_idx >= 0).astype(np.uint8) * 255
-        del best_dist, best_idx
+        total_mask_sm = (best_idx_sm >= 0).astype(np.uint8) * 255
+        total_mask = (
+            cv2.resize(total_mask_sm, (canvas_w, canvas_h), interpolation=cv2.INTER_NEAREST)
+            if v_scale < 1.0 else total_mask_sm
+        )
+        del best_idx_sm, best_idx_full, total_mask_sm
 
         sky_mask_final_pano: Optional[np.ndarray] = None
         if has_ground and np.mean(sky_mask_canvas) <= 0.98:
@@ -2033,10 +2095,23 @@ def stack_panel_group(
         ground_accum = ref_img.astype(np.float32)
         sky_accum = ref_img.astype(np.float32)
 
-        sky_bin = (sky_mask > 0.5).astype(np.uint8) * 255
+        sift_scale = min(1.0, 1600.0 / float(max(w, h)))
+        sw_sift = max(64, int(round(w * sift_scale)))
+        sh_sift = max(64, int(round(h * sift_scale)))
+        inv_sift_scale = 1.0 / sift_scale
+
+        sky_bin_full = (sky_mask > 0.5).astype(np.uint8) * 255
+        sky_bin = (
+            cv2.resize(sky_bin_full, (sw_sift, sh_sift), interpolation=cv2.INTER_NEAREST)
+            if sift_scale < 1.0 else sky_bin_full
+        )
+        del sky_bin_full
         sift = cv2.SIFT_create(nfeatures=2000, contrastThreshold=0.01)
-        ref_gray = (cv2.cvtColor(ref_img, cv2.COLOR_RGB2GRAY) * 255).astype(np.uint8)
+        ref_sm = cv2.resize(ref_img, (sw_sift, sh_sift), interpolation=cv2.INTER_AREA) if sift_scale < 1.0 else ref_img
+        ref_gray = (cv2.cvtColor(ref_sm, cv2.COLOR_RGB2GRAY) * 255.0).astype(np.uint8)
+        del ref_sm
         kps_ref, descs_ref = sift.detectAndCompute(ref_gray, mask=sky_bin)
+        del ref_gray
         bf = cv2.BFMatcher(cv2.NORM_L2)
 
         for i in range(1, n):
@@ -2047,8 +2122,11 @@ def stack_panel_group(
 
             warped_sky = None
             if descs_ref is not None and len(descs_ref) >= 8:
-                nxt_gray = (cv2.cvtColor(nxt, cv2.COLOR_RGB2GRAY) * 255).astype(np.uint8)
+                nxt_sm = cv2.resize(nxt, (sw_sift, sh_sift), interpolation=cv2.INTER_AREA) if sift_scale < 1.0 else nxt
+                nxt_gray = (cv2.cvtColor(nxt_sm, cv2.COLOR_RGB2GRAY) * 255.0).astype(np.uint8)
+                del nxt_sm
                 kps_nxt, descs_nxt = sift.detectAndCompute(nxt_gray, mask=sky_bin)
+                del nxt_gray
                 if descs_nxt is not None and len(descs_nxt) >= 8:
                     matches = bf.knnMatch(descs_ref, descs_nxt, k=2)
                     good = [m for m, nm in matches if m.distance < 0.75 * nm.distance]
@@ -2057,7 +2135,10 @@ def stack_panel_group(
                         pts_nxt = np.float32([kps_nxt[m.trainIdx].pt for m in good])
                         M, inliers = cv2.estimateAffinePartial2D(pts_nxt, pts_ref, method=cv2.RANSAC)
                         if M is not None:
-                            warped_sky = cv2.warpAffine(nxt, M, (w, h), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
+                            M_full = M.copy()
+                            M_full[0, 2] *= inv_sift_scale
+                            M_full[1, 2] *= inv_sift_scale
+                            warped_sky = cv2.warpAffine(nxt, M_full, (w, h), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
 
             if warped_sky is not None:
                 sky_accum += warped_sky

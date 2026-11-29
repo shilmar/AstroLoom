@@ -1,7 +1,7 @@
 use numpy::ndarray::{Array1, Array2, Array3};
 use numpy::{
     IntoPyArray, PyArray1, PyArray2, PyArray3, PyReadonlyArray2, PyReadonlyArray3,
-    PyReadwriteArray3,
+    PyReadwriteArray2, PyReadwriteArray3,
 };
 use pyo3::prelude::*;
 use rayon::prelude::*;
@@ -548,6 +548,215 @@ pub fn apply_arch_curvature_mask_rs<'py>(
     });
 
     let out_arr = Array2::from_shape_vec((h, w), out_vec).map_err(|e| {
+        pyo3::exceptions::PyValueError::new_err(format!("Shape error: {:?}", e))
+    })?;
+    Ok(out_arr.into_pyarray(py))
+}
+
+// ============================================================================
+// DISPERSIÓN VORONOI Y MÁSCARA DE COSTURA DILATADA (core/panorama.py)
+// ============================================================================
+
+/// Genera la máscara binaria de costura dilatada 3x3 para un panel y, si se
+/// proporcionan `ground_canvas` / `sky_mask_canvas`, dispersa en paralelo los
+/// píxeles donde `best_idx == panel_id` sin crear máscaras booleanas ni copias.
+/// Soporta `best_idx` tanto a escala 1:1 como a escala reducida (p. ej. 1/4).
+#[pyfunction]
+#[pyo3(signature = (best_idx, w_img, panel_id, offset_x, offset_y, canvas_w, canvas_h, w_mask_sky=None, ground_canvas=None, sky_mask_canvas=None))]
+#[allow(clippy::too_many_arguments)]
+pub fn scatter_voronoi_panel_rs<'py>(
+    py: Python<'py>,
+    best_idx: PyReadonlyArray2<'py, i16>,
+    w_img: PyReadonlyArray3<'py, f32>,
+    panel_id: i16,
+    offset_x: isize,
+    offset_y: isize,
+    canvas_w: usize,
+    canvas_h: usize,
+    w_mask_sky: Option<PyReadonlyArray2<'py, f32>>,
+    mut ground_canvas: Option<PyReadwriteArray3<'py, f32>>,
+    mut sky_mask_canvas: Option<PyReadwriteArray2<'py, f32>>,
+) -> PyResult<Bound<'py, PyArray2<u8>>> {
+    let (bh, bw) = best_idx.as_array().dim();
+    let (h_w, w_w, c_w) = w_img.as_array().dim();
+
+    if h_w == 0 || w_w == 0 || c_w != 3 || bh == 0 || bw == 0 || canvas_w == 0 || canvas_h == 0 {
+        return Ok(Array2::<u8>::zeros((h_w, w_w)).into_pyarray(py));
+    }
+
+    let best_slice = best_idx.as_slice().map_err(|e| {
+        pyo3::exceptions::PyValueError::new_err(format!("best_idx must be C-contiguous: {:?}", e))
+    })?;
+    let w_img_slice = w_img.as_slice().map_err(|e| {
+        pyo3::exceptions::PyValueError::new_err(format!("w_img must be C-contiguous: {:?}", e))
+    })?;
+
+    let w_mask_slice = match &w_mask_sky {
+        Some(m) => {
+            if m.as_array().dim() != (h_w, w_w) {
+                return Err(pyo3::exceptions::PyValueError::new_err(
+                    "w_mask_sky shape mismatch",
+                ));
+            }
+            Some(m.as_slice().map_err(|e| {
+                pyo3::exceptions::PyValueError::new_err(format!(
+                    "w_mask_sky must be C-contiguous: {:?}",
+                    e
+                ))
+            })?)
+        }
+        None => None,
+    };
+
+    let mut ground_slice = match ground_canvas.as_mut() {
+        Some(g) => {
+            if g.as_array().dim() != (canvas_h, canvas_w, 3) {
+                return Err(pyo3::exceptions::PyValueError::new_err(
+                    "ground_canvas shape mismatch",
+                ));
+            }
+            Some(g.as_slice_mut().map_err(|e| {
+                pyo3::exceptions::PyValueError::new_err(format!(
+                    "ground_canvas must be C-contiguous: {:?}",
+                    e
+                ))
+            })?)
+        }
+        None => None,
+    };
+
+    let mut sky_slice = match sky_mask_canvas.as_mut() {
+        Some(s) => {
+            if s.as_array().dim() != (canvas_h, canvas_w) {
+                return Err(pyo3::exceptions::PyValueError::new_err(
+                    "sky_mask_canvas shape mismatch",
+                ));
+            }
+            Some(s.as_slice_mut().map_err(|e| {
+                pyo3::exceptions::PyValueError::new_err(format!(
+                    "sky_mask_canvas must be C-contiguous: {:?}",
+                    e
+                ))
+            })?)
+        }
+        None => None,
+    };
+
+    let x1 = offset_x.max(0).min(canvas_w as isize) as usize;
+    let x2 = (offset_x + w_w as isize).max(0).min(canvas_w as isize) as usize;
+    let y1 = offset_y.max(0).min(canvas_h as isize) as usize;
+    let y2 = (offset_y + h_w as isize).max(0).min(canvas_h as isize) as usize;
+
+    if x2 <= x1 || y2 <= y1 {
+        return Ok(Array2::<u8>::zeros((h_w, w_w)).into_pyarray(py));
+    }
+
+    let ix1 = (x1 as isize - offset_x) as usize;
+    let roi_w = x2 - x1;
+
+    let mut local_seam = vec![0u8; h_w * w_w];
+    let mut seam_dilated = vec![0u8; h_w * w_w];
+
+    py.allow_threads(|| {
+        // Precalcular mapeo horizontal hacia best_idx para evitar divisiones por píxel
+        let bx_lut: Vec<usize> = if bw == canvas_w {
+            (x1..x2).collect()
+        } else {
+            (x1..x2).map(|cx| ((cx * bw) / canvas_w).min(bw - 1)).collect()
+        };
+
+        // Paso 1: construir local_seam en [y1..y2, x1..x2]
+        local_seam
+            .par_chunks_exact_mut(w_w)
+            .enumerate()
+            .for_each(|(iy, seam_row)| {
+                let cy_isize = offset_y + iy as isize;
+                if cy_isize < y1 as isize || cy_isize >= y2 as isize {
+                    return;
+                }
+                let cy = cy_isize as usize;
+                let by = if bh == canvas_h {
+                    cy
+                } else {
+                    ((cy * bh) / canvas_h).min(bh - 1)
+                };
+                let best_row = &best_slice[by * bw..(by + 1) * bw];
+                for (lx, &bx) in bx_lut.iter().enumerate() {
+                    if best_row[bx] == panel_id {
+                        seam_row[ix1 + lx] = 255;
+                    }
+                }
+            });
+
+        // Paso 2: dispersar ground_canvas y sky_mask_canvas en paralelo por filas del lienzo
+        if let Some(g_slice) = ground_slice.as_deref_mut() {
+            let g_roi = &mut g_slice[y1 * canvas_w * 3..y2 * canvas_w * 3];
+            g_roi
+                .par_chunks_exact_mut(canvas_w * 3)
+                .enumerate()
+                .for_each(|(ly, g_row)| {
+                    let cy = y1 + ly;
+                    let iy = (cy as isize - offset_y) as usize;
+                    let seam_row = &local_seam[iy * w_w..(iy + 1) * w_w];
+                    let img_row = &w_img_slice[iy * w_w * 3..(iy + 1) * w_w * 3];
+                    for lx in 0..roi_w {
+                        let ix = ix1 + lx;
+                        if seam_row[ix] != 0 {
+                            let dst_base = (x1 + lx) * 3;
+                            let src_base = ix * 3;
+                            g_row[dst_base] = img_row[src_base];
+                            g_row[dst_base + 1] = img_row[src_base + 1];
+                            g_row[dst_base + 2] = img_row[src_base + 2];
+                        }
+                    }
+                });
+        }
+
+        if let (Some(s_slice), Some(m_slice)) = (sky_slice.as_deref_mut(), w_mask_slice) {
+            let s_roi = &mut s_slice[y1 * canvas_w..y2 * canvas_w];
+            s_roi
+                .par_chunks_exact_mut(canvas_w)
+                .enumerate()
+                .for_each(|(ly, s_row)| {
+                    let cy = y1 + ly;
+                    let iy = (cy as isize - offset_y) as usize;
+                    let seam_row = &local_seam[iy * w_w..(iy + 1) * w_w];
+                    let m_row = &m_slice[iy * w_w..(iy + 1) * w_w];
+                    for lx in 0..roi_w {
+                        let ix = ix1 + lx;
+                        if seam_row[ix] != 0 {
+                            s_row[x1 + lx] = m_row[ix];
+                        }
+                    }
+                });
+        }
+
+        // Paso 3: dilatación binaria 3x3 equivalente a cv2.dilate(local_seam, None)
+        seam_dilated
+            .par_chunks_exact_mut(w_w)
+            .enumerate()
+            .for_each(|(y, out_row)| {
+                let y_min = y.saturating_sub(1);
+                let y_max = (y + 1).min(h_w - 1);
+                for x in 0..w_w {
+                    let x_min = x.saturating_sub(1);
+                    let x_max = (x + 1).min(w_w - 1);
+                    let mut val = 0u8;
+                    'outer: for yy in y_min..=y_max {
+                        let row = &local_seam[yy * w_w..(yy + 1) * w_w];
+                        for &px in &row[x_min..=x_max] {
+                            if px != 0 {
+                                val = 255;
+                                break 'outer;
+                            }
+                        }
+                    }
+                    out_row[x] = val;
+                }
+            });
+    });
+
+    let out_arr = Array2::from_shape_vec((h_w, w_w), seam_dilated).map_err(|e| {
         pyo3::exceptions::PyValueError::new_err(format!("Shape error: {:?}", e))
     })?;
     Ok(out_arr.into_pyarray(py))
