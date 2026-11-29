@@ -549,46 +549,46 @@ if HAS_QOPENGL_WIDGET:
             prog = self._program
 
             prog.setUniformValue(prog.uniformLocation("u_mvp"), mvp)
-            prog.setUniformValue(prog.uniformLocation("u_uv_rect"), float(u0), float(v0), float(du), float(dv))
+            funcs.glUniform4f(prog.uniformLocation("u_uv_rect"), float(u0), float(v0), float(du), float(dv))
 
             self._tex_after.bind(0)
-            prog.setUniformValue(prog.uniformLocation("u_tex_after"), 0)
+            funcs.glUniform1i(prog.uniformLocation("u_tex_after"), 0)
 
             has_before = self._tex_before is not None
             if has_before:
                 self._tex_before.bind(1)
             else:
                 self._tex_after.bind(1)
-            prog.setUniformValue(prog.uniformLocation("u_tex_before"), 1)
-            prog.setUniformValue(prog.uniformLocation("u_has_before"), 1 if has_before else 0)
+            funcs.glUniform1i(prog.uniformLocation("u_tex_before"), 1)
+            funcs.glUniform1i(prog.uniformLocation("u_has_before"), 1 if has_before else 0)
 
             use_lut_a = self._use_lut_after and self._tex_lut_after is not None
             if use_lut_a:
                 self._tex_lut_after.bind(2)
-            prog.setUniformValue(prog.uniformLocation("u_tex_lut_after"), 2)
-            prog.setUniformValue(prog.uniformLocation("u_use_lut_after"), 1 if use_lut_a else 0)
+            funcs.glUniform1i(prog.uniformLocation("u_tex_lut_after"), 2)
+            funcs.glUniform1i(prog.uniformLocation("u_use_lut_after"), 1 if use_lut_a else 0)
 
             use_lut_b = self._use_lut_before and self._tex_lut_before is not None
             if use_lut_b:
                 self._tex_lut_before.bind(3)
-            prog.setUniformValue(prog.uniformLocation("u_tex_lut_before"), 3)
-            prog.setUniformValue(prog.uniformLocation("u_use_lut_before"), 1 if use_lut_b else 0)
+            funcs.glUniform1i(prog.uniformLocation("u_tex_lut_before"), 3)
+            funcs.glUniform1i(prog.uniformLocation("u_use_lut_before"), 1 if use_lut_b else 0)
 
-            prog.setUniformValue(prog.uniformLocation("u_show_shadows"), 1 if state.get("show_shadows", False) else 0)
-            prog.setUniformValue(prog.uniformLocation("u_show_highlights"), 1 if state.get("show_highlights", False) else 0)
+            funcs.glUniform1i(prog.uniformLocation("u_show_shadows"), 1 if state.get("show_shadows", False) else 0)
+            funcs.glUniform1i(prog.uniformLocation("u_show_highlights"), 1 if state.get("show_highlights", False) else 0)
 
             split_on = bool(state.get("split_enabled", False)) and has_before
-            prog.setUniformValue(prog.uniformLocation("u_split_enabled"), 1 if split_on else 0)
-            prog.setUniformValue(prog.uniformLocation("u_split_horiz"), 1 if state.get("split_horiz", False) else 0)
-            prog.setUniformValue(prog.uniformLocation("u_split_pos"), float(state.get("split_pos", 0.5)))
-            prog.setUniformValue(
+            funcs.glUniform1i(prog.uniformLocation("u_split_enabled"), 1 if split_on else 0)
+            funcs.glUniform1i(prog.uniformLocation("u_split_horiz"), 1 if state.get("split_horiz", False) else 0)
+            funcs.glUniform1f(prog.uniformLocation("u_split_pos"), float(state.get("split_pos", 0.5)))
+            funcs.glUniform4f(
                 prog.uniformLocation("u_target_rect"),
                 float(target.x() * dpr),
                 float(target.y() * dpr),
                 float(target.width() * dpr),
                 float(target.height() * dpr),
             )
-            prog.setUniformValue(prog.uniformLocation("u_viewport_h"), float(h_widget * dpr))
+            funcs.glUniform1f(prog.uniformLocation("u_viewport_h"), float(h_widget * dpr))
 
             funcs.glDrawArrays(0x0005, 0, 4)  # GL_TRIANGLE_STRIP
 

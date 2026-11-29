@@ -2190,6 +2190,8 @@ class CanvasToolsMixin:
 
     def on_set_before_clicked(self) -> None:
         """Congela el revelado actual como nueva imagen de referencia 'Antes'."""
+        if hasattr(self.canvas, "_ensure_base_pixmap"):
+            self.canvas._ensure_base_pixmap()
         if self.canvas.base_pixmap and not self.canvas.base_pixmap.isNull():
             self.snapshot_before_pixmap = self.canvas.base_pixmap.copy()
             self.canvas.set_before_pixmap(self.snapshot_before_pixmap)

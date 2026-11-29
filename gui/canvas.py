@@ -623,8 +623,14 @@ class MaskCanvas(QWidget):
         """Establece la imagen de referencia previa ('Antes') para el comparador."""
         self.before_pixmap = pixmap
         if self._viewport_backend == "gpu" and self._viewport is not None and hasattr(self._viewport, "set_before_image"):
-            self._viewport.set_before_image(None)
-            self._gpu_base_active = False
+            if pixmap is None or pixmap.isNull():
+                self._viewport.set_before_image(None)
+            else:
+                qimg = pixmap.toImage().convertToFormat(QImage.Format_RGB888)
+                w_p, h_p, bpl = qimg.width(), qimg.height(), qimg.bytesPerLine()
+                arr = np.frombuffer(qimg.constBits(), dtype=np.uint8, count=h_p * bpl).reshape((h_p, bpl))
+                rgb = np.ascontiguousarray(arr[:, : w_p * 3].reshape((h_p, w_p, 3)))
+                self._viewport.set_before_image(rgb)
         if self.split_view_enabled:
             self.update()
 
