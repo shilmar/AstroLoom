@@ -146,7 +146,7 @@ def _get_system_ram_gb() -> Tuple[Optional[float], Optional[float]]:
 
 
 def resolve_max_canvas_limits(max_canvas_mp: int = 0) -> Tuple[int, int]:
-    """Calcula (max_pixels, max_dim) seguro según configuración y RAM del equipo (~90 MB/MP pico medido)."""
+    """Calcula (max_pixels, max_dim) seguro según configuración y RAM del equipo (~75 MB/MP pico tras optimización)."""
     if max_canvas_mp < 0:
         return 10_000_000_000, 65_000
     if max_canvas_mp > 0:
@@ -159,7 +159,7 @@ def resolve_max_canvas_limits(max_canvas_mp: int = 0) -> Tuple[int, int]:
         return 65_000_000, 24_000
 
     effective_gb = min(total_gb * 0.60, max(avail_gb * 0.75, total_gb * 0.35))
-    auto_mp = max(65, min(320, int(effective_gb * 1024.0 / 90.0)))
+    auto_mp = max(65, min(320, int(effective_gb * 1024.0 / 75.0)))
     max_pixels = auto_mp * 1_000_000
     max_dim = max(24_000, min(65_000, int(np.sqrt(max_pixels) * 3)))
     return max_pixels, max_dim
@@ -1817,7 +1817,7 @@ def stitch_nightscape_panorama(
             if progress_callback:
                 progress_callback(92, "Componiendo cielo y suelo con protección de horizonte y follaje...")
             from core.stacking import compose_sky_ground_with_anti_ghosting
-            blended_img = compose_sky_ground_with_anti_ghosting(stitched_sky, ground_canvas, sky_mask_canvas)
+            blended_img = compose_sky_ground_with_anti_ghosting(stitched_sky, ground_canvas, sky_mask_canvas, in_place=True)
             if getattr(settings, 'annotate_constellations', False):
                 sky_mask_final_pano = sky_mask_canvas
             else:

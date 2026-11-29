@@ -1,5 +1,5 @@
 use numpy::ndarray::{Array3, ArrayD, IxDyn};
-use numpy::{IntoPyArray, PyArray3, PyArrayDyn, PyReadonlyArray2, PyReadonlyArray3, PyReadonlyArrayDyn};
+use numpy::{IntoPyArray, PyArray3, PyArrayDyn, PyReadonlyArray2, PyReadonlyArray3, PyReadonlyArrayDyn, PyReadwriteArray3};
 use pyo3::prelude::*;
 use rayon::prelude::*;
 
@@ -348,6 +348,102 @@ fn gaussian_blur_5x5(data: &[f32], h: usize, w: usize) -> Vec<f32> {
 // ----------------------------------------------------------------------------
 // SDF Sky/Ground Anti-Ghosting Composite (core/stacking.py)
 // ----------------------------------------------------------------------------
+fn compute_sky_ground_weights(
+    sky: &numpy::ndarray::ArrayView3<'_, f32>,
+    gnd: &numpy::ndarray::ArrayView3<'_, f32>,
+    sdf: &numpy::ndarray::ArrayView2<'_, f32>,
+    mask: &numpy::ndarray::ArrayView2<'_, f32>,
+    boundary_radius: f32,
+    tree_sensitivity: f32,
+) -> Vec<f32> {
+    let (h, w, _) = sky.dim();
+    let total = h * w;
+
+    // 1. Estimate reference luminances
+    let mut sky_lum_samples = Vec::new();
+    let mut gnd_lum_samples = Vec::new();
+
+    for y in 0..h {
+        for x in 0..w {
+            let m = unsafe { *mask.uget((y, x)) };
+            let r_s = unsafe { *sky.uget((y, x, 0)) };
+            let g_s = unsafe { *sky.uget((y, x, 1)) };
+            let b_s = unsafe { *sky.uget((y, x, 2)) };
+            let lum_s = 0.299 * r_s + 0.587 * g_s + 0.114 * b_s;
+
+            let r_g = unsafe { *gnd.uget((y, x, 0)) };
+            let g_g = unsafe { *gnd.uget((y, x, 1)) };
+            let b_g = unsafe { *gnd.uget((y, x, 2)) };
+            let lum_g = 0.299 * r_g + 0.587 * g_g + 0.114 * b_g;
+
+            if m > 0.6 {
+                sky_lum_samples.push(lum_s);
+            } else if m < 0.4 {
+                gnd_lum_samples.push(lum_g);
+            }
+        }
+    }
+
+    let sky_ref_val = if sky_lum_samples.is_empty() {
+        0.15f32
+    } else {
+        median_f32_slice(&mut sky_lum_samples)
+    };
+    let gnd_ref_val = if gnd_lum_samples.is_empty() {
+        0.02f32
+    } else {
+        median_f32_slice(&mut gnd_lum_samples)
+    };
+    drop(sky_lum_samples);
+    drop(gnd_lum_samples);
+
+    let sens = tree_sensitivity.clamp(0.1, 1.0);
+    let thresh = gnd_ref_val + (sky_ref_val - gnd_ref_val) * (0.20 + 0.30 * sens);
+    let rad = boundary_radius.max(4.0);
+
+    let mut w_smooth = vec![0.0f32; total];
+    let mut dark_branch = vec![0.0f32; total];
+    let mut has_branch = false;
+
+    for y in 0..h {
+        for x in 0..w {
+            let idx = y * w + x;
+            let s_val = unsafe { *sdf.uget((y, x)) };
+
+            // Optical cosine feather
+            let w_lin = ((s_val / 5.0) + 0.5).clamp(0.0, 1.0);
+            w_smooth[idx] = 0.5 - 0.5 * (std::f32::consts::PI * w_lin).cos();
+
+            if s_val > 0.0 && s_val <= rad && tree_sensitivity > 0.05 {
+                let r_s = unsafe { *sky.uget((y, x, 0)) };
+                let g_s = unsafe { *sky.uget((y, x, 1)) };
+                let b_s = unsafe { *sky.uget((y, x, 2)) };
+                let lum_s = 0.299 * r_s + 0.587 * g_s + 0.114 * b_s;
+
+                let r_g = unsafe { *gnd.uget((y, x, 0)) };
+                let g_g = unsafe { *gnd.uget((y, x, 1)) };
+                let b_g = unsafe { *gnd.uget((y, x, 2)) };
+                let lum_g = 0.299 * r_g + 0.587 * g_g + 0.114 * b_g;
+
+                if lum_g < thresh && lum_g < (lum_s - 0.005) {
+                    dark_branch[idx] = 1.0;
+                    has_branch = true;
+                }
+            }
+        }
+    }
+
+    if has_branch {
+        let branch_smooth = gaussian_blur_5x5(&dark_branch, h, w);
+        drop(dark_branch);
+        for i in 0..total {
+            w_smooth[i] = w_smooth[i].min(1.0 - branch_smooth[i]);
+        }
+    }
+
+    w_smooth
+}
+
 #[pyfunction]
 #[pyo3(signature = (sky_stacked, ground_layer, sdf_map, raw_mask, boundary_radius=25.0, tree_sensitivity=0.5))]
 pub fn compose_sky_ground_sdf_rs<'py>(
@@ -368,87 +464,8 @@ pub fn compose_sky_ground_sdf_rs<'py>(
 
     let out_vec = py.allow_threads(|| {
         let total = h * w;
+        let w_smooth = compute_sky_ground_weights(&sky, &gnd, &sdf, &mask, boundary_radius, tree_sensitivity);
 
-        // 1. Estimate reference luminances
-        let mut sky_lum_samples = Vec::new();
-        let mut gnd_lum_samples = Vec::new();
-
-        for y in 0..h {
-            for x in 0..w {
-                let m = unsafe { *mask.uget((y, x)) };
-                let r_s = unsafe { *sky.uget((y, x, 0)) };
-                let g_s = unsafe { *sky.uget((y, x, 1)) };
-                let b_s = unsafe { *sky.uget((y, x, 2)) };
-                let lum_s = 0.299 * r_s + 0.587 * g_s + 0.114 * b_s;
-
-                let r_g = unsafe { *gnd.uget((y, x, 0)) };
-                let g_g = unsafe { *gnd.uget((y, x, 1)) };
-                let b_g = unsafe { *gnd.uget((y, x, 2)) };
-                let lum_g = 0.299 * r_g + 0.587 * g_g + 0.114 * b_g;
-
-                if m > 0.6 {
-                    sky_lum_samples.push(lum_s);
-                } else if m < 0.4 {
-                    gnd_lum_samples.push(lum_g);
-                }
-            }
-        }
-
-        let sky_ref_val = if sky_lum_samples.is_empty() {
-            0.15f32
-        } else {
-            median_f32_slice(&mut sky_lum_samples)
-        };
-        let gnd_ref_val = if gnd_lum_samples.is_empty() {
-            0.02f32
-        } else {
-            median_f32_slice(&mut gnd_lum_samples)
-        };
-
-        let sens = tree_sensitivity.clamp(0.1, 1.0);
-        let thresh = gnd_ref_val + (sky_ref_val - gnd_ref_val) * (0.20 + 0.30 * sens);
-        let rad = boundary_radius.max(4.0);
-
-        let mut w_smooth = vec![0.0f32; total];
-        let mut dark_branch = vec![0.0f32; total];
-        let mut has_branch = false;
-
-        for y in 0..h {
-            for x in 0..w {
-                let idx = y * w + x;
-                let s_val = unsafe { *sdf.uget((y, x)) };
-
-                // Optical cosine feather
-                let w_lin = ((s_val / 5.0) + 0.5).clamp(0.0, 1.0);
-                w_smooth[idx] = 0.5 - 0.5 * (std::f32::consts::PI * w_lin).cos();
-
-                if s_val > 0.0 && s_val <= rad && tree_sensitivity > 0.05 {
-                    let r_s = unsafe { *sky.uget((y, x, 0)) };
-                    let g_s = unsafe { *sky.uget((y, x, 1)) };
-                    let b_s = unsafe { *sky.uget((y, x, 2)) };
-                    let lum_s = 0.299 * r_s + 0.587 * g_s + 0.114 * b_s;
-
-                    let r_g = unsafe { *gnd.uget((y, x, 0)) };
-                    let g_g = unsafe { *gnd.uget((y, x, 1)) };
-                    let b_g = unsafe { *gnd.uget((y, x, 2)) };
-                    let lum_g = 0.299 * r_g + 0.587 * g_g + 0.114 * b_g;
-
-                    if lum_g < thresh && lum_g < (lum_s - 0.005) {
-                        dark_branch[idx] = 1.0;
-                        has_branch = true;
-                    }
-                }
-            }
-        }
-
-        if has_branch {
-            let branch_smooth = gaussian_blur_5x5(&dark_branch, h, w);
-            for i in 0..total {
-                w_smooth[i] = w_smooth[i].min(1.0 - branch_smooth[i]);
-            }
-        }
-
-        // Final blend
         let mut buf = vec![0.0f32; total * 3];
         buf.par_chunks_mut(w * 3).enumerate().for_each(|(y, row_slice)| {
             let offset = y * w;
@@ -470,6 +487,70 @@ pub fn compose_sky_ground_sdf_rs<'py>(
 
     let out_arr = Array3::from_shape_vec((h, w, c), out_vec).unwrap();
     out_arr.into_pyarray(py)
+}
+
+#[pyfunction]
+#[pyo3(signature = (sky_stacked, ground_layer, sdf_map, raw_mask, boundary_radius=25.0, tree_sensitivity=0.5))]
+pub fn compose_sky_ground_sdf_inplace_rs<'py>(
+    py: Python<'py>,
+    mut sky_stacked: PyReadwriteArray3<'py, f32>,
+    ground_layer: PyReadonlyArray3<'py, f32>,
+    sdf_map: PyReadonlyArray2<'py, f32>,
+    raw_mask: PyReadonlyArray2<'py, f32>,
+    boundary_radius: f32,
+    tree_sensitivity: f32,
+) -> PyResult<()> {
+    let mut sky_mut = sky_stacked.as_array_mut();
+    let gnd = ground_layer.as_array();
+    let sdf = sdf_map.as_array();
+    let mask = raw_mask.as_array();
+
+    let (h, w, c) = sky_mut.dim();
+    if c != 3 || gnd.dim() != (h, w, 3) || sdf.dim() != (h, w) || mask.dim() != (h, w) {
+        return Err(pyo3::exceptions::PyValueError::new_err(
+            "Shape mismatch in compose_sky_ground_sdf_inplace_rs",
+        ));
+    }
+
+    py.allow_threads(|| {
+        let w_smooth = {
+            let sky_view = sky_mut.view();
+            compute_sky_ground_weights(&sky_view, &gnd, &sdf, &mask, boundary_radius, tree_sensitivity)
+        };
+
+        if let (Some(sky_slice), Some(gnd_slice)) = (sky_mut.as_slice_mut(), gnd.as_slice()) {
+            sky_slice
+                .par_chunks_mut(w * 3)
+                .zip(gnd_slice.par_chunks(w * 3))
+                .enumerate()
+                .for_each(|(y, (s_row, g_row))| {
+                    let offset = y * w;
+                    for x in 0..w {
+                        let w_val = w_smooth[offset + x].clamp(0.0, 1.0);
+                        let inv_w = 1.0 - w_val;
+                        let idx = x * 3;
+                        s_row[idx] = s_row[idx] * w_val + g_row[idx] * inv_w;
+                        s_row[idx + 1] = s_row[idx + 1] * w_val + g_row[idx + 1] * inv_w;
+                        s_row[idx + 2] = s_row[idx + 2] * w_val + g_row[idx + 2] * inv_w;
+                    }
+                });
+        } else {
+            for y in 0..h {
+                let offset = y * w;
+                for x in 0..w {
+                    let w_val = w_smooth[offset + x].clamp(0.0, 1.0);
+                    let inv_w = 1.0 - w_val;
+                    for ch in 0..3 {
+                        let s_px = sky_mut[(y, x, ch)];
+                        let g_px = gnd[(y, x, ch)];
+                        sky_mut[(y, x, ch)] = s_px * w_val + g_px * inv_w;
+                    }
+                }
+            }
+        }
+    });
+
+    Ok(())
 }
 
 // ----------------------------------------------------------------------------

@@ -753,7 +753,7 @@ class PanoramaTab(QWidget):
         self.combo_max_mp.addItem("Sin límite (Experimental)", -1)
         self.combo_max_mp.setToolTip(
             "Limita los megapíxeles máximos del lienzo cosido para evitar agotar la RAM.\n"
-            "'Auto' ajusta el tope automáticamente según la memoria del equipo (~90 MB/MP pico)."
+            "'Auto' ajusta el tope automáticamente según la memoria del equipo (~75 MB/MP pico)."
         )
         max_mp_bar.addWidget(self.combo_max_mp, 1)
         fusion_layout.addLayout(max_mp_bar)

@@ -1203,7 +1203,8 @@ def compose_sky_ground_with_anti_ghosting(
     sky_mask: np.ndarray,
     enable_anti_ghosting: bool = True,
     boundary_radius: int = 25,
-    tree_sensitivity: float = 0.5
+    tree_sensitivity: float = 0.5,
+    in_place: bool = False,
 ) -> np.ndarray:
     """
     Composición avanzada cielo/suelo con transición óptica y protección de follaje fino.
@@ -1217,7 +1218,12 @@ def compose_sky_ground_with_anti_ghosting(
     :param tree_sensitivity: Factor de modulación de silueta vegetal [0.1 a 1.0].
     """
     h, w = sky_stacked.shape[:2]
-    raw_mask = np.clip(sky_mask.astype(np.float32), 0.0, 1.0)
+    if sky_mask.dtype == np.float32:
+        raw_mask = sky_mask if in_place else np.clip(sky_mask, 0.0, 1.0)
+        if in_place:
+            np.clip(raw_mask, 0.0, 1.0, out=raw_mask)
+    else:
+        raw_mask = np.clip(sky_mask.astype(np.float32), 0.0, 1.0)
     if raw_mask.shape[:2] != (h, w):
         raw_mask = cv2.resize(raw_mask, (w, h), interpolation=cv2.INTER_LINEAR)
 
@@ -1228,10 +1234,25 @@ def compose_sky_ground_with_anti_ghosting(
 
     bin_mask = (raw_mask > 0.5).astype(np.uint8)
     dist_to_gnd = cv2.distanceTransform(bin_mask, cv2.DIST_L2, 5)
-    dist_to_sky = cv2.distanceTransform(1 - bin_mask, cv2.DIST_L2, 5)
-    sdf = dist_to_gnd - dist_to_sky  # >0 en cielo, <0 en suelo
+    bin_mask ^= 1
+    dist_to_sky = cv2.distanceTransform(bin_mask, cv2.DIST_L2, 5)
+    del bin_mask
+    dist_to_gnd -= dist_to_sky  # >0 en cielo, <0 en suelo
+    del dist_to_sky
+    sdf = dist_to_gnd
 
     if HAS_RUST:
+        if in_place and hasattr(astroloom_rs, "compose_sky_ground_sdf_inplace_rs"):
+            sky_c = np.ascontiguousarray(sky_stacked, dtype=np.float32)
+            astroloom_rs.compose_sky_ground_sdf_inplace_rs(
+                sky_c,
+                np.ascontiguousarray(ground_layer, dtype=np.float32),
+                np.ascontiguousarray(sdf, dtype=np.float32),
+                np.ascontiguousarray(raw_mask, dtype=np.float32),
+                float(boundary_radius),
+                float(tree_sensitivity)
+            )
+            return sky_c
         return astroloom_rs.compose_sky_ground_sdf_rs(
             np.ascontiguousarray(sky_stacked, dtype=np.float32),
             np.ascontiguousarray(ground_layer, dtype=np.float32),

@@ -1132,6 +1132,7 @@ impl MultiBandBlenderRs {
                             }
                         }
                     });
+                std::mem::take(&mut pyr_w[level]);
                 let _ = h_l;
             }
 

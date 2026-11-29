@@ -108,6 +108,7 @@ fn astroloom_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // 10. Supresión Banding CMOS, SDF Anti-Ghosting, Anti-Halo y Filtros Espaciales Fase 2
     m.add_function(wrap_pyfunction!(spatial_filters::suppress_cmos_banding_rs, m)?)?;
     m.add_function(wrap_pyfunction!(spatial_filters::compose_sky_ground_sdf_rs, m)?)?;
+    m.add_function(wrap_pyfunction!(spatial_filters::compose_sky_ground_sdf_inplace_rs, m)?)?;
     m.add_function(wrap_pyfunction!(spatial_filters::suppress_horizon_halos_rs, m)?)?;
     m.add_function(wrap_pyfunction!(spatial_filters::atrous_wavelets_enhance_rs, m)?)?;
     m.add_function(wrap_pyfunction!(spatial_filters::apply_clarity_rs, m)?)?;
