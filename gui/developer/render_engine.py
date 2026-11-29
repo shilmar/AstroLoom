@@ -1202,13 +1202,7 @@ class RenderMixin:
 
                 src_u16 = self._get_lut_source_u16()
                 if src_u16 is not None:
-                    h, w = src_u16.shape[:2]
-                    if getattr(self, '_scrub_display_buf', None) is None or self._scrub_display_buf.shape[:2] != (h, w):
-                        self._scrub_display_buf = np.empty((h, w, 3), dtype=np.uint8)
-
-                    apply_display_lut16(src_u16, lut, self._scrub_display_buf)
-
-                    before_u8 = None
+                    lut_before = None
                     if self.canvas.split_view_enabled:
                         lut_before = compute_combined_stf_lut(
                             stretch_mode=getattr(self, "initial_stretch_mode", "mtf"),
@@ -1218,6 +1212,25 @@ class RenderMixin:
                             ghs_d=getattr(self, "initial_ghs_d", 5.0),
                             contrast=0.0
                         )
+
+                    if hasattr(self.canvas, "get_viewport_backend") and self.canvas.get_viewport_backend() == "gpu":
+                        self.canvas.update_display_u16_lut(
+                            src_u16,
+                            lut,
+                            before_u16=src_u16 if self.canvas.split_view_enabled else None,
+                            lut_before=lut_before,
+                        )
+                        self._update_canvas_info_label()
+                        return
+
+                    h, w = src_u16.shape[:2]
+                    if getattr(self, '_scrub_display_buf', None) is None or self._scrub_display_buf.shape[:2] != (h, w):
+                        self._scrub_display_buf = np.empty((h, w, 3), dtype=np.uint8)
+
+                    apply_display_lut16(src_u16, lut, self._scrub_display_buf)
+
+                    before_u8 = None
+                    if self.canvas.split_view_enabled and lut_before is not None:
                         if getattr(self, '_scrub_before_buf', None) is None or self._scrub_before_buf.shape[:2] != (h, w):
                             self._scrub_before_buf = np.empty((h, w, 3), dtype=np.uint8)
                         apply_display_lut16(src_u16, lut_before, self._scrub_before_buf)

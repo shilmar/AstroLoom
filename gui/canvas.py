@@ -81,6 +81,10 @@ class MaskCanvas(QWidget):
         self._viewport: Optional[QWidget] = None
         self._viewport_backend: str = "cpu"
         self._gpu_fallback_reason: Optional[str] = None
+        self._gpu_base_active: bool = False
+        self._base_pixmap_stale: bool = False
+        self._cached_u16: Optional[np.ndarray] = None
+        self._cached_lut_u8: Optional[np.ndarray] = None
         self._init_viewport_surface(use_gpu_viewport)
 
         self._drag_hover: bool = False
@@ -352,10 +356,17 @@ class MaskCanvas(QWidget):
         """Limpia la imagen del lienzo, liberando pixmaps y overlays asociados."""
         self.orig_rgb = None
         self._cached_display_u8 = None
+        self._cached_u16 = None
+        self._cached_lut_u8 = None
         self._render_buf = None
         self._before_render_buf = None
         self.base_pixmap = None
         self.before_pixmap = None
+        self._gpu_base_active = False
+        self._base_pixmap_stale = False
+        if self._viewport_backend == "gpu" and self._viewport is not None and hasattr(self._viewport, "set_after_image"):
+            self._viewport.set_after_image(None)
+            self._viewport.set_before_image(None)
         self.clipping_overlay = None
         self.clear_all_masking()
         self.scribble_pixmap = None
@@ -433,15 +444,105 @@ class MaskCanvas(QWidget):
             if self.zoom_center_img.x() >= w or self.zoom_center_img.y() >= h:
                 self.zoom_center_img = QPoint(w // 2, h // 2)
 
+        self._cached_u16 = None
+        self._cached_lut_u8 = None
+        self._base_pixmap_stale = False
+        if self._viewport_backend == "gpu" and self._viewport is not None and hasattr(self._viewport, "set_after_image"):
+            self._viewport.set_after_image(render_input)
+            self._gpu_base_active = True
+        else:
+            self._gpu_base_active = False
+
         self.update()
+
+    def _ensure_base_pixmap(self) -> None:
+        """Materializa self.base_pixmap bajo demanda (p. ej. para lupa o snapshot) si se omitió en GPU."""
+        if not getattr(self, "_base_pixmap_stale", False):
+            return
+        if self._cached_u16 is not None and self._cached_lut_u8 is not None:
+            from core.display_transfer import apply_display_lut16
+            h, w = self._cached_u16.shape[:2]
+            if self._cached_display_u8 is None or self._cached_display_u8.shape[:2] != (h, w):
+                self._cached_display_u8 = np.empty((h, w, 3), dtype=np.uint8)
+            apply_display_lut16(self._cached_u16, self._cached_lut_u8, self._cached_display_u8)
+
+        if self._cached_display_u8 is None or self._cached_display_u8.size == 0:
+            return
+        h, w = self._cached_display_u8.shape[:2]
+        total_bytes = w * h * 4
+        if self._render_buf is None or len(self._render_buf) != total_bytes:
+            self._render_buf = bytearray(total_bytes)
+        buf = astroloom_rs.render_canvas_frame_rs(
+            self._cached_display_u8,
+            show_shadows=self.show_clipping_shadows,
+            show_highlights=self.show_clipping_highlights,
+            out=self._render_buf,
+        )
+        qimg = QImage(buf, w, h, 4 * w, QImage.Format_RGB32)
+        self.base_pixmap = QPixmap.fromImage(qimg)
+        self._base_pixmap_stale = False
+
+    def update_display_u16_lut(
+        self,
+        img_u16: np.ndarray,
+        lut_after: np.ndarray,
+        before_u16: Optional[np.ndarray] = None,
+        lut_before: Optional[np.ndarray] = None,
+    ) -> None:
+        """
+        Ruta GPU 16-bit directa: sube la imagen uint16 a VRAM una sola vez y
+        actualiza únicamente el LUT 1D (64 KB) en cada movimiento de slider.
+        En modo CPU realiza el fallback automático con apply_display_lut16.
+        """
+        if self._viewport_backend == "gpu" and self._viewport is not None and hasattr(self._viewport, "set_after_image"):
+            h, w = img_u16.shape[:2]
+            self._cached_u16 = img_u16
+            self._cached_lut_u8 = lut_after
+            if self.base_pixmap is None or self.base_pixmap.isNull() or self.base_pixmap.size() != QPixmap(w, h).size():
+                # Mantener dimensiones válidas sin reconstruir píxeles en CPU
+                self.base_pixmap = QPixmap(w, h)
+            self._base_pixmap_stale = True
+            self._viewport.set_after_image(img_u16, lut_u8=lut_after)
+            if self.split_view_enabled and before_u16 is not None:
+                self._viewport.set_before_image(before_u16, lut_u8=lut_before)
+            self._gpu_base_active = True
+            self.clipping_overlay = None
+            self.update()
+            return
+
+        from core.display_transfer import apply_display_lut16
+        h, w = img_u16.shape[:2]
+        if self._cached_display_u8 is None or self._cached_display_u8.shape[:2] != (h, w):
+            self._cached_display_u8 = np.empty((h, w, 3), dtype=np.uint8)
+        apply_display_lut16(img_u16, lut_after, self._cached_display_u8)
+        before_u8 = None
+        if self.split_view_enabled and before_u16 is not None and lut_before is not None:
+            before_u8 = np.empty((before_u16.shape[0], before_u16.shape[1], 3), dtype=np.uint8)
+            apply_display_lut16(before_u16, lut_before, before_u8)
+        self.update_display_u8(self._cached_display_u8, before_u8=before_u8)
 
     def update_display_u8(self, display_u8: np.ndarray, before_u8: Optional[np.ndarray] = None) -> None:
         """
         Ruta ultrarrápida de pintado en pantalla (Display Transfer / STF) para arrastre continuo a >500 FPS.
-        Actualiza el pixmap base directamente desde un array uint8 contiguo sin conversiones intermedias.
+        En GPU sube la textura directamente sin reconstruir QImage/QPixmap en CPU.
         """
         h, w = display_u8.shape[:2]
         self._cached_display_u8 = np.ascontiguousarray(display_u8, dtype=np.uint8)
+        self._cached_u16 = None
+        self._cached_lut_u8 = None
+
+        if self._viewport_backend == "gpu" and self._viewport is not None and hasattr(self._viewport, "set_after_image"):
+            if self.base_pixmap is None or self.base_pixmap.isNull() or (self.base_pixmap.width(), self.base_pixmap.height()) != (w, h):
+                self.base_pixmap = QPixmap(w, h)
+            self._base_pixmap_stale = True
+            self._viewport.set_after_image(self._cached_display_u8)
+            if before_u8 is not None and self.split_view_enabled:
+                b_u8 = np.ascontiguousarray(before_u8, dtype=np.uint8)
+                self._viewport.set_before_image(b_u8)
+            self._gpu_base_active = True
+            self.clipping_overlay = None
+            self.update()
+            return
 
         total_bytes = w * h * 4
         if self._render_buf is None or len(self._render_buf) != total_bytes:
@@ -455,6 +556,8 @@ class MaskCanvas(QWidget):
         )
         qimg = QImage(buf, w, h, 4 * w, QImage.Format_RGB32)
         self.base_pixmap = QPixmap.fromImage(qimg)
+        self._base_pixmap_stale = False
+        self._gpu_base_active = False
         self.clipping_overlay = None
 
         if before_u8 is not None and self.split_view_enabled:
@@ -471,8 +574,14 @@ class MaskCanvas(QWidget):
 
     def _update_clipping_overlay(self) -> None:
         """
-        Actualiza el renderizado con indicadores de recorte de sombras y luces en Rust.
+        Actualiza el renderizado con indicadores de recorte de sombras y luces.
+        En GPU los indicadores se evalúan directamente en el shader sin recalcular en CPU.
         """
+        if self._gpu_base_active and self._viewport_backend == "gpu":
+            self.clipping_overlay = None
+            self.update()
+            return
+
         if self._cached_display_u8 is None or self._cached_display_u8.size == 0:
             self.clipping_overlay = None
             self.update()
@@ -490,6 +599,7 @@ class MaskCanvas(QWidget):
         )
         qimg = QImage(buf, w, h, 4 * w, QImage.Format_RGB32)
         self.base_pixmap = QPixmap.fromImage(qimg)
+        self._base_pixmap_stale = False
         self.clipping_overlay = None
         self.update()
 
@@ -512,6 +622,9 @@ class MaskCanvas(QWidget):
     def set_before_pixmap(self, pixmap: Optional[QPixmap]) -> None:
         """Establece la imagen de referencia previa ('Antes') para el comparador."""
         self.before_pixmap = pixmap
+        if self._viewport_backend == "gpu" and self._viewport is not None and hasattr(self._viewport, "set_before_image"):
+            self._viewport.set_before_image(None)
+            self._gpu_base_active = False
         if self.split_view_enabled:
             self.update()
 
@@ -520,6 +633,18 @@ class MaskCanvas(QWidget):
         Establece la imagen previa ('Antes') para el comparador Split-View
         a partir de un array NumPy (float32 o uint8) renderizado de forma nativa a 60+ FPS.
         """
+        if self._viewport_backend == "gpu" and self._viewport is not None and hasattr(self._viewport, "set_before_image"):
+            self._viewport.set_before_image(img)
+            if img is None:
+                self.before_pixmap = None
+            else:
+                bh, bw = img.shape[:2]
+                if self.before_pixmap is None or self.before_pixmap.isNull() or (self.before_pixmap.width(), self.before_pixmap.height()) != (bw, bh):
+                    self.before_pixmap = QPixmap(bw, bh)
+            if self.split_view_enabled:
+                self.update()
+            return
+
         if img is None:
             self.before_pixmap = None
         else:
@@ -1972,13 +2097,18 @@ class MaskCanvas(QWidget):
             self._viewport = None
 
         if want_gpu and GpuViewportSurface is not None:
-            gpu_vp = GpuViewportSurface(self._paint_surface, parent=self)
+            gpu_vp = GpuViewportSurface(
+                self._paint_surface,
+                parent=self,
+                geometry_provider=self._get_gpu_render_state,
+            )
             gpu_vp.gl_init_failed.connect(self._on_gpu_init_failed)
             self._viewport = gpu_vp
             self._viewport_backend = "gpu"
         else:
             self._viewport = CpuViewportSurface(self._paint_surface, parent=self)
             self._viewport_backend = "cpu"
+            self._gpu_base_active = False
 
         self._viewport_layout.addWidget(self._viewport)
         self._viewport.show()
@@ -2019,8 +2149,39 @@ class MaskCanvas(QWidget):
         finally:
             painter.end()
 
+    def _is_gl_base_drawn(self) -> bool:
+        return (
+            self._gpu_base_active
+            and self._viewport_backend == "gpu"
+            and self._viewport is not None
+            and getattr(self._viewport, "_gl_ready", False)
+            and hasattr(self._viewport, "has_after_texture")
+            and self._viewport.has_after_texture()
+            and not (self.is_zoomed and self.external_zoom_handler and getattr(self, '_zoom_background_pixmap', None) and not self._zoom_background_pixmap.isNull())
+        )
+
+    def _get_gpu_render_state(self) -> dict:
+        if not self._is_gl_base_drawn() or not self.base_pixmap or self.base_pixmap.isNull():
+            return {"draw_gl_base": False}
+        target_rect, source_rect, _ = self.get_render_geometry()
+        return {
+            "draw_gl_base": True,
+            "target_rect": target_rect,
+            "source_rect": source_rect,
+            "img_w": self.base_pixmap.width(),
+            "img_h": self.base_pixmap.height(),
+            "crop_angle": self.crop_angle if self.crop_mode else 0.0,
+            "show_shadows": self.show_clipping_shadows,
+            "show_highlights": self.show_clipping_highlights,
+            "split_enabled": self.split_view_enabled,
+            "split_horiz": (self.split_orientation == "horizontal"),
+            "split_pos": self.split_position,
+        }
+
     def _paint_surface(self, painter: QPainter) -> None:
-        painter.fillRect(self.rect(), QColor("#0a0a0b"))
+        gl_base_drawn = self._is_gl_base_drawn()
+        if not gl_base_drawn:
+            painter.fillRect(self.rect(), QColor("#0a0a0b"))
         if not self.base_pixmap or self.base_pixmap.isNull():
             painter.setPen(QColor(130, 130, 130))
             painter.drawText(self.rect(), Qt.AlignCenter, "Carga una toma o imagen para previsualizar aquí.")
@@ -2033,7 +2194,7 @@ class MaskCanvas(QWidget):
         painter.setRenderHint(QPainter.Antialiasing)
 
         # Superposición de fondo en Zoom 1:1 con recorte externo (mantiene la visión continua del sensor)
-        if self.is_zoomed and self.external_zoom_handler and getattr(self, '_zoom_background_pixmap', None) and not self._zoom_background_pixmap.isNull():
+        if not gl_base_drawn and self.is_zoomed and self.external_zoom_handler and getattr(self, '_zoom_background_pixmap', None) and not self._zoom_background_pixmap.isNull():
             if self.external_crop_rect is not None and self.external_full_shape is not None:
                 h_f, w_f = self.external_full_shape
                 x1, y1, x2, y2 = self.external_crop_rect
@@ -2044,13 +2205,14 @@ class MaskCanvas(QWidget):
 
         # MODO RECORTE CON ROTACIÓN ACTIVA (Nivelación de horizonte)
         if self.crop_mode and abs(self.crop_angle) > 1e-3:
-            painter.save()
-            center_pt = target_rect.center()
-            painter.translate(center_pt)
-            painter.rotate(self.crop_angle)
-            painter.translate(-center_pt)
-            painter.drawPixmap(target_rect, self.base_pixmap, source_rect)
-            painter.restore()
+            if not gl_base_drawn:
+                painter.save()
+                center_pt = target_rect.center()
+                painter.translate(center_pt)
+                painter.rotate(self.crop_angle)
+                painter.translate(-center_pt)
+                painter.drawPixmap(target_rect, self.base_pixmap, source_rect)
+                painter.restore()
         # MODO COMPARADOR DIVIDIDO ("ANTES / DESPUÉS")
         elif self.split_view_enabled and self.before_pixmap and not self.before_pixmap.isNull():
             is_horiz = (self.split_orientation == "horizontal")
@@ -2065,18 +2227,20 @@ class MaskCanvas(QWidget):
                 rect_desp = QRectF(split_x, target_rect.y(), max(0.0, target_rect.right() - split_x), target_rect.height())
 
             # 1. Zona "Antes" (Arriba si horizontal, Izquierda si vertical)
-            painter.save()
-            painter.setClipRect(rect_antes)
-            if self.before_pixmap.size() == self.base_pixmap.size():
-                painter.drawPixmap(target_rect, self.before_pixmap, source_rect)
-            else:
-                painter.drawPixmap(target_rect, self.before_pixmap, QRectF(self.before_pixmap.rect()))
-            painter.restore()
+            if not gl_base_drawn:
+                painter.save()
+                painter.setClipRect(rect_antes)
+                if self.before_pixmap.size() == self.base_pixmap.size():
+                    painter.drawPixmap(target_rect, self.before_pixmap, source_rect)
+                else:
+                    painter.drawPixmap(target_rect, self.before_pixmap, QRectF(self.before_pixmap.rect()))
+                painter.restore()
 
             # 2. Zona "Después" (Abajo si horizontal, Derecha si vertical)
             painter.save()
             painter.setClipRect(rect_desp)
-            painter.drawPixmap(target_rect, self.base_pixmap, source_rect)
+            if not gl_base_drawn:
+                painter.drawPixmap(target_rect, self.base_pixmap, source_rect)
             if self.clipping_overlay and not self.clipping_overlay.isNull():
                 painter.drawPixmap(target_rect, self.clipping_overlay, source_rect)
             if self.show_mask_overlay and self.last_mask_array is not None:
@@ -2203,7 +2367,8 @@ class MaskCanvas(QWidget):
 
         else:
             # MODO COMPLETO ESTÁNDAR
-            painter.drawPixmap(target_rect, self.base_pixmap, source_rect)
+            if not gl_base_drawn:
+                painter.drawPixmap(target_rect, self.base_pixmap, source_rect)
 
             # Overlay de recorte de sombras y luces
             if self.clipping_overlay and not self.clipping_overlay.isNull():
@@ -2670,6 +2835,7 @@ class MaskCanvas(QWidget):
 
     def _draw_magnifier(self, painter: QPainter) -> None:
         """Renderiza una lupa circular flotante de alta precisión centrada en la posición del cursor."""
+        self._ensure_base_pixmap()
         if not self._hover_pos or self.base_pixmap is None or self.base_pixmap.isNull():
             return
         target_rect, source_rect, fit_scale = self.get_render_geometry()
@@ -3253,6 +3419,8 @@ class MaskCanvas(QWidget):
     ) -> None:
         """Restaura instantáneamente el QPixmap base previo sin recalcular (coste 0 ms)."""
         self.base_pixmap = pixmap
+        self._gpu_base_active = False
+        self._base_pixmap_stale = False
         if orig_rgb is not None:
             self.orig_rgb = orig_rgb
         self.is_zoomed = False
