@@ -1088,31 +1088,6 @@ class HistoryPresetsMixin:
             QMessageBox.warning(self, "Aviso", "Carga o apila una imagen en el Revelador primero.")
             return
 
-        # 0. Verificación de StarNet si el preset lo requiere
-        effective_scope = scope
-        if getattr(preset, "requires_starnet", False) and self.image_starless is None:
-            msg = QMessageBox(self)
-            msg.setWindowTitle("Separación Estelar Requerida")
-            msg.setIcon(QMessageBox.Question)
-            msg.setText(
-                f"El preset <b>'{preset.name}'</b> incluye ajustes específicos para estrellas y fondo desacoplado.<br><br>"
-                "Para obtener el 100% de su efecto estético, se requiere desacoplar las estrellas con <b>StarNet++ AI</b> (~15-30s).<br><br>"
-                "¿Cómo deseas proceder?"
-            )
-            btn_run_starnet = msg.addButton("Ejecutar StarNet y Aplicar", QMessageBox.AcceptRole)
-            btn_apply_partial = msg.addButton("Aplicar sin StarNet (Solo Color y Tono)", QMessageBox.ActionRole)
-            btn_cancel = msg.addButton("Cancelar", QMessageBox.RejectRole)
-            msg.setDefaultButton(btn_run_starnet)
-            msg.exec()
-
-            clicked = msg.clickedButton()
-            if clicked == btn_cancel:
-                return
-            elif clicked == btn_run_starnet:
-                self._preset_pending_after_starnet = (preset, scope, intensity_pct)
-                self.run_starnet()
-                return
-
         # Capturamos el estado base y máscara ANTES de cualquier modificación del preset.
         base_state = getattr(self, "_state_before_preset_dialog", None)
         if base_state is None:
@@ -1131,6 +1106,65 @@ class HistoryPresetsMixin:
         if old_badge is None:
             old_badge = self.sec_presets.lbl_status.text() if hasattr(self, 'sec_presets') and hasattr(self.sec_presets, 'lbl_status') else ""
 
+        # 0. Detección automática de horizonte IA ANTES de StarNet++ (para que StarNet cree Paisaje/Suelo)
+        effective_scope = scope
+        if auto_horizon and getattr(preset, "requires_sky_mask", False) and self.current_mask is None:
+            try:
+                self.log_message(f"[PRESET] El preset '{preset.name}' requiere separación cielo/suelo. Detectando horizonte con IA...")
+                from core.ai_horizon import auto_detect_sky_mask
+                mask, method = auto_detect_sky_mask(self.image_32bit)
+                if mask is not None:
+                    self._apply_loaded_mask(mask, source_desc=f"Auto-Horizonte ({method})")
+                    self.canvas.set_mask_visible(False)
+                    self._set_mask_overlay_ui_state(False)
+                    self.log_message(f"✓ [PRESET] Horizonte auto-detectado con éxito ({method}).")
+                    if self.image_starless is not None and hasattr(self, 'mask_layers_widget'):
+                        self.mask_layers_widget.blockSignals(True)
+                        self.mask_layers_widget.ensure_starnet_layers(has_ground=True)
+                        self.mask_layers_widget.blockSignals(False)
+                        base_state["mask_layers"] = [l.shallow_snapshot() for l in self.mask_layers_widget.layers]
+            except Exception as e:
+                self.log_message(f"[AVISO PRESET] No se pudo auto-detectar el horizonte: {e}. Puedes asignarlo manualmente.")
+
+        # 0b. Verificación de StarNet si el preset lo requiere (ejecución automática)
+        if getattr(preset, "requires_starnet", False) and self.image_starless is None:
+            if hasattr(self, "run_starnet"):
+                # Restaurar capas limpias pre-preview para no duplicarlas al reenganchar tras StarNet++
+                if getattr(self, "_state_before_preset_dialog", None) is not None:
+                    self._is_previewing_preset = True
+                    try:
+                        self._restore_state(base_state, render_preview=False)
+                    finally:
+                        self._is_previewing_preset = False
+                self._state_before_preset_dialog = None
+                self._mask_before_preset_dialog = None
+                self._mask_source_before_preset_dialog = None
+                self._badge_before_preset_dialog = None
+                self.log_message(f"[PRESET] '{preset.name}' requiere StarNet++. Iniciando separación estelar automática...")
+                self._preset_pending_after_starnet = (preset, scope, intensity_pct)
+                self.run_starnet()
+                return
+            self.log_message(f"[AVISO PRESET] '{preset.name}' requiere StarNet++, pero no está disponible. Se degradarán las capas.")
+
+        # 0c. Aviso si el proyecto ya tiene capas de ajuste y el preset añadirá capas preparadas encima
+        prepared_defs = getattr(preset, "prepared_layers", None) or []
+        if prepared_defs:
+            existing_user_layers = [
+                l for l in base_state.get("mask_layers", [])
+                if not getattr(l, "is_system_layer", False)
+            ]
+            if existing_user_layers:
+                reply = QMessageBox.question(
+                    self,
+                    "Capas existentes en el proyecto",
+                    f"El proyecto ya tiene {len(existing_user_layers)} capa(s) de ajuste.\n"
+                    f"¿Deseas continuar y añadir las {len(prepared_defs)} capa(s) preparada(s) de '{preset.name}' encima?",
+                    QMessageBox.Yes | QMessageBox.Cancel,
+                    QMessageBox.Yes,
+                )
+                if reply != QMessageBox.Yes:
+                    return
+
         # Limpiamos las referencias del diálogo
         self._state_before_preset_dialog = None
         self._mask_before_preset_dialog = None
@@ -1143,35 +1177,33 @@ class HistoryPresetsMixin:
         self._is_applying_preset = True
         self._is_previewing_preset = False
         try:
-            # 1. Detección automática de horizonte si el preset lo requiere y no hay máscara activa
-            if auto_horizon and getattr(preset, "requires_sky_mask", False) and self.current_mask is None:
-                try:
-                    self.log_message(f"[PRESET] El preset '{preset.name}' requiere separación cielo/suelo. Detectando horizonte con IA...")
-                    from core.ai_horizon import auto_detect_sky_mask
-                    mask, method = auto_detect_sky_mask(self.image_32bit)
-                    if mask is not None:
-                        self._apply_loaded_mask(mask, source_desc=f"Auto-Horizonte ({method})")
-                        self.canvas.set_mask_visible(False)
-                        self._set_mask_overlay_ui_state(False)
-                        self.log_message(f"✓ [PRESET] Horizonte auto-detectado con éxito ({method}).")
-                except Exception as e:
-                    self.log_message(f"[AVISO PRESET] No se pudo auto-detectar el horizonte: {e}. Puedes asignarlo manualmente.")
-
-            # 2. Si la imagen está en estado lineal crudo (negra), lanzar Auto-MTF adaptativo
+            # 1. Auto-MTF inicial si la toma es lineal o el preset solicita auto_mtf
             curr_mtf = getattr(getattr(self, 'state', None), 'mtf_val', 0.5)
             curr_bp = getattr(getattr(self, 'state', None), 'bp_val', 0.0)
-            if curr_mtf >= 0.499 and curr_bp == 0.0:
+            if (curr_mtf >= 0.499 and curr_bp == 0.0) or (getattr(preset, "auto_mtf", False) and curr_mtf >= 0.499):
                 self.log_message("[PRESET] Imagen lineal detectada: aplicando Auto-MTF adaptativo de arranque...")
                 self.apply_auto_mtf()
 
-            # 3. Modulación con el slider de intensidad y filtrado de ámbito
-            from core.developer_presets import interpolate_preset_params
+            # 2. Modulación con el slider de intensidad y filtrado de ámbito
+            from core.developer_presets import interpolate_preset_params, resolve_prepared_layers
             target_state = interpolate_preset_params(
                 base_state,
                 preset.params,
                 intensity_pct=intensity_pct,
                 scope=effective_scope
             )
+
+            # 3. Resolver e insertar capas preparadas debajo de 'Estrellas' (y sobre Suelo/Starless)
+            if prepared_defs:
+                resolved_layers = resolve_prepared_layers(
+                    prepared_defs,
+                    intensity_pct=intensity_pct,
+                    has_starnet=(self.image_starless is not None),
+                )
+                target_state["mask_layers"] = self._insert_prepared_layers_in_stack(
+                    list(base_state.get("mask_layers", [])),
+                    resolved_layers,
+                )
 
             # 4. Restaurar parámetros en todos los controles
             self._restore_state(target_state)
@@ -1218,6 +1250,16 @@ class HistoryPresetsMixin:
             if hasattr(self, '_undo_debounce_timer'):
                 self._undo_debounce_timer.stop()
 
+    @staticmethod
+    def _insert_prepared_layers_in_stack(existing_layers: list, new_layers: list) -> list:
+        """Inserta capas preparadas debajo de Paisaje (Suelo), o debajo de Estrellas si no hay suelo."""
+        from core.mask_layers import MASK_TYPE_IMAGE_GROUND, MASK_TYPE_IMAGE_STARS
+        for target_type in (MASK_TYPE_IMAGE_GROUND, MASK_TYPE_IMAGE_STARS):
+            for idx, layer in enumerate(existing_layers):
+                if getattr(layer, "mask_type", "") == target_type:
+                    return existing_layers[:idx + 1] + list(new_layers) + existing_layers[idx + 1:]
+        return list(new_layers) + existing_layers
+
     def open_save_preset_dialog(self):
         """Abre el diálogo para guardar los ajustes actuales como un preset."""
         current_params = self._capture_state(include_mask_layers=False)
@@ -1225,7 +1267,15 @@ class HistoryPresetsMixin:
         users = load_user_presets()
         categories = list(set(p.category for p in builtins + users))
 
-        dlg = SavePresetDialog(current_params, categories, self)
+        layers = self.mask_layers_widget.layers if hasattr(self, "mask_layers_widget") else None
+        dlg = SavePresetDialog(
+            current_params,
+            categories,
+            self,
+            mask_layers=layers,
+            has_sky_mask=(self.current_mask is not None),
+            has_starnet=(self.image_starless is not None),
+        )
         if dlg.exec() == QDialog.Accepted and dlg.created_preset:
             if hasattr(self, '_populate_presets_combo'):
                 self._populate_presets_combo(select_preset_id=dlg.created_preset.id)
@@ -1275,13 +1325,24 @@ class HistoryPresetsMixin:
             base = self._capture_state()
             self._state_before_preset_dialog = base.copy()
 
-        from core.developer_presets import interpolate_preset_params
+        from core.developer_presets import interpolate_preset_params, resolve_prepared_layers
         preview_state = interpolate_preset_params(
             base,
             preset.params,
             intensity_pct=intensity_pct,
             scope=scope
         )
+        prepared_defs = getattr(preset, "prepared_layers", None) or []
+        if prepared_defs:
+            resolved_layers = resolve_prepared_layers(
+                prepared_defs,
+                intensity_pct=intensity_pct,
+                has_starnet=(self.image_starless is not None),
+            )
+            preview_state["mask_layers"] = self._insert_prepared_layers_in_stack(
+                list(base.get("mask_layers", [])),
+                resolved_layers,
+            )
         self._is_previewing_preset = True
         try:
             self._restore_state(preview_state)

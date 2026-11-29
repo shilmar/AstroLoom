@@ -1337,6 +1337,42 @@ class MaskLayersWidget(QWidget):
             row_widget.mousePressEvent = h
             lbl_title.mousePressEvent = h
             lbl_icon.mousePressEvent = h
+
+            limit_mode = getattr(layer, "limit_mask", LIMIT_MASK_NONE)
+            if limit_mode in (LIMIT_MASK_SKY, LIMIT_MASK_GROUND):
+                is_sky_lim = (limit_mode == LIMIT_MASK_SKY)
+                lim_col = "#38bdf8" if is_sky_lim else "#f59e0b"
+                lim_badge = QWidget()
+                lim_badge.setObjectName("limit_badge")
+                lim_badge.setStyleSheet(
+                    f"QWidget#limit_badge {{ background-color: rgba(15, 23, 42, 180); "
+                    f"border: 1px solid {lim_col}; border-radius: 4px; }}"
+                )
+                lim_badge.setToolTip(
+                    "Limitado a: Solo Cielo (Imantar)\nEsta capa no afectará al suelo."
+                    if is_sky_lim else
+                    "Limitado a: Solo Suelo (Imantar)\nEsta capa no afectará al cielo."
+                )
+                lim_badge.setCursor(Qt.PointingHandCursor)
+                lim_lay = QHBoxLayout(lim_badge)
+                lim_lay.setContentsMargins(4, 1, 4, 1)
+                lim_lay.setSpacing(2)
+
+                lbl_excl = QLabel("!")
+                lbl_excl.setStyleSheet("color: #f59e0b; font-weight: bold; font-size: 10pt; background: transparent;")
+                lim_lay.addWidget(lbl_excl)
+
+                lbl_lim_ico = QLabel()
+                lbl_lim_ico.setStyleSheet("background: transparent;")
+                pix_lim = get_svg_pixmap("cloud" if is_sky_lim else "mountain", color=lim_col, size=12)
+                if not pix_lim.isNull():
+                    lbl_lim_ico.setPixmap(pix_lim)
+                lbl_lim_ico.setFixedSize(13, 13)
+                lim_lay.addWidget(lbl_lim_ico)
+
+                lim_badge.mousePressEvent = h
+                row_layout.addWidget(lim_badge)
+
             btn_eye.clicked.connect(make_eye_handler(i))
 
             row_layout.addWidget(btn_eye)

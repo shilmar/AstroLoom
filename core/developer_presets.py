@@ -38,7 +38,7 @@ PARAM_KEYS_COLOR = {
 }
 
 PARAM_KEYS_DETAILS = {
-    "stars_val", "contrast_starless_val", "clarity_val", "dehaze_val",
+    "stars_val", "contrast_starless_val", "clarity_val", "texture_clarity_val", "dehaze_val",
     "ond_est_val", "ond_bg_val", "denoise_val", "layer_idx", "lp_val",
     "sharp_amount", "sharp_radius", "sharp_detail", "sharp_masking", "sharp_scope_idx"
 }
@@ -59,6 +59,7 @@ PARAM_BOUNDS: Dict[str, Tuple[int, int]] = {
     "stars_val": (0, 200),
     "contrast_starless_val": (-100, 100),
     "clarity_val": (-200, 200),
+    "texture_clarity_val": (-200, 200),
     "dehaze_val": (-200, 200),
     "ond_est_val": (-100, 100),
     "ond_bg_val": (0, 100),
@@ -86,6 +87,7 @@ DEFAULT_NEUTRAL_PARAMS: Dict[str, Any] = {
     "sharp_scope_idx": 0,
     "contrast_starless_val": 0,
     "clarity_val": 0,
+    "texture_clarity_val": 0,
     "dehaze_val": 0,
     "ond_est_val": 0,
     "ond_bg_val": 0,
@@ -105,27 +107,227 @@ DEFAULT_NEUTRAL_PARAMS: Dict[str, Any] = {
 }
 
 
-def infer_preset_requirements(params: Dict[str, Any]) -> Tuple[bool, bool]:
+def infer_preset_requirements(
+    params: Dict[str, Any],
+    prepared_layers: Optional[List[Dict[str, Any]]] = None,
+) -> Tuple[bool, bool]:
     """
-    Analiza un diccionario de parámetros e infiere automáticamente si necesita:
+    Analiza un diccionario de parámetros y capas preparadas e infiere si necesita:
     - Máscara Cielo / Suelo (requires_sky_mask)
     - Separación StarNet++ AI (requires_starnet)
     """
-    if not isinstance(params, dict):
-        return False, False
-
     needs_sky = False
-    for k in ("gnd_ev_val", "gnd_sh_val", "gnd_bp_val", "gnd_antihalo_val", "gnd_edge_shift_val"):
-        if params.get(k, 0) != 0:
-            needs_sky = True
-            break
-
     needs_starnet = False
-    stars = params.get("stars_val", 100)
-    if stars <= 85 or params.get("layer_idx", 0) != 0:
-        needs_starnet = True
+
+    if isinstance(params, dict):
+        for k in ("gnd_ev_val", "gnd_sh_val", "gnd_bp_val", "gnd_antihalo_val", "gnd_edge_shift_val"):
+            if params.get(k, 0) != 0:
+                needs_sky = True
+                break
+
+        stars = params.get("stars_val", 100)
+        if stars <= 85 or params.get("layer_idx", 0) != 0:
+            needs_starnet = True
+
+    if isinstance(prepared_layers, list):
+        for layer_def in prepared_layers:
+            if not isinstance(layer_def, dict):
+                continue
+            m_type = layer_def.get("mask_type", "")
+            limit_m = layer_def.get("limit_mask", "none")
+            scope = layer_def.get("target_scope", "all")
+            if m_type in ("sky", "ground") or limit_m in ("sky", "ground"):
+                needs_sky = True
+            if scope in ("starless", "stars"):
+                needs_starnet = True
 
     return needs_sky, needs_starnet
+
+
+# Campos de ajuste local de MaskLayer: (valor_neutro, min, max)
+LAYER_PARAM_SPECS: Dict[str, Tuple[float, float, float]] = {
+    "exposure": (0.0, -3.0, 3.0),
+    "contrast": (0.0, -1.0, 1.0),
+    "shadows": (0.0, -1.0, 1.0),
+    "highlights": (0.0, -1.0, 1.0),
+    "saturation": (1.0, 0.0, 2.5),
+    "temp": (0.0, -1.0, 1.0),
+    "tint": (0.0, -1.0, 1.0),
+    "clarity": (0.0, -2.0, 2.0),
+    "texture_clarity": (0.0, -2.0, 2.0),
+    "sharp_amount": (0.0, 0.0, 150.0),
+    "sharp_radius": (1.0, 0.5, 3.0),
+    "sharp_detail": (25.0, 0.0, 100.0),
+    "sharp_masking": (0.0, 0.0, 100.0),
+}
+
+PRESET_COMPATIBLE_MASK_TYPES = (
+    "gradient_linear",
+    "gradient_radial",
+    "sky",
+    "ground",
+    "luminance",
+    "color",
+    "brush",
+)
+
+
+def serialize_mask_layer_for_preset(layer: Any) -> Optional[Dict[str, Any]]:
+    """
+    Convierte una MaskLayer compatible en una definición declarativa v1.2
+    sin serializar arrays ráster ni coordenadas absolutas en píxeles.
+    """
+    if getattr(layer, "is_system_layer", False) or getattr(layer, "layer_kind", "adjustment") != "adjustment":
+        return None
+    m_type = getattr(layer, "mask_type", "")
+    if m_type not in PRESET_COMPATIBLE_MASK_TYPES:
+        return None
+
+    # Las capas de pincel se guardan como plantilla vacía lista para pintar
+    out_type = "empty_brush_ready" if m_type == "brush" else m_type
+    data: Dict[str, Any] = {
+        "name": str(getattr(layer, "name", "Capa Preparada")),
+        "mask_type": out_type,
+        "target_scope": str(getattr(layer, "target_scope", "all")),
+        "enabled": bool(getattr(layer, "enabled", True)),
+        "opacity": round(float(getattr(layer, "opacity", 1.0)), 4),
+        "inverted": bool(getattr(layer, "inverted", False)),
+        "limit_mask": str(getattr(layer, "limit_mask", "none")),
+        "refine_edges": bool(getattr(layer, "refine_edges", False)),
+        "refine_strength": round(float(getattr(layer, "refine_strength", 0.0)), 4),
+    }
+
+    if m_type == "gradient_linear":
+        p0 = getattr(layer, "linear_p0", (0.5, 0.75))
+        p1 = getattr(layer, "linear_p1", (0.5, 0.35))
+        data["geometry"] = {
+            "linear_p0": [float(p0[0]), float(p0[1])],
+            "linear_p1": [float(p1[0]), float(p1[1])],
+            "linear_midpoint": float(getattr(layer, "linear_midpoint", 0.5)),
+            "linear_profile": str(getattr(layer, "linear_profile", "smoothstep")),
+            "linear_symmetric": bool(getattr(layer, "linear_symmetric", True)),
+            "linear_span_b": float(getattr(layer, "linear_span_b", 1.0)),
+        }
+    elif m_type == "gradient_radial":
+        c = getattr(layer, "radial_center", (0.5, 0.5))
+        data["geometry"] = {
+            "radial_center": [float(c[0]), float(c[1])],
+            "radial_radius_x": float(getattr(layer, "radial_radius_x", 0.25)),
+            "radial_radius_y": float(getattr(layer, "radial_radius_y", 0.35)),
+            "radial_angle": float(getattr(layer, "radial_angle", 0.0)),
+            "radial_feather": float(getattr(layer, "radial_feather", 0.5)),
+        }
+    elif m_type == "luminance":
+        data["geometry"] = {
+            "luma_min": float(getattr(layer, "luma_min", 0.0)),
+            "luma_max": float(getattr(layer, "luma_max", 1.0)),
+            "feather": float(getattr(layer, "feather", 0.08)),
+        }
+    elif m_type == "color":
+        data["geometry"] = {
+            "color_hue": float(getattr(layer, "color_hue", 0.0)),
+            "color_tolerance": float(getattr(layer, "color_tolerance", 30.0)),
+            "color_min_sat": float(getattr(layer, "color_min_sat", 0.08)),
+        }
+
+    local_params: Dict[str, Any] = {}
+    for k, (neutral, _, _) in LAYER_PARAM_SPECS.items():
+        val = float(getattr(layer, k, neutral))
+        if abs(val - neutral) > 1e-4:
+            local_params[k] = round(val, 4)
+
+    if hasattr(layer, "has_curve") and layer.has_curve():
+        local_params["curve_points"] = [[float(x), float(y)] for x, y in layer.curve_points]
+
+    data["params"] = local_params
+    return data
+
+
+def resolve_prepared_layers(
+    prepared_layers: Optional[List[Dict[str, Any]]],
+    intensity_pct: float = 100.0,
+    has_starnet: bool = False,
+) -> List[Any]:
+    """
+    Instancia objetos MaskLayer reales a partir de prepared_layers[] (v1.2),
+    modulando opacidad y ajustes locales según intensity_pct (0%–150%).
+    """
+    if not prepared_layers:
+        return []
+
+    from core.mask_layers import MaskLayer, MASK_TYPE_BRUSH
+
+    alpha = max(0.0, float(intensity_pct) / 100.0)
+    resolved: List[MaskLayer] = []
+
+    for spec in prepared_layers:
+        if not isinstance(spec, dict):
+            continue
+        raw_type = str(spec.get("mask_type", "gradient_linear"))
+        m_type = MASK_TYPE_BRUSH if raw_type == "empty_brush_ready" else raw_type
+
+        target_scope = str(spec.get("target_scope", "all"))
+        limit_mask = str(spec.get("limit_mask", "none"))
+        if not has_starnet and target_scope in ("starless", "stars"):
+            target_scope = "all"
+            if limit_mask == "none":
+                limit_mask = "sky"
+
+        base_opacity = float(spec.get("opacity", 1.0))
+        scaled_opacity = max(0.0, min(1.0, base_opacity * alpha))
+
+        kwargs: Dict[str, Any] = {
+            "id": str(uuid.uuid4())[:8],
+            "name": str(spec.get("name", "Capa Preparada")),
+            "mask_type": m_type,
+            "target_scope": target_scope,
+            "enabled": bool(spec.get("enabled", True)),
+            "opacity": scaled_opacity,
+            "inverted": bool(spec.get("inverted", False)),
+            "limit_mask": limit_mask,
+            "refine_edges": bool(spec.get("refine_edges", False)),
+            "refine_strength": float(spec.get("refine_strength", 0.0)),
+        }
+
+        geom = spec.get("geometry", {}) or {}
+        if m_type == "gradient_linear":
+            p0 = geom.get("linear_p0", (0.5, 0.75))
+            p1 = geom.get("linear_p1", (0.5, 0.35))
+            kwargs["linear_p0"] = (float(p0[0]), float(p0[1]))
+            kwargs["linear_p1"] = (float(p1[0]), float(p1[1]))
+            kwargs["linear_midpoint"] = float(geom.get("linear_midpoint", 0.5))
+            kwargs["linear_profile"] = str(geom.get("linear_profile", "smoothstep"))
+            kwargs["linear_symmetric"] = bool(geom.get("linear_symmetric", True))
+            kwargs["linear_span_b"] = float(geom.get("linear_span_b", 1.0))
+        elif m_type == "gradient_radial":
+            c = geom.get("radial_center", (0.5, 0.5))
+            kwargs["radial_center"] = (float(c[0]), float(c[1]))
+            kwargs["radial_radius_x"] = float(geom.get("radial_radius_x", 0.25))
+            kwargs["radial_radius_y"] = float(geom.get("radial_radius_y", 0.35))
+            kwargs["radial_angle"] = float(geom.get("radial_angle", 0.0))
+            kwargs["radial_feather"] = float(geom.get("radial_feather", 0.5))
+        elif m_type == "luminance":
+            kwargs["luma_min"] = float(geom.get("luma_min", 0.0))
+            kwargs["luma_max"] = float(geom.get("luma_max", 1.0))
+            kwargs["feather"] = float(geom.get("feather", 0.08))
+        elif m_type == "color":
+            kwargs["color_hue"] = float(geom.get("color_hue", 0.0))
+            kwargs["color_tolerance"] = float(geom.get("color_tolerance", 30.0))
+            kwargs["color_min_sat"] = float(geom.get("color_min_sat", 0.08))
+
+        local_params = spec.get("params", {}) or {}
+        for k, (neutral, lo, hi) in LAYER_PARAM_SPECS.items():
+            if k in local_params:
+                target_v = float(local_params[k])
+                interp_v = neutral + alpha * (target_v - neutral)
+                kwargs[k] = max(lo, min(hi, interp_v))
+
+        if "curve_points" in local_params and alpha >= 0.5:
+            kwargs["curve_points"] = [(float(x), float(y)) for x, y in local_params["curve_points"]]
+
+        resolved.append(MaskLayer(**kwargs))
+
+    return resolved
 
 
 @dataclass
@@ -141,9 +343,11 @@ class DeveloperPreset:
     params: Dict[str, Any] = field(default_factory=dict)
     requires_sky_mask: Optional[bool] = None
     requires_starnet: Optional[bool] = None
+    prepared_layers: List[Dict[str, Any]] = field(default_factory=list)
+    auto_mtf: bool = False
 
     def __post_init__(self):
-        inferred_sky, inferred_starnet = infer_preset_requirements(self.params)
+        inferred_sky, inferred_starnet = infer_preset_requirements(self.params, self.prepared_layers)
         if self.requires_sky_mask is None:
             self.requires_sky_mask = inferred_sky
         if self.requires_starnet is None:
@@ -151,8 +355,9 @@ class DeveloperPreset:
 
     def to_dict(self) -> Dict[str, Any]:
         """Serializa el preset a un diccionario compatible con JSON."""
-        return {
-            "version": "1.1",
+        is_v12 = bool(self.prepared_layers or self.auto_mtf)
+        out = {
+            "version": "1.2" if is_v12 else "1.1",
             "id": self.id,
             "name": self.name,
             "description": self.description,
@@ -164,12 +369,18 @@ class DeveloperPreset:
             "requires_sky_mask": self.requires_sky_mask,
             "requires_starnet": self.requires_starnet,
         }
+        if is_v12:
+            out["auto_mtf"] = self.auto_mtf
+            out["prepared_layers"] = self.prepared_layers
+        return out
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "DeveloperPreset":
-        """Deserializa un preset desde un diccionario JSON con retrocompatibilidad."""
+        """Deserializa un preset desde un diccionario JSON con retrocompatibilidad v1.1/v1.2."""
         params = dict(data.get("params", {}))
-        inferred_sky, inferred_starnet = infer_preset_requirements(params)
+        prepared = list(data.get("prepared_layers", []) or [])
+        auto_mtf = bool(data.get("auto_mtf", False))
+        inferred_sky, inferred_starnet = infer_preset_requirements(params, prepared)
         return cls(
             id=str(data.get("id", str(uuid.uuid4()))),
             name=str(data.get("name", "Preset sin nombre")),
@@ -181,6 +392,8 @@ class DeveloperPreset:
             params=params,
             requires_sky_mask=bool(data.get("requires_sky_mask", inferred_sky)),
             requires_starnet=bool(data.get("requires_starnet", inferred_starnet)),
+            prepared_layers=prepared,
+            auto_mtf=auto_mtf,
         )
 
 
@@ -205,6 +418,7 @@ def get_builtin_presets() -> List[DeveloperPreset]:
                 "stars_val": 100,
                 "contrast_starless_val": 0,
                 "clarity_val": 0,
+                "texture_clarity_val": 0,
                 "dehaze_val": 0,
                 "ond_est_val": 0,
                 "ond_bg_val": 0,
@@ -235,7 +449,7 @@ def get_builtin_presets() -> List[DeveloperPreset]:
                 "layer_idx": 0,
                 "stars_val": 80,
                 "contrast_starless_val": 25,
-                "clarity_val": 25,
+                "texture_clarity_val": 25,
                 "dehaze_val": 15,
                 "ond_est_val": 20,
                 "ond_bg_val": 10,
@@ -266,7 +480,7 @@ def get_builtin_presets() -> List[DeveloperPreset]:
                 "layer_idx": 0,
                 "stars_val": 92,
                 "contrast_starless_val": 10,
-                "clarity_val": 12,
+                "texture_clarity_val": 12,
                 "dehaze_val": 8,
                 "ond_est_val": 10,
                 "ond_bg_val": 5,
@@ -297,7 +511,7 @@ def get_builtin_presets() -> List[DeveloperPreset]:
                 "layer_idx": 0,
                 "stars_val": 95,
                 "contrast_starless_val": 15,
-                "clarity_val": 15,
+                "texture_clarity_val": 15,
                 "dehaze_val": 10,
                 "ond_est_val": 12,
                 "ond_bg_val": 0,
@@ -328,7 +542,7 @@ def get_builtin_presets() -> List[DeveloperPreset]:
                 "layer_idx": 0,
                 "stars_val": 55,
                 "contrast_starless_val": 30,
-                "clarity_val": 30,
+                "texture_clarity_val": 30,
                 "dehaze_val": 20,
                 "ond_est_val": 35,
                 "ond_bg_val": 20,
@@ -359,7 +573,7 @@ def get_builtin_presets() -> List[DeveloperPreset]:
                 "layer_idx": 0,
                 "stars_val": 90,
                 "contrast_starless_val": 15,
-                "clarity_val": 15,
+                "texture_clarity_val": 15,
                 "dehaze_val": 25,
                 "ond_est_val": 10,
                 "ond_bg_val": 15,
@@ -390,7 +604,7 @@ def get_builtin_presets() -> List[DeveloperPreset]:
                 "layer_idx": 0,
                 "stars_val": 35,
                 "contrast_starless_val": 20,
-                "clarity_val": 15,
+                "texture_clarity_val": 15,
                 "dehaze_val": 10,
                 "ond_est_val": 15,
                 "ond_bg_val": 0,
@@ -421,7 +635,7 @@ def get_builtin_presets() -> List[DeveloperPreset]:
                 "layer_idx": 1,
                 "stars_val": 0,
                 "contrast_starless_val": 35,
-                "clarity_val": 30,
+                "texture_clarity_val": 30,
                 "dehaze_val": 25,
                 "ond_est_val": 40,
                 "ond_bg_val": 15,
@@ -437,6 +651,84 @@ def get_builtin_presets() -> List[DeveloperPreset]:
                 "gnd_bp_val": 0,
                 "curves": None,
             }
+        ),
+        DeveloperPreset(
+            id="builtin_milky_way_adaptive",
+            name="Vía Láctea Adaptativa (Banda Reflejada)",
+            category="Vía Láctea",
+            description=(
+                "Flujo base adaptativo: Auto-MTF inicial si la toma es lineal, máscara IA de cielo/suelo, "
+                "separación StarNet++ y capas preparadas de banda reflejada y núcleo galáctico."
+            ),
+            is_builtin=True,
+            author="AstroLoom",
+            requires_sky_mask=True,
+            requires_starnet=True,
+            auto_mtf=True,
+            params={
+                "stars_val": 78,
+                "contrast_starless_val": 12,
+                "texture_clarity_val": 15,
+                "dehaze_val": 12,
+                "ond_bg_val": 18,
+                "denoise_val": 15,
+                "sat_sky_val": 112,
+                "sat_gnd_val": 98,
+                "vibrance_val": 15,
+                "contrast_val": 8,
+                "gnd_ev_val": 20,
+                "gnd_antihalo_val": 35,
+                "curves": None,
+            },
+            prepared_layers=[
+                {
+                    "name": "Banda Reflejada Vía Láctea",
+                    "mask_type": "gradient_linear",
+                    "target_scope": "all",
+                    "enabled": True,
+                    "opacity": 0.85,
+                    "inverted": False,
+                    "limit_mask": "sky",
+                    "refine_edges": False,
+                    "refine_strength": 0.0,
+                    "geometry": {
+                        "linear_p0": [0.50, 0.45],
+                        "linear_p1": [0.50, 0.20],
+                        "linear_midpoint": 0.50,
+                        "linear_profile": "reflected",
+                        "linear_symmetric": True,
+                        "linear_span_b": 1.0,
+                    },
+                    "params": {
+                        "contrast": 0.22,
+                        "saturation": 1.28,
+                        "texture_clarity": 0.20,
+                    },
+                },
+                {
+                    "name": "Realce Núcleo Galáctico (Ajustar)",
+                    "mask_type": "gradient_radial",
+                    "target_scope": "all",
+                    "enabled": False,
+                    "opacity": 0.75,
+                    "inverted": False,
+                    "limit_mask": "sky",
+                    "refine_edges": False,
+                    "refine_strength": 0.0,
+                    "geometry": {
+                        "radial_center": [0.50, 0.42],
+                        "radial_radius_x": 0.22,
+                        "radial_radius_y": 0.32,
+                        "radial_angle": -25.0,
+                        "radial_feather": 0.75,
+                    },
+                    "params": {
+                        "contrast": 0.18,
+                        "saturation": 1.20,
+                        "texture_clarity": 0.15,
+                    },
+                },
+            ],
         ),
     ]
 
@@ -486,6 +778,10 @@ def save_user_preset(
     author: str = "Usuario",
     custom_dir: Optional[str] = None,
     preset_id: Optional[str] = None,
+    prepared_layers: Optional[List[Dict[str, Any]]] = None,
+    auto_mtf: bool = False,
+    requires_sky_mask: Optional[bool] = None,
+    requires_starnet: Optional[bool] = None,
 ) -> DeveloperPreset:
     """Guarda o actualiza un preset de usuario en disco en formato JSON."""
     target_dir = Path(custom_dir) if custom_dir else get_user_presets_dir()
@@ -521,6 +817,10 @@ def save_user_preset(
         author=author.strip() or "Usuario",
         created_at=datetime.datetime.now().isoformat(),
         params=clean_params,
+        requires_sky_mask=requires_sky_mask,
+        requires_starnet=requires_starnet,
+        prepared_layers=list(prepared_layers or []),
+        auto_mtf=bool(auto_mtf),
     )
 
     with open(file_path, "w", encoding="utf-8") as fp:
@@ -580,6 +880,10 @@ def import_preset_file(source_path: str, custom_dir: Optional[str] = None) -> De
         author=preset.author,
         custom_dir=custom_dir,
         preset_id=preset.id,
+        prepared_layers=preset.prepared_layers,
+        auto_mtf=preset.auto_mtf,
+        requires_sky_mask=preset.requires_sky_mask,
+        requires_starnet=preset.requires_starnet,
     )
     return preset
 

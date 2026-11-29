@@ -1,0 +1,197 @@
+{
+    "version": "1.2",
+    "id": "user_201d2ccb",
+    "name": "test via",
+    "description": "",
+    "category": "Usuario",
+    "is_builtin": false,
+    "author": "Usuario",
+    "created_at": "2026-11-29T09:25:17.746566",
+    "params": {
+        "stretch_mode": "mtf",
+        "ghs_color_mode": "luma",
+        "ghs_sp_val": 0.02,
+        "ghs_d_val": 5.0,
+        "ghs_b_val": 2.0,
+        "ghs_hp_val": 0.0,
+        "ghs_lp_val": 0.0,
+        "ghs_bp_val": 0.0,
+        "mtf_hp_val": 0.5,
+        "contrast_val": 8,
+        "lp_val": 0,
+        "lp_cx": 0.5,
+        "lp_cy": 0.9,
+        "lp_w": 0.6,
+        "lp_h": 0.45,
+        "lp_tint_idx": 0,
+        "lp_custom_tint": [
+            1.0,
+            0.68,
+            0.22
+        ],
+        "lp_tint_strength": 50,
+        "lp_mode_idx": 0,
+        "lp_legacy_1d": false,
+        "bg_model_idx": 0,
+        "rbf_mode_idx": 0,
+        "rbf_box_size": 25,
+        "deconv_iterations": 0,
+        "deconv_fwhm": 30,
+        "deconv_deringing": 8,
+        "deconv_damping": 25,
+        "deconv_aspect": 100,
+        "deconv_angle": 0,
+        "deconv_model_idx": 0,
+        "deconv_scope_idx": 0,
+        "deconv_luma_only": true,
+        "sharp_amount": 0,
+        "sharp_radius": 10,
+        "sharp_detail": 25,
+        "sharp_masking": 0,
+        "sharp_scope_idx": 0,
+        "sharp_mask_preview": false,
+        "ond_est_val": 0,
+        "ond_bg_val": 18,
+        "temp_val": 0,
+        "tint_val": 0,
+        "sat_sky_val": 112,
+        "sat_gnd_val": 98,
+        "vibrance_val": 15,
+        "scnr_green_val": 0,
+        "unpurple_val": 0,
+        "dualband_mode": "none",
+        "dualband_oiii_boost": 100,
+        "unclip_stars_val": 0,
+        "pcc_kr": 1.0,
+        "pcc_kb": 1.0,
+        "layer_idx": 0,
+        "stars_val": 78,
+        "contrast_starless_val": 12,
+        "clarity_val": 15,
+        "texture_clarity_val": 0,
+        "dehaze_val": 12,
+        "denoise_val": 15,
+        "denoise_color_val": 50,
+        "denoise_mask_val": 50,
+        "banding_val": 0,
+        "banding_dir_idx": 0,
+        "orton_strength": 0,
+        "orton_radius": 40,
+        "orton_threshold": 5,
+        "orton_tint_idx": 0,
+        "orton_mode_idx": 0,
+        "star_diff_strength": 0,
+        "star_diff_radius": 20,
+        "star_diff_threshold": 45,
+        "star_diff_color": 50,
+        "star_diff_mode_idx": 0,
+        "gnd_ev_val": 20,
+        "gnd_sh_val": 0,
+        "gnd_bp_val": 13,
+        "gnd_dn_val": 0,
+        "gnd_antihalo_val": 35,
+        "gnd_edge_shift_val": 0,
+        "dust_sensitivity": 50,
+        "dust_mode": "heal",
+        "dust_visualize": false,
+        "dust_visualize_threshold": 50,
+        "curves": {
+            "rgb": [
+                [
+                    0.0,
+                    0.0
+                ],
+                [
+                    1.0,
+                    1.0
+                ]
+            ],
+            "hue_sat": [
+                [
+                    0.0,
+                    0.5
+                ],
+                [
+                    1.0,
+                    0.5
+                ]
+            ],
+            "luma_sat": [
+                [
+                    0.0,
+                    0.5
+                ],
+                [
+                    1.0,
+                    0.5
+                ]
+            ]
+        },
+        "starless_is_stretched": false
+    },
+    "requires_sky_mask": true,
+    "requires_starnet": true,
+    "auto_mtf": false,
+    "prepared_layers": [
+        {
+            "enabled": true,
+            "geometry": {
+                "linear_midpoint": 0.5,
+                "linear_p0": [
+                    0.5385934819897085,
+                    0.31917377916468614
+                ],
+                "linear_p1": [
+                    0.5557461406518011,
+                    0.24296844324123246
+                ],
+                "linear_profile": "reflected",
+                "linear_span_b": 1.0,
+                "linear_symmetric": true
+            },
+            "inverted": false,
+            "limit_mask": "sky",
+            "mask_type": "gradient_linear",
+            "name": "Banda Reflejada Vía Láctea",
+            "opacity": 1.0,
+            "params": {
+                "clarity": 0.18,
+                "contrast": 0.22,
+                "highlights": 0.16,
+                "saturation": 1.28,
+                "shadows": 0.05,
+                "texture_clarity": 0.2
+            },
+            "refine_edges": false,
+            "refine_strength": 0.0,
+            "target_scope": "all"
+        },
+        {
+            "enabled": true,
+            "geometry": {
+                "radial_angle": 22.077673080449078,
+                "radial_center": [
+                    0.7349914236706689,
+                    0.42344817897836845
+                ],
+                "radial_feather": 0.48,
+                "radial_radius_x": 0.2840455740469513,
+                "radial_radius_y": 0.14327218069180625
+            },
+            "inverted": false,
+            "limit_mask": "sky",
+            "mask_type": "gradient_radial",
+            "name": "Realce Núcleo Galáctico (Ajustar)",
+            "opacity": 0.75,
+            "params": {
+                "clarity": 0.15,
+                "contrast": 0.18,
+                "highlights": 0.03,
+                "saturation": 1.2
+            },
+            "refine_edges": false,
+            "refine_strength": 0.0,
+            "target_scope": "all"
+        }
+    ]
+}

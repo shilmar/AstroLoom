@@ -1053,6 +1053,7 @@ class MaskDefinitionWidget(QGroupBox):
             return
         layer.limit_mask = self.combo_grad_limit.currentData()
         self.mask_param_changed.emit()
+        self.mask_structure_changed.emit()
         self.action_committed.emit()
 
     def _on_linear_profile_changed(self) -> None:

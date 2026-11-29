@@ -22,7 +22,8 @@ from PySide6.QtWidgets import (
 from core.developer_presets import (
     DeveloperPreset, get_builtin_presets, load_user_presets,
     save_user_preset, delete_user_preset, export_preset_file, import_preset_file,
-    interpolate_preset_params,
+    interpolate_preset_params, serialize_mask_layer_for_preset,
+    PARAM_KEYS_TONE, PARAM_KEYS_COLOR, PARAM_KEYS_DETAILS,
     SCOPE_ALL, SCOPE_TONE, SCOPE_COLOR, SCOPE_DETAILS
 )
 from core.stretch import calculate_mtf_params
@@ -39,14 +40,30 @@ from gui.icons import get_icon, get_svg_pixmap
 class SavePresetDialog(QDialog):
     """Diálogo modal para guardar los ajustes actuales del revelador como un nuevo preset."""
 
-    def __init__(self, current_params: Dict[str, Any], existing_categories: List[str], parent: Optional[QWidget] = None):
+    def __init__(
+        self,
+        current_params: Dict[str, Any],
+        existing_categories: List[str],
+        parent: Optional[QWidget] = None,
+        mask_layers: Optional[List[Any]] = None,
+        has_sky_mask: bool = False,
+        has_starnet: bool = False,
+    ):
         super().__init__(parent)
         self.current_params = {k: v for k, v in current_params.items() if k not in ("mask_layers", "dust_spots")}
         self.existing_categories = existing_categories
+        self.has_sky_mask = bool(has_sky_mask)
+        self.has_starnet = bool(has_starnet)
+        self._compatible_layers: List[Dict[str, Any]] = []
+        for layer in (mask_layers or []):
+            serialized = serialize_mask_layer_for_preset(layer)
+            if serialized is not None:
+                self._compatible_layers.append(serialized)
+        self._layer_checkboxes: List[QCheckBox] = []
         self.created_preset: Optional[DeveloperPreset] = None
 
         self.setWindowTitle("Guardar Ajustes Actuales como Preset")
-        self.resize(500, 460)
+        self.resize(540, 600)
         self.setModal(True)
         self.setStyleSheet("""
             QDialog {
@@ -140,6 +157,77 @@ class SavePresetDialog(QDialog):
 
         layout.addWidget(form_card)
 
+        # Sección de contenido y capas preparadas (v1.2)
+        content_card = QFrame()
+        content_card.setStyleSheet("QFrame { background-color: #141724; border: 1px solid #222738; border-radius: 8px; }")
+        content_layout = QVBoxLayout(content_card)
+        content_layout.setContentsMargins(14, 12, 14, 12)
+        content_layout.setSpacing(8)
+
+        lbl_content = QLabel("Contenido a incluir en el preset:")
+        lbl_content.setStyleSheet("font-weight: 600; font-size: 11px; color: #cbd5e1;")
+        content_layout.addWidget(lbl_content)
+
+        blocks_row = QHBoxLayout()
+        self.chk_scope_tone = QCheckBox("Tono y Suelo")
+        self.chk_scope_tone.setChecked(True)
+        self.chk_scope_color = QCheckBox("Color")
+        self.chk_scope_color.setChecked(True)
+        self.chk_scope_details = QCheckBox("Estrellas y Detalles")
+        self.chk_scope_details.setChecked(True)
+        for cb in (self.chk_scope_tone, self.chk_scope_color, self.chk_scope_details):
+            cb.setStyleSheet("color: #e2e8f0; font-size: 11px;")
+            blocks_row.addWidget(cb)
+        blocks_row.addStretch()
+        content_layout.addLayout(blocks_row)
+
+        flags_row = QHBoxLayout()
+        self.chk_auto_mtf = QCheckBox("Auto-MTF si es lineal")
+        self.chk_auto_mtf.setChecked(False)
+        self.chk_req_sky = QCheckBox("Máscara IA Cielo")
+        self.chk_req_sky.setChecked(self.has_sky_mask)
+        self.chk_req_starnet = QCheckBox("Ejecutar StarNet++")
+        self.chk_req_starnet.setChecked(self.has_starnet)
+        for cb in (self.chk_auto_mtf, self.chk_req_sky, self.chk_req_starnet):
+            cb.setStyleSheet("color: #94a3b8; font-size: 11px;")
+            flags_row.addWidget(cb)
+        flags_row.addStretch()
+        content_layout.addLayout(flags_row)
+
+        if self._compatible_layers:
+            lbl_layers = QLabel("Capas compatibles del proyecto (sin máscaras ráster de pincel):")
+            lbl_layers.setStyleSheet("font-weight: 600; font-size: 11px; color: #38bdf8; margin-top: 4px;")
+            content_layout.addWidget(lbl_layers)
+
+            layers_scroll = QScrollArea()
+            layers_scroll.setWidgetResizable(True)
+            layers_scroll.setMaximumHeight(110)
+            layers_scroll.setStyleSheet("QScrollArea { border: 1px solid #222738; border-radius: 5px; background: #10131e; }")
+            layers_host = QWidget()
+            layers_vbox = QVBoxLayout(layers_host)
+            layers_vbox.setContentsMargins(8, 6, 8, 6)
+            layers_vbox.setSpacing(4)
+
+            for l_def in self._compatible_layers:
+                l_name = l_def.get("name", "Capa")
+                l_type = l_def.get("mask_type", "")
+                l_scope = l_def.get("target_scope", "all")
+                cb = QCheckBox(f"{l_name}  [{l_type} · {l_scope}]")
+                cb.setChecked(True)
+                cb.setProperty("layer_def", l_def)
+                cb.setStyleSheet("color: #e2e8f0; font-size: 11px;")
+                layers_vbox.addWidget(cb)
+                self._layer_checkboxes.append(cb)
+            layers_vbox.addStretch()
+            layers_scroll.setWidget(layers_host)
+            content_layout.addWidget(layers_scroll)
+        else:
+            lbl_no_layers = QLabel("No hay capas vectoriales o de IA compatibles en este proyecto.")
+            lbl_no_layers.setStyleSheet("color: #64748b; font-size: 11px; font-style: italic;")
+            content_layout.addWidget(lbl_no_layers)
+
+        layout.addWidget(content_card)
+
         # Botones inferiores
         btn_layout = QHBoxLayout()
         btn_layout.setSpacing(10)
@@ -197,13 +285,34 @@ class SavePresetDialog(QDialog):
         author = self.txt_author.text().strip() or "Usuario"
         description = self.txt_desc.toPlainText().strip()
 
+        allowed_keys = set()
+        if self.chk_scope_tone.isChecked():
+            allowed_keys |= PARAM_KEYS_TONE
+        if self.chk_scope_color.isChecked():
+            allowed_keys |= PARAM_KEYS_COLOR
+        if self.chk_scope_details.isChecked():
+            allowed_keys |= PARAM_KEYS_DETAILS
+
+        if self.chk_scope_tone.isChecked() and self.chk_scope_color.isChecked() and self.chk_scope_details.isChecked():
+            filtered_params = dict(self.current_params)
+        else:
+            filtered_params = {k: v for k, v in self.current_params.items() if k in allowed_keys}
+
+        selected_layers = [
+            cb.property("layer_def") for cb in self._layer_checkboxes if cb.isChecked()
+        ]
+
         try:
             self.created_preset = save_user_preset(
                 name=name,
-                params=self.current_params,
+                params=filtered_params,
                 description=description,
                 category=category,
-                author=author
+                author=author,
+                prepared_layers=selected_layers,
+                auto_mtf=self.chk_auto_mtf.isChecked(),
+                requires_sky_mask=self.chk_req_sky.isChecked(),
+                requires_starnet=self.chk_req_starnet.isChecked(),
             )
             self.accept()
         except Exception as e:
@@ -320,6 +429,20 @@ class PresetCardWidget(QFrame):
                 font-weight: 700;
             """)
         row_badges.addWidget(lbl_req)
+
+        prepared_layers = getattr(self.preset, "prepared_layers", None) or []
+        if prepared_layers:
+            lbl_layers_badge = QLabel(f"▤ {len(prepared_layers)} {'capa' if len(prepared_layers) == 1 else 'capas'}")
+            lbl_layers_badge.setStyleSheet("""
+                background-color: rgba(168, 85, 247, 0.14);
+                color: #c084fc;
+                border: 1px solid rgba(168, 85, 247, 0.35);
+                border-radius: 3px;
+                padding: 1px 4px;
+                font-size: 9px;
+                font-weight: 700;
+            """)
+            row_badges.addWidget(lbl_layers_badge)
 
         lbl_orig = QLabel("Fábrica" if self.preset.is_builtin else "Usuario")
         orig_color = "#94a3b8" if self.preset.is_builtin else "#e879f9"
@@ -727,6 +850,11 @@ class PresetManagerDialog(QDialog):
         self.lbl_req_starnet.setStyleSheet("font-size: 11px; color: #94a3b8;")
         reqs_layout.addWidget(self.lbl_req_starnet)
 
+        self.lbl_req_layers = QLabel("● Capas Preparadas: Ninguna")
+        self.lbl_req_layers.setWordWrap(True)
+        self.lbl_req_layers.setStyleSheet("font-size: 11px; color: #94a3b8;")
+        reqs_layout.addWidget(self.lbl_req_layers)
+
         detail_layout.addWidget(self.card_reqs)
         right_layout.addWidget(card_detail)
 
@@ -991,11 +1119,25 @@ class PresetManagerDialog(QDialog):
                 self.lbl_req_starnet.setText("● StarNet AI: Capas listas ✓")
                 self.lbl_req_starnet.setStyleSheet("font-size: 11px; color: #4ade80; font-weight: 600;")
             else:
-                self.lbl_req_starnet.setText("● StarNet AI: Requiere desacoplo previo (~15s) ⚠️")
+                self.lbl_req_starnet.setText("● StarNet AI: Se ejecutará automáticamente (~15s) ⚡")
                 self.lbl_req_starnet.setStyleSheet("font-size: 11px; color: #fbbf24; font-weight: 600;")
         else:
             self.lbl_req_starnet.setText("● StarNet AI: No requerida")
             self.lbl_req_starnet.setStyleSheet("font-size: 11px; color: #64748b;")
+
+        prepared_layers = getattr(preset, "prepared_layers", None) or []
+        if prepared_layers:
+            names = ", ".join(
+                f"{l.get('name', 'Capa')} ({l.get('mask_type', '')})"
+                for l in prepared_layers[:3]
+            )
+            extra = f" +{len(prepared_layers) - 3}" if len(prepared_layers) > 3 else ""
+            mtf_note = " · Auto-MTF" if getattr(preset, "auto_mtf", False) else ""
+            self.lbl_req_layers.setText(f"● Capas Preparadas ({len(prepared_layers)}{mtf_note}): {names}{extra}")
+            self.lbl_req_layers.setStyleSheet("font-size: 11px; color: #c084fc; font-weight: 600;")
+        else:
+            self.lbl_req_layers.setText("● Capas Preparadas: Ninguna")
+            self.lbl_req_layers.setStyleSheet("font-size: 11px; color: #64748b;")
 
         self.btn_export.setEnabled(True)
         self.btn_delete.setEnabled(not preset.is_builtin)
@@ -1010,6 +1152,7 @@ class PresetManagerDialog(QDialog):
         self.lbl_detail_desc.setText("Elige un preset de la lista o cuadrícula.")
         self.lbl_req_sky.setText("● Cielo/Suelo: -")
         self.lbl_req_starnet.setText("● StarNet AI: -")
+        self.lbl_req_layers.setText("● Capas Preparadas: -")
         self.btn_export.setEnabled(False)
         self.btn_delete.setEnabled(False)
         self.btn_apply.setEnabled(False)
