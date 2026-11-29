@@ -4,7 +4,7 @@
 
 **Suite y Estación de Trabajo Integral para Astrofotografía de Paisaje, Cielo Profundo y Eventos Astronómicos**
 
-[![Version](https://img.shields.io/badge/version-v0.19.3-blue.svg)](https://github.com/shilmar/AstroLoom/releases)
+[![Version](https://img.shields.io/badge/version-v0.19.4-blue.svg)](https://github.com/shilmar/AstroLoom/releases)
 [![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12%20%7C%203.13-blue)](https://www.python.org/)
 [![Rust](https://img.shields.io/badge/rust-2021%20edition-orange.svg)](https://www.rust-lang.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
@@ -47,6 +47,17 @@ Impulsada por una arquitectura híbrida que combina una interfaz gráfica reacti
 | **5. Startrails** | Circumpolares continuas o efecto cometa en streaming $O(1)$, supresión automática de satélites y aviones, relleno de pausas (*gap filling*), recuperación cromática de estrellas y exportación de vídeo 4K. |
 | **6. Lluvias de Meteoros** | Detección algorítmica de bólidos, cribado en galería interactiva, filtros anti-aviones/satélites y reproyección al radiante celeste con flujo neto. |
 | **7. Panorámicas (Mosaicos)** | Cosido 2D multifila de ultra-alta resolución, alineación por asterismos en Rust (<2 ms), fusión híbrida *Dual-Zone* (árboles nítidos sin efecto fantasma) y auto-recorte rectangular $O(H \times W)$. |
+
+---
+
+## 🚀 Novedades de la Versión v0.19.4
+
+* **Presets Adaptativos con Capas Preparadas (`DeveloperPreset v1.2`):**
+  - Guarda y aplica presets con bloques seleccionables (*Tono y Suelo*, *Color*, *Estrellas y Detalles*), **Auto-MTF** automático en tomas lineales y capas de máscara preparadas listas para usar.
+* **Panorámicas en Rust de Menor Consumo RAM (`MultiBandBlenderRs`, `compose_sky_ground_sdf_inplace_rs`):**
+  - Fusión multibanda y dispersión Voronoi nativas en Rust, composición cielo/suelo *in-place* sin copias adicionales y selector de resolución máxima dinámica según la RAM del equipo (~75 MB/MP pico).
+* **Navegación y Diagnóstico Mejorados (`gui/tab_developer.py`, `gui/tab_settings.py`):**
+  - Nuevos atajos `Ctrl+1` (Zoom 1:1), `Ctrl+0` (Ajustar) y `\` (Comparador Antes/Después), junto a **Modo Debug** y acceso directo a la carpeta de logs en Ajustes.
 
 ---
 

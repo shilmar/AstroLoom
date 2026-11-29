@@ -3,6 +3,24 @@
 Todas las novedades, mejoras y correcciones notables de **AstroLoom** (anteriormente *Apilator*) se documentan en este archivo.
 El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/) y este proyecto se adhiere a [Semantic Versioning](https://semver.org/lang/es/).
 
+## [0.19.4] - 2026-11-29
+
+### Añadido
+* **Presets Adaptativos con Capas Preparadas (`core/developer_presets.py`, `gui/dialog_presets.py`, `gui/developer/history_presets.py`, `gui/widgets/mask_layers_widget.py`):**
+  - Nuevo formato `DeveloperPreset v1.2` con selección granular de bloques al guardar (`Tono y Suelo`, `Color`, `Estrellas y Detalles`), soporte de **Auto-MTF** automático sobre imágenes lineales, requisitos explícitos de máscara IA de cielo y StarNet++, y guardado/aplicación de capas de máscara preparadas.
+* **Límite Dinámico de Resolución según RAM en Panorámicas (`core/panorama.py`, `gui/tab_panorama.py`):**
+  - Nuevo selector de megapíxeles máximos del lienzo (`Auto` calculado según la RAM disponible a ~75 MB/MP pico, topes fijos o `Sin límite`).
+* **Atajos de Navegación y Modo Debug (`gui/tab_developer.py`, `gui/developer/canvas_tools.py`, `gui/canvas.py`, `gui/tab_settings.py`, `core/log_hub.py`):**
+  - Añadidos `Ctrl+1` (Zoom 1:1 nativo), `Ctrl+0` (Ajustar a pantalla) y `\` como alternativa a `Y` para el comparador Antes/Después, además de gestión robusta de foco al mantener `Espacio`.
+  - Añadidos **Modo Debug** y botón **Abrir carpeta de logs** en Configuración (`gui/tab_settings.py`).
+
+### Modificado
+* **Fusión Multibanda y Composición Anti-Ghosting en Rust (`astroloom_rs/src/panorama.rs`, `astroloom_rs/src/spatial_filters.rs`, `core/panorama.py`, `core/stacking.py`):**
+  - Integrados `MultiBandBlenderRs` y `scatter_voronoi_panel_rs` en Rust con liberación progresiva de niveles de pirámide (`std::mem::take`) para reducir el pico de memoria en mosaicos grandes.
+  - Nueva función `compose_sky_ground_sdf_inplace_rs` para componer cielo y suelo *in-place* sin duplicar búferes de imagen.
+* **Sincronización de Versión (`v0.19.4`):**
+  - Actualizada la versión a `0.19.4` en `core/__init__.py`, `astroloom_rs` (`Cargo.toml`, `Cargo.lock`, `pyproject.toml`), `packaging/AstroLoom.iss` y documentación.
+
 ## [0.19.3] - 2026-11-28
 
 ### Añadido

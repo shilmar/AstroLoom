@@ -85,9 +85,9 @@ A partir de las versiones **v0.14.0** a **v0.19.2**, AstroLoom incorpora un moto
 * **Tiling ONNX y Filtro Guiado O(1):** Pre y post-procesado acelerado para StarNet++ v2 y NAFNet con ventanas 2D de Hann continuas, y refinado de bordes de horizonte con imágenes integrales (SAT) en ~21 ms.
 * **Resiliencia Automática (*Drop-in Fallback*):** Si en algún entorno el módulo binario no estuviera presente, AstroLoom conmuta de forma transparente y automática a su motor de reserva en Python/NumPy sin que el usuario experimente errores.
 
-### 🖥️ Cabecera de Telemetría Superior y Espacio Útil (v0.16.0 / v0.19.3)
+### 🖥️ Cabecera de Telemetría Superior y Espacio Útil (v0.16.0 / v0.19.4)
 Para maximizar el área de trabajo vertical dedicada al lienzo de revelado y apilado, se ha suprimido la barra de estado inferior (*status bar*), reubicando toda la información de diagnóstico y monitorización en la esquina superior derecha de la barra de pestañas:
-* **Insignia del Motor:** Identifica en todo momento la versión activa de la suite (`● AstroLoom Engine v0.19.3`).
+* **Insignia del Motor:** Identifica en todo momento la versión activa de la suite (`● AstroLoom Engine v0.19.4`).
 * **Píldora de Alerta Fallback GPU $\rightarrow$ CPU:** Si tu tarjeta gráfica se satura de memoria (VRAM) durante la ejecución de StarNet++ o AI Denoise, se enciende una píldora ámbar (`⚠️ Fallback CPU (VRAM)`) indicando que el proceso continuó en CPU de forma segura. Puedes pinchar en ella para ocultarla.
 * **Monitor de RAM en Tiempo Real:** Muestra el porcentaje y los gigabytes de memoria en uso del sistema operativo (`RAM: XX% (used / total GB)`), actualizado mediante telemetría cada 2.5 segundos.
 * **Botón de Registro de Actividad:** Abre una ventana flotante con el histórico cronológico de operaciones, advertencias, tiempos de ejecución y telemetría de depuración.
@@ -521,8 +521,9 @@ El compositor multicapa de AstroLoom funciona de manera análoga a Adobe Photosh
   - **Fluidez y Modo Borrador (Draft Mipmaps):**
     - Durante la manipulación y arrastre en el lienzo, AstroLoom conmuta de forma automática a pirámides de mipmaps de alta velocidad (≤1000 px) y activa una caché incremental de subcomposición $O(1)$, garantizando una tasa de refresco constante de 60 a 144 FPS sin congelamientos de la interfaz.
 
-* **Gestor Avanzado de Presets con Modulación de Intensidad (v0.15.0 / Galería de Tarjetas en v0.16.0):**
-  - Abre el diálogo interactivo de presets de revelado (`DeveloperPreset v1.1`) desde el botón de la barra superior.
+* **Gestor Avanzado de Presets con Modulación de Intensidad y Capas Preparadas (v0.15.0 / v0.19.4):**
+  - Abre el diálogo interactivo de presets de revelado (`DeveloperPreset v1.2`) desde el botón de la barra superior.
+  - **Presets Adaptativos y Capas Preparadas (v0.19.4):** Al guardar un preset puedes elegir qué bloques incluir (*Tono y Suelo*, *Color*, *Estrellas y Detalles*), activar **Auto-MTF si es lineal** y adjuntar capas de máscara preparadas sin sobrescribir las máscaras locales del usuario.
   - **Galería Visual de Tarjetas (*Cards*, v0.16.0):** Visualización interactiva y limpia mediante tarjetas gráficas estilizadas con previsualización para una selección intuitiva.
   - **Guardado Seguro sin Máscaras (v0.16.0):** Los presets guardados omiten automáticamente las máscaras locales de pincel o vectoriales de usuario para no alterar ni sobreescribir las máscaras propias de la fotografía receptora.
   - **Deslizador de Intensidad (0% a 150%):** Permite modular la fuerza del preset de forma continua mediante interpolación lineal segura (*lerp*):
@@ -791,7 +792,7 @@ Permite ensamblar mosaicos gigantes del cielo nocturno (por ejemplo, el arco com
   * *Curvatura de Arco Zero-Mesh (Arch Curvature, Novedad v0.17.2):* Algoritmo analítico nativo en Rust Rayon que deforma armónicamente el arco galáctico o el horizonte de manera continua y sin mallas poligonales, evitando artefactos angulares.
 * **Fotometría y Fusión:**
   * *Compensación de Viñeteo y Ganancia In-Place en Rust (Novedad v0.17.2):* Modela la atenuación perimétrica radial (polinomio de orden 4/6) y aplica la corrección *in-place* sobre búferes compartidos, acelerando la homogeneización fotométrica de teselas.
-  * *Fusión Multibanda Robusta con Headroom (Novedad v0.17.2):* Descomposición Laplaciana multinivel con reserva de 8192 niveles contra desbordamiento aritmético de 16 bits en `MultiBandBlender`, garantizando transiciones continuas sin artefactos en núcleos brillantes.
+  * *Fusión Multibanda Robusta en Rust y Límite Dinámico de RAM (v0.19.4):* Descomposición Laplaciana multinivel acelerada en Rust (`MultiBandBlenderRs`), composición cielo/suelo *in-place* (`compose_sky_ground_sdf_inplace_rs`) y selector de megapíxeles máximos del lienzo (`Auto` según la RAM disponible a ~75 MB/MP pico, topes fijos o `Sin límite`).
   * *Previsualización Rápida Borrador (Fast Draft Preview al 25%, Novedad v0.17.2):* Generación interactiva a cuarto de escala para inspeccionar el mosaico completo, validar costuras y calibrar la curvatura en pocos segundos antes de iniciar el cosido final de gigapíxeles.
   * *Recorte Automático Acelerado en Rust:* Encuentra y extrae el rectángulo máximo inscrito completamente cubierto de datos mediante un algoritmo nativo de programación dinámica sobre histogramas $O(H \times W)$ en menos de 2 ms, garantizando un recorte limpio y sin marcos negros en panorámicas gigapíxel.
 * **Gestión de Sesiones (`.astropano`):**
@@ -823,11 +824,11 @@ AstroLoom incorpora un visor de inspección secuencial (*Blink Viewer*) diseñad
 | `Espacio` | Conmutar inclusión / descarte del fotograma activo en el visor Blink Viewer. |
 | `←` / `→` | Fotograma anterior / siguiente en el visor Blink Viewer. |
 | `J` | Alternar advertencia de recorte (Clipping: sombras azules, luces rojas). |
-| `Y` | Activar / Desactivar el comparador Antes / Después (Split-View). |
+| `Y` / `\` | Activar / Desactivar el comparador Antes / Después (Split-View). |
 | `Shift + Y` | Conmutar orientación del comparador Antes / Después (Vertical ↔ Horizontal). |
 | `W` | Activar pipeta interactiva de Balance de Blancos en el lienzo. |
 | `Z` | Activar / Desactivar lupa de inspección flotante con zoom dinámico. |
-| `C` | Conmutar Zoom 1:1 nativo (100% de píxeles reales) / Ajustar a pantalla (Fit). |
+| `C` / `Ctrl + 1` / `Ctrl + 0` | Conmutar Zoom 1:1 nativo / Activar Zoom 1:1 / Ajustar a pantalla (Fit). |
 | `M` | Conmutar modo de máscara y trazado de suelo. |
 | `Espacio + Arrastre` | Moverse por la imagen (*pan*) en cualquier nivel de zoom. |
 | `Rueda del Ratón` | Zoom continuo interactivo centrado en el cursor. |
