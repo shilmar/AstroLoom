@@ -3009,15 +3009,16 @@ class MaskCanvas(QWidget):
                     sub_b[..., 1] = (sub_m * 220).astype(np.uint8)
                     sub_b[..., 2] = 30
                     sub_b[..., 3] = 50
+                # Renovar cabecera QImage (zero-copy) para invalidar caché de textura en QOpenGLWidget
+                self._mask_overlay_qimage = QImage(
+                    self._mask_overlay_buf.data, w, h, 4 * w, QImage.Format_RGBA8888
+                )
                 self.update()
                 return
 
         # Ruta completa: crear o regenerar el buffer persistente y QImage
         if self._mask_overlay_buf is None or self._mask_overlay_buf.shape[:2] != (h, w):
             self._mask_overlay_buf = np.zeros((h, w, 4), dtype=np.uint8)
-            self._mask_overlay_qimage = QImage(
-                self._mask_overlay_buf.data, w, h, 4 * w, QImage.Format_RGBA8888
-            )
 
         if mode == "ruby":
             self._mask_overlay_buf[..., 0] = 235
@@ -3035,6 +3036,11 @@ class MaskCanvas(QWidget):
             self._mask_overlay_buf[..., 1] = (mask_f * 220).astype(np.uint8)
             self._mask_overlay_buf[..., 2] = 30
             self._mask_overlay_buf[..., 3] = 50
+
+        # Renovar cabecera QImage (zero-copy) para invalidar caché de textura en QOpenGLWidget
+        self._mask_overlay_qimage = QImage(
+            self._mask_overlay_buf.data, w, h, 4 * w, QImage.Format_RGBA8888
+        )
 
         # Para compatibilidad con otras rutas que consulten refined_overlay
         if not getattr(self, '_brush_drawing', False):

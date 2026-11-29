@@ -1134,6 +1134,9 @@ class CanvasToolsMixin:
             return
 
         if checked:
+            # Desactivar previsualización de máscara de capa para evitar conflictos entre ambos modos
+            if hasattr(self, 'mask_layers_widget') and self.mask_layers_widget.is_mask_preview_active():
+                self.mask_layers_widget.set_mask_preview_active(False)
             self.canvas.set_refined_mask(self.current_mask, mode="bicolor")
         self.canvas.set_mask_visible(checked)
         self._set_mask_overlay_ui_state(checked)
@@ -1391,6 +1394,8 @@ class CanvasToolsMixin:
             mask_array = mask_data
 
         if mask_array is not None and (mode == "bw" or np.max(mask_array) > 1e-4):
+            # Desmarcar el botón de máscara IA si estaba activo para no confundir ambos visores
+            self._set_mask_overlay_ui_state(False)
             self.canvas.set_refined_mask(mask_array, mode=mode)
             self.canvas.set_mask_visible(True)
         else:
