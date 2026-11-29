@@ -10,7 +10,7 @@ use super::{gaussian_blur_1d, median_f32};
 /// estimación del ruido de fondo de cielo sky_noise, y cálculo continuo
 /// de raw_detail = (lum - mu) / sigma sin instanciar matrices 2D de coordenadas.
 #[pyfunction]
-#[pyo3(signature = (lum, center_x, center_y, radius_min=10.0, radius_max_factor=3.5, robust=true))]
+#[pyo3(signature = (lum, center_x, center_y, radius_min=10.0, radius_max_factor=3.5, robust=true, partial_annuli="observed"))]
 pub fn compute_nrgf_profiles_and_detail_rs<'py>(
     py: Python<'py>,
     lum: PyReadonlyArray2<'py, f32>,
@@ -19,7 +19,15 @@ pub fn compute_nrgf_profiles_and_detail_rs<'py>(
     radius_min: f32,
     radius_max_factor: f32,
     robust: bool,
+    partial_annuli: &str,
 ) -> PyResult<(Bound<'py, PyArray2<f32>>, Bound<'py, PyArray1<f32>>, f32)> {
+    if partial_annuli != "observed" && partial_annuli != "chain" {
+        return Err(pyo3::exceptions::PyValueError::new_err(
+            "partial_annuli debe ser 'observed' o 'chain'",
+        ));
+    }
+    let use_chain = partial_annuli == "chain" && robust;
+
     let lum_view = lum.as_array();
     let (h, w) = lum_view.dim();
     let lum_slice = lum.as_slice().map_err(|_| pyo3::exceptions::PyValueError::new_err("Array must be C-contiguous"))?;
@@ -81,6 +89,11 @@ pub fn compute_nrgf_profiles_and_detail_rs<'py>(
         let total_pixels = starts[max_bin];
 
         let mut samples = vec![0.0f32; total_pixels];
+        let mut sectors = if use_chain {
+            vec![0u16; total_pixels]
+        } else {
+            Vec::new()
+        };
         let mut write_pos = starts[..max_bin].to_vec();
 
         // Dispersión a cubos radiales y muestra de cielo exterior
@@ -94,7 +107,17 @@ pub fn compute_nrgf_profiles_and_detail_rs<'py>(
                 let r = (dx * dx + dy2).sqrt();
                 let b = (r as usize).min(max_bin - 1);
                 let val = row[x];
-                samples[write_pos[b]] = val;
+                let pos = write_pos[b];
+                samples[pos] = val;
+                if use_chain {
+                    let theta = dy.atan2(dx);
+                    let sec = (((theta + std::f32::consts::PI)
+                        / (2.0 * std::f32::consts::PI)
+                        * 360.0)
+                        .floor() as i32)
+                        .rem_euclid(360) as u16;
+                    sectors[pos] = sec;
+                }
                 write_pos[b] += 1;
 
                 if r >= r_max {
@@ -156,6 +179,68 @@ pub fn compute_nrgf_profiles_and_detail_rs<'py>(
                 if counts[b] >= 30 && (b as f32) >= r_cutoff {
                     mu_prof[b] = med;
                     sigma_prof[b] = mad;
+                }
+            }
+
+            // Encadenamiento angular anti-halos (partial_annuli='chain', AEL 1.4.1)
+            if use_chain {
+                let valid_bins: Vec<usize> = (0..max_bin)
+                    .filter(|&b| counts[b] >= 30 && (b as f32) >= r_cutoff)
+                    .collect();
+                for i in 1..valid_bins.len() {
+                    let b_prev = valid_bins[i - 1];
+                    let b_curr = valid_bins[i];
+                    if b_curr != b_prev + 1 {
+                        continue;
+                    }
+                    let sec_prev = &sectors[starts[b_prev]..starts[b_prev] + counts[b_prev]];
+                    let sec_curr = &sectors[starts[b_curr]..starts[b_curr] + counts[b_curr]];
+                    let mut cov_prev = [false; 360];
+                    let mut cov_curr = [false; 360];
+                    for &s in sec_prev {
+                        cov_prev[s as usize] = true;
+                    }
+                    for &s in sec_curr {
+                        cov_curr[s as usize] = true;
+                    }
+                    if cov_prev != cov_curr {
+                        let mut common = [false; 360];
+                        let mut any_common = false;
+                        for s in 0..360 {
+                            if cov_prev[s] && cov_curr[s] {
+                                common[s] = true;
+                                any_common = true;
+                            }
+                        }
+                        if any_common {
+                            let lum_prev = &samples[starts[b_prev]..starts[b_prev] + counts[b_prev]];
+                            let lum_curr = &samples[starts[b_curr]..starts[b_curr] + counts[b_curr]];
+                            let mut vals_p: Vec<f32> = sec_prev
+                                .iter()
+                                .zip(lum_prev.iter())
+                                .filter_map(|(&s, &v)| if common[s as usize] { Some(v) } else { None })
+                                .collect();
+                            let mut vals_c: Vec<f32> = sec_curr
+                                .iter()
+                                .zip(lum_curr.iter())
+                                .filter_map(|(&s, &v)| if common[s as usize] { Some(v) } else { None })
+                                .collect();
+                            if vals_p.len() >= 10 && vals_c.len() >= 10 {
+                                let med_c = median_f32(&mut vals_c);
+                                let med_p = median_f32(&mut vals_p);
+                                mu_prof[b_curr] = mu_prof[b_prev] + (med_c - med_p);
+                                for v in vals_c.iter_mut() {
+                                    *v = (*v - med_c).abs();
+                                }
+                                let mad_c = 1.4826 * median_f32(&mut vals_c);
+                                for v in vals_p.iter_mut() {
+                                    *v = (*v - med_p).abs();
+                                }
+                                let mad_p = 1.4826 * median_f32(&mut vals_p);
+                                sigma_prof[b_curr] = (sigma_prof[b_prev] + (mad_c - mad_p)).max(1e-4);
+                            }
+                        }
+                    }
                 }
             }
         } else {

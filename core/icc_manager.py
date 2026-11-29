@@ -202,41 +202,6 @@ def linear_to_prophoto(lin: np.ndarray) -> np.ndarray:
     return np.clip(out, 0.0, 1.0)
 
 
-# Caché de tablas Look-Up (LUT) de 16 bits para aceleración instantánea
-_LUT_U16_CACHE: dict[str, np.ndarray] = {}
-_LUT_U8_CACHE: dict[str, np.ndarray] = {}
-
-
-def _get_u16_linear_lut(space: str) -> np.ndarray:
-    """Obtiene tabla precalculada [65536] uint16 -> float32 lineal."""
-    if space not in _LUT_U16_CACHE:
-        axis = np.arange(65536, dtype=np.float32) / 65535.0
-        if space == "srgb":
-            _LUT_U16_CACHE["srgb"] = srgb_to_linear(axis)
-        elif space == "adobe":
-            _LUT_U16_CACHE["adobe"] = adobe_to_linear(axis)
-        elif space == "prophoto":
-            _LUT_U16_CACHE["prophoto"] = prophoto_to_linear(axis)
-        else:
-            _LUT_U16_CACHE[space] = axis
-    return _LUT_U16_CACHE[space]
-
-
-def _get_u8_linear_lut(space: str) -> np.ndarray:
-    """Obtiene tabla precalculada [256] uint8 -> float32 lineal."""
-    if space not in _LUT_U8_CACHE:
-        axis = np.arange(256, dtype=np.float32) / 255.0
-        if space == "srgb":
-            _LUT_U8_CACHE["srgb"] = srgb_to_linear(axis)
-        elif space == "adobe":
-            _LUT_U8_CACHE["adobe"] = adobe_to_linear(axis)
-        elif space == "prophoto":
-            _LUT_U8_CACHE["prophoto"] = prophoto_to_linear(axis)
-        else:
-            _LUT_U8_CACHE[space] = axis
-    return _LUT_U8_CACHE[space]
-
-
 COLOR_TRANSFORMS = {
     ("srgb", "adobe"): (srgb_to_linear, M_sRGB_to_Adobe, linear_to_adobe),
     ("adobe", "srgb"): (adobe_to_linear, M_Adobe_to_sRGB, linear_to_srgb),
@@ -255,7 +220,7 @@ def convert_colorspace(
     """
     Convierte una imagen (float32, uint16 o uint8) entre espacios de color
     (sRGB, Adobe RGB 1998, ProPhoto RGB) preservando el rango dinámico y el tipo de dato.
-    Acelerado mediante LUTs para 16-bit / 8-bit y álgebra matricial vectorial NumPy.
+    Acelerado en Rust mediante LUTs (16-bit / 8-bit) y álgebra matricial Bradford.
     """
     if img_data is None or img_data.size == 0:
         return img_data
@@ -270,53 +235,34 @@ def convert_colorspace(
     if pair not in COLOR_TRANSFORMS:
         return img_data
 
-    to_lin_fn, mat, from_lin_fn = COLOR_TRANSFORMS[pair]
-
+    _, mat, _ = COLOR_TRANSFORMS[pair]
     orig_dtype = img_data.dtype
-
-    if HAS_RUST and hasattr(astroloom_rs, "convert_colorspace_bradford_rs"):
-        if orig_dtype == np.uint16 and hasattr(astroloom_rs, "convert_colorspace_u16_bradford_rs"):
-            return astroloom_rs.convert_colorspace_u16_bradford_rs(
-                np.ascontiguousarray(img_data, dtype=np.uint16),
-                src_space=src_k,
-                dst_space=dst_k,
-                matrix=np.ascontiguousarray(mat, dtype=np.float32)
-            )
-        elif np.issubdtype(orig_dtype, np.floating):
-            res_conv = astroloom_rs.convert_colorspace_bradford_rs(
-                np.ascontiguousarray(img_data, dtype=np.float32),
-                src_space=src_k,
-                dst_space=dst_k,
-                matrix=np.ascontiguousarray(mat, dtype=np.float32)
-            )
-            return res_conv.astype(orig_dtype) if orig_dtype != np.float32 else res_conv
-
-    has_alpha = (img_data.ndim == 3 and img_data.shape[2] == 4)
-    rgb_part = img_data[..., :3] if has_alpha else img_data
+    mat_f32 = np.ascontiguousarray(mat, dtype=np.float32)
 
     if orig_dtype == np.uint16:
-        lut = _get_u16_linear_lut(src_k)
-        lin = lut[rgb_part]
-        lin_conv = lin @ mat.T
-        out_f = from_lin_fn(lin_conv)
-        conv_rgb = np.clip(out_f * 65535.0 + 0.5, 0, 65535).astype(np.uint16)
-    elif orig_dtype == np.uint8:
-        lut = _get_u8_linear_lut(src_k)
-        lin = lut[rgb_part]
-        lin_conv = lin @ mat.T
-        out_f = from_lin_fn(lin_conv)
-        conv_rgb = np.clip(out_f * 255.0 + 0.5, 0, 255).astype(np.uint8)
-    else:
-        f_in = np.clip(rgb_part.astype(np.float32), 0.0, 1.0)
-        lin = to_lin_fn(f_in)
-        lin_conv = lin @ mat.T
-        out_f = from_lin_fn(lin_conv)
-        conv_rgb = np.clip(out_f, 0.0, 1.0).astype(orig_dtype)
+        return astroloom_rs.convert_colorspace_u16_bradford_rs(
+            np.ascontiguousarray(img_data, dtype=np.uint16),
+            src_space=src_k,
+            dst_space=dst_k,
+            matrix=mat_f32,
+        )
+    if orig_dtype == np.uint8:
+        return astroloom_rs.convert_colorspace_u8_bradford_rs(
+            np.ascontiguousarray(img_data, dtype=np.uint8),
+            src_space=src_k,
+            dst_space=dst_k,
+            matrix=mat_f32,
+        )
+    if np.issubdtype(orig_dtype, np.floating):
+        res_conv = astroloom_rs.convert_colorspace_bradford_rs(
+            np.ascontiguousarray(img_data, dtype=np.float32),
+            src_space=src_k,
+            dst_space=dst_k,
+            matrix=mat_f32,
+        )
+        return res_conv.astype(orig_dtype) if orig_dtype != np.float32 else res_conv
 
-    if has_alpha:
-        alpha = img_data[..., 3:]
-        return np.concatenate([conv_rgb, alpha], axis=-1)
-    return conv_rgb
+    raise TypeError(f"Tipo de dato no soportado para convert_colorspace: {orig_dtype}")
 
 
 def save_tiff_with_icc(

@@ -754,21 +754,26 @@ pub fn convert_colorspace_bradford_rs<'py>(
     }
 }
 
-#[pyfunction]
-#[pyo3(signature = (img_data, src_space="srgb", dst_space="srgb", matrix=None))]
-pub fn convert_colorspace_u16_bradford_rs<'py>(
+fn convert_colorspace_int_bradford<'py, T>(
     py: Python<'py>,
-    img_data: PyReadonlyArrayDyn<'py, u16>,
+    img_data: PyReadonlyArrayDyn<'py, T>,
     src_space: &str,
     dst_space: &str,
     matrix: Option<PyReadonlyArray2<'py, f32>>,
-) -> PyResult<Bound<'py, PyArrayDyn<u16>>> {
+    max_val: f32,
+    lut_len: usize,
+    to_idx: fn(T) -> usize,
+    from_val: fn(f32) -> T,
+) -> PyResult<Bound<'py, PyArrayDyn<T>>>
+where
+    T: Copy + Default + Send + Sync + numpy::Element,
+{
     let arr = img_data.as_array();
     let shape = arr.shape();
     let ndim = shape.len();
 
     if src_space == dst_space || arr.is_empty() {
-        let mut out = ArrayD::<u16>::zeros(IxDyn(shape));
+        let mut out = ArrayD::<T>::default(IxDyn(shape));
         out.assign(&arr);
         return Ok(out.into_pyarray(py));
     }
@@ -787,12 +792,11 @@ pub fn convert_colorspace_u16_bradford_rs<'py>(
         get_default_matrix(src_space, dst_space)
     };
 
-    // Precalcular tabla LUT de linearización uint16
-    let lut: Vec<f32> = (0..65536)
-        .map(|i| to_lin(i as f32 / 65535.0))
+    let lut: Vec<f32> = (0..lut_len)
+        .map(|i| to_lin(i as f32 / max_val))
         .collect();
 
-    let mut out = ArrayD::<u16>::zeros(IxDyn(shape));
+    let mut out = ArrayD::<T>::default(IxDyn(shape));
 
     if ndim == 3 {
         let c = shape[2];
@@ -806,25 +810,17 @@ pub fn convert_colorspace_u16_bradford_rs<'py>(
                 .par_chunks_mut(c)
                 .zip(in_slice.par_chunks(c))
                 .for_each(|(out_pix, in_pix)| {
-                    let r_in = in_pix[0] as usize;
-                    let g_in = in_pix[1] as usize;
-                    let b_in = in_pix[2] as usize;
-
-                    let lin_r = lut[r_in];
-                    let lin_g = lut[g_in];
-                    let lin_b = lut[b_in];
+                    let lin_r = lut[to_idx(in_pix[0])];
+                    let lin_g = lut[to_idx(in_pix[1])];
+                    let lin_b = lut[to_idx(in_pix[2])];
 
                     let c_r = mat[0][0] * lin_r + mat[0][1] * lin_g + mat[0][2] * lin_b;
                     let c_g = mat[1][0] * lin_r + mat[1][1] * lin_g + mat[1][2] * lin_b;
                     let c_b = mat[2][0] * lin_r + mat[2][1] * lin_g + mat[2][2] * lin_b;
 
-                    let out_r = (from_lin(c_r) * 65535.0 + 0.5).round().clamp(0.0, 65535.0) as u16;
-                    let out_g = (from_lin(c_g) * 65535.0 + 0.5).round().clamp(0.0, 65535.0) as u16;
-                    let out_b = (from_lin(c_b) * 65535.0 + 0.5).round().clamp(0.0, 65535.0) as u16;
-
-                    out_pix[0] = out_r;
-                    out_pix[1] = out_g;
-                    out_pix[2] = out_b;
+                    out_pix[0] = from_val((from_lin(c_r) * max_val + 0.5).clamp(0.0, max_val));
+                    out_pix[1] = from_val((from_lin(c_g) * max_val + 0.5).clamp(0.0, max_val));
+                    out_pix[2] = from_val((from_lin(c_b) * max_val + 0.5).clamp(0.0, max_val));
 
                     if c == 4 {
                         out_pix[3] = in_pix[3];
@@ -837,6 +833,50 @@ pub fn convert_colorspace_u16_bradford_rs<'py>(
         out.assign(&arr);
         Ok(out.into_pyarray(py))
     }
+}
+
+#[pyfunction]
+#[pyo3(signature = (img_data, src_space="srgb", dst_space="srgb", matrix=None))]
+pub fn convert_colorspace_u16_bradford_rs<'py>(
+    py: Python<'py>,
+    img_data: PyReadonlyArrayDyn<'py, u16>,
+    src_space: &str,
+    dst_space: &str,
+    matrix: Option<PyReadonlyArray2<'py, f32>>,
+) -> PyResult<Bound<'py, PyArrayDyn<u16>>> {
+    convert_colorspace_int_bradford(
+        py,
+        img_data,
+        src_space,
+        dst_space,
+        matrix,
+        65535.0,
+        65536,
+        |v| v as usize,
+        |v| v as u16,
+    )
+}
+
+#[pyfunction]
+#[pyo3(signature = (img_data, src_space="srgb", dst_space="srgb", matrix=None))]
+pub fn convert_colorspace_u8_bradford_rs<'py>(
+    py: Python<'py>,
+    img_data: PyReadonlyArrayDyn<'py, u8>,
+    src_space: &str,
+    dst_space: &str,
+    matrix: Option<PyReadonlyArray2<'py, f32>>,
+) -> PyResult<Bound<'py, PyArrayDyn<u8>>> {
+    convert_colorspace_int_bradford(
+        py,
+        img_data,
+        src_space,
+        dst_space,
+        matrix,
+        255.0,
+        256,
+        |v| v as usize,
+        |v| v as u8,
+    )
 }
 
 // ============================================================================

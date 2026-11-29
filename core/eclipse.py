@@ -1110,191 +1110,38 @@ def apply_nrgf(
     if partial_annuli not in ("observed", "chain"):
         raise ValueError("partial_annuli debe ser 'observed' o 'chain'")
 
-    if partial_annuli == "observed":
-        img_c = np.ascontiguousarray(image, dtype=np.float32)
-        if img_c.ndim == 3:
-            lum = 0.2126 * img_c[..., 0] + 0.7152 * img_c[..., 1] + 0.0722 * img_c[..., 2]
-        else:
-            lum = img_c
-        lum_c = np.ascontiguousarray(lum, dtype=np.float32)
-        raw_detail, sigma_prof, sky_noise = astroloom_rs.compute_nrgf_profiles_and_detail_rs(
-            lum_c, float(center_x), float(center_y), float(radius_min), float(radius_max_factor), bool(robust)
-        )
-        clean_detail = cv2.bilateralFilter(raw_detail, d=7, sigmaColor=0.35, sigmaSpace=4.0)
-        if use_detail_rings:
-            h_im, w_im = lum.shape[:2]
-            y_coords, x_coords = np.indices((h_im, w_im), dtype=np.float32)
-            disk_mask = np.hypot(x_coords - float(center_x), y_coords - float(center_y)) >= float(radius_min)
-            rings_norm = display_detail_rings(
-                clean_detail,
-                valid_mask=disk_mask,
-                center_x=float(center_x),
-                center_y=float(center_y)
-            )
-            clean_detail = (rings_norm - 0.5) * 5.0
-
-        return np.asarray(astroloom_rs.apply_nrgf_continuous_rs(
-            img_c, clean_detail, sigma_prof, float(sky_noise),
-            float(center_x), float(center_y), float(radius_min), float(radius_max_factor), float(blend_ratio)
-        ), dtype=np.float32)
-
-    img = np.asarray(image, dtype=np.float32)
-    h, w = img.shape[:2]
-
-    y_coords, x_coords = np.indices((h, w), dtype=np.float32)
-    dx = x_coords - center_x
-    dy = y_coords - center_y
-    r_map = np.sqrt(dx * dx + dy * dy)
-
-    # 1. Compuerta radial continua en la periferia de la corona
-    r_max = radius_min * max(1.2, float(radius_max_factor))
-    gate_start = radius_min * (1.0 + (float(radius_max_factor) - 1.0) * 0.75)
-    t = np.clip((r_map - gate_start) / max(r_max - gate_start, 1.0), 0.0, 1.0)
-    radial_gate = 1.0 - (t * t * (3.0 - 2.0 * t))
-    radial_gate = np.where(r_map > r_max, 0.0, radial_gate)
-
-    if img.ndim == 3:
-        lum = 0.2126 * img[..., 0] + 0.7152 * img[..., 1] + 0.0722 * img[..., 2]
+    img_c = np.ascontiguousarray(image, dtype=np.float32)
+    if img_c.ndim == 3:
+        lum = 0.2126 * img_c[..., 0] + 0.7152 * img_c[..., 1] + 0.0722 * img_c[..., 2]
     else:
-        lum = img.copy()
-    lum = lum.astype(np.float32)
-
-    # 2. Estimar fondo de cielo y ruido fuera del radio de corona
-    sky_mask = (r_map >= r_max)
-    if np.sum(sky_mask) > 100:
-        sky_samples = lum[sky_mask]
-        sky_bg = float(np.median(sky_samples))
-        sky_noise = float(1.4826 * np.median(np.abs(sky_samples - sky_bg)))
-    else:
-        far_r = np.percentile(r_map, 90.0)
-        sky_samples = lum[r_map >= far_r]
-        sky_bg = float(np.median(sky_samples))
-        sky_noise = float(1.4826 * np.median(np.abs(sky_samples - sky_bg)))
-
-    sky_noise = max(sky_noise, 1e-4)
-
-    bins = r_map.astype(np.int32)
-    max_bin = int(r_map.max()) + 2
-    counts = np.bincount(bins.ravel(), minlength=max_bin)
-
-    flat_bins = bins.ravel()
-    flat_lum = lum.ravel()
-
-    mu_prof = np.zeros(max_bin, dtype=np.float32)
-    sigma_prof = np.ones(max_bin, dtype=np.float32)
-
-    if robust:
-        sort_idx = np.argsort(flat_bins, kind="stable")
-        sorted_bins = flat_bins[sort_idx]
-        sorted_lum = flat_lum[sort_idx]
-        starts = np.concatenate([[0], np.cumsum(counts)[:-1]])
-
-        valid_bins = np.nonzero(counts >= 30)[0]
-        for b in valid_bins:
-            if b < radius_min * 0.95:
-                continue
-            seg = sorted_lum[starts[b]: starts[b] + counts[b]]
-            med = np.median(seg)
-            mad = 1.4826 * np.median(np.abs(seg - med))
-            mu_prof[b] = med
-            sigma_prof[b] = mad
-
-        # Encadenamiento angular anti-halos (partial_annuli='chain', AEL 1.4.1)
-        if partial_annuli == "chain" and len(valid_bins) > 1:
-            theta_map = np.arctan2(dy, dx)
-            sector_map = (np.floor((theta_map + np.pi) / (2.0 * np.pi) * 360.0).astype(np.int32) % 360).ravel()
-            sorted_sectors = sector_map[sort_idx]
-
-            for i in range(1, len(valid_bins)):
-                b_prev = valid_bins[i - 1]
-                b_curr = valid_bins[i]
-                if b_curr != b_prev + 1:
-                    continue
-                sec_prev = sorted_sectors[starts[b_prev]: starts[b_prev] + counts[b_prev]]
-                sec_curr = sorted_sectors[starts[b_curr]: starts[b_curr] + counts[b_curr]]
-                cov_prev = np.bincount(sec_prev, minlength=360) > 0
-                cov_curr = np.bincount(sec_curr, minlength=360) > 0
-                if not np.array_equal(cov_prev, cov_curr):
-                    common = cov_prev & cov_curr
-                    if np.any(common):
-                        lum_prev = sorted_lum[starts[b_prev]: starts[b_prev] + counts[b_prev]]
-                        lum_curr = sorted_lum[starts[b_curr]: starts[b_curr] + counts[b_curr]]
-                        mask_p = common[sec_prev]
-                        mask_c = common[sec_curr]
-                        if np.sum(mask_p) >= 10 and np.sum(mask_c) >= 10:
-                            step_mu = float(np.median(lum_curr[mask_c])) - float(np.median(lum_prev[mask_p]))
-                            mu_prof[b_curr] = mu_prof[b_prev] + step_mu
-                            mad_c = float(1.4826 * np.median(np.abs(lum_curr[mask_c] - np.median(lum_curr[mask_c]))))
-                            mad_p = float(1.4826 * np.median(np.abs(lum_prev[mask_p] - np.median(lum_prev[mask_p]))))
-                            step_sd = mad_c - mad_p
-                            sigma_prof[b_curr] = max(sigma_prof[b_prev] + step_sd, 1e-4)
-    else:
-        sum_lum = np.bincount(flat_bins, weights=flat_lum, minlength=max_bin)
-        sum_sq = np.bincount(flat_bins, weights=flat_lum.astype(np.float64) ** 2, minlength=max_bin)
-        valid_mask = counts >= 30
-        with np.errstate(invalid="ignore", divide="ignore"):
-            mean_vals = np.where(valid_mask, sum_lum / np.maximum(counts, 1), 0.0)
-            var_vals = np.where(valid_mask, (sum_sq / np.maximum(counts, 1)) - (mean_vals ** 2), 0.0)
-            mu_prof = mean_vals.astype(np.float32)
-            sigma_prof = np.sqrt(np.maximum(var_vals, 1e-8)).astype(np.float32)
-
-    # Suavizado de perfiles radiales
-    if max_bin > 15:
-        mu_prof = cv2.GaussianBlur(mu_prof[:, None], (1, 25), 6).ravel()
-        sigma_prof = cv2.GaussianBlur(sigma_prof[:, None], (1, 25), 6).ravel()
-
-    # Piso de ruido sobre sigma
-    min_sigma = max(sky_noise * 2.0, 0.0025)
-    sigma_prof = np.maximum(sigma_prof, min_sigma)
-
-    # 3. Interpolación continua subpíxel a lo largo de r_map para eliminar por completo
-    # el efecto de bandas concéntricas discretas
-    bin_centers = np.arange(max_bin, dtype=np.float32)
-    mu_map = np.interp(r_map.ravel(), bin_centers, mu_prof).reshape(h, w).astype(np.float32)
-    sigma_map = np.interp(r_map.ravel(), bin_centers, sigma_prof).reshape(h, w).astype(np.float32)
-
-    # Máscara fuera del disco lunar
-    disk_mask = r_map >= radius_min
-
-    # 4. Detalle normalizado con filtrado bilateral anti-ruido (preserva hilos continuos)
-    raw_detail = np.where(disk_mask, (lum - mu_map) / sigma_map, 0.0).astype(np.float32)
+        lum = img_c
+    lum_c = np.ascontiguousarray(lum, dtype=np.float32)
+    raw_detail, sigma_prof, sky_noise = astroloom_rs.compute_nrgf_profiles_and_detail_rs(
+        lum_c,
+        float(center_x),
+        float(center_y),
+        float(radius_min),
+        float(radius_max_factor),
+        bool(robust),
+        partial_annuli=partial_annuli,
+    )
     clean_detail = cv2.bilateralFilter(raw_detail, d=7, sigmaColor=0.35, sigmaSpace=4.0)
     if use_detail_rings:
+        h_im, w_im = lum.shape[:2]
+        y_coords, x_coords = np.indices((h_im, w_im), dtype=np.float32)
+        disk_mask = np.hypot(x_coords - float(center_x), y_coords - float(center_y)) >= float(radius_min)
         rings_norm = display_detail_rings(
             clean_detail,
             valid_mask=disk_mask,
-            center_x=center_x,
-            center_y=center_y
+            center_x=float(center_x),
+            center_y=float(center_y)
         )
-        clipped_detail = (rings_norm - 0.5) * 2.0
-    else:
-        clipped_detail = np.clip(clean_detail, -2.5, 2.5) / 2.5
+        clean_detail = (rings_norm - 0.5) * 5.0
 
-    # 5. Factor SNR adaptativo y modulación con máximo estiramiento de filamentos
-    snr_factor = np.clip((sigma_map - 1.2 * sky_noise) / (sigma_map + 1e-6), 0.0, 1.0)
-    blend = float(np.clip(blend_ratio, 0.0, 1.0))
-
-    streamer_mod = clipped_detail * radial_gate * snr_factor * blend
-
-    # Protección bilateral de margen dinámico (headroom superior para altas luces e inferior para sombras)
-    upper = np.maximum(1.0 - lum, 0.0)
-    lower = np.maximum(lum, 0.0)
-    mod_pos = streamer_mod * (0.4 + 0.6 * np.sqrt(upper))
-    mod_neg = streamer_mod * lower * (0.3 + 0.7 * np.sqrt(lower))
-    final_mod = np.where(streamer_mod > 0, mod_pos, mod_neg)
-
-    new_lum = np.clip(lum + final_mod, 0.0, 1.0)
-    new_lum = np.where(disk_mask, new_lum, 0.0).astype(np.float32)
-
-    # 6. Recomposición cromática lineal radiométrica (preserva tonos y sat exactos sin distorsión HSV)
-    if img.ndim == 3:
-        ratio = np.divide(new_lum, np.maximum(lum, 1e-4), out=np.zeros_like(lum), where=lum > 1e-6)
-        ratio = np.clip(ratio, 0.0, 4.0)
-        result = img * ratio[..., None]
-    else:
-        result = new_lum
-
-    return np.clip(result, 0.0, 1.0).astype(np.float32)
+    return np.asarray(astroloom_rs.apply_nrgf_continuous_rs(
+        img_c, clean_detail, sigma_prof, float(sky_noise),
+        float(center_x), float(center_y), float(radius_min), float(radius_max_factor), float(blend_ratio)
+    ), dtype=np.float32)
 
 
 def apply_fnrgf(

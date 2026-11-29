@@ -515,6 +515,165 @@ class EclipseCanvas(QWidget):
             event.ignore()
 
 
+_CORONAL_FILTER_PROGRESS = {
+    "steerable_g2": (25, "Calculando filtro Steerable G2 (Freeman & Adelson / tensor de estructura)..."),
+    "larson_sekanina": (25, "Calculando gradiente rotacional Larson-Sekanina (Keys bicubic)..."),
+    "swap": (25, "Calculando filtro SWAP (compresión polar angular tipo PROBA2)..."),
+    "mgn": (25, "Calculando filtro multiescala MGN (Morgan & Druckmüller)..."),
+    "nafe": (25, "Calculando ecualización difusa NAFE (Druckmüller 2013 / FFT)..."),
+    "wow": (25, "Calculando WOW guiado bilateral (starlet B3 / AEL 1.3.5)..."),
+    "fnrgf": (25, "Calculando FNRGF azimutal de Fourier (Morgan & Druckmüller)..."),
+    "nrgf": (20, "Calculando filtro NRGF (gradiente radial polar)..."),
+}
+
+_CORONAL_FILTER_PREFIX = {
+    "steerable_g2": "g2",
+    "larson_sekanina": "ls",
+    "swap": "swap",
+    "mgn": "mgn",
+    "nafe": "nafe",
+    "wow": "wow",
+    "fnrgf": "fnrgf",
+    "nrgf": "nrgf",
+}
+
+
+def _dispatch_coronal_filter(
+    filter_id: str,
+    img: np.ndarray,
+    cx: float,
+    cy: float,
+    mask_r: float,
+    params: dict,
+    *,
+    per_filter_keys: bool = False,
+    scale: float = 1.0,
+    progress_cb=None,
+):
+    """Despacho unificado para los 9 filtros coronales (individual y stack multicapa)."""
+    if progress_cb is not None and filter_id in _CORONAL_FILTER_PROGRESS:
+        pct, msg = _CORONAL_FILTER_PROGRESS[filter_id]
+        progress_cb(pct, msg)
+
+    use_detail_rings = params.get("use_detail_rings", True)
+    prefix = _CORONAL_FILTER_PREFIX.get(filter_id, filter_id)
+    blend_key = f"{prefix}_blend" if per_filter_keys else "blend"
+    reach_key = f"{prefix}_reach" if per_filter_keys else "reach"
+    reach = params.get(reach_key, 3.5)
+
+    if filter_id == "steerable_g2":
+        sigmas = tuple(max(0.75, s * scale) for s in (1.5, 3.0, 6.0, 12.0))
+        return apply_steerable_g2(
+            img,
+            center_x=cx,
+            center_y=cy,
+            radius_min=mask_r,
+            sigmas=sigmas,
+            blend_ratio=params.get(blend_key, 0.50),
+            radius_max_factor=reach,
+            use_detail_rings=use_detail_rings,
+        )
+    if filter_id == "larson_sekanina":
+        default_blend = 0.20 if per_filter_keys else 0.50
+        return apply_larson_sekanina(
+            img,
+            center_x=cx,
+            center_y=cy,
+            delta_theta_deg=params.get("ls_delta_theta", 1.0),
+            blend_ratio=params.get(blend_key, default_blend),
+            protect_prominences=params.get("ls_protect_prominences", True),
+            radius_min=mask_r,
+            radius_max_factor=reach,
+            use_detail_rings=use_detail_rings,
+        )
+    if filter_id == "swap":
+        return apply_swap_filter(
+            img,
+            center_x=cx,
+            center_y=cy,
+            radius_min=mask_r,
+            window_deg=params.get("swap_window_deg", 15.0),
+            c0=params.get("swap_c0", 0.75),
+            blend_ratio=params.get(blend_key, 1.0),
+            radius_max_factor=reach,
+        )
+    if filter_id == "mgn":
+        lunar_mask = (cx, cy, mask_r) if mask_r > 5 else None
+        sigmas = tuple(max(0.75, s * scale) for s in (1.5, 3.0, 6.0, 12.0, 24.0, 48.0))
+        return apply_mgn(
+            img,
+            sigmas=sigmas,
+            k=params.get("mgn_k", 0.70),
+            gamma=params.get("mgn_gamma", 2.8),
+            blend_ratio=params.get(blend_key, 0.50),
+            noise_floor=params.get("mgn_noise_floor", 0.003),
+            chroma_denoise_sigma=params.get("mgn_chroma_denoise", 16.0) * scale,
+            lunar_mask_params=lunar_mask,
+        )
+    if filter_id == "nafe":
+        return apply_nafe(
+            img,
+            center_x=cx,
+            center_y=cy,
+            radius_min=mask_r,
+            sigma=params.get("nafe_sigma", 0.035),
+            blend_ratio=params.get(blend_key, 0.79),
+            use_overlay=params.get("nafe_use_overlay", True),
+        )
+    if filter_id == "wow":
+        return apply_wow_edge_aware(
+            img,
+            center_x=cx,
+            center_y=cy,
+            radius_min=mask_r,
+            n_scales=params.get("wow_scales", 7),
+            guided=params.get("wow_guided", True),
+            blend_ratio=params.get(blend_key, 0.50),
+            use_detail_rings=use_detail_rings,
+        )
+    if filter_id == "fnrgf":
+        default_bin = 1.0 if not per_filter_keys else 2.0
+        return apply_fnrgf(
+            img,
+            center_x=cx,
+            center_y=cy,
+            fourier_order=params.get("fnrgf_order", 4),
+            bin_px=max(0.5, params.get("bin_px", default_bin) * scale),
+            blend_ratio=params.get(blend_key, 0.55),
+            radius_min=mask_r,
+            radius_max_factor=reach,
+            use_detail_rings=use_detail_rings,
+        )
+    if filter_id == "dark_structure":
+        prom_m = None
+        if params.get("dark_protect_prominences", True) and img.ndim == 3:
+            prom_m = compute_red_excess_mask(img, cx, cy, radius_min=mask_r)
+        return apply_dark_structure_enhancement(
+            img,
+            amount=params.get("dark_amount", 0.40),
+            center_x=cx,
+            center_y=cy,
+            radius_mask=mask_r,
+            radius_max_factor=reach,
+            layers=params.get("dark_layers", 5),
+            prominence_mask=prom_m,
+        )
+    if filter_id == "nrgf":
+        return apply_nrgf(
+            img,
+            center_x=cx,
+            center_y=cy,
+            bin_px=max(0.5, params.get("bin_px", 2.0) * scale),
+            robust=params.get("robust", True),
+            blend_ratio=params.get(blend_key, 0.55),
+            radius_min=mask_r,
+            radius_max_factor=reach,
+            use_detail_rings=use_detail_rings,
+            partial_annuli=params.get("nrgf_partial_annuli", "observed"),
+        )
+    return None
+
+
 class EclipseWorker(QThread):
     """Worker en segundo plano para detección de limbo, alineación y cálculo intensivo."""
     progress = Signal(int, str)
@@ -774,137 +933,19 @@ class EclipseWorker(QThread):
                 reach = self.params.get("reach", 3.5)
 
                 scale = float(self.params.get("scale", 1.0))
-                blend = self.params.get("blend", 0.50)
                 use_detail_rings = self.params.get("use_detail_rings", True)
-                if filter_type == "steerable_g2":
-                    self.progress.emit(25, "Calculando filtro Steerable G2 (Freeman & Adelson / tensor de estructura)...")
-                    blend = self.params.get("blend", 0.50)
-                    sigmas = tuple(max(0.75, s * scale) for s in (1.5, 3.0, 6.0, 12.0))
-                    filtered = apply_steerable_g2(
-                        base_img,
-                        center_x=cx,
-                        center_y=cy,
-                        radius_min=mask_r,
-                        sigmas=sigmas,
-                        blend_ratio=blend,
-                        radius_max_factor=reach,
-                        use_detail_rings=use_detail_rings
-                    )
-                elif filter_type == "larson_sekanina":
-                    self.progress.emit(25, "Calculando gradiente rotacional Larson-Sekanina (Keys bicubic)...")
-                    ls_dtheta = self.params.get("ls_delta_theta", 1.0)
-                    ls_protect = self.params.get("ls_protect_prominences", True)
-                    blend = self.params.get("blend", 0.50)
-                    filtered = apply_larson_sekanina(
-                        base_img,
-                        center_x=cx,
-                        center_y=cy,
-                        delta_theta_deg=ls_dtheta,
-                        blend_ratio=blend,
-                        protect_prominences=ls_protect,
-                        radius_min=mask_r,
-                        radius_max_factor=reach,
-                        use_detail_rings=use_detail_rings
-                    )
-                elif filter_type == "swap":
-                    self.progress.emit(25, "Calculando filtro SWAP (compresión polar angular tipo PROBA2)...")
-                    swap_win = self.params.get("swap_window_deg", 15.0)
-                    swap_c0 = self.params.get("swap_c0", 0.75)
-                    blend = self.params.get("blend", 1.0)
-                    filtered = apply_swap_filter(
-                        base_img,
-                        center_x=cx,
-                        center_y=cy,
-                        radius_min=mask_r,
-                        window_deg=swap_win,
-                        c0=swap_c0,
-                        blend_ratio=blend,
-                        radius_max_factor=reach
-                    )
-                elif filter_type == "mgn":
-                    self.progress.emit(25, "Calculando filtro multiescala MGN (Morgan & Druckmüller)...")
-                    mgn_k = self.params.get("mgn_k", 0.70)
-                    mgn_gamma = self.params.get("mgn_gamma", 2.8)
-                    blend = self.params.get("blend", 0.50)
-                    noise_floor = self.params.get("mgn_noise_floor", 0.003)
-                    chroma_denoise = self.params.get("mgn_chroma_denoise", 16.0) * scale
-                    lunar_mask = (cx, cy, mask_r) if mask_r > 5 else None
-                    sigmas = tuple(max(0.75, s * scale) for s in (1.5, 3.0, 6.0, 12.0, 24.0, 48.0))
-
-                    filtered = apply_mgn(
-                        base_img,
-                        sigmas=sigmas,
-                        k=mgn_k,
-                        gamma=mgn_gamma,
-                        blend_ratio=blend,
-                        noise_floor=noise_floor,
-                        chroma_denoise_sigma=chroma_denoise,
-                        lunar_mask_params=lunar_mask
-                    )
-                elif filter_type == "nafe":
-                    self.progress.emit(25, "Calculando ecualización difusa NAFE (Druckmüller 2013 / FFT)...")
-                    sigma = self.params.get("nafe_sigma", 0.035)
-                    use_ov = self.params.get("nafe_use_overlay", True)
-                    blend = self.params.get("blend", 0.79)
-                    filtered = apply_nafe(
-                        base_img,
-                        center_x=cx,
-                        center_y=cy,
-                        radius_min=mask_r,
-                        sigma=sigma,
-                        blend_ratio=blend,
-                        use_overlay=use_ov
-                    )
-                elif filter_type == "wow":
-                    self.progress.emit(25, "Calculando WOW guiado bilateral (starlet B3 / AEL 1.3.5)...")
-                    scales = self.params.get("wow_scales", 7)
-                    guided = self.params.get("wow_guided", True)
-                    blend = self.params.get("blend", 0.50)
-                    filtered = apply_wow_edge_aware(
-                        base_img,
-                        center_x=cx,
-                        center_y=cy,
-                        radius_min=mask_r,
-                        n_scales=scales,
-                        guided=guided,
-                        blend_ratio=blend,
-                        use_detail_rings=use_detail_rings
-                    )
-                elif filter_type == "fnrgf":
-                    self.progress.emit(25, "Calculando FNRGF azimutal de Fourier (Morgan & Druckmüller)...")
-                    order = self.params.get("fnrgf_order", 4)
-                    blend = self.params.get("blend", 0.55)
-                    bin_px = max(0.5, self.params.get("bin_px", 1.0) * scale)
-                    filtered = apply_fnrgf(
-                        base_img,
-                        center_x=cx,
-                        center_y=cy,
-                        fourier_order=order,
-                        bin_px=bin_px,
-                        blend_ratio=blend,
-                        radius_min=mask_r,
-                        radius_max_factor=reach,
-                        use_detail_rings=use_detail_rings
-                    )
-                else:
-                    bin_px = max(0.5, self.params.get("bin_px", 2.0) * scale)
-                    robust = self.params.get("robust", True)
-                    blend = self.params.get("blend", 0.55)
-                    part_annuli = self.params.get("nrgf_partial_annuli", "observed")
-
-                    self.progress.emit(20, "Calculando filtro NRGF (gradiente radial polar)...")
-                    filtered = apply_nrgf(
-                        base_img,
-                        center_x=cx,
-                        center_y=cy,
-                        bin_px=bin_px,
-                        robust=robust,
-                        blend_ratio=blend,
-                        radius_min=mask_r,
-                        radius_max_factor=reach,
-                        use_detail_rings=use_detail_rings,
-                        partial_annuli=part_annuli
-                    )
+                dispatch_id = filter_type if filter_type in _CORONAL_FILTER_PROGRESS else "nrgf"
+                filtered = _dispatch_coronal_filter(
+                    dispatch_id,
+                    base_img,
+                    cx,
+                    cy,
+                    mask_r,
+                    self.params,
+                    per_filter_keys=False,
+                    scale=scale,
+                    progress_cb=self.progress.emit,
+                )
 
                 if use_highpass and hp_strength > 0.01:
                     self.progress.emit(75, "Realzando filamentos finos mediante filtro tangencial...")
@@ -991,92 +1032,17 @@ class EclipseWorker(QThread):
                     pct = 15 + int(((i + 1) / max(1, total)) * 80)
                     self.progress.emit(pct, f"Calculando {name}...")
 
-                    filtered = None
                     mask_r = self.params.get("mask_radius", r)
                     fp = self.params.get("filter_params", {})
-                    use_detail_rings = fp.get("use_detail_rings", True)
-
-                    if flt_id == "mgn":
-                        lunar_mask = (cx, cy, mask_r) if mask_r > 5 else None
-                        filtered = apply_mgn(
-                            base_rgb,
-                            sigmas=(1.5, 3.0, 6.0, 12.0, 24.0, 48.0),
-                            k=fp.get("mgn_k", 0.70),
-                            gamma=fp.get("mgn_gamma", 2.8),
-                            blend_ratio=fp.get("mgn_blend", 0.50),
-                            noise_floor=fp.get("mgn_noise_floor", 0.003),
-                            chroma_denoise_sigma=fp.get("mgn_chroma_denoise", 16.0),
-                            lunar_mask_params=lunar_mask
-                        )
-                    elif flt_id == "wow":
-                        filtered = apply_wow_edge_aware(
-                            base_rgb, cx, cy, radius_min=mask_r,
-                            n_scales=fp.get("wow_scales", 7),
-                            guided=fp.get("wow_guided", True),
-                            blend_ratio=fp.get("wow_blend", 0.50),
-                            use_detail_rings=use_detail_rings
-                        )
-                    elif flt_id == "nafe":
-                        filtered = apply_nafe(
-                            base_rgb, cx, cy, radius_min=mask_r,
-                            sigma=fp.get("nafe_sigma", 0.035),
-                            blend_ratio=fp.get("nafe_blend", 0.79),
-                            use_overlay=fp.get("nafe_use_overlay", True)
-                        )
-                    elif flt_id == "nrgf":
-                        filtered = apply_nrgf(
-                            base_rgb, cx, cy, radius_min=mask_r,
-                            bin_px=fp.get("bin_px", 2.0),
-                            robust=fp.get("robust", True),
-                            blend_ratio=fp.get("nrgf_blend", 0.55),
-                            radius_max_factor=fp.get("nrgf_reach", 3.5),
-                            use_detail_rings=use_detail_rings,
-                            partial_annuli=fp.get("nrgf_partial_annuli", "observed")
-                        )
-                    elif flt_id == "fnrgf":
-                        filtered = apply_fnrgf(
-                            base_rgb, cx, cy, radius_min=mask_r,
-                            fourier_order=fp.get("fnrgf_order", 4),
-                            bin_px=fp.get("bin_px", 2.0),
-                            blend_ratio=fp.get("fnrgf_blend", 0.55),
-                            radius_max_factor=fp.get("fnrgf_reach", 3.5),
-                            use_detail_rings=use_detail_rings
-                        )
-                    elif flt_id == "steerable_g2":
-                        filtered = apply_steerable_g2(
-                            base_rgb, cx, cy, radius_min=mask_r,
-                            blend_ratio=fp.get("g2_blend", 0.50),
-                            radius_max_factor=fp.get("g2_reach", 3.5),
-                            use_detail_rings=use_detail_rings
-                        )
-                    elif flt_id == "larson_sekanina":
-                        filtered = apply_larson_sekanina(
-                            base_rgb, cx, cy, radius_min=mask_r,
-                            delta_theta_deg=fp.get("ls_delta_theta", 1.0),
-                            blend_ratio=fp.get("ls_blend", 0.20),
-                            protect_prominences=fp.get("ls_protect_prominences", True),
-                            radius_max_factor=fp.get("ls_reach", 3.5),
-                            use_detail_rings=use_detail_rings
-                        )
-                    elif flt_id == "swap":
-                        filtered = apply_swap_filter(
-                            base_rgb, cx, cy, radius_min=mask_r,
-                            window_deg=fp.get("swap_window_deg", 15.0),
-                            c0=fp.get("swap_c0", 0.75),
-                            blend_ratio=fp.get("swap_blend", 1.0)
-                        )
-                    elif flt_id == "dark_structure":
-                        prom_m = None
-                        if fp.get("dark_protect_prominences", True) and base_rgb.ndim == 3:
-                            prom_m = compute_red_excess_mask(base_rgb, cx, cy, radius_min=mask_r)
-                        filtered = apply_dark_structure_enhancement(
-                            base_rgb,
-                            center_x=cx,
-                            center_y=cy,
-                            radius_mask=mask_r,
-                            amount=fp.get("dark_amount", 0.40),
-                            prominence_mask=prom_m
-                        )
+                    filtered = _dispatch_coronal_filter(
+                        flt_id,
+                        base_rgb,
+                        cx,
+                        cy,
+                        mask_r,
+                        fp,
+                        per_filter_keys=True,
+                    )
 
                     if filtered is not None:
                         computed_layers.append({

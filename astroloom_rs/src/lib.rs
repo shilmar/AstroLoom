@@ -131,6 +131,7 @@ fn astroloom_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(streaming_io::recover_star_trail_colors_rs, m)?)?;
     m.add_function(wrap_pyfunction!(streaming_io::convert_colorspace_bradford_rs, m)?)?;
     m.add_function(wrap_pyfunction!(streaming_io::convert_colorspace_u16_bradford_rs, m)?)?;
+    m.add_function(wrap_pyfunction!(streaming_io::convert_colorspace_u8_bradford_rs, m)?)?;
     m.add_function(wrap_pyfunction!(streaming_io::scan_raw_batch_metadata_rs, m)?)?;
     m.add_function(wrap_pyfunction!(streaming_io::scan_raw_metadata_rs, m)?)?;
 
