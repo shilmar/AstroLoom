@@ -12,7 +12,7 @@ from typing import Callable, Optional, Tuple
 
 import numpy as np
 from PySide6.QtCore import QRectF, Qt, Signal
-from PySide6.QtGui import QMatrix4x4, QOpenGLContext, QPainter
+from PySide6.QtGui import QGuiApplication, QMatrix4x4, QOpenGLContext, QPainter
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
 try:
@@ -149,6 +149,12 @@ def resolve_use_gpu_viewport(explicit: Optional[bool] = None) -> bool:
         return False
     if env_val in ("gpu", "opengl", "1", "true", "on"):
         return True
+
+    app = QGuiApplication.instance()
+    if os.environ.get("QT_QPA_PLATFORM", "").strip().lower() == "offscreen" or (
+        app is not None and app.platformName().lower() == "offscreen"
+    ):
+        return False
 
     return bool(get_config_val("use_gpu_viewport", True))
 
