@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
 
 from core.panorama import (
     PanoramaSettings,
+    resolve_max_canvas_limits,
     PanoramaResult,
     PanoramaPanelMetadata,
     extract_panel_metadata,
@@ -740,6 +741,23 @@ class PanoramaTab(QWidget):
         )
         fusion_layout.addWidget(self.chk_auto_crop)
 
+        max_mp_bar = QHBoxLayout()
+        max_mp_bar.addWidget(QLabel("Límite de Resolución:"))
+        auto_px, _ = resolve_max_canvas_limits(0)
+        auto_mp = auto_px // 1_000_000
+        self.combo_max_mp = QComboBox()
+        self.combo_max_mp.addItem(f"Auto según RAM (~{auto_mp} MP)", 0)
+        self.combo_max_mp.addItem("65 MP (Seguro · 8 GB RAM)", 65)
+        self.combo_max_mp.addItem("150 MP (16 GB RAM)", 150)
+        self.combo_max_mp.addItem("300 MP (32 GB+ RAM)", 300)
+        self.combo_max_mp.addItem("Sin límite (Experimental)", -1)
+        self.combo_max_mp.setToolTip(
+            "Limita los megapíxeles máximos del lienzo cosido para evitar agotar la RAM.\n"
+            "'Auto' ajusta el tope automáticamente según la memoria del equipo (~90 MB/MP pico)."
+        )
+        max_mp_bar.addWidget(self.combo_max_mp, 1)
+        fusion_layout.addLayout(max_mp_bar)
+
         left_layout.addWidget(self.sec_fusion)
 
         # --- SECCIÓN 4: PROCESAMIENTO Y ENLACE ---
@@ -1350,6 +1368,7 @@ class PanoramaTab(QWidget):
             view_yaw_deg=float(self.slider_yaw.value()),
             arch_curvature=(self.slider_arch.value() / 100.0),
             preview_scale=scale,
+            max_canvas_mp=int(self.combo_max_mp.currentData()),
             annotate_constellations=self.chk_annotate_constellations.isChecked() and self.chk_plate_solving.isChecked(),
         )
 
@@ -1662,7 +1681,8 @@ class PanoramaTab(QWidget):
             "use_auto_mask": self.chk_auto_mask_pano.isChecked(),
             "blend_mode": self.combo_blend.currentData(),
             "blend_bands": self.spin_bands.value(),
-            "auto_crop": self.chk_auto_crop.isChecked()
+            "auto_crop": self.chk_auto_crop.isChecked(),
+            "max_canvas_mp": self.combo_max_mp.currentData(),
         }
 
         if save_panorama_session(path, session_data):
@@ -1753,6 +1773,9 @@ class PanoramaTab(QWidget):
 
         self.spin_bands.setValue(data.get("blend_bands", 5))
         self.chk_auto_crop.setChecked(data.get("auto_crop", True))
+        idx_mp = self.combo_max_mp.findData(data.get("max_canvas_mp", 0))
+        if idx_mp >= 0:
+            self.combo_max_mp.setCurrentIndex(idx_mp)
 
         self._update_ingest_summary()
         self.log(f"Sesión de panorámica cargada exitosamente: {path} ({len(paths)} paneles restaurados).")

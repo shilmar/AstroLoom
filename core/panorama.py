@@ -86,6 +86,7 @@ class PanoramaSettings:
     view_yaw_deg: float = 0.0              # Centrado horizontal 3D de la panorámica (-60° a +60°)
     arch_curvature: float = 0.0            # Deformación de arco / curvatura de horizonte (-0.25 a +0.25)
     preview_scale: float = 1.0             # 1.0 = alta resolución completa, <1.0 (ej. 0.25) = borrador rápido
+    max_canvas_mp: int = 0                 # 0 = Auto según RAM, >0 = límite en MP, <0 = sin límite
     annotate_constellations: bool = False  # Generar capa RGBA de constelaciones y estrellas nombradas
 
 
@@ -103,6 +104,65 @@ class PanoramaResult:
     processing_time_s: float
     message: str = "Éxito"
     annotation_rgba: Optional[np.ndarray] = None  # Capa RGBA uint8 de constelaciones y estrellas
+
+
+def _get_system_ram_gb() -> Tuple[Optional[float], Optional[float]]:
+    """Devuelve (ram_total_gb, ram_disponible_gb) usando API nativa sin dependencias externas."""
+    try:
+        if os.name == "nt":
+            import ctypes
+
+            class _MemStatus(ctypes.Structure):
+                _fields_ = [
+                    ("dwLength", ctypes.c_ulong),
+                    ("dwMemoryLoad", ctypes.c_ulong),
+                    ("ullTotalPhys", ctypes.c_ulonglong),
+                    ("ullAvailPhys", ctypes.c_ulonglong),
+                    ("ullTotalPageFile", ctypes.c_ulonglong),
+                    ("ullAvailPageFile", ctypes.c_ulonglong),
+                    ("ullTotalVirtual", ctypes.c_ulonglong),
+                    ("ullAvailVirtual", ctypes.c_ulonglong),
+                    ("sullAvailExtendedVirtual", ctypes.c_ulonglong),
+                ]
+
+            stat = _MemStatus()
+            stat.dwLength = ctypes.sizeof(_MemStatus)
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stat)):
+                return stat.ullTotalPhys / (1024 ** 3), stat.ullAvailPhys / (1024 ** 3)
+        elif os.path.exists("/proc/meminfo"):
+            total_kb, avail_kb = None, None
+            with open("/proc/meminfo", "r", encoding="utf-8") as f:
+                for line in f:
+                    if line.startswith("MemTotal:"):
+                        total_kb = int(line.split()[1])
+                    elif line.startswith("MemAvailable:"):
+                        avail_kb = int(line.split()[1])
+            if total_kb is not None:
+                avail = avail_kb if avail_kb is not None else int(total_kb * 0.5)
+                return total_kb / (1024 ** 2), avail / (1024 ** 2)
+    except Exception:
+        pass
+    return None, None
+
+
+def resolve_max_canvas_limits(max_canvas_mp: int = 0) -> Tuple[int, int]:
+    """Calcula (max_pixels, max_dim) seguro según configuración y RAM del equipo (~90 MB/MP pico medido)."""
+    if max_canvas_mp < 0:
+        return 10_000_000_000, 65_000
+    if max_canvas_mp > 0:
+        max_pixels = int(max_canvas_mp) * 1_000_000
+        max_dim = max(24_000, min(65_000, int(np.sqrt(max_pixels) * 3)))
+        return max_pixels, max_dim
+
+    total_gb, avail_gb = _get_system_ram_gb()
+    if total_gb is None or avail_gb is None:
+        return 65_000_000, 24_000
+
+    effective_gb = min(total_gb * 0.60, max(avail_gb * 0.75, total_gb * 0.35))
+    auto_mp = max(65, min(320, int(effective_gb * 1024.0 / 90.0)))
+    max_pixels = auto_mp * 1_000_000
+    max_dim = max(24_000, min(65_000, int(np.sqrt(max_pixels) * 3)))
+    return max_pixels, max_dim
 
 
 def extract_panel_metadata(filepath: str, index: int = 0) -> PanoramaPanelMetadata:
@@ -1348,7 +1408,8 @@ def stitch_nightscape_panorama(
     if proj_type not in valid_projs:
         proj_type = "spherical"
 
-    MAX_CANVAS_PIXELS = 65_000_000  # 65 Megapíxeles para estabilidad garantizada de RAM en cualquier PC
+    MAX_CANVAS_PIXELS, MAX_CANVAS_DIM = resolve_max_canvas_limits(getattr(settings, 'max_canvas_mp', 0))
+    rescaled_note = ""
 
     if cameras is not None and rmats_corr is not None:
         # Aplicar orientación 3D virtual (Pitch / Roll / Yaw) antes de proyectar
@@ -1406,15 +1467,21 @@ def stitch_nightscape_panorama(
 
         base_scale = float(settings.preview_scale) if getattr(settings, 'preview_scale', 1.0) < 1.0 else 1.0
         max_dim = max(canvas_w, canvas_h)
-        need_rescale = (base_scale < 1.0) or (canvas_w * canvas_h > MAX_CANVAS_PIXELS) or (max_dim > 24000)
+        need_rescale = (base_scale < 1.0) or (canvas_w * canvas_h > MAX_CANVAS_PIXELS) or (max_dim > MAX_CANVAS_DIM)
 
         if need_rescale:
             if base_scale < 1.0:
                 scale_canvas = base_scale
             else:
+                orig_mp = (canvas_w * canvas_h) / 1e6
                 scale_mp = np.sqrt(MAX_CANVAS_PIXELS / (canvas_w * canvas_h)) if canvas_w * canvas_h > MAX_CANVAS_PIXELS else 1.0
-                scale_dim = 24000.0 / max_dim if max_dim > 24000 else 1.0
+                scale_dim = float(MAX_CANVAS_DIM) / max_dim if max_dim > MAX_CANVAS_DIM else 1.0
                 scale_canvas = min(scale_mp, scale_dim)
+                rescaled_note = f" (reescalada desde {orig_mp:.1f} MP por límite de {MAX_CANVAS_PIXELS // 1_000_000} MP)"
+                logger.info(
+                    f"Lienzo nativo ({canvas_w}x{canvas_h}, {orig_mp:.1f} MP) excede límite "
+                    f"({MAX_CANVAS_PIXELS // 1_000_000} MP / {MAX_CANVAS_DIM} px); escala={scale_canvas:.3f}."
+                )
 
             focal_full *= scale_canvas
             warper = cv2.PyRotationWarper(proj_type, focal_full)
@@ -1794,8 +1861,14 @@ def stitch_nightscape_panorama(
 
         base_scale = float(settings.preview_scale) if getattr(settings, 'preview_scale', 1.0) < 1.0 else 1.0
         scale_factor = base_scale
-        if canvas_w * canvas_h * (scale_factor ** 2) > MAX_CANVAS_PIXELS:
-            scale_factor *= np.sqrt(MAX_CANVAS_PIXELS / (canvas_w * canvas_h * (scale_factor ** 2)))
+        cur_w_est = canvas_w * scale_factor
+        cur_h_est = canvas_h * scale_factor
+        if base_scale >= 1.0 and (cur_w_est * cur_h_est > MAX_CANVAS_PIXELS or max(cur_w_est, cur_h_est) > MAX_CANVAS_DIM):
+            orig_mp = (canvas_w * canvas_h) / 1e6
+            s_mp = np.sqrt(MAX_CANVAS_PIXELS / (cur_w_est * cur_h_est)) if cur_w_est * cur_h_est > MAX_CANVAS_PIXELS else 1.0
+            s_dim = float(MAX_CANVAS_DIM) / max(cur_w_est, cur_h_est) if max(cur_w_est, cur_h_est) > MAX_CANVAS_DIM else 1.0
+            scale_factor *= min(s_mp, s_dim)
+            rescaled_note = f" (reescalada desde {orig_mp:.1f} MP por límite de {MAX_CANVAS_PIXELS // 1_000_000} MP)"
 
         canvas_w = int(canvas_w * scale_factor)
         canvas_h = int(canvas_h * scale_factor)
@@ -1981,7 +2054,7 @@ def stitch_nightscape_panorama(
         resolution=(canvas_w, canvas_h),
         projection=settings.projection,
         processing_time_s=total_time,
-        message=f"{msg_prefix}Se cosieron exitosamente {len(connected_indices)} de {n} paneles en {total_time:.1f} segundos.",
+        message=f"{msg_prefix}Se cosieron exitosamente {len(connected_indices)} de {n} paneles en {total_time:.1f} segundos{rescaled_note}.",
         annotation_rgba=annotation_rgba,
     )
 
