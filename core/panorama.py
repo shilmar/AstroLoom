@@ -1598,12 +1598,16 @@ def stitch_nightscape_panorama(
 
         # Fusión Multibanda con Desacoplamiento Cielo / Suelo (Anti-Ghosting de horizonte)
         num_bands = max(1, min(6, settings.blend_bands if settings.blend_bands > 0 else 5))
-        blender_sky = cv2.detail_MultiBandBlender(0, num_bands)
-        blender_sky.prepare((0, 0, canvas_w, canvas_h))
-
-        # Escala segura int16 (CV_16S) con margen de seguridad (headroom) para evitar overflow
-        # en la reconstrucción y suma de octavas de la pirámide laplaciana de OpenCV
-        BLENDER_SCALE = 8192.0
+        use_rust_blender = HAS_RUST and hasattr(astroloom_rs, "MultiBandBlenderRs")
+        if use_rust_blender:
+            blender_sky = astroloom_rs.MultiBandBlenderRs(num_bands)
+            blender_sky.prepare(int(canvas_w), int(canvas_h))
+        else:
+            blender_sky = cv2.detail_MultiBandBlender(0, num_bands)
+            blender_sky.prepare((0, 0, canvas_w, canvas_h))
+            # Escala segura int16 (CV_16S) con margen de seguridad (headroom) para evitar overflow
+            # en la reconstrucción y suma de octavas de la pirámide laplaciana de OpenCV
+            BLENDER_SCALE = 8192.0
 
         has_ground = (sky_masks_sm is not None)
         if has_ground:
@@ -1693,7 +1697,9 @@ def stitch_nightscape_panorama(
                     ground_canvas if has_ground else None,
                     sky_mask_canvas if has_ground else None,
                 )
-                del w_img_c, w_mask_c
+                if not use_rust_blender:
+                    del w_img_c
+                del w_mask_c
             else:
                 x1, x2 = max(0, gx), min(canvas_w, gx + w_w)
                 y1, y2 = max(0, gy), min(canvas_h, gy + h_w)
@@ -1710,14 +1716,27 @@ def stitch_nightscape_panorama(
                 seam_dilated = cv2.dilate(local_seam, None)
                 del local_seam
 
-            w_img_16s = (np.clip(w_img, 0.0, 1.0) * BLENDER_SCALE).astype(np.int16)
-            blender_sky.feed(w_img_16s, seam_dilated, (gx, gy))
-            del w_img_16s, seam_dilated, w_mask_sky, w_img
+            if use_rust_blender:
+                w_img_feed = w_img_c if use_rust_scatter else np.ascontiguousarray(w_img, dtype=np.float32)
+                seam_feed = np.ascontiguousarray(seam_dilated, dtype=np.uint8)
+                blender_sky.feed(w_img_feed, seam_feed, int(gx), int(gy))
+                del w_img_feed, seam_feed
+                if use_rust_scatter:
+                    del w_img_c
+            else:
+                w_img_16s = (np.clip(w_img, 0.0, 1.0) * BLENDER_SCALE).astype(np.int16)
+                blender_sky.feed(w_img_16s, seam_dilated, (gx, gy))
+                del w_img_16s
+            del seam_dilated, w_mask_sky, w_img
             gc.collect()
 
-        dst_sky, _ = blender_sky.blend(None, None)
-        stitched_sky = np.clip(dst_sky.astype(np.float32) / BLENDER_SCALE, 0.0, 1.0)
-        del blender_sky, dst_sky
+        if use_rust_blender:
+            stitched_sky = blender_sky.blend()
+            del blender_sky
+        else:
+            dst_sky, _ = blender_sky.blend(None, None)
+            stitched_sky = np.clip(dst_sky.astype(np.float32) / BLENDER_SCALE, 0.0, 1.0)
+            del blender_sky, dst_sky
 
         total_mask_sm = (best_idx_sm >= 0).astype(np.uint8) * 255
         total_mask = (

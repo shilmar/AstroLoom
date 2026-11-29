@@ -761,3 +761,408 @@ pub fn scatter_voronoi_panel_rs<'py>(
     })?;
     Ok(out_arr.into_pyarray(py))
 }
+
+// ============================================================================
+// MEZCLADOR PIRAMIDAL LAPLACIANO NATIVO EN FLOAT32 (MultiBandBlenderRs)
+// ============================================================================
+
+#[inline(always)]
+fn clamp_idx(i: isize, len: usize) -> usize {
+    i.max(0).min(len as isize - 1) as usize
+}
+
+/// Reduce una imagen `h x w x C` a `ceil(h/2) x ceil(w/2) x C` con filtro B3 separable `[1,4,6,4,1]/16`.
+fn pyr_down_f32<const C: usize>(src: &[f32], h: usize, w: usize) -> (Vec<f32>, usize, usize) {
+    let h_out = h.div_ceil(2);
+    let w_out = w.div_ceil(2);
+    let mut tmp = vec![0.0f32; h * w_out * C];
+
+    tmp.par_chunks_exact_mut(w_out * C)
+        .enumerate()
+        .for_each(|(y, tmp_row)| {
+            let src_row = &src[y * w * C..(y + 1) * w * C];
+            for dx in 0..w_out {
+                let sx = (dx * 2) as isize;
+                let x0 = clamp_idx(sx - 2, w) * C;
+                let x1 = clamp_idx(sx - 1, w) * C;
+                let x2 = clamp_idx(sx, w) * C;
+                let x3 = clamp_idx(sx + 1, w) * C;
+                let x4 = clamp_idx(sx + 2, w) * C;
+                let out_base = dx * C;
+                for c in 0..C {
+                    tmp_row[out_base + c] = (src_row[x0 + c]
+                        + 4.0 * src_row[x1 + c]
+                        + 6.0 * src_row[x2 + c]
+                        + 4.0 * src_row[x3 + c]
+                        + src_row[x4 + c])
+                        * (1.0 / 16.0);
+                }
+            }
+        });
+
+    let mut dst = vec![0.0f32; h_out * w_out * C];
+    dst.par_chunks_exact_mut(w_out * C)
+        .enumerate()
+        .for_each(|(dy, dst_row)| {
+            let sy = (dy * 2) as isize;
+            let r0 = &tmp[clamp_idx(sy - 2, h) * w_out * C..][..w_out * C];
+            let r1 = &tmp[clamp_idx(sy - 1, h) * w_out * C..][..w_out * C];
+            let r2 = &tmp[clamp_idx(sy, h) * w_out * C..][..w_out * C];
+            let r3 = &tmp[clamp_idx(sy + 1, h) * w_out * C..][..w_out * C];
+            let r4 = &tmp[clamp_idx(sy + 2, h) * w_out * C..][..w_out * C];
+            for i in 0..(w_out * C) {
+                dst_row[i] =
+                    (r0[i] + 4.0 * r1[i] + 6.0 * r2[i] + 4.0 * r3[i] + r4[i]) * (1.0 / 16.0);
+            }
+        });
+
+    (dst, h_out, w_out)
+}
+
+/// Expande una imagen `h_low x w_low x C` a `h_hi x w_hi x C` con kernel B3 normalizado.
+fn pyr_up_f32<const C: usize>(
+    src: &[f32],
+    h_low: usize,
+    w_low: usize,
+    h_hi: usize,
+    w_hi: usize,
+) -> Vec<f32> {
+    let mut tmp = vec![0.0f32; h_low * w_hi * C];
+
+    tmp.par_chunks_exact_mut(w_hi * C)
+        .enumerate()
+        .for_each(|(y, tmp_row)| {
+            let src_row = &src[y * w_low * C..(y + 1) * w_low * C];
+            for dx in 0..w_hi {
+                let k = (dx / 2) as isize;
+                let out_base = dx * C;
+                if dx % 2 == 0 {
+                    let x0 = clamp_idx(k - 1, w_low) * C;
+                    let x1 = clamp_idx(k, w_low) * C;
+                    let x2 = clamp_idx(k + 1, w_low) * C;
+                    for c in 0..C {
+                        tmp_row[out_base + c] =
+                            0.125 * src_row[x0 + c] + 0.75 * src_row[x1 + c] + 0.125 * src_row[x2 + c];
+                    }
+                } else {
+                    let x0 = clamp_idx(k, w_low) * C;
+                    let x1 = clamp_idx(k + 1, w_low) * C;
+                    for c in 0..C {
+                        tmp_row[out_base + c] = 0.5 * (src_row[x0 + c] + src_row[x1 + c]);
+                    }
+                }
+            }
+        });
+
+    let mut dst = vec![0.0f32; h_hi * w_hi * C];
+    dst.par_chunks_exact_mut(w_hi * C)
+        .enumerate()
+        .for_each(|(dy, dst_row)| {
+            let k = (dy / 2) as isize;
+            if dy % 2 == 0 {
+                let r0 = &tmp[clamp_idx(k - 1, h_low) * w_hi * C..][..w_hi * C];
+                let r1 = &tmp[clamp_idx(k, h_low) * w_hi * C..][..w_hi * C];
+                let r2 = &tmp[clamp_idx(k + 1, h_low) * w_hi * C..][..w_hi * C];
+                for i in 0..(w_hi * C) {
+                    dst_row[i] = 0.125 * r0[i] + 0.75 * r1[i] + 0.125 * r2[i];
+                }
+            } else {
+                let r0 = &tmp[clamp_idx(k, h_low) * w_hi * C..][..w_hi * C];
+                let r1 = &tmp[clamp_idx(k + 1, h_low) * w_hi * C..][..w_hi * C];
+                for i in 0..(w_hi * C) {
+                    dst_row[i] = 0.5 * (r0[i] + r1[i]);
+                }
+            }
+        });
+
+    dst
+}
+
+#[pyclass]
+pub struct MultiBandBlenderRs {
+    num_bands: usize,
+    canvas_w: usize,
+    canvas_h: usize,
+    level_dims: Vec<(usize, usize)>,
+    pyr_rgb: Vec<Vec<f32>>,
+    pyr_w: Vec<Vec<f32>>,
+}
+
+#[pymethods]
+impl MultiBandBlenderRs {
+    #[new]
+    #[pyo3(signature = (num_bands=5))]
+    pub fn new(num_bands: usize) -> Self {
+        Self {
+            num_bands: num_bands.clamp(1, 8),
+            canvas_w: 0,
+            canvas_h: 0,
+            level_dims: Vec::new(),
+            pyr_rgb: Vec::new(),
+            pyr_w: Vec::new(),
+        }
+    }
+
+    pub fn prepare(&mut self, canvas_w: usize, canvas_h: usize) -> PyResult<()> {
+        if canvas_w == 0 || canvas_h == 0 {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "canvas_w and canvas_h must be > 0",
+            ));
+        }
+        self.canvas_w = canvas_w;
+        self.canvas_h = canvas_h;
+        self.level_dims.clear();
+        self.pyr_rgb.clear();
+        self.pyr_w.clear();
+
+        let mut w = canvas_w;
+        let mut h = canvas_h;
+        self.level_dims.push((h, w));
+        self.pyr_rgb.push(vec![0.0f32; h * w * 3]);
+        self.pyr_w.push(vec![0.0f32; h * w]);
+
+        for _ in 0..self.num_bands {
+            if w <= 2 || h <= 2 {
+                break;
+            }
+            w = w.div_ceil(2);
+            h = h.div_ceil(2);
+            self.level_dims.push((h, w));
+            self.pyr_rgb.push(vec![0.0f32; h * w * 3]);
+            self.pyr_w.push(vec![0.0f32; h * w]);
+        }
+        Ok(())
+    }
+
+    pub fn feed<'py>(
+        &mut self,
+        py: Python<'py>,
+        w_img: PyReadonlyArray3<'py, f32>,
+        seam_mask: PyReadonlyArray2<'py, u8>,
+        offset_x: isize,
+        offset_y: isize,
+    ) -> PyResult<()> {
+        if self.level_dims.is_empty() {
+            return Err(pyo3::exceptions::PyRuntimeError::new_err(
+                "MultiBandBlenderRs.prepare() must be called before feed()",
+            ));
+        }
+
+        let (h_w, w_w, c_w) = w_img.as_array().dim();
+        let (h_m, w_m) = seam_mask.as_array().dim();
+        if c_w != 3 || h_m != h_w || w_m != w_w {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "w_img must be (H, W, 3) and seam_mask must be (H, W)",
+            ));
+        }
+
+        let x1 = offset_x.max(0).min(self.canvas_w as isize) as usize;
+        let x2 = (offset_x + w_w as isize).max(0).min(self.canvas_w as isize) as usize;
+        let y1 = offset_y.max(0).min(self.canvas_h as isize) as usize;
+        let y2 = (offset_y + h_w as isize).max(0).min(self.canvas_h as isize) as usize;
+        if x2 <= x1 || y2 <= y1 {
+            return Ok(());
+        }
+
+        let img_slice = w_img.as_slice().map_err(|e| {
+            pyo3::exceptions::PyValueError::new_err(format!("w_img must be C-contiguous: {:?}", e))
+        })?;
+        let mask_slice = seam_mask.as_slice().map_err(|e| {
+            pyo3::exceptions::PyValueError::new_err(format!(
+                "seam_mask must be C-contiguous: {:?}",
+                e
+            ))
+        })?;
+
+        let eff_bands = self.level_dims.len() - 1;
+        let align = 1usize << eff_bands;
+        let ax0 = (x1 / align) * align;
+        let ay0 = (y1 / align) * align;
+        let pad_left = x1 - ax0;
+        let pad_top = y1 - ay0;
+        let roi_w = pad_left + (x2 - x1);
+        let roi_h = pad_top + (y2 - y1);
+        let ix1 = (x1 as isize - offset_x) as usize;
+        let iy1 = (y1 as isize - offset_y) as usize;
+        let copy_w = x2 - x1;
+
+        let pyr_rgb = &mut self.pyr_rgb;
+        let pyr_w = &mut self.pyr_w;
+        let level_dims = &self.level_dims;
+
+        py.allow_threads(|| {
+            // Copiar ROI alineado a f32 (RGB y peso 0.0/1.0)
+            let mut cur_rgb = vec![0.0f32; roi_h * roi_w * 3];
+            let mut cur_mask = vec![0.0f32; roi_h * roi_w];
+
+            cur_rgb[pad_top * roi_w * 3..]
+                .par_chunks_exact_mut(roi_w * 3)
+                .zip(cur_mask[pad_top * roi_w..].par_chunks_exact_mut(roi_w))
+                .enumerate()
+                .for_each(|(ly, (dst_rgb_row, dst_m_row))| {
+                    let iy = iy1 + ly;
+                    let src_rgb_row = &img_slice[(iy * w_w + ix1) * 3..][..copy_w * 3];
+                    let src_m_row = &mask_slice[iy * w_w + ix1..][..copy_w];
+                    dst_rgb_row[pad_left * 3..(pad_left + copy_w) * 3].copy_from_slice(src_rgb_row);
+                    for lx in 0..copy_w {
+                        dst_m_row[pad_left + lx] = if src_m_row[lx] != 0 { 1.0 } else { 0.0 };
+                    }
+                });
+
+            let mut cur_h = roi_h;
+            let mut cur_w = roi_w;
+
+            for level in 0..eff_bands {
+                let (next_rgb, next_h, next_w) = pyr_down_f32::<3>(&cur_rgb, cur_h, cur_w);
+                let (next_mask, _, _) = pyr_down_f32::<1>(&cur_mask, cur_h, cur_w);
+                let up_rgb = pyr_up_f32::<3>(&next_rgb, next_h, next_w, cur_h, cur_w);
+
+                let (ch, cw) = level_dims[level];
+                let ax_l = ax0 >> level;
+                let ay_l = ay0 >> level;
+                let valid_h = cur_h.min(ch.saturating_sub(ay_l));
+                let valid_w = cur_w.min(cw.saturating_sub(ax_l));
+
+                if valid_h > 0 && valid_w > 0 {
+                    let dst_rgb_band = &mut pyr_rgb[level][ay_l * cw * 3..(ay_l + valid_h) * cw * 3];
+                    let dst_w_band = &mut pyr_w[level][ay_l * cw..(ay_l + valid_h) * cw];
+
+                    dst_rgb_band
+                        .par_chunks_exact_mut(cw * 3)
+                        .zip(dst_w_band.par_chunks_exact_mut(cw))
+                        .enumerate()
+                        .for_each(|(y, (d_rgb, d_w))| {
+                            let s_rgb = &cur_rgb[y * cur_w * 3..][..valid_w * 3];
+                            let u_rgb = &up_rgb[y * cur_w * 3..][..valid_w * 3];
+                            let s_m = &cur_mask[y * cur_w..][..valid_w];
+                            for x in 0..valid_w {
+                                let w_val = s_m[x];
+                                if w_val > 0.0 {
+                                    d_w[ax_l + x] += w_val;
+                                    let dst_base = (ax_l + x) * 3;
+                                    let src_base = x * 3;
+                                    d_rgb[dst_base] += (s_rgb[src_base] - u_rgb[src_base]) * w_val;
+                                    d_rgb[dst_base + 1] +=
+                                        (s_rgb[src_base + 1] - u_rgb[src_base + 1]) * w_val;
+                                    d_rgb[dst_base + 2] +=
+                                        (s_rgb[src_base + 2] - u_rgb[src_base + 2]) * w_val;
+                                }
+                            }
+                        });
+                }
+
+                cur_rgb = next_rgb;
+                cur_mask = next_mask;
+                cur_h = next_h;
+                cur_w = next_w;
+            }
+
+            // Banda base residual (nivel más grueso)
+            let (ch, cw) = level_dims[eff_bands];
+            let ax_l = ax0 >> eff_bands;
+            let ay_l = ay0 >> eff_bands;
+            let valid_h = cur_h.min(ch.saturating_sub(ay_l));
+            let valid_w = cur_w.min(cw.saturating_sub(ax_l));
+
+            if valid_h > 0 && valid_w > 0 {
+                let dst_rgb_band =
+                    &mut pyr_rgb[eff_bands][ay_l * cw * 3..(ay_l + valid_h) * cw * 3];
+                let dst_w_band = &mut pyr_w[eff_bands][ay_l * cw..(ay_l + valid_h) * cw];
+
+                dst_rgb_band
+                    .par_chunks_exact_mut(cw * 3)
+                    .zip(dst_w_band.par_chunks_exact_mut(cw))
+                    .enumerate()
+                    .for_each(|(y, (d_rgb, d_w))| {
+                        let s_rgb = &cur_rgb[y * cur_w * 3..][..valid_w * 3];
+                        let s_m = &cur_mask[y * cur_w..][..valid_w];
+                        for x in 0..valid_w {
+                            let w_val = s_m[x];
+                            if w_val > 0.0 {
+                                d_w[ax_l + x] += w_val;
+                                let dst_base = (ax_l + x) * 3;
+                                let src_base = x * 3;
+                                d_rgb[dst_base] += s_rgb[src_base] * w_val;
+                                d_rgb[dst_base + 1] += s_rgb[src_base + 1] * w_val;
+                                d_rgb[dst_base + 2] += s_rgb[src_base + 2] * w_val;
+                            }
+                        }
+                    });
+            }
+        });
+
+        Ok(())
+    }
+
+    pub fn blend<'py>(&mut self, py: Python<'py>) -> PyResult<Bound<'py, PyArray3<f32>>> {
+        if self.level_dims.is_empty() {
+            return Err(pyo3::exceptions::PyRuntimeError::new_err(
+                "MultiBandBlenderRs.prepare() must be called before blend()",
+            ));
+        }
+
+        let eff_bands = self.level_dims.len() - 1;
+        let pyr_rgb = &mut self.pyr_rgb;
+        let pyr_w = &mut self.pyr_w;
+        let level_dims = &self.level_dims;
+
+        let out_vec = py.allow_threads(|| {
+            // Normalizar cada banda acumulada por su suma de pesos
+            for level in 0..=eff_bands {
+                let (h_l, w_l) = level_dims[level];
+                let rgb_band = &mut pyr_rgb[level];
+                let w_band = &pyr_w[level];
+
+                rgb_band
+                    .par_chunks_exact_mut(w_l * 3)
+                    .zip(w_band.par_chunks_exact(w_l))
+                    .for_each(|(rgb_row, w_row)| {
+                        for x in 0..w_l {
+                            let w_val = w_row[x];
+                            let base = x * 3;
+                            if w_val > 1e-6 {
+                                let inv_w = 1.0 / w_val;
+                                rgb_row[base] *= inv_w;
+                                rgb_row[base + 1] *= inv_w;
+                                rgb_row[base + 2] *= inv_w;
+                            } else {
+                                rgb_row[base] = 0.0;
+                                rgb_row[base + 1] = 0.0;
+                                rgb_row[base + 2] = 0.0;
+                            }
+                        }
+                    });
+                let _ = h_l;
+            }
+
+            // Colapsar la pirámide de abajo arriba
+            let mut acc = std::mem::take(&mut pyr_rgb[eff_bands]);
+            let (mut low_h, mut low_w) = level_dims[eff_bands];
+
+            for level in (0..eff_bands).rev() {
+                let (hi_h, hi_w) = level_dims[level];
+                let mut up = pyr_up_f32::<3>(&acc, low_h, low_w, hi_h, hi_w);
+                let lap = std::mem::take(&mut pyr_rgb[level]);
+                up.par_iter_mut()
+                    .zip(lap.par_iter())
+                    .for_each(|(u, &l)| *u += l);
+                acc = up;
+                low_h = hi_h;
+                low_w = hi_w;
+            }
+
+            acc.par_iter_mut().for_each(|v| *v = v.clamp(0.0, 1.0));
+            acc
+        });
+
+        let (ch, cw) = (self.canvas_h, self.canvas_w);
+        self.level_dims.clear();
+        self.pyr_rgb.clear();
+        self.pyr_w.clear();
+
+        let out_arr = Array3::from_shape_vec((ch, cw, 3), out_vec).map_err(|e| {
+            pyo3::exceptions::PyValueError::new_err(format!("Shape error: {:?}", e))
+        })?;
+        Ok(out_arr.into_pyarray(py))
+    }
+}
