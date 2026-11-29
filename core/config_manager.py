@@ -35,6 +35,7 @@ DEFAULT_CONFIG = {
     "kappa": 2.2,
     "storage_strategy": "auto",
     "use_gpu": True,
+    "use_gpu_viewport": True,
     "cpu_workers": def_workers,
     "lp_method": "standard",
     "lp_strength": 0.5,

@@ -466,6 +466,20 @@ class SettingsTab(QWidget):
         row_rust.addStretch()
         perf_layout.addLayout(row_rust)
 
+        # Aceleración GPU del Visor (OpenGL con respaldo automático en CPU)
+        row_gpu_vp = QHBoxLayout()
+        self.chk_gpu_viewport = QCheckBox("Aceleración GPU en el visor (OpenGL con respaldo automático en CPU)")
+        self.chk_gpu_viewport.setChecked(bool(self.cfg.get("use_gpu_viewport", True)))
+        self.chk_gpu_viewport.setToolTip(
+            "Usa QOpenGLWidget para el renderizado del lienzo cuando hay soporte OpenGL hardware (≥ 3.3).\n"
+            "Si falla initializeGL() o se detecta un driver por software (GDI Generic, llvmpipe, etc.),\n"
+            "AstroLoom conmuta automáticamente al renderizador CPU/Rust sin perder funcionalidad.\n"
+            "Desactívalo si experimentas parpadeos o errores gráficos con tu driver de vídeo (requiere reiniciar)."
+        )
+        row_gpu_vp.addWidget(self.chk_gpu_viewport)
+        row_gpu_vp.addStretch()
+        perf_layout.addLayout(row_gpu_vp)
+
         # Diagnóstico y Modo Debug
         row_debug = QHBoxLayout()
         self.chk_debug_mode = QCheckBox("Modo Debug (registro detallado en logs)")
@@ -767,6 +781,8 @@ class SettingsTab(QWidget):
         debug_on = self.chk_debug_mode.isChecked()
         self.cfg["debug_mode"] = debug_on
         set_debug_enabled(debug_on)
+
+        self.cfg["use_gpu_viewport"] = bool(self.chk_gpu_viewport.isChecked())
 
         save_config(self.cfg)
         QMessageBox.information(self, "Ajustes", "Configuración guardada correctamente en config.json.")

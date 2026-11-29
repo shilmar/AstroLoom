@@ -9,7 +9,12 @@ import cv2
 import numpy as np
 from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QCursor, QFont, QImage, QPainter, QPainterPath, QPen, QPixmap
-from PySide6.QtWidgets import QSizePolicy, QWidget
+from PySide6.QtWidgets import QSizePolicy, QVBoxLayout, QWidget
+from gui.canvas_viewport import (
+    CpuViewportSurface,
+    GpuViewportSurface,
+    resolve_use_gpu_viewport,
+)
 from gui.widgets.drop_widgets import collect_image_files_from_mime
 
 try:
@@ -56,13 +61,27 @@ class MaskCanvas(QWidget):
     gradient_changed = Signal()                      # Emite cuando se manipulan los gizmos de gradiente lineal/radial
     gradient_drag_started = Signal()                 # Emite al iniciar la manipulación de un gradiente
     gradient_drag_finished = Signal()                # Emite al soltar el ratón tras manipular un gradiente
+    viewport_backend_changed = Signal(str, str)      # (backend: 'gpu'|'cpu', reason)
 
-    def __init__(self, parent: Optional[QWidget] = None, enable_masking: bool = True):
+    def __init__(
+        self,
+        parent: Optional[QWidget] = None,
+        enable_masking: bool = True,
+        use_gpu_viewport: Optional[bool] = None,
+    ):
         super().__init__(parent)
         self.enable_masking = enable_masking
         self.setMouseTracking(True)
         self.setAcceptDrops(True)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+        self._viewport_layout = QVBoxLayout(self)
+        self._viewport_layout.setContentsMargins(0, 0, 0, 0)
+        self._viewport_layout.setSpacing(0)
+        self._viewport: Optional[QWidget] = None
+        self._viewport_backend: str = "cpu"
+        self._gpu_fallback_reason: Optional[str] = None
+        self._init_viewport_surface(use_gpu_viewport)
 
         self._drag_hover: bool = False
         self._hover_pos: Optional[QPoint] = None
@@ -1940,8 +1959,67 @@ class MaskCanvas(QWidget):
         painter.drawPoint(pos)
         painter.restore()
 
+    def _init_viewport_surface(self, use_gpu_viewport: Optional[bool] = None) -> None:
+        """Instancia la superficie de renderizado (GPU QOpenGLWidget o CPU QWidget)."""
+        want_gpu = resolve_use_gpu_viewport(use_gpu_viewport)
+        self._mount_viewport_surface(want_gpu)
+
+    def _mount_viewport_surface(self, want_gpu: bool) -> None:
+        old_vp = self._viewport
+        if old_vp is not None:
+            self._viewport_layout.removeWidget(old_vp)
+            old_vp.deleteLater()
+            self._viewport = None
+
+        if want_gpu and GpuViewportSurface is not None:
+            gpu_vp = GpuViewportSurface(self._paint_surface, parent=self)
+            gpu_vp.gl_init_failed.connect(self._on_gpu_init_failed)
+            self._viewport = gpu_vp
+            self._viewport_backend = "gpu"
+        else:
+            self._viewport = CpuViewportSurface(self._paint_surface, parent=self)
+            self._viewport_backend = "cpu"
+
+        self._viewport_layout.addWidget(self._viewport)
+        self._viewport.show()
+
+    def _on_gpu_init_failed(self, reason: str) -> None:
+        """Conmuta automáticamente a CpuViewportSurface si initializeGL() falla."""
+        if self._viewport_backend == "cpu":
+            return
+        self._gpu_fallback_reason = reason
+        self._mount_viewport_surface(want_gpu=False)
+        self.viewport_backend_changed.emit("cpu", reason)
+        self.update()
+
+    def set_gpu_viewport_enabled(self, enabled: bool) -> str:
+        """Permite activar o desactivar el backend GPU en tiempo de ejecución."""
+        if enabled:
+            self._gpu_fallback_reason = None
+        self._mount_viewport_surface(want_gpu=bool(enabled))
+        self.viewport_backend_changed.emit(self._viewport_backend, "manual")
+        self.update()
+        return self._viewport_backend
+
+    def get_viewport_backend(self) -> str:
+        """Devuelve el backend activo ('gpu' o 'cpu')."""
+        return self._viewport_backend
+
+    def update(self) -> None:  # type: ignore[override]
+        super().update()
+        if getattr(self, "_viewport", None) is not None:
+            self._viewport.update()
+
     def paintEvent(self, event) -> None:
+        if getattr(self, "_viewport", None) is not None:
+            return
         painter = QPainter(self)
+        try:
+            self._paint_surface(painter)
+        finally:
+            painter.end()
+
+    def _paint_surface(self, painter: QPainter) -> None:
         painter.fillRect(self.rect(), QColor("#0a0a0b"))
         if not self.base_pixmap or self.base_pixmap.isNull():
             painter.setPen(QColor(130, 130, 130))
