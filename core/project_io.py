@@ -136,6 +136,8 @@ def save_devloom_project(
         "has_starnet": has_starnet,
         "has_cropped_base": has_cropped_base,
         "starless_is_stretched": clean_developer_state.get("starless_is_stretched", False) if clean_developer_state else False,
+        "geometry_corrected": bool(clean_developer_state.get("geometry_corrected", False)) if clean_developer_state else False,
+        "lens_profile_name": str(clean_developer_state.get("lens_profile_name", "")) if clean_developer_state else "",
         "ai_denoise": ai_denoise_meta,
         "developer_state": clean_developer_state,
         "mask_layers": serialized_layers,
@@ -237,6 +239,8 @@ def load_devloom_project(
         "cropped_base_image": cropped_base,
         "has_starnet": manifest.get("has_starnet", False),
         "starless_is_stretched": manifest.get("starless_is_stretched", False),
+        "geometry_corrected": bool(manifest.get("geometry_corrected", False)),
+        "lens_profile_name": str(manifest.get("lens_profile_name", "")),
     }
 
 

@@ -17,10 +17,11 @@ import os
 import re
 import shutil
 import sys
+import threading
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable, Literal
+from typing import Any, Iterable, Literal
 
 _ST_CAMERA_NS = "http://ns.adobe.com/photoshop/1.0/camera-profile"
 _RDF_NS = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
@@ -543,3 +544,124 @@ class LensProfileManager:
         """Extrae EXIF de `filepath` y resuelve el perfil óptimo."""
         exif = extract_optical_exif(filepath)
         return self.resolve_for_exif(exif), exif
+
+
+# ============================================================================
+# Etapa 3: Puente serializable + caché por resolución para Rust LensRemapGrid
+# ============================================================================
+
+_GRID_CACHE_LOCK = threading.Lock()
+_GRID_CACHE: dict[tuple[Any, ...], Any] = {}
+
+
+def profile_to_grid_config(
+    profile: LensCorrectionProfile,
+    *,
+    has_master_flat: bool,
+    apply_tca: bool = True,
+    apply_vignette: bool = False,
+    auto_crop: bool = True,
+) -> dict[str, Any]:
+    """
+    Convierte un `LensCorrectionProfile` en un dict serializable para workers/hilos.
+    Bloqueo duro: si existe Master Flat activo, fuerza `apply_vignette = False`.
+    """
+    eff_vignette = bool(apply_vignette and not has_master_flat and profile.vignette_coeffs is not None)
+    return {
+        "lens_name": profile.lens_name,
+        "source": profile.source,
+        "optical_center_x": float(profile.optical_center_x),
+        "optical_center_y": float(profile.optical_center_y),
+        "focal_length_norm_x": float(profile.focal_length_norm_x),
+        "focal_length_norm_y": float(profile.focal_length_norm_y),
+        "k1": float(profile.k1),
+        "k2": float(profile.k2),
+        "k3": float(profile.k3),
+        "p1": float(profile.p1),
+        "p2": float(profile.p2),
+        "tca_red": tuple(float(v) for v in profile.tca_red) if (apply_tca and profile.tca_red) else None,
+        "tca_blue": tuple(float(v) for v in profile.tca_blue) if (apply_tca and profile.tca_blue) else None,
+        "vignette_coeffs": (
+            tuple(float(v) for v in profile.vignette_coeffs) if profile.vignette_coeffs else None
+        ),
+        "auto_crop": bool(auto_crop),
+        "apply_vignette": eff_vignette,
+    }
+
+
+def get_or_build_lens_grid(width: int, height: int, lens_config: dict[str, Any]):
+    """Devuelve un `astroloom_rs.LensRemapGrid` cacheado para `(width, height, lens_config)`."""
+    import astroloom_rs
+
+    tca_r = tuple(lens_config["tca_red"]) if lens_config.get("tca_red") else None
+    tca_b = tuple(lens_config["tca_blue"]) if lens_config.get("tca_blue") else None
+    vig = tuple(lens_config["vignette_coeffs"]) if lens_config.get("vignette_coeffs") else None
+    apply_vig = bool(lens_config.get("apply_vignette", False))
+    auto_crop = bool(lens_config.get("auto_crop", True))
+
+    key = (
+        int(width),
+        int(height),
+        float(lens_config.get("optical_center_x", 0.5)),
+        float(lens_config.get("optical_center_y", 0.5)),
+        float(lens_config.get("focal_length_norm_x", 1.0)),
+        float(lens_config.get("focal_length_norm_y", 1.0)),
+        float(lens_config.get("k1", 0.0)),
+        float(lens_config.get("k2", 0.0)),
+        float(lens_config.get("k3", 0.0)),
+        float(lens_config.get("p1", 0.0)),
+        float(lens_config.get("p2", 0.0)),
+        tca_r,
+        tca_b,
+        vig if apply_vig else None,
+        auto_crop,
+        apply_vig,
+    )
+
+    with _GRID_CACHE_LOCK:
+        grid = _GRID_CACHE.get(key)
+        if grid is None:
+            grid = astroloom_rs.LensRemapGrid(
+                int(width),
+                int(height),
+                key[2],
+                key[3],
+                key[4],
+                key[5],
+                key[6],
+                key[7],
+                key[8],
+                key[9],
+                key[10],
+                tca_r,
+                tca_b,
+                vig,
+                auto_crop,
+                apply_vig,
+            )
+            _GRID_CACHE[key] = grid
+        return grid
+
+
+def apply_lens_correction_to_frame(frame, lens_config: dict[str, Any] | None):
+    """Aplica rectificado óptico en float32 mediante `LensRemapGrid` si `lens_config` está activo."""
+    if not lens_config:
+        return frame
+    import numpy as np
+
+    h, w = frame.shape[:2]
+    grid = get_or_build_lens_grid(w, h, lens_config)
+    arr = np.ascontiguousarray(frame, dtype=np.float32)
+    return grid.remap_image_f32(arr)
+
+
+def apply_lens_correction_to_mask(mask, lens_config: dict[str, Any] | None):
+    """Transforma `sky_mask` (2D float32) con el mismo `LensRemapGrid` (interpolación bilineal)."""
+    if mask is None or not lens_config:
+        return mask
+    import numpy as np
+
+    h, w = mask.shape[:2]
+    grid = get_or_build_lens_grid(w, h, lens_config)
+    arr = np.ascontiguousarray(np.squeeze(mask), dtype=np.float32)
+    return grid.remap_mask_f32(arr)

@@ -841,6 +841,7 @@ def align_single_light_task(args: tuple) -> dict:
         w, h, lp_method, lp_strength, ref_stats
     ) = args[:18]
     use_ram_buffer = bool(args[18]) if len(args) > 18 else False
+    lens_config = args[19] if len(args) > 19 else None
 
     filename = os.path.basename(path)
     res = {
@@ -873,6 +874,10 @@ def align_single_light_task(args: tuple) -> dict:
             master_bias=master_bias
         )
         del master_dark, master_flat, master_bias
+
+        if lens_config is not None:
+            from core.lens_profiles import apply_lens_correction_to_frame
+            calibrated_frame = apply_lens_correction_to_frame(calibrated_frame, lens_config)
 
         curr_kp, curr_desc, _ = detect_sky_stars(calibrated_frame, sky_mask=sky_mask)
         if curr_desc is None or len(curr_kp) < 15:

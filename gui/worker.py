@@ -214,6 +214,19 @@ class StackingWorker(QThread):
                 self.cancelled.emit()
                 return
 
+            # Preparar corrección óptica de lente (con bloqueo duro de viñeteo si hay Master Flat)
+            raw_lens_cfg = self.config.get("lens_config")
+            lens_config = dict(raw_lens_cfg) if isinstance(raw_lens_cfg, dict) else None
+            if lens_config is not None:
+                if master_flat is not None and lens_config.get("apply_vignette", False):
+                    lens_config["apply_vignette"] = False
+                    self.status_changed.emit(
+                        "[Óptica] Master Flat activo: viñeteo del perfil desactivado automáticamente."
+                    )
+                self.status_changed.emit(
+                    f"[Óptica] Perfil activo: {lens_config.get('lens_name', 'Personalizado')}"
+                )
+
             self.progress_changed.emit(10)
 
             # ============================================================
@@ -252,6 +265,10 @@ class StackingWorker(QThread):
             if sky_mask is not None and sky_mask.shape != (h, w):
                 sky_mask = cv2.resize(sky_mask, (w, h), interpolation=cv2.INTER_LINEAR)
 
+            if lens_config is not None and sky_mask is not None:
+                from core.lens_profiles import apply_lens_correction_to_mask
+                sky_mask = apply_lens_correction_to_mask(sky_mask, lens_config)
+
             # Persistencia temporal de maestros en .bin (Cero sobrecarga IPC)
             p_mb = os.path.join(temp_dir, "master_bias.bin") if master_bias is not None else None
             if p_mb and master_bias is not None:
@@ -277,6 +294,10 @@ class StackingWorker(QThread):
                 master_flat=master_flat,
                 master_bias=master_bias
             )
+            if lens_config is not None:
+                from core.lens_profiles import apply_lens_correction_to_frame
+                ref_sky = apply_lens_correction_to_frame(ref_sky, lens_config)
+
             # Mediana rápida por submuestreo
             ref_stats = {"median": np.median(ref_sky[::8, ::8], axis=(0, 1))}
 
@@ -378,7 +399,7 @@ class StackingWorker(QThread):
                     p_md, p_mf, p_mb, p_mask, p_ref_gray,
                     ref_kps_pts, ref_desc, norm_type,
                     w, h, lp_method, lp_strength, ref_stats,
-                    use_ram_buffer
+                    use_ram_buffer, lens_config
                 )
                 tasks.append(task_args)
 

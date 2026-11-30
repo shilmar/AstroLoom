@@ -30,7 +30,9 @@ class ProjectManager:
             "parameters": {
                 "kappa": 2.2,
                 "lp_method_idx": 0,
-                "lp_strength": 50
+                "lp_strength": 50,
+                "geometry_corrected": False,
+                "lens_profile_name": ""
             }
         }
 
