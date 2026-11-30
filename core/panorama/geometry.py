@@ -338,6 +338,7 @@ def _refine_astro_camera_rig(
     f_init: float,
     k1_init: float = 0.0,
     anchor_idx: Optional[int] = None,
+    lock_radial_distortion: bool = False,
 ) -> Tuple[List[np.ndarray], float, float, float, float, float]:
     """
     Ajuste de haces conjunto (Bundle Adjustment) sobre la esfera celeste:
@@ -385,9 +386,14 @@ def _refine_astro_camera_rig(
         fit_intrinsics = len(xa) >= 18
 
         if fit_intrinsics:
-            x0_list = [float(f_init), float(k1_init), 0.0, 0.0, 0.0]
-            lo_list = [f_init * 0.82, -0.35, -0.25, -full_w * 0.04, -full_h * 0.04]
-            hi_list = [f_init * 1.18, 0.25, 0.25, full_w * 0.04, full_h * 0.04]
+            if lock_radial_distortion:
+                x0_list = [float(f_init), 0.0, 0.0, 0.0, 0.0]
+                lo_list = [f_init * 0.82, -1e-9, -1e-9, -full_w * 0.04, -full_h * 0.04]
+                hi_list = [f_init * 1.18, 1e-9, 1e-9, full_w * 0.04, full_h * 0.04]
+            else:
+                x0_list = [float(f_init), float(k1_init), 0.0, 0.0, 0.0]
+                lo_list = [f_init * 0.82, -0.35, -0.25, -full_w * 0.04, -full_h * 0.04]
+                hi_list = [f_init * 1.18, 0.25, 0.25, full_w * 0.04, full_h * 0.04]
         else:
             x0_list, lo_list, hi_list = [], [], []
 

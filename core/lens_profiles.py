@@ -66,9 +66,9 @@ class LensCorrectionProfile:
     k3: float = 0.0
     p1: float = 0.0
     p2: float = 0.0
-    # Aberración cromática transversal (opcional, deltas respecto a canal G)
-    tca_red: tuple[float, float, float] | None = None
-    tca_blue: tuple[float, float, float] | None = None
+    # Aberración cromática transversal (opcional: (scale_factor, d1, d2, d3) respecto a G)
+    tca_red: tuple[float, ...] | None = None
+    tca_blue: tuple[float, ...] | None = None
     # Viñeteo radial (opcional, ignorado en backend si hay Master Flat)
     vignette_coeffs: tuple[float, float, float] | None = None
     lcp_path: str | None = None
@@ -238,19 +238,16 @@ def _lcp_float(elem: ET.Element, name: str, default: float | None = None) -> flo
         return default
 
 
-def _parse_tca_block(block: ET.Element | None) -> tuple[float, float, float] | None:
+def _parse_tca_block(block: ET.Element | None) -> tuple[float, float, float, float] | None:
     if block is None:
         return None
+    sf = _lcp_float(block, "ScaleFactor")
     p1 = _lcp_float(block, "RadialDistortParam1")
     p2 = _lcp_float(block, "RadialDistortParam2", 0.0)
     p3 = _lcp_float(block, "RadialDistortParam3", 0.0)
-    if p1 is None:
-        # Algunos .lcp usan ScaleFactor en lugar de polinomio radial
-        sf = _lcp_float(block, "ScaleFactor")
-        if sf is None:
-            return None
-        return (sf - 1.0, 0.0, 0.0)
-    return (p1, p2 or 0.0, p3 or 0.0)
+    if sf is None and p1 is None:
+        return None
+    return (1.0 if sf is None else sf, p1 or 0.0, p2 or 0.0, p3 or 0.0)
 
 
 def parse_lcp_file(
@@ -301,7 +298,7 @@ def parse_lcp_file(
         tca_red = _parse_tca_block(_lcp_find_child(geom, "ChromaticRedGreenModel"))
         tca_blue = _parse_tca_block(_lcp_find_child(geom, "ChromaticBlueGreenModel"))
 
-        vig_block = _lcp_find_child(desc, "VignetteModel")
+        vig_block = _lcp_find_child(geom, "VignetteModel") or _lcp_find_child(desc, "VignetteModel")
         vignette_coeffs: tuple[float, float, float] | None = None
         if vig_block is not None:
             v1 = _lcp_float(vig_block, "VignetteModelParam1")

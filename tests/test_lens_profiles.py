@@ -128,8 +128,8 @@ def test_parse_lcp_perspective_tca_vignette(tmp_path: Path):
     assert p0.k1 == pytest.approx(-0.08)
     assert p0.k2 == pytest.approx(0.012)
     assert p0.p1 == pytest.approx(0.0002)
-    assert p0.tca_red == pytest.approx((0.0004, -0.0001, 0.0))
-    assert p0.tca_blue == pytest.approx((-0.0005, 0.0001, 0.0))
+    assert p0.tca_red == pytest.approx((1.0, 0.0004, -0.0001, 0.0))
+    assert p0.tca_blue == pytest.approx((1.0, -0.0005, 0.0001, 0.0))
     assert p0.vignette_coeffs == pytest.approx((-0.45, 0.12, -0.02))
 
 

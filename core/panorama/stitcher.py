@@ -307,8 +307,9 @@ def stitch_nightscape_panorama(
                             full_w,
                             full_h,
                             focal_full,
-                            k1_med,
+                            0.0 if getattr(settings, "lens_config", None) else k1_med,
                             anchor_idx=anchor_idx,
+                            lock_radial_distortion=bool(getattr(settings, "lens_config", None)),
                         )
                         focal_work = focal_full / scale_to_full
                         half_fov_v = float(np.arctan(0.5 * full_h / max(100.0, focal_full)))
@@ -411,6 +412,7 @@ def stitch_nightscape_panorama(
                     focal_full,
                     0.0,
                     anchor_idx=best_anchor,
+                    lock_radial_distortion=bool(getattr(settings, "lens_config", None)),
                 )
                 focal_work = focal_full / scale_to_full
                 half_fov_v = float(np.arctan(0.5 * full_h / max(100.0, focal_full)))

@@ -53,7 +53,7 @@ impl DistortionParams {
         dst_x: f64,
         dst_y: f64,
         crop_scale: f64,
-        tca: (f64, f64, f64),
+        tca: (f64, f64, f64, f64),
     ) -> (f32, f32) {
         let eff_x = self.cx + (dst_x - self.cx) / crop_scale;
         let eff_y = self.cy + (dst_y - self.cy) / crop_scale;
@@ -62,7 +62,7 @@ impl DistortionParams {
         let r2 = xn * xn + yn * yn;
         let r4 = r2 * r2;
         let r6 = r4 * r2;
-        let tca_scale = 1.0 + tca.0 * r2 + tca.1 * r4 + tca.2 * r6;
+        let tca_scale = tca.0 + tca.1 * r2 + tca.2 * r4 + tca.3 * r6;
         let xt = xn * tca_scale;
         let yt = yn * tca_scale;
         let rt2 = xt * xt + yt * yt;
@@ -215,6 +215,18 @@ pub struct LensRemapGrid {
     vig_gain: Option<Vec<f32>>,
 }
 
+fn parse_tca_tuple(vals: Option<Vec<f64>>) -> PyResult<Option<(f64, f64, f64, f64)>> {
+    match vals {
+        None => Ok(None),
+        Some(v) if v.len() == 3 => Ok(Some((1.0, v[0], v[1], v[2]))),
+        Some(v) if v.len() == 4 => Ok(Some((v[0], v[1], v[2], v[3]))),
+        Some(v) => Err(pyo3::exceptions::PyValueError::new_err(format!(
+            "TCA debe tener 3 o 4 coeficientes, recibió {}",
+            v.len()
+        ))),
+    }
+}
+
 #[pymethods]
 impl LensRemapGrid {
     #[new]
@@ -249,12 +261,14 @@ impl LensRemapGrid {
         k3: f64,
         p1: f64,
         p2: f64,
-        tca_red: Option<(f64, f64, f64)>,
-        tca_blue: Option<(f64, f64, f64)>,
+        tca_red: Option<Vec<f64>>,
+        tca_blue: Option<Vec<f64>>,
         vignette_coeffs: Option<(f64, f64, f64)>,
         auto_crop: bool,
         apply_vignette: bool,
     ) -> PyResult<Self> {
+        let tca_red_parsed = parse_tca_tuple(tca_red)?;
+        let tca_blue_parsed = parse_tca_tuple(tca_blue)?;
         if width == 0 || height == 0 {
             return Err(pyo3::exceptions::PyValueError::new_err(
                 "width y height deben ser > 0",
@@ -318,7 +332,7 @@ impl LensRemapGrid {
                 });
         }
 
-        let grid_r = tca_red.map(|tr| {
+        let grid_r = tca_red_parsed.map(|tr| {
             let mut buf = vec![(0.0f32, 0.0f32); total];
             buf.par_chunks_mut(width).enumerate().for_each(|(y, row)| {
                 let yf = y as f64;
@@ -329,7 +343,7 @@ impl LensRemapGrid {
             buf
         });
 
-        let grid_b = tca_blue.map(|tb| {
+        let grid_b = tca_blue_parsed.map(|tb| {
             let mut buf = vec![(0.0f32, 0.0f32); total];
             buf.par_chunks_mut(width).enumerate().for_each(|(y, row)| {
                 let yf = y as f64;
