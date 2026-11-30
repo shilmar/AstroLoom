@@ -141,6 +141,15 @@ def stitch_nightscape_panorama(
             small = cv2.resize(u8, (u8.shape[1] // 4, u8.shape[0] // 4), interpolation=cv2.INTER_AREA)
             del img_f, u8
 
+        if getattr(settings, "lens_config", None):
+            from core.lens_profiles import apply_lens_correction_to_frame
+            sm_f = small.astype(np.float32) * (1.0 / 255.0)
+            sm_f = apply_lens_correction_to_frame(sm_f, settings.lens_config)
+            if (sm_f < 0.0).any():
+                sm_f = np.where(sm_f < 0.0, 0.0, sm_f)
+            small = (np.clip(sm_f, 0.0, 1.0) * 255.0).astype(np.uint8)
+            del sm_f
+
         # Preservar miniatura limpia para borrador rápido sin distorsión CLAHE de detección
         if clean_imgs_small is not None:
             clean_imgs_small.append(small.copy())

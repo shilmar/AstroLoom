@@ -121,3 +121,12 @@ def test_acr_disk_cache_avoids_rescan(tmp_path: Path):
     # Segunda instancia reutiliza el índice en disco sin re-parsear
     mgr2 = LensProfileManager(local_dir=tmp_path / "local", acr_dirs=[acr_dir], extra_local_dirs=[], cache_path=cache_file)
     assert mgr2.refresh_index() == 1
+
+
+def test_lens_remap_scale_invariance_for_panorama_preview():
+    import astroloom_rs
+
+    # La escala normalizada debe producir el mismo crop_scale en miniatura y en alta resolución
+    g_full = astroloom_rs.LensRemapGrid(400, 300, 0.5, 0.5, 0.62, 0.62, 0.12, 0.02, 0.0, 0.0, 0.0, None, None, None, True, False)
+    g_small = astroloom_rs.LensRemapGrid(100, 75, 0.5, 0.5, 0.62, 0.62, 0.12, 0.02, 0.0, 0.0, 0.0, None, None, None, True, False)
+    assert g_full.crop_scale == pytest.approx(g_small.crop_scale, abs=1e-3)
