@@ -803,13 +803,15 @@ def compute_tps_remap_grid(
     
     Guarded with spatial cell binning and strict physical limits (< 10.0 px) to prevent divergence.
     """
-    if len(src_pts) < min_inliers:
+    src_2d = np.ascontiguousarray(src_pts, dtype=np.float32).reshape(-1, 2)
+    dst_2d = np.ascontiguousarray(dst_pts, dtype=np.float32).reshape(-1, 2)
+    if len(src_2d) < min_inliers:
         return None
 
     # Motor nativo fusionado en Rust sin asignación de matrices temporales ni scipy
     return astroloom_rs.compute_tps_remap_grid_rs(
-        np.ascontiguousarray(src_pts, dtype=np.float32),
-        np.ascontiguousarray(dst_pts, dtype=np.float32),
+        src_2d,
+        dst_2d,
         np.ascontiguousarray(H_matrix, dtype=np.float64),
         int(w), int(h), int(grid_size), int(min_inliers)
     )

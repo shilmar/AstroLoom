@@ -2187,6 +2187,7 @@ class MaskCanvas(QWidget):
     def _paint_surface(self, painter: QPainter) -> None:
         gl_base_drawn = self._is_gl_base_drawn()
         if not gl_base_drawn:
+            self._ensure_base_pixmap()
             painter.fillRect(self.rect(), QColor("#0a0a0b"))
         if not self.base_pixmap or self.base_pixmap.isNull():
             painter.setPen(QColor(130, 130, 130))

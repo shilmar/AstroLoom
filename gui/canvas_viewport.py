@@ -301,7 +301,9 @@ if HAS_QOPENGL_WIDGET:
                 return
 
             key = (id(arr), arr.shape[0], arr.shape[1], str(arr.dtype))
-            if self._after_key != key:
+            # Only reuse the cached texture when a LUT is supplied (immutable u16 scrubbing);
+            # direct u8 frames (e.g. tiled 1:1 mosaic, scrub buffers) are updated in-place.
+            if lut_u8 is None or self._after_key != key:
                 self._after_arr = _normalize_rgb_array(arr)
                 self._after_key = (id(arr), self._after_arr.shape[0], self._after_arr.shape[1], str(self._after_arr.dtype))
                 self._after_dirty = True
@@ -329,7 +331,7 @@ if HAS_QOPENGL_WIDGET:
                 return
 
             key = (id(arr), arr.shape[0], arr.shape[1], str(arr.dtype))
-            if self._before_key != key:
+            if lut_u8 is None or self._before_key != key:
                 self._before_arr = _normalize_rgb_array(arr)
                 self._before_key = (id(arr), self._before_arr.shape[0], self._before_arr.shape[1], str(self._before_arr.dtype))
                 self._before_dirty = True
