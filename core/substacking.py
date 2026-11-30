@@ -75,7 +75,8 @@ def _detect_single_frame_features(
     sky_mask: Optional[np.ndarray],
     master_dark: Optional[np.ndarray],
     master_flat: Optional[np.ndarray],
-    master_bias: Optional[np.ndarray]
+    master_bias: Optional[np.ndarray],
+    lens_config: Optional[Dict[str, Any]] = None,
 ) -> Tuple[int, Optional[List[Any]], Optional[np.ndarray], Optional[np.ndarray]]:
     """
     Tarea multihilo: carga y calibra la toma, detecta estrellas en el cielo y devuelve keypoints/descriptores.
@@ -89,6 +90,10 @@ def _detect_single_frame_features(
         )
         calibrated = calibrate_light(raw_f32, master_dark=master_dark, master_flat=master_flat, master_bias=master_bias)
         del raw_f32
+
+        if lens_config is not None:
+            from core.lens_profiles import apply_lens_correction_to_frame
+            calibrated = apply_lens_correction_to_frame(calibrated, lens_config)
 
         # Redimensionar máscara al tamaño de la toma si difiere
         h, w = calibrated.shape[:2]
@@ -113,7 +118,8 @@ def compute_adjacent_homographies(
     master_bias: Optional[np.ndarray] = None,
     cpu_workers: int = 4,
     progress_callback: Optional[Callable[[int, str], None]] = None,
-    abort_flag: Optional[Callable[[], bool]] = None
+    abort_flag: Optional[Callable[[], bool]] = None,
+    lens_config: Optional[Dict[str, Any]] = None,
 ) -> List[np.ndarray]:
     """
     Calcula la cadena de homografías entre fotogramas consecutivos adyacentes de forma concurrente multihilo:
@@ -177,7 +183,7 @@ def compute_adjacent_homographies(
         while next_submit < n_files and len(in_flight) < max_in_flight:
             fut = executor.submit(
                 _detect_single_frame_features,
-                next_submit, files[next_submit], sky_mask, master_dark, master_flat, master_bias
+                next_submit, files[next_submit], sky_mask, master_dark, master_flat, master_bias, lens_config
             )
             in_flight[fut] = next_submit
             next_submit += 1
@@ -205,7 +211,7 @@ def compute_adjacent_homographies(
                 if next_submit < n_files:
                     nfut = executor.submit(
                         _detect_single_frame_features,
-                        next_submit, files[next_submit], sky_mask, master_dark, master_flat, master_bias
+                        next_submit, files[next_submit], sky_mask, master_dark, master_flat, master_bias, lens_config
                     )
                     in_flight[nfut] = next_submit
                     next_submit += 1
@@ -290,7 +296,9 @@ def run_rolling_substack(
     cpu_workers: int = 4,
     progress_callback: Optional[Callable[[int, str], None]] = None,
     frame_preview_callback: Optional[Callable[[int, np.ndarray], None]] = None,
-    abort_flag: Optional[Callable[[], bool]] = None
+    abort_flag: Optional[Callable[[], bool]] = None,
+    lens_config: Optional[Dict[str, Any]] = None,
+    mask_already_lens_corrected: bool = False,
 ) -> Tuple[str, Dict[str, Any]]:
     """
     Ejecuta el pipeline optimizado de Apilado de Ventana Deslizante (Rolling Stacker).
@@ -320,6 +328,10 @@ def run_rolling_substack(
     if bias_files and master_dark is None:
         master_bias = create_master_bias(bias_files)
 
+    lens_cfg = dict(lens_config) if isinstance(lens_config, dict) else None
+    if lens_cfg is not None and master_flat is not None and lens_cfg.get("apply_vignette", False):
+        lens_cfg["apply_vignette"] = False
+
     # 2. Resolución objetivo del vídeo y factores de escala
     sample_h, sample_w = get_image_dimensions(files[0])
     tw, th = compute_target_video_dims(sample_w, sample_h, video_resolution)
@@ -339,6 +351,10 @@ def run_rolling_substack(
         mask_2d = mask.astype(np.float32)
         if mask_2d.ndim == 3:
             mask_2d = mask_2d[:, :, 0]
+        if lens_cfg is not None and not mask_already_lens_corrected:
+            from core.lens_profiles import apply_lens_correction_to_mask
+            mask_2d = apply_lens_correction_to_mask(mask_2d, lens_cfg)
+            mask = mask_2d
         if mask_2d.shape[:2] != (th, tw):
             mask_2d = cv2.resize(mask_2d, (tw, th), interpolation=cv2.INTER_LINEAR)
         mask_2d = np.clip(mask_2d, 0.0, 1.0)
@@ -356,7 +372,8 @@ def run_rolling_substack(
         master_bias=master_bias,
         cpu_workers=cpu_workers,
         progress_callback=progress_callback,
-        abort_flag=abort_flag
+        abort_flag=abort_flag,
+        lens_config=lens_cfg,
     )
 
     if abort_flag and abort_flag():
@@ -424,6 +441,9 @@ def run_rolling_substack(
                     )
                     f_cal = calibrate_light(f_raw, master_dark=master_dark, master_flat=master_flat, master_bias=master_bias)
                     del f_raw
+                    if lens_cfg is not None:
+                        from core.lens_profiles import apply_lens_correction_to_frame
+                        f_cal = apply_lens_correction_to_frame(f_cal, lens_cfg)
                     if is_scaled:
                         f_cal = cv2.resize(f_cal, (tw, th), interpolation=cv2.INTER_AREA)
                     frame_cache[idx] = f_cal.astype(np.float32)

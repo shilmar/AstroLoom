@@ -1434,7 +1434,7 @@ def export_layered_psd(
 
 
 # -------------------------------------------------------------------------
-# Serialización y Gestión de Sesiones de Collage (.ecollage)
+# Serialización y Gestión de Sesiones de Collage (.clgloom)
 # -------------------------------------------------------------------------
 def save_eclipse_collage_session(
     filepath: str,
@@ -1443,7 +1443,7 @@ def save_eclipse_collage_session(
     mode: str = "solar"
 ) -> bool:
     """
-    Guarda la sesión completa del collage de eclipses en formato JSON (.ecollage).
+    Guarda la sesión completa del collage de eclipses en formato JSON (.clgloom).
     Almacena todos los cálculos de análisis, métricas subpíxel, trepidación,
     porcentajes de ocultación, tomas seleccionadas y parámetros de maquetación.
     """
@@ -1481,7 +1481,7 @@ def save_eclipse_collage_session(
 
 def load_eclipse_collage_session(filepath: str) -> Tuple[List[EclipseFrameMetadata], Dict[str, Any], str]:
     """
-    Carga una sesión de collage guardada (.ecollage).
+    Carga una sesión de collage guardada (.clgloom).
     Restaura todos los metadatos analizados y las configuraciones sin tener
     que reanalizar los archivos en disco.
     

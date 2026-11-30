@@ -165,7 +165,7 @@ class StackerTab(QWidget):
         left_layout.setSpacing(12)
 
         # SECCIÓN 1: Gestión de Sesión / Proyecto
-        self.grp_project = CollapsibleSection("1. Sesión y Proyecto (.mwstack)", icon_name="save")
+        self.grp_project = CollapsibleSection("1. Sesión y Proyecto (.stackloom)", icon_name="save")
         proj_layout = self.grp_project.content_layout
         proj_layout.setContentsMargins(10, 8, 10, 10)
         proj_layout.setSpacing(8)
@@ -390,6 +390,14 @@ class StackerTab(QWidget):
         self.tabs_files.currentChanged.connect(self._on_files_tab_changed)
 
         left_layout.addWidget(self.grp_files)
+
+        # SECCIÓN 2b: Corrección Óptica de Lente (.lcp)
+        self.grp_lens = CollapsibleSection("Corrección Óptica de Lente (.lcp)", is_expanded=False, icon_name="camera")
+        self.lens_widget = LensProfileWidget(show_preview_button=True)
+        self.lens_widget.preview_toggled.connect(self._on_lens_preview_toggled)
+        self.grp_lens.content_layout.setContentsMargins(10, 8, 10, 10)
+        self.grp_lens.content_layout.addWidget(self.lens_widget)
+        left_layout.addWidget(self.grp_lens)
 
         # SECCIÓN 3: Parámetros de Integración / Salida
         self.grp_settings = CollapsibleSection("3. Parámetros de Integración / Salida", icon_name="sliders")
@@ -655,14 +663,6 @@ class StackerTab(QWidget):
         set_layout.addWidget(self.chk_weighted_stack)
 
         left_layout.addWidget(self.grp_settings)
-
-        # SECCIÓN 3b: Corrección Óptica de Lente (.lcp)
-        self.grp_lens = CollapsibleSection("Corrección Óptica de Lente (.lcp)", is_expanded=False, icon_name="camera")
-        self.lens_widget = LensProfileWidget(show_preview_button=True)
-        self.lens_widget.preview_toggled.connect(self._on_lens_preview_toggled)
-        self.grp_lens.content_layout.setContentsMargins(10, 8, 10, 10)
-        self.grp_lens.content_layout.addWidget(self.lens_widget)
-        left_layout.addWidget(self.grp_lens)
 
         # SECCIÓN 4: Antipolución en Apilado
         self.grp_stack_lp = CollapsibleSection("4. Reducción de Polución Lumínica", icon_name="sparkles")
@@ -1071,6 +1071,11 @@ class StackerTab(QWidget):
             self.current_ref_path = None
             self.clear_mask()
             self.canvas.clear_image()
+            self._last_stack_geometry_corrected = False
+            self._last_stack_lens_profile_name = ""
+            self._pending_ai_lens_sig = None
+            if hasattr(self, "lens_widget"):
+                self.lens_widget.reset()
             self.log_message("Lista de Lights vaciada y máscara reiniciada.")
         elif idx == 1:
             self.table_widget_darks.clear_files()
@@ -1128,6 +1133,11 @@ class StackerTab(QWidget):
             self.current_ref_path = None
             self.clear_mask()
             self.canvas.clear_image()
+            self._last_stack_geometry_corrected = False
+            self._last_stack_lens_profile_name = ""
+            self._pending_ai_lens_sig = None
+            if hasattr(self, "lens_widget"):
+                self.lens_widget.reset()
         self._update_culling_summary_label()
 
     def _on_light_file_double_clicked(self, row: int, filepath: str):
@@ -1553,26 +1563,6 @@ class StackerTab(QWidget):
         finally:
             self.unsetCursor()
 
-    def _on_lens_preview_toggled(self, enabled: bool):
-        raw_ref = getattr(self, "_ref_canvas_raw", None)
-        if raw_ref is None:
-            return
-        if not enabled:
-            self.canvas.load_image(raw_ref)
-            return
-        cfg = self.lens_widget.build_lens_config() if hasattr(self, "lens_widget") else None
-        if not cfg:
-            return
-        from core.lens_profiles import apply_lens_correction_to_frame
-        self.setCursor(Qt.WaitCursor)
-        try:
-            preview = apply_lens_correction_to_frame(raw_ref, cfg)
-            if (preview < 0.0).any():
-                preview = np.where(preview < 0.0, 0.0, preview)
-            self.canvas.load_image(preview)
-        finally:
-            self.unsetCursor()
-
     def apply_direct_brush(self):
         """Aplica los trazos dibujados directamente sobre la máscara actual (aditivo/sustractivo)."""
         if self.canvas.orig_rgb is None or self.computed_mask is None:
@@ -1663,11 +1653,11 @@ class StackerTab(QWidget):
     def save_project_as(self):
         cfg = load_config()
         default_dir = cfg.get("sessions_dir", os.getcwd())
-        default_file = os.path.join(default_dir, "mi_sesion.mwstack")
+        default_file = os.path.join(default_dir, "mi_sesion.stackloom")
 
         p, _ = QFileDialog.getSaveFileName(
             self, "Guardar Sesión de Apilado", default_file,
-            "Astro Session (*.mwstack *.json)"
+            "Astro Session (*.stackloom *.mwstack *.json)"
         )
         if not p:
             return
@@ -1679,7 +1669,7 @@ class StackerTab(QWidget):
 
         p, _ = QFileDialog.getOpenFileName(
             self, "Cargar Sesión de Apilado", default_dir,
-            "Astro Session (*.mwstack *.json)"
+            "Astro Session (*.stackloom *.mwstack *.json)"
         )
         if not p:
             return
@@ -1689,6 +1679,11 @@ class StackerTab(QWidget):
 
             self.clear_mask()
             self.canvas.clear_image()
+            self._last_stack_geometry_corrected = False
+            self._last_stack_lens_profile_name = ""
+            self._pending_ai_lens_sig = None
+            if hasattr(self, "lens_widget"):
+                self.lens_widget.reset()
 
             valid_lights = [fpath for fpath in data.get("light_frames", []) if os.path.exists(fpath)]
             valid_darks = [fpath for fpath in data.get("dark_frames", []) if os.path.exists(fpath)]
@@ -1763,6 +1758,11 @@ class StackerTab(QWidget):
                 self.table_widget_lights.set_reference_index(0)
                 self.load_frame_to_canvas(self.lights_list[0])
 
+            self._last_stack_geometry_corrected = bool(params.get("geometry_corrected", False))
+            self._last_stack_lens_profile_name = str(params.get("lens_profile_name", "") or "")
+            if hasattr(self, "lens_widget"):
+                self.lens_widget.set_state(params.get("lens_state"))
+
             self._update_culling_summary_label()
 
             if loaded_mask is not None:
@@ -1827,7 +1827,10 @@ class StackerTab(QWidget):
             "linear_fit": self.chk_linear_fit.isChecked() if hasattr(self, 'chk_linear_fit') else True,
             "weighted_stacking": self.chk_weighted_stack.isChecked() if hasattr(self, 'chk_weighted_stack') else True,
             "lp_method_idx": self.combo_lp_algo.currentIndex(),
-            "lp_strength": self.slider_stack_lp.value()
+            "lp_strength": self.slider_stack_lp.value(),
+            "geometry_corrected": bool(getattr(self, "_last_stack_geometry_corrected", False)),
+            "lens_profile_name": str(getattr(self, "_last_stack_lens_profile_name", "") or ""),
+            "lens_state": self.lens_widget.get_state() if hasattr(self, "lens_widget") else None,
         }
 
         self.project_mgr.save(filepath, mask_array=self.computed_mask)
@@ -1854,6 +1857,11 @@ class StackerTab(QWidget):
 
         self.clear_mask()
         self.canvas.clear_image()
+        self._last_stack_geometry_corrected = False
+        self._last_stack_lens_profile_name = ""
+        self._pending_ai_lens_sig = None
+        if hasattr(self, "lens_widget"):
+            self.lens_widget.reset()
 
         self.combo_mode.setCurrentIndex(0)
         self.combo_ground.setCurrentIndex(0)
@@ -1978,6 +1986,9 @@ class StackerTab(QWidget):
             "lens_config": lens_cfg,
             "mask_already_lens_corrected": mask_already_corrected,
         }
+
+        self._last_stack_geometry_corrected = bool(lens_cfg)
+        self._last_stack_lens_profile_name = str(lens_cfg.get("lens_name", "")) if lens_cfg else ""
 
         self.worker = StackingWorker(cfg)
         self.worker.progress_changed.connect(self.on_progress_changed)
@@ -2142,6 +2153,13 @@ class StackerTab(QWidget):
         else:
             mask_already_corrected = False
 
+        lens_cfg = self.lens_widget.build_lens_config() if hasattr(self, "lens_widget") else None
+        mask_already_corrected = False
+        mask_sig = getattr(self, "_pending_ai_lens_sig", None)
+        if lens_cfg is not None and mask_sig is not None:
+            from core.lens_profiles import lens_config_signature
+            mask_already_corrected = (mask_sig == lens_config_signature(lens_cfg))
+
         cfg = {
             "files": active_lights,
             "output_video_path": out_path,
@@ -2160,7 +2178,9 @@ class StackerTab(QWidget):
             "video_resolution": self.combo_sub_res.currentData() or "1080p",
             "save_frames": save_frames,
             "frames_dir": frames_dir,
-            "cpu_workers": int(app_cfg.get("cpu_workers", max(1, (os.cpu_count() or 4) - 1)))
+            "cpu_workers": int(app_cfg.get("cpu_workers", max(1, (os.cpu_count() or 4) - 1))),
+            "lens_config": lens_cfg,
+            "mask_already_lens_corrected": mask_already_corrected,
         }
 
         self.worker = SubstackingWorker(cfg)

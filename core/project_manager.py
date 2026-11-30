@@ -1,5 +1,5 @@
 """
-core/project_manager.py - Gestor de proyectos y sesiones de apilado (.mwstack).
+core/project_manager.py - Gestor de proyectos y sesiones de apilado (.stackloom).
 Guarda metadatos en JSON y máscaras continuas de 16 bits asociadas.
 """
 from typing import Any, Dict, Optional, Tuple
@@ -38,7 +38,7 @@ class ProjectManager:
 
     def save(self, filepath: str, mask_array: Optional[np.ndarray] = None) -> bool:
         """
-        Guarda la sesión en un archivo JSON (.mwstack).
+        Guarda la sesión en un archivo JSON (.stackloom).
         Si se suministra mask_array, la exporta como PNG de 16 bits en la subcarpeta
         de máscaras configurada ('masks_dir') o en 'mascaras/' relativa al proyecto.
         """

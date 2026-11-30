@@ -186,7 +186,7 @@ class SettingsTab(QWidget):
 
         # Sesiones
         box_sess, self.txt_sessions = make_dir_row(
-            "Carpeta de Sesiones (.mwstack y máscaras):", 
+            "Carpeta de Sesiones (.stackloom y máscaras):", 
             "sessions_dir", 
             "Seleccionar Carpeta de Sesiones"
         )

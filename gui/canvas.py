@@ -92,6 +92,7 @@ class MaskCanvas(QWidget):
         self.orig_rgb: Optional[np.ndarray] = None
         self.base_pixmap: Optional[QPixmap] = None
         self.scribble_pixmap: Optional[QPixmap] = None
+        self._scribble_full_shape: Optional[Tuple[int, int]] = None
         self.refined_overlay: Optional[QPixmap] = None
         self._mask_overlay_buf: Optional[np.ndarray] = None
         self._mask_overlay_qimage: Optional[QImage] = None
@@ -312,12 +313,7 @@ class MaskCanvas(QWidget):
             self.enable_masking = enabled
             if enabled:
                 # Asegurar inicialización de la capa de trazos adaptada al tamaño actual
-                if self.base_pixmap and not self.base_pixmap.isNull():
-                    w = self.base_pixmap.width()
-                    h = self.base_pixmap.height()
-                    if self.scribble_pixmap is None or self.scribble_pixmap.size() != self.base_pixmap.size():
-                        self.scribble_pixmap = QPixmap(w, h)
-                        self.scribble_pixmap.fill(Qt.transparent)
+                self._ensure_scribble_pixmap()
                 # Desactivar herramientas excluyentes
                 if self.crop_mode:
                     self.set_crop_mode(False)
@@ -347,6 +343,7 @@ class MaskCanvas(QWidget):
     def clear_all_masking(self) -> None:
         """Elimina la máscara calculada y todos los trazos dibujados."""
         self.clear_scribbles()
+        self._scribble_full_shape = None
         self.clear_mask()
         self.layer_brush_mask = None
         self._stroke_start_mask = None
@@ -426,9 +423,7 @@ class MaskCanvas(QWidget):
 
         # Ajustar dimensiones de capas auxiliares si la resolución ha cambiado
         if self.enable_masking:
-            if self.scribble_pixmap is None or self.scribble_pixmap.size() != self.base_pixmap.size():
-                self.scribble_pixmap = QPixmap(w, h)
-                self.scribble_pixmap.fill(Qt.transparent)
+            self._ensure_scribble_pixmap()
 
         # Si hay una máscara previa activa, regenerar el overlay únicamente si la resolución ha cambiado
         if self.last_mask_array is not None and self.show_mask_overlay:
@@ -1885,23 +1880,128 @@ class MaskCanvas(QWidget):
                 return
         super().wheelEvent(event)
 
+    def _ensure_scribble_pixmap(self) -> None:
+        """Crea o redimensiona scribble_pixmap en coordenadas de imagen completa sin perder trazos en zoom/pan."""
+        if not self.base_pixmap or self.base_pixmap.isNull():
+            return
+
+        if self.external_zoom_handler:
+            full_shape = self.external_full_shape
+            if full_shape is not None and full_shape[0] > 0 and full_shape[1] > 0:
+                h_f, w_f = int(full_shape[0]), int(full_shape[1])
+                max_dim = 1600
+                if max(w_f, h_f) > max_dim:
+                    ratio = float(max_dim) / float(max(w_f, h_f))
+                    tw = max(1, int(round(w_f * ratio)))
+                    th = max(1, int(round(h_f * ratio)))
+                else:
+                    tw, th = w_f, h_f
+
+                if self.scribble_pixmap is not None and not self.scribble_pixmap.isNull():
+                    if self._scribble_full_shape == (h_f, w_f):
+                        return
+                    if self.scribble_pixmap.size().width() == tw and self.scribble_pixmap.size().height() == th:
+                        self._scribble_full_shape = (h_f, w_f)
+                        return
+
+                self.scribble_pixmap = QPixmap(tw, th)
+                self.scribble_pixmap.fill(Qt.transparent)
+                self._scribble_full_shape = (h_f, w_f)
+                return
+
+            # Sin external_full_shape aún (ej. restore_base_pixmap), conservar trazos existentes
+            if self.scribble_pixmap is not None and not self.scribble_pixmap.isNull():
+                return
+            self.scribble_pixmap = QPixmap(self.base_pixmap.width(), self.base_pixmap.height())
+            self.scribble_pixmap.fill(Qt.transparent)
+        else:
+            w, h = self.base_pixmap.width(), self.base_pixmap.height()
+            if self.scribble_pixmap is None or self.scribble_pixmap.isNull() or self.scribble_pixmap.size() != self.base_pixmap.size():
+                self.scribble_pixmap = QPixmap(w, h)
+                self.scribble_pixmap.fill(Qt.transparent)
+
+    def _draw_scribbles(self, painter: QPainter, target_rect: QRectF, source_rect: QRectF) -> None:
+        """Dibuja scribble_pixmap alineado con la geometría actual (Fit, draft o recorte Zoom 1:1)."""
+        if not (self.enable_masking and self.show_scribbles and self.scribble_pixmap and not self.scribble_pixmap.isNull()):
+            return
+        if not self.base_pixmap or self.base_pixmap.isNull():
+            return
+
+        sw = float(self.scribble_pixmap.width())
+        sh = float(self.scribble_pixmap.height())
+
+        if self.is_zoomed and self.external_zoom_handler and self.external_crop_rect is not None and self.external_full_shape is not None:
+            x1, y1, _, _ = self.external_crop_rect
+            h_f, w_f = self.external_full_shape
+            if w_f > 0 and h_f > 0:
+                sx = sw / float(w_f)
+                sy = sh / float(h_f)
+                scribble_src = QRectF(
+                    (float(x1) + source_rect.x()) * sx,
+                    (float(y1) + source_rect.y()) * sy,
+                    source_rect.width() * sx,
+                    source_rect.height() * sy,
+                )
+                painter.drawPixmap(target_rect, self.scribble_pixmap, scribble_src)
+                return
+
+        bw = float(self.base_pixmap.width())
+        bh = float(self.base_pixmap.height())
+        if bw > 0 and bh > 0 and (sw != bw or sh != bh):
+            sx = sw / bw
+            sy = sh / bh
+            scribble_src = QRectF(
+                source_rect.x() * sx,
+                source_rect.y() * sy,
+                source_rect.width() * sx,
+                source_rect.height() * sy,
+            )
+            painter.drawPixmap(target_rect, self.scribble_pixmap, scribble_src)
+        else:
+            painter.drawPixmap(target_rect, self.scribble_pixmap, source_rect)
+
     def paint_on_scribble(self, p1: QPoint, p2: QPoint) -> None:
         """Dibuja un trazo o punto continuo sobre la capa de semillas de segmentación."""
         _, _, scale = self.get_render_geometry()
-        if scale <= 0 or not self.scribble_pixmap: 
+        if scale <= 0 or not self.base_pixmap or self.base_pixmap.isNull():
+            return
+        self._ensure_scribble_pixmap()
+        if not self.scribble_pixmap or self.scribble_pixmap.isNull():
             return
 
-        native_d = max(2, int((self.screen_brush_radius * 2) / scale))
+        sw = float(self.scribble_pixmap.width())
+        sh = float(self.scribble_pixmap.height())
+
+        if self.is_zoomed and self.external_zoom_handler and self.external_crop_rect is not None and self.external_full_shape is not None:
+            x1, y1, _, _ = self.external_crop_rect
+            h_f, w_f = self.external_full_shape
+            if w_f <= 0 or h_f <= 0:
+                return
+            sx = sw / float(w_f)
+            sy = sh / float(h_f)
+            sp1 = QPointF((float(x1) + float(p1.x())) * sx, (float(y1) + float(p1.y())) * sy)
+            sp2 = QPointF((float(x1) + float(p2.x())) * sx, (float(y1) + float(p2.y())) * sy)
+        else:
+            bw = float(self.base_pixmap.width())
+            bh = float(self.base_pixmap.height())
+            if bw <= 0 or bh <= 0:
+                return
+            sx = sw / bw
+            sy = sh / bh
+            sp1 = QPointF(float(p1.x()) * sx, float(p1.y()) * sy)
+            sp2 = QPointF(float(p2.x()) * sx, float(p2.y()) * sy)
+
+        native_d = max(1.5, ((self.screen_brush_radius * 2.0) / scale) * ((sx + sy) / 2.0))
         painter = QPainter(self.scribble_pixmap)
         painter.setRenderHint(QPainter.Antialiasing)
-        
+
         color = QColor(40, 240, 60, 70) if self.brush_mode == 2 else QColor(240, 40, 40, 70)
         painter.setPen(QPen(color, native_d, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-        
-        if p1 == p2:
-            painter.drawPoint(p1)
+
+        if sp1 == sp2:
+            painter.drawPoint(sp1)
         else:
-            painter.drawLine(p1, p2)
+            painter.drawLine(sp1, sp2)
         painter.end()
         self.update()
 
@@ -2259,8 +2359,7 @@ class MaskCanvas(QWidget):
                     painter.drawImage(target_rect, self._mask_overlay_qimage, source_rect)
                 elif self.refined_overlay and not self.refined_overlay.isNull() and self.refined_overlay.size() == self.base_pixmap.size():
                     painter.drawPixmap(target_rect, self.refined_overlay, source_rect)
-            if self.enable_masking and self.show_scribbles and self.scribble_pixmap and not self.scribble_pixmap.isNull():
-                painter.drawPixmap(target_rect, self.scribble_pixmap, source_rect)
+            self._draw_scribbles(painter, target_rect, source_rect)
             painter.restore()
 
             # 3. Línea Divisoria (Horizontal o Vertical)
@@ -2392,8 +2491,7 @@ class MaskCanvas(QWidget):
                 elif self.refined_overlay and not self.refined_overlay.isNull() and self.refined_overlay.size() == self.base_pixmap.size():
                     painter.drawPixmap(target_rect, self.refined_overlay, source_rect)
                 
-            if self.enable_masking and self.show_scribbles and self.scribble_pixmap and not self.scribble_pixmap.isNull():
-                painter.drawPixmap(target_rect, self.scribble_pixmap, source_rect)
+            self._draw_scribbles(painter, target_rect, source_rect)
 
         # Realimentación visual al arrastrar archivos sobre el visor
         if self._drag_hover:

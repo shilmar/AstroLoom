@@ -117,6 +117,7 @@ class LensProfileWidget(QWidget):
     config_changed = Signal()
     apply_requested = Signal(dict)
     preview_toggled = Signal(bool)
+    lock_state_changed = Signal(bool, str)
 
     def __init__(
         self,
@@ -177,6 +178,11 @@ class LensProfileWidget(QWidget):
         self.btn_import.setToolTip("Importa un perfil oficial .lcp a ~/.astroloom/lens_profiles/")
         self.btn_import.clicked.connect(self._on_import_clicked)
         filter_row.addWidget(self.btn_import)
+
+        self.btn_refresh = QPushButton("Refrescar")
+        self.btn_refresh.setToolTip("Reescanea las carpetas locales y de Adobe Camera Raw")
+        self.btn_refresh.clicked.connect(self._on_refresh_clicked)
+        filter_row.addWidget(self.btn_refresh)
         layout.addLayout(filter_row)
 
         # Selector de objetivo filtrado (con búsqueda editable y lista amplia)
@@ -217,8 +223,16 @@ class LensProfileWidget(QWidget):
             if self._show_preview_button:
                 self.btn_preview = QPushButton("Previsualizar")
                 self.btn_preview.setCheckable(True)
+                self.btn_preview.setStyleSheet(
+                    "QPushButton:checked {"
+                    "  background-color: #1d4ed8;"
+                    "  color: #ffffff;"
+                    "  border: 1px solid #60a5fa;"
+                    "  font-weight: bold;"
+                    "}"
+                )
                 self.btn_preview.setToolTip("Muestra una vista previa rápida con/sin corrección óptica")
-                self.btn_preview.toggled.connect(self.preview_toggled.emit)
+                self.btn_preview.toggled.connect(self._on_preview_btn_toggled)
                 btn_row.addWidget(self.btn_preview)
 
             if self._show_apply_button:
@@ -324,8 +338,50 @@ class LensProfileWidget(QWidget):
             if self.btn_preview is not None and self.btn_preview.isChecked():
                 self.btn_preview.blockSignals(True)
                 self.btn_preview.setChecked(False)
+                self.btn_preview.setText("Previsualizar")
                 self.btn_preview.blockSignals(False)
         self._refresh_ui_state()
+        self.lock_state_changed.emit(self._already_corrected, self._locked_profile_name)
+
+    def _on_preview_btn_toggled(self, checked: bool) -> None:
+        if self.btn_preview is not None:
+            self.btn_preview.setText("Vista previa ACTIVA" if checked else "Previsualizar")
+        self.preview_toggled.emit(checked)
+
+    def reset(self) -> None:
+        """Restablece el widget al estado inicial sin tomas ni perfil activo."""
+        self._has_master_flat = False
+        self._already_corrected = False
+        self._locked_profile_name = ""
+        self._last_exif = OpticalExifMetadata()
+        self._auto_profile = None
+        self._active_profile = None
+
+        for chk, default in (
+            (self.chk_enable, False),
+            (self.chk_tca, True),
+            (self.chk_vignette, False),
+            (self.chk_autocrop, True),
+        ):
+            chk.blockSignals(True)
+            chk.setChecked(default)
+            chk.blockSignals(False)
+
+        if self.btn_preview is not None:
+            was_checked = self.btn_preview.isChecked()
+            self.btn_preview.blockSignals(True)
+            self.btn_preview.setChecked(False)
+            self.btn_preview.setText("Previsualizar")
+            self.btn_preview.blockSignals(False)
+            if was_checked:
+                self.preview_toggled.emit(False)
+
+        if self._indexed_loaded:
+            self._populate_makes()
+            self._populate_combo()
+
+        self._refresh_ui_state()
+        self.lock_state_changed.emit(False, "")
 
     def _on_make_changed(self, _idx: int) -> None:
         self._ensure_indexed()
@@ -438,11 +494,25 @@ class LensProfileWidget(QWidget):
             if not active and self.btn_preview.isChecked():
                 self.btn_preview.blockSignals(True)
                 self.btn_preview.setChecked(False)
+                self.btn_preview.setText("Previsualizar")
                 self.btn_preview.blockSignals(False)
                 self.preview_toggled.emit(False)
 
         if self.btn_apply is not None:
             self.btn_apply.setEnabled(active)
+
+    def _on_refresh_clicked(self) -> None:
+        self._manager.refresh_index()
+        self._indexed_loaded = False
+        self._ensure_indexed()
+        if self._last_exif.lens_model or self._last_exif.model:
+            self._auto_profile = self._manager.resolve_for_exif(self._last_exif)
+            if self._active_profile is None and self._auto_profile is not None:
+                self._active_profile = self._auto_profile
+            self._populate_makes()
+            self._populate_combo()
+        self._refresh_ui_state()
+        self.config_changed.emit()
 
     def build_lens_config(self) -> Optional[dict]:
         """Devuelve el diccionario serializable para Rust/Worker o None si está desactivado."""
@@ -454,4 +524,48 @@ class LensProfileWidget(QWidget):
             apply_tca=self.chk_tca.isChecked(),
             apply_vignette=self.chk_vignette.isChecked(),
             auto_crop=self.chk_autocrop.isChecked(),
+        )
+
+    def get_state(self) -> dict:
+        """Serializa el estado del widget para guardarlo en sesiones (.stackloom / .panoloom)."""
+        return {
+            "enabled": bool(self.chk_enable.isChecked()),
+            "tca": bool(self.chk_tca.isChecked()),
+            "vignette": bool(self.chk_vignette.isChecked()),
+            "auto_crop": bool(self.chk_autocrop.isChecked()),
+            "profile_path": str(self._active_profile.lcp_path) if self._active_profile else "",
+            "lens_name": str(self._active_profile.lens_name) if self._active_profile else "",
+            "already_corrected": bool(self._already_corrected),
+            "locked_profile_name": str(self._locked_profile_name),
+        }
+
+    def set_state(self, state: Optional[dict]) -> None:
+        """Restaura el estado del widget desde una sesión guardada."""
+        if not isinstance(state, dict):
+            return
+        self._ensure_indexed()
+        target_path = str(state.get("profile_path", "") or "")
+        if target_path:
+            for idx in range(self.combo_profile.count()):
+                data = self.combo_profile.itemData(idx)
+                if isinstance(data, dict) and data.get("path") == target_path:
+                    self.combo_profile.blockSignals(True)
+                    self.combo_profile.setCurrentIndex(idx)
+                    self.combo_profile.blockSignals(False)
+                    self._on_combo_changed(idx)
+                    break
+
+        for chk, key, default in (
+            (self.chk_enable, "enabled", False),
+            (self.chk_tca, "tca", True),
+            (self.chk_vignette, "vignette", False),
+            (self.chk_autocrop, "auto_crop", True),
+        ):
+            chk.blockSignals(True)
+            chk.setChecked(bool(state.get(key, default)))
+            chk.blockSignals(False)
+
+        self.set_already_corrected(
+            bool(state.get("already_corrected", False)),
+            str(state.get("locked_profile_name", "") or ""),
         )

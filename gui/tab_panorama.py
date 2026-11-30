@@ -392,6 +392,17 @@ class PanoramaTab(QWidget):
         ingest_layout = self.sec_ingest.content_layout
         ingest_layout.setSpacing(6)
 
+        sess_bar = QHBoxLayout()
+        self.btn_save_sess = QPushButton("Guardar Sesión")
+        self.btn_save_sess.setIcon(get_icon("save", color="#a1a1aa"))
+        self.btn_save_sess.setStyleSheet(STYLE_SECONDARY_BTN)
+        self.btn_load_sess = QPushButton("Cargar Sesión")
+        self.btn_load_sess.setIcon(get_icon("folder", color="#a1a1aa"))
+        self.btn_load_sess.setStyleSheet(STYLE_SECONDARY_BTN)
+        sess_bar.addWidget(self.btn_save_sess)
+        sess_bar.addWidget(self.btn_load_sess)
+        ingest_layout.addLayout(sess_bar)
+
         btn_bar = QHBoxLayout()
         self.btn_add_files = QPushButton("Añadir Tomas")
         self.btn_add_files.setIcon(get_icon("plus", color="#a1a1aa"))
@@ -844,17 +855,6 @@ class PanoramaTab(QWidget):
         btn_row_exp.addWidget(self.btn_save_tiff, 1)
         btn_row_exp.addWidget(self.btn_to_developer, 1)
         proc_layout.addLayout(btn_row_exp)
-
-        sess_bar = QHBoxLayout()
-        self.btn_save_sess = QPushButton("Guardar Sesión")
-        self.btn_save_sess.setIcon(get_icon("save", color="#a1a1aa"))
-        self.btn_save_sess.setStyleSheet(STYLE_SECONDARY_BTN)
-        self.btn_load_sess = QPushButton("Cargar Sesión")
-        self.btn_load_sess.setIcon(get_icon("folder", color="#a1a1aa"))
-        self.btn_load_sess.setStyleSheet(STYLE_SECONDARY_BTN)
-        sess_bar.addWidget(self.btn_save_sess)
-        sess_bar.addWidget(self.btn_load_sess)
-        proc_layout.addLayout(sess_bar)
 
         left_layout.addWidget(self.sec_proc)
         left_layout.addStretch()
@@ -1394,6 +1394,9 @@ class PanoramaTab(QWidget):
             annotate_constellations=self.chk_annotate_constellations.isChecked() and self.chk_plate_solving.isChecked(),
         )
 
+        self._last_pano_geometry_corrected = bool(settings.lens_config)
+        self._last_pano_lens_profile_name = str(settings.lens_config.get("lens_name", "")) if settings.lens_config else ""
+
         self._last_progress_msg = ""
         self._set_processing_ui(True)
         self.progress_bar.setValue(0)
@@ -1663,8 +1666,8 @@ class PanoramaTab(QWidget):
         path, _ = QFileDialog.getSaveFileName(
             self,
             "Guardar Sesión de Panorámica",
-            "sesion_panoramica.panosess",
-            "Sesión Panorámica (*.panosess)"
+            "sesion_panoramica.panoloom",
+            "Sesión Panorámica (*.panoloom)"
         )
         if not path:
             return
@@ -1705,6 +1708,9 @@ class PanoramaTab(QWidget):
             "blend_bands": self.spin_bands.value(),
             "auto_crop": self.chk_auto_crop.isChecked(),
             "max_canvas_mp": self.combo_max_mp.currentData(),
+            "geometry_corrected": bool(getattr(self, "_last_pano_geometry_corrected", False)),
+            "lens_profile_name": str(getattr(self, "_last_pano_lens_profile_name", "") or ""),
+            "lens_state": self.lens_widget.get_state() if hasattr(self, "lens_widget") else None,
         }
 
         if save_panorama_session(path, session_data):
@@ -1719,7 +1725,7 @@ class PanoramaTab(QWidget):
             self,
             "Cargar Sesión de Panorámica",
             "",
-            "Sesión Panorámica (*.panosess)"
+            "Sesión Panorámica (*.panoloom *.panosess)"
         )
         if not path:
             return
@@ -1798,6 +1804,11 @@ class PanoramaTab(QWidget):
         idx_mp = self.combo_max_mp.findData(data.get("max_canvas_mp", 0))
         if idx_mp >= 0:
             self.combo_max_mp.setCurrentIndex(idx_mp)
+
+        self._last_pano_geometry_corrected = bool(data.get("geometry_corrected", False))
+        self._last_pano_lens_profile_name = str(data.get("lens_profile_name", "") or "")
+        if hasattr(self, "lens_widget"):
+            self.lens_widget.set_state(data.get("lens_state"))
 
         self._update_ingest_summary()
         self.log(f"Sesión de panorámica cargada exitosamente: {path} ({len(paths)} paneles restaurados).")

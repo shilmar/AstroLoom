@@ -298,7 +298,9 @@ def parse_lcp_file(
         tca_red = _parse_tca_block(_lcp_find_child(geom, "ChromaticRedGreenModel"))
         tca_blue = _parse_tca_block(_lcp_find_child(geom, "ChromaticBlueGreenModel"))
 
-        vig_block = _lcp_find_child(geom, "VignetteModel") or _lcp_find_child(desc, "VignetteModel")
+        vig_block = _lcp_find_child(geom, "VignetteModel")
+        if vig_block is None:
+            vig_block = _lcp_find_child(desc, "VignetteModel")
         vignette_coeffs: tuple[float, float, float] | None = None
         if vig_block is not None:
             v1 = _lcp_float(vig_block, "VignetteModelParam1")

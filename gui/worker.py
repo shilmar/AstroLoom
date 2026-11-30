@@ -757,7 +757,9 @@ class SubstackingWorker(QThread):
                 cpu_workers=int(self.config.get("cpu_workers", max(1, (os.cpu_count() or 4) - 1))),
                 progress_callback=self._on_progress,
                 frame_preview_callback=self._on_frame,
-                abort_flag=self.is_cancelled
+                abort_flag=self.is_cancelled,
+                lens_config=self.config.get("lens_config"),
+                mask_already_lens_corrected=bool(self.config.get("mask_already_lens_corrected", False)),
             )
 
             if not self._is_cancelled:

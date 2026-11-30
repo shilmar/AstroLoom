@@ -378,18 +378,18 @@ class EclipseCollageTab(QWidget):
         row_mode_sel.addWidget(self.combo_mode, stretch=1)
         box_files.addLayout(row_mode_sel)
 
-        # Botones de sesión .ecollage
+        # Botones de sesión .clgloom
         btn_row_sess = QHBoxLayout()
         self.btn_load_session = QPushButton("Abrir Sesión...")
         self.btn_load_session.setIcon(get_icon("folder"))
         self.btn_load_session.setStyleSheet(STYLE_SECONDARY_BTN)
-        self.btn_load_session.setToolTip("Carga una sesión guardada (.ecollage) restaurando todo el análisis y selección instantáneamente")
+        self.btn_load_session.setToolTip("Carga una sesión guardada (.clgloom) restaurando todo el análisis y selección instantáneamente")
         self.btn_load_session.clicked.connect(self._on_load_session_clicked)
 
         self.btn_save_session = QPushButton("Guardar Sesión...")
         self.btn_save_session.setIcon(get_icon("save"))
         self.btn_save_session.setStyleSheet(STYLE_SECONDARY_BTN)
-        self.btn_save_session.setToolTip("Guarda la sesión actual con todos los cálculos de análisis, calidad y selección en un archivo .ecollage")
+        self.btn_save_session.setToolTip("Guarda la sesión actual con todos los cálculos de análisis, calidad y selección en un archivo .clgloom")
         self.btn_save_session.clicked.connect(self._on_save_session_clicked)
 
         btn_row_sess.addWidget(self.btn_load_session)
@@ -755,7 +755,7 @@ class EclipseCollageTab(QWidget):
         super().keyPressEvent(event)
 
     # -----------------------------------------------------------------
-    # Gestión de Sesiones de Collage (.ecollage)
+    # Gestión de Sesiones de Collage (.clgloom)
     # -----------------------------------------------------------------
     def _on_save_session_clicked(self):
         if not self.frames_meta:
@@ -767,8 +767,8 @@ class EclipseCollageTab(QWidget):
         filepath, _ = QFileDialog.getSaveFileName(
             self,
             "Guardar Sesión de Collage de Eclipse",
-            os.path.join(sessions_dir, "mi_eclipse.ecollage"),
-            "Sesión de Collage (*.ecollage);;JSON (*.json)"
+            os.path.join(sessions_dir, "mi_eclipse.clgloom"),
+            "Sesión de Collage (*.clgloom);;JSON (*.json)"
         )
         if not filepath:
             return
@@ -804,7 +804,7 @@ class EclipseCollageTab(QWidget):
             self,
             "Abrir Sesión de Collage de Eclipse",
             sessions_dir,
-            "Sesión de Collage (*.ecollage *.json);;Todos (*.*)"
+            "Sesión de Collage (*.clgloom *.ecollage *.json);;Todos (*.*)"
         )
         if not filepath:
             return

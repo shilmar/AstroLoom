@@ -230,3 +230,112 @@ def test_developer_lens_correction_undo_redo_restores_pixels_and_lock():
     assert dev._geometry_corrected is True
     assert np.allclose(dev.image_32bit, rectified_copy, atol=1e-6)
     dev.lens_widget.set_already_corrected.assert_called_with(True, "Irix 21 mm F1.4")
+
+
+def test_lens_widget_state_roundtrip_and_refresh(tmp_path: Path):
+    _app()
+    local_dir = tmp_path / "local"
+    local_dir.mkdir()
+    mgr = LensProfileManager(local_dir=local_dir, acr_dirs=[], extra_local_dirs=[])
+    w = LensProfileWidget(manager=mgr)
+    assert w.combo_profile.count() == 0
+
+    # Añadir un .lcp después de crear el widget y pulsar Refrescar
+    lcp_file = local_dir / "irix21.lcp"
+    lcp_file.write_text(SAMPLE_LCP, encoding="utf-8")
+    w.btn_refresh.click()
+    assert w.combo_profile.count() == 2
+
+    w.combo_profile.setCurrentIndex(1)
+    w.chk_enable.setChecked(True)
+    w.chk_tca.setChecked(False)
+    w.chk_autocrop.setChecked(False)
+    state = w.get_state()
+
+    w2 = LensProfileWidget(manager=mgr)
+    w2.set_state(state)
+    assert w2.chk_enable.isChecked() is True
+    assert w2.chk_tca.isChecked() is False
+    assert w2.chk_autocrop.isChecked() is False
+    assert w2._active_profile is not None
+    assert w2._active_profile.lcp_path == str(lcp_file)
+
+
+def test_startrails_lens_correction_and_flat_priority(tmp_path: Path):
+    import tifffile
+    from core.startrails import generate_startrail
+
+    f1 = tmp_path / "l1.tif"
+    f2 = tmp_path / "l2.tif"
+    ff = tmp_path / "flat.tif"
+    img1 = np.full((32, 48, 3), 0.2, dtype=np.float32)
+    img1[10:12, 10:12, :] = 0.9
+    img2 = np.full((32, 48, 3), 0.2, dtype=np.float32)
+    img2[12:14, 14:16, :] = 0.9
+    flat = np.full((32, 48, 3), 0.8, dtype=np.float32)
+    tifffile.imwrite(f1, img1, photometric="rgb")
+    tifffile.imwrite(f2, img2, photometric="rgb")
+    tifffile.imwrite(ff, flat, photometric="rgb")
+
+    mask = np.ones((32, 48), dtype=np.float32)
+    mask[20:, :] = 0.0
+    lens_cfg = {
+        "lens_name": "Irix 21 mm F1.4",
+        "optical_center_x": 0.5,
+        "optical_center_y": 0.5,
+        "focal_length_norm_x": 0.62,
+        "focal_length_norm_y": 0.62,
+        "k1": -0.07,
+        "k2": 0.0,
+        "k3": 0.0,
+        "p1": 0.0,
+        "p2": 0.0,
+        "tca_red": None,
+        "tca_blue": None,
+        "vignette_coeffs": (-0.4, 0.0, 0.0),
+        "auto_crop": True,
+        "apply_vignette": True,
+    }
+    res, _ = generate_startrail(
+        files=[str(f1), str(f2)],
+        flat_files=[str(ff)],
+        use_clean_ground=True,
+        mask=mask,
+        lens_config=lens_cfg,
+    )
+    assert res.shape == (32, 48, 3)
+    assert res.dtype == np.float32
+    # El flag original del caller no debe mutarse y el resultado debe ser válido
+    assert lens_cfg["apply_vignette"] is True
+
+
+def test_substacking_detect_features_accepts_lens_config(tmp_path: Path):
+    import tifffile
+    from core.substacking import _detect_single_frame_features
+
+    f1 = tmp_path / "s1.tif"
+    img = np.full((48, 64, 3), 0.05, dtype=np.float32)
+    img[10:13, 12:15, :] = 0.95
+    tifffile.imwrite(f1, img, photometric="rgb")
+
+    lens_cfg = {
+        "lens_name": "Irix 21 mm F1.4",
+        "optical_center_x": 0.5,
+        "optical_center_y": 0.5,
+        "focal_length_norm_x": 0.62,
+        "focal_length_norm_y": 0.62,
+        "k1": -0.07,
+        "k2": 0.0,
+        "k3": 0.0,
+        "p1": 0.0,
+        "p2": 0.0,
+        "tca_red": None,
+        "tca_blue": None,
+        "vignette_coeffs": None,
+        "auto_crop": True,
+        "apply_vignette": False,
+    }
+    idx, kps, _desc, gray = _detect_single_frame_features(0, str(f1), None, None, None, None, lens_cfg)
+    assert idx == 0
+    assert gray is not None and gray.shape == (48, 64)
+    assert kps is not None

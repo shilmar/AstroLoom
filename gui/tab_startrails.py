@@ -46,6 +46,7 @@ from gui.theme import (
 )
 from gui.icons import get_icon, ICON_COLOR_DEFAULT, ICON_COLOR_ACTIVE, ICON_COLOR_MUTED
 from gui.widgets.collapsible_section import CollapsibleSection
+from gui.widgets.lens_profile_widget import LensProfileWidget
 from gui.widgets.precision_slider import PrecisionSliderRow
 from gui.widgets.export_button import ExportSplitButton
 
@@ -88,7 +89,9 @@ class StartrailWorker(QThread):
                 timelapse_params=self.params.get("timelapse_params"),
                 color_boost_params=self.params.get("color_boost_params"),
                 progress_callback=self.progress.emit,
-                abort_flag=lambda: self._is_cancelled
+                abort_flag=lambda: self._is_cancelled,
+                lens_config=self.params.get("lens_config"),
+                mask_already_lens_corrected=bool(self.params.get("mask_already_lens_corrected", False)),
             )
             if self._is_cancelled:
                 self.cancelled.emit()
@@ -319,6 +322,12 @@ class StartrailsTab(QWidget):
         files_layout.addWidget(self.tabs_resize_handle)
 
         left_layout.addWidget(grp_files)
+
+        # 1b. GRUPO: CORRECCIÓN ÓPTICA DE LENTE (.LCP)
+        self.grp_lens = CollapsibleSection("Corrección Óptica de Lente (.lcp)", is_expanded=False, icon_name="camera")
+        self.lens_widget = LensProfileWidget(show_preview_button=False)
+        self.grp_lens.content_layout.addWidget(self.lens_widget)
+        left_layout.addWidget(self.grp_lens)
 
         # 2. GRUPO: ALGORITMO DE TRAZAS (CIELO)
         grp_modes = CollapsibleSection("2. Algoritmo de Trazas (Cielo)", icon_name="sliders")
@@ -954,6 +963,8 @@ class StartrailsTab(QWidget):
 
         # Cargar la primera toma en el visor para previsualización inmediata si estaba vacío
         if was_empty and self.files_list:
+            if hasattr(self, "lens_widget"):
+                self.lens_widget.detect_from_image(self.files_list[0])
             try:
                 img = load_image_as_float32(self.files_list[0])
                 self._display_image_in_canvas(img)
@@ -1012,6 +1023,8 @@ class StartrailsTab(QWidget):
         count = len(files)
         self.lbl_flats_count.setText(f"{count} flats cargados")
         self.lbl_flats_count.setStyleSheet("color: #a5d6a7; font-weight: bold; font-size: 11px;" if count > 0 else f"color: {TEXT_SECONDARY}; font-size: 11px;")
+        if hasattr(self, "lens_widget"):
+            self.lens_widget.set_has_master_flat(count > 0)
 
     def open_blink_viewer(self) -> None:
         """Abre el visor interactivo Blink para revisar la serie de startrails y cribar tomas."""
@@ -1312,6 +1325,12 @@ class StartrailsTab(QWidget):
         try:
             from core.ai_horizon import auto_detect_sky_mask
             ref_img = self.canvas.orig_rgb
+            lens_cfg = self.lens_widget.build_lens_config() if hasattr(self, "lens_widget") else None
+            self._pending_ai_lens_sig = None
+            if lens_cfg is not None and ref_img is not None:
+                from core.lens_profiles import apply_lens_correction_to_frame, lens_config_signature
+                ref_img = apply_lens_correction_to_frame(ref_img.astype(np.float32) / 255.0 if ref_img.dtype == np.uint8 else ref_img, lens_cfg)
+                self._pending_ai_lens_sig = lens_config_signature(lens_cfg)
             mask, method = auto_detect_sky_mask(ref_img, force_algorithmic=force_algorithmic)
             elapsed = time.perf_counter() - t0
             self.current_mask = (mask * 255.0).astype(np.uint8)
@@ -1485,6 +1504,15 @@ class StartrailsTab(QWidget):
         active_ref_path = self.files_list[self.ref_idx] if (0 <= self.ref_idx < len(self.files_list)) else active_files[0]
         active_ref_idx = active_files.index(active_ref_path) if active_ref_path in active_files else 0
 
+        lens_cfg = self.lens_widget.build_lens_config() if hasattr(self, "lens_widget") else None
+        mask_already_corrected = False
+        mask_sig = getattr(self, "_pending_ai_lens_sig", None)
+        if lens_cfg is not None and mask_sig is not None:
+            from core.lens_profiles import lens_config_signature
+            mask_already_corrected = (mask_sig == lens_config_signature(lens_cfg))
+        self._last_startrail_geometry_corrected = bool(lens_cfg)
+        self._last_startrail_lens_profile_name = str(lens_cfg.get("lens_name", "")) if lens_cfg else ""
+
         params = {
             "files": active_files,
             "mode": mode,
@@ -1503,7 +1531,9 @@ class StartrailsTab(QWidget):
             "gap_fill_radius": self.slider_gap_radius.value(),
             "gap_fill_threshold_factor": float(self.combo_gap_sens.currentData() or 3.0),
             "timelapse_params": timelapse_params,
-            "color_boost_params": color_boost_params
+            "color_boost_params": color_boost_params,
+            "lens_config": lens_cfg,
+            "mask_already_lens_corrected": mask_already_corrected,
         }
 
         self.btn_play_timelapse.setEnabled(False)

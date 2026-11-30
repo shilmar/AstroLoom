@@ -520,6 +520,18 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
 
         left_layout.addWidget(self.panel_presets)
 
+        # Corrección Óptica de Lente (.lcp) para RAWs cargados directamente (base antes de máscara)
+        self.sec_lens = CollapsibleSection("Corrección Óptica de Lente (.lcp)", is_expanded=False, icon_name="camera")
+        self.lens_widget = LensProfileWidget(show_apply_button=True, show_preview_button=True)
+        self.lens_widget.apply_requested.connect(self._on_apply_lens_correction)
+        self.lens_widget.preview_toggled.connect(self._on_lens_preview_toggled)
+        self.lens_widget.lock_state_changed.connect(
+            lambda locked, _name: self.sec_lens.set_status_badge("🔒 Bloqueado" if locked else "", "#90a4ae")
+        )
+        self.sec_lens.content_layout.setContentsMargins(10, 8, 10, 10)
+        self.sec_lens.content_layout.addWidget(self.lens_widget)
+        left_layout.addWidget(self.sec_lens)
+
         # --- PASO 1: Paisaje y Máscara de Suelo (Módulo gui.developer.panels.GroundSkyPanel) ---
         self.panel_ground_sky = GroundSkyPanel()
         self.sec_gnd_tone = self.panel_ground_sky.sec_gnd_tone
@@ -578,15 +590,6 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
         self.panel_color_wb.action_committed.connect(self._commit_action)
 
         left_layout.addWidget(self.panel_color_wb)
-
-        # Corrección Óptica de Lente (.lcp) para RAWs cargados directamente
-        self.sec_lens = CollapsibleSection("Corrección Óptica de Lente (.lcp)", is_expanded=False, icon_name="camera")
-        self.lens_widget = LensProfileWidget(show_apply_button=True, show_preview_button=True)
-        self.lens_widget.apply_requested.connect(self._on_apply_lens_correction)
-        self.lens_widget.preview_toggled.connect(self._on_lens_preview_toggled)
-        self.sec_lens.content_layout.setContentsMargins(10, 8, 10, 10)
-        self.sec_lens.content_layout.addWidget(self.lens_widget)
-        left_layout.addWidget(self.sec_lens)
 
         # --- SECCIÓN: Corrección de Manchas y Polvo del Sensor (Módulo gui.developer.panels.DustPanel) ---
         self.panel_dust = DustPanel()

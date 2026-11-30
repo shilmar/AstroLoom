@@ -26,7 +26,13 @@ from core.mask_layers import MaskLayer, MASK_TYPE_GRADIENT_RADIAL, LIMIT_MASK_NO
 class ProjectIOMixin:
     """Mixin para gestión de I/O de imágenes, exportación multicapa y proyectos .devloom."""
 
-    def load_image_direct(self, filepath: str, mask: np.ndarray = None):
+    def load_image_direct(
+        self,
+        filepath: str,
+        mask: np.ndarray = None,
+        geometry_corrected: bool = False,
+        lens_profile_name: str = "",
+    ):
         # 1. Cancelar workers previos si seguían ejecutándose
         if getattr(self, 'ground_ai_denoise_worker', None) and self.ground_ai_denoise_worker.isRunning():
             self.ground_ai_denoise_worker.cancel()
@@ -130,11 +136,14 @@ class ProjectIOMixin:
             self._update_canvas_info_label()
 
             if not is_loading:
-                self._geometry_corrected = False
-                self._lens_profile_name = ""
+                self._geometry_corrected = bool(geometry_corrected)
+                self._lens_profile_name = str(lens_profile_name or "")
                 if hasattr(self, "lens_widget"):
-                    self.lens_widget.set_already_corrected(False)
-                    self.lens_widget.detect_from_image(filepath)
+                    self.lens_widget.set_already_corrected(
+                        self._geometry_corrected, self._lens_profile_name
+                    )
+                    if not self._geometry_corrected:
+                        self.lens_widget.detect_from_image(filepath)
 
             if self.current_mask is not None:
                 self.canvas.set_refined_mask(self.current_mask)
@@ -159,12 +168,23 @@ class ProjectIOMixin:
             self.log_message(f"[ERROR] No se pudo cargar: {e}")
             QMessageBox.critical(self, "Error", f"Fallo al abrir archivo:\n{e}")
 
-    def load_coronal_stack(self, filepath: str, raster_layers: list) -> None:
+    def load_coronal_stack(
+        self,
+        filepath: str,
+        raster_layers: list,
+        geometry_corrected: bool = False,
+        lens_profile_name: str = "",
+    ) -> None:
         """
         Carga la imagen base HDR de eclipse y apila los filtros coronales calculados
         como capas ráster de imagen independientes con modos de fusión y opacidades.
         """
-        self.load_image_direct(filepath, mask=None)
+        self.load_image_direct(
+            filepath,
+            mask=None,
+            geometry_corrected=geometry_corrected,
+            lens_profile_name=lens_profile_name,
+        )
 
         if hasattr(self, 'mask_layers_widget') and raster_layers:
             # Las capas raster_layers vienen ordenadas de base a cima:

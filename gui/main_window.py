@@ -315,7 +315,14 @@ class MainWindow(QMainWindow):
         conmutando automáticamente a la pestaña 2.
         """
         final_mask = mask if mask is not None else getattr(self.tab_stacker, "computed_mask", None)
-        self.tab_developer.load_image_direct(output_path, mask=final_mask)
+        geom_corr = bool(getattr(self.tab_stacker, "_last_stack_geometry_corrected", False))
+        lens_name = str(getattr(self.tab_stacker, "_last_stack_lens_profile_name", "") or "")
+        self.tab_developer.load_image_direct(
+            output_path,
+            mask=final_mask,
+            geometry_corrected=geom_corr,
+            lens_profile_name=lens_name,
+        )
         self.tab_widget.setCurrentIndex(1)
 
     def _on_eclipse_exported(self, output_path: str) -> None:
@@ -340,7 +347,14 @@ class MainWindow(QMainWindow):
         al Revelador / Editor y conmuta automáticamente a la pestaña 2.
         """
         final_mask = getattr(self.tab_startrails, "current_mask", None)
-        self.tab_developer.load_image_direct(output_path, mask=final_mask)
+        geom_corr = bool(getattr(self.tab_startrails, "_last_startrail_geometry_corrected", False))
+        lens_name = str(getattr(self.tab_startrails, "_last_startrail_lens_profile_name", "") or "")
+        self.tab_developer.load_image_direct(
+            output_path,
+            mask=final_mask,
+            geometry_corrected=geom_corr,
+            lens_profile_name=lens_name,
+        )
         self.tab_widget.setCurrentIndex(1)
 
     def _on_meteor_exported(self, output_path: str) -> None:
@@ -359,10 +373,22 @@ class MainWindow(QMainWindow):
         """
         layers = getattr(self.tab_panorama, "_pending_developer_layers", None)
         self.tab_panorama._pending_developer_layers = None
+        geom_corr = bool(getattr(self.tab_panorama, "_last_pano_geometry_corrected", False))
+        lens_name = str(getattr(self.tab_panorama, "_last_pano_lens_profile_name", "") or "")
         if layers:
-            self.tab_developer.load_coronal_stack(output_path, layers)
+            self.tab_developer.load_coronal_stack(
+                output_path,
+                layers,
+                geometry_corrected=geom_corr,
+                lens_profile_name=lens_name,
+            )
         else:
-            self.tab_developer.load_image_direct(output_path, mask=None)
+            self.tab_developer.load_image_direct(
+                output_path,
+                mask=None,
+                geometry_corrected=geom_corr,
+                lens_profile_name=lens_name,
+            )
         self.tab_widget.setCurrentIndex(1)
 
     def closeEvent(self, event) -> None:

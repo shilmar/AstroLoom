@@ -82,8 +82,8 @@ def test_grid_cache_reuses_instance_and_mask_stays_synced():
     assert float(warped_mask.max()) <= 1.0
 
 
-def test_mwstack_and_devloom_traceability(tmp_path: Path):
-    mw_path = tmp_path / "session.mwstack"
+def test_stackloom_and_devloom_traceability(tmp_path: Path):
+    mw_path = tmp_path / "session.stackloom"
     proj = ProjectManager()
     proj.data["parameters"]["geometry_corrected"] = True
     proj.data["parameters"]["lens_profile_name"] = "Irix 21 mm f/1.4"

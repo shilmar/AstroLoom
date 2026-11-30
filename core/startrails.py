@@ -661,7 +661,9 @@ def generate_startrail(
     color_boost_params: Optional[Dict[str, Any]] = None,
     progress_callback: Optional[Callable[[int, str], None]] = None,
     abort_flag: Optional[Callable[[], bool]] = None,
-    return_metrics: bool = False
+    return_metrics: bool = False,
+    lens_config: Optional[Dict[str, Any]] = None,
+    mask_already_lens_corrected: bool = False,
 ) -> Tuple[Any, ...]:
     """
     Genera una imagen compuesta de trazas de estrellas (Startrails) con streaming eficiente de memoria.
@@ -731,6 +733,10 @@ def generate_startrail(
         t_flat = time.perf_counter() - t0_flat
         logger.info(f"[STARTRAILS] Master Flat completado en {t_flat:.2f}s ({len(flat_files)} tomas)")
 
+    lens_cfg = dict(lens_config) if isinstance(lens_config, dict) else None
+    if lens_cfg is not None and master_flat is not None and lens_cfg.get("apply_vignette", False):
+        lens_cfg["apply_vignette"] = False
+
     # 2. Ponderación para efecto cometa
     comet_weights = None
     if mode == "comet":
@@ -751,6 +757,9 @@ def generate_startrail(
             mask_f /= 255.0
         if mask_f.ndim == 3:
             mask_f = mask_f[..., 0]
+        if lens_cfg is not None and not mask_already_lens_corrected:
+            from core.lens_profiles import apply_lens_correction_to_mask
+            mask_f = apply_lens_correction_to_mask(mask_f, lens_cfg)
 
         if use_clean_ground:
             if feather_radius > 0:
@@ -814,6 +823,9 @@ def generate_startrail(
             if master_flat is not None and master_flat.shape == ref_ground.shape:
                 safe_flat = np.where(master_flat > 1e-4, master_flat, 1.0)
                 ref_ground = np.clip(ref_ground / safe_flat, 0.0, 1.0)
+            if lens_cfg is not None:
+                from core.lens_profiles import apply_lens_correction_to_frame
+                ref_ground = apply_lens_correction_to_frame(ref_ground, lens_cfg)
         except Exception as e:
             print(f"[Startrails] Error al precargar referencia para suelo de timelapse: {e}")
             ref_ground = None
@@ -914,6 +926,9 @@ def generate_startrail(
         if master_flat is not None and master_flat.shape == img.shape:
             safe_flat = np.where(master_flat > 1e-4, master_flat, 1.0)
             img = np.clip(img / safe_flat, 0.0, 1.0)
+        if lens_cfg is not None:
+            from core.lens_profiles import apply_lens_correction_to_frame
+            img = apply_lens_correction_to_frame(img, lens_cfg)
         return img
 
     def _enqueue(idx: int):
@@ -1121,6 +1136,9 @@ def generate_startrail(
                 if master_flat is not None and master_flat.shape == ground_clean.shape:
                     safe_flat = np.where(master_flat > 1e-4, master_flat, 1.0)
                     ground_clean = np.clip(ground_clean / safe_flat, 0.0, 1.0)
+                if lens_cfg is not None:
+                    from core.lens_profiles import apply_lens_correction_to_frame
+                    ground_clean = apply_lens_correction_to_frame(ground_clean, lens_cfg)
 
         # Fusión alfa ponderada
         final_img = (sky_acc * mask_3c) + (ground_clean * (1.0 - mask_3c))

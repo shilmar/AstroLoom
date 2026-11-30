@@ -42,7 +42,7 @@ from core.stacking import load_image_as_float32, get_image_dimensions
 from core.panorama.models import PanoramaPanelMetadata, PanoramaSettings, extract_panel_metadata
 
 def save_panorama_session(filepath: str, data: Dict[str, Any]) -> bool:
-    """Guarda la sesión del proyecto de panorámica (.panosess)."""
+    """Guarda la sesión del proyecto de panorámica (.panoloom)."""
     try:
         with open(filepath, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2, ensure_ascii=False)
@@ -52,7 +52,7 @@ def save_panorama_session(filepath: str, data: Dict[str, Any]) -> bool:
 
 
 def load_panorama_session(filepath: str) -> Optional[Dict[str, Any]]:
-    """Carga un archivo de sesión de panorámica (.panosess)."""
+    """Carga un archivo de sesión de panorámica (.panoloom)."""
     try:
         with open(filepath, "r", encoding="utf-8") as f:
             return json.load(f)

@@ -181,6 +181,23 @@ El apilador combina múltiples tomas cortas para emular una única exposición u
   * **Fusión Anti-Ghosting Continua (SDF):** Emplea campos de distancia con signo (*Signed Distance Function*) para generar una transición óptica suave de 2.5 px de radio (5 px en total) sin bandas translúcidas difusas. Protege de forma prioritaria las estructuras oscuras del suelo contra el cielo estrellado en movimiento, erradicando ramas fantasma y sangrado estelar en árboles y horizontes complejos.
 * **Botón "Revelar en Editor ➔":** Una vez terminado el apilado estático, transfiere la imagen de 32 bits directamente a la mesa de revelado.
 
+### Cómo añadir y usar perfiles de lente (`.lcp`)
+
+AstroLoom busca automáticamente la corrección óptica de tu objetivo (distorsión geométrica, aberración cromática lateral TCA y viñeteo opcional) en el siguiente orden:
+1. **Carpeta personal de AstroLoom:** `~/.astroloom/lens_profiles/` (y la carpeta `lens_profiles/` junto a la aplicación).
+2. **Carpeta de Adobe Camera Raw / DNG Converter** (si está instalado en tu equipo).
+
+#### ¿Qué hago si mi objetivo aparece sin perfil disponible?
+Muchos objetivos gran angulares luminosos muy usados en fotografía nocturna (como **Irix**, **Samyang**, **Laowa** o **Viltrox**) ofrecen sus perfiles `.lcp` gratuitos en sus páginas oficiales:
+- **Irix (11mm, 15mm, 21mm, 30mm, 45mm, 150mm):** Descarga el paquete `.lcp` desde `irixlens.com/support/`.
+- **Samyang / Rokinon:** Disponibles en la sección *Download / Lens Profiles* de `samyanglens.com`.
+- **Venus Optics (Laowa):** Disponibles en las fichas de producto o soporte de `venuslens.net`.
+- **Biblioteca general (Nikon, Canon, Sony, Sigma, Tamron, Zeiss):** Si instalas gratuitamente **Adobe DNG Converter**, AstroLoom detectará automáticamente su carpeta de perfiles sin necesidad de copiar archivos.
+
+**Instalación:** Pulsa el botón **`+ Importar .lcp`** en la sección *Corrección Óptica de Lente (.lcp)* (disponible en Apilador, Startrails, Panorámicas y Revelador), o copia el archivo `.lcp` dentro de `~/.astroloom/lens_profiles/` y pulsa **Refrescar**.
+
+> **Nota sobre el viñeteo:** Si utilizas tomas de calibración **Master Flat**, AstroLoom dará prioridad absoluta a tu *Master Flat* y desactivará automáticamente el viñeteo del perfil de lente para evitar sobrecorregir las esquinas.
+
 ---
 
 ## 4. Módulo 2: Revelador / Editor (Guía Detallada)
