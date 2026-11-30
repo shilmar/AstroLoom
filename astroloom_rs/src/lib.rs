@@ -6,6 +6,7 @@ pub mod deconv;
 pub mod developer;
 pub mod eclipse;
 pub mod fits_io;
+pub mod lens_correction;
 pub mod meteors;
 pub mod panorama;
 pub mod photometry;
@@ -157,6 +158,9 @@ fn astroloom_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // 16. Serialización Paralela de Proyectos .devloom - Prioridad 14 (core/project_io.py)
     m.add_function(wrap_pyfunction!(project_codec::write_devloom_project_rs, m)?)?;
     m.add_function(wrap_pyfunction!(project_codec::read_devloom_project_rs, m)?)?;
+
+    // 17. Corrección Óptica de Lente (Geometría, TCA, Viñeteo) - Etapa 2 (core/lens_profiles.py)
+    m.add_class::<lens_correction::LensRemapGrid>()?;
 
     // 17. Plate Solving Local Offline (Quads 4D + ALCAT001)
     m.add_function(wrap_pyfunction!(plate_solver::detect_plate_stars_rs, m)?)?;
