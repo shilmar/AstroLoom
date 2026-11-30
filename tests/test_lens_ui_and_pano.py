@@ -70,7 +70,7 @@ def test_lens_widget_flat_lock_and_idempotency(tmp_path: Path):
     w.detect_from_image(str(img_path))
 
     assert w.chk_enable.isEnabled()
-    assert w.combo_make.findData("Nikon") >= 0
+    assert w.combo_make.findData("Irix") >= 0
     w.chk_enable.setChecked(True)
     assert w.btn_preview.isEnabled()
 
@@ -130,3 +130,26 @@ def test_lens_remap_scale_invariance_for_panorama_preview():
     g_full = astroloom_rs.LensRemapGrid(400, 300, 0.5, 0.5, 0.62, 0.62, 0.12, 0.02, 0.0, 0.0, 0.0, None, None, None, True, False)
     g_small = astroloom_rs.LensRemapGrid(100, 75, 0.5, 0.5, 0.62, 0.62, 0.12, 0.02, 0.0, 0.0, 0.0, None, None, None, True, False)
     assert g_full.crop_scale == pytest.approx(g_small.crop_scale, abs=1e-3)
+
+
+def test_third_party_lens_brands_separated_from_camera_make(tmp_path: Path):
+    _app()
+    local_dir = tmp_path / "local"
+    local_dir.mkdir()
+    for name, lens in (
+        ("irix.lcp", "Irix 21 mm F1.4"),
+        ("samyang.lcp", "Samyang 14mm f/2.8 ED AS IF UMC"),
+        ("viltrox.lcp", "Viltrox AF 16mm F1.8 Z"),
+        ("sigma.lcp", "Sigma 14mm F1.8 DG HSM A017"),
+    ):
+        (local_dir / name).write_text(SAMPLE_LCP.replace("Irix 21 mm F1.4", lens), encoding="utf-8")
+
+    mgr = LensProfileManager(local_dir=local_dir, acr_dirs=[], extra_local_dirs=[])
+    w = LensProfileWidget(manager=mgr)
+    w._ensure_indexed()
+    for brand in ("Irix", "Samyang", "Viltrox", "Sigma"):
+        assert w.combo_make.findData(brand) >= 0
+
+    w.combo_make.setCurrentIndex(w.combo_make.findData("Viltrox"))
+    assert w.combo_profile.count() == 2  # Auto + 1 Viltrox
+    assert w.combo_profile.maxVisibleItems() >= 20

@@ -6,6 +6,8 @@ Usado en Stacker, Panorámicas y Revelador para evitar duplicación de lógica U
 
 from __future__ import annotations
 
+import re
+from pathlib import Path
 from typing import Optional
 
 from PySide6.QtCore import Qt, Signal
@@ -32,36 +34,81 @@ from core.lens_profiles import (
 )
 
 
+_LENS_BRAND_PATTERNS: tuple[tuple[str, str], ...] = (
+    (r"\birix\b", "Irix"),
+    (r"\bsamyang\b", "Samyang"),
+    (r"\brokinon\b", "Rokinon"),
+    (r"\bviltrox\b", "Viltrox"),
+    (r"\b(?:laowa|venus(?:\s+optics)?)\b", "Laowa"),
+    (r"\bsigma\b", "Sigma"),
+    (r"\btamron\b", "Tamron"),
+    (r"\btokina\b", "Tokina"),
+    (r"\bvoigtl[aä]nder\b", "Voigtlander"),
+    (r"\b(?:zeiss|bat?is|loxia|otus|milvus|touit|planar|distagon|sonnar)\b", "Zeiss"),
+    (r"\byongnuo\b", "Yongnuo"),
+    (r"\b7\s?artisans\b", "7Artisans"),
+    (r"\bttartisan\b", "TTArtisan"),
+    (r"\bmeike\b", "Meike"),
+    (r"\bsirui\b", "Sirui"),
+    (r"\b(?:zy\s+optics|mitakon)\b", "ZY Optics"),
+    (r"\bslr\s+magic\b", "SLR Magic"),
+    (r"\bhandevision\b", "HandeVision"),
+    (r"\blensbaby\b", "Lensbaby"),
+    (r"\bschneider\b", "Schneider"),
+    (r"\bbower\b", "Bower"),
+    (r"\bmoment\b", "Moment"),
+    (r"\bhelios\b", "Helios"),
+    (r"\bmamiya\b", "Mamiya"),
+    (r"\bminolta\b", "Minolta"),
+    (r"\b(?:nikon|nikkor)\b", "Nikon"),
+    (r"\bcanon\b", "Canon"),
+    (r"\bsony\b", "Sony"),
+    (r"\bfuji(?:film|non)?\b", "Fujifilm"),
+    (r"\b(?:olympus|om\s+system|om\s+digital|zuiko)\b", "OM / Olympus"),
+    (r"\b(?:panasonic|lumix)\b", "Panasonic"),
+    (r"\bleica\b", "Leica"),
+    (r"\bpentax\b", "Pentax"),
+    (r"\bricoh\b", "Ricoh"),
+    (r"\bhasselblad\b", "Hasselblad"),
+    (r"\bphase\s+one\b", "Phase One"),
+    (r"\bsamsung\b", "Samsung"),
+    (r"\bdji\b", "DJI"),
+    (r"\bgopro\b", "GoPro"),
+    (r"\binsta360\b", "Insta360"),
+    (r"\bapple\b", "Apple"),
+)
+
+
 def _normalize_make_label(raw_make: str) -> str:
     """Normaliza nombres de fabricante ('NIKON CORPORATION' -> 'Nikon') para agrupar en UI."""
     s = (raw_make or "").strip()
     if not s:
         return "Otros"
     low = s.lower()
-    for key, label in (
-        ("nikon", "Nikon"),
-        ("canon", "Canon"),
-        ("sony", "Sony"),
-        ("fujifilm", "Fujifilm"),
-        ("fuji", "Fujifilm"),
-        ("olympus", "OM / Olympus"),
-        ("om digital", "OM / Olympus"),
-        ("panasonic", "Panasonic"),
-        ("leica", "Leica"),
-        ("pentax", "Pentax"),
-        ("ricoh", "Ricoh"),
-        ("hasselblad", "Hasselblad"),
-        ("sigma", "Sigma"),
-        ("tamron", "Tamron"),
-        ("samyang", "Samyang"),
-        ("irix", "Irix"),
-        ("zeiss", "Zeiss"),
-        ("apple", "Apple"),
-        ("dji", "DJI"),
-    ):
-        if key in low:
+    for pattern, label in _LENS_BRAND_PATTERNS:
+        if re.search(pattern, low):
             return label
     return s.split()[0].capitalize()
+
+
+def _extract_lens_brand(item: dict) -> str:
+    """Extrae la marca real del objetivo (Irix, Samyang, Sigma, Viltrox, etc.) antes que la montura."""
+    lens_name = (item.get("lens_name") or "").lower()
+    for pattern, label in _LENS_BRAND_PATTERNS:
+        if re.search(pattern, lens_name):
+            return label
+
+    # En ACR, la subcarpeta inmediata bajo `LensProfiles/1.0/<Marca>/` suele ser el fabricante real
+    path_str = item.get("path") or ""
+    if path_str:
+        parts = Path(path_str).parts
+        for idx, part in enumerate(parts):
+            if part == "1.0" and idx + 1 < len(parts) - 1:
+                folder_brand = parts[idx + 1]
+                if folder_brand.lower() not in {"thirdparty", "custom"}:
+                    return _normalize_make_label(folder_brand)
+
+    return _normalize_make_label(item.get("camera_make", ""))
 
 
 class LensProfileWidget(QWidget):
@@ -132,9 +179,10 @@ class LensProfileWidget(QWidget):
         filter_row.addWidget(self.btn_import)
         layout.addLayout(filter_row)
 
-        # Selector de objetivo filtrado (con búsqueda editable)
+        # Selector de objetivo filtrado (con búsqueda editable y lista amplia)
         self.combo_profile = QComboBox()
         self.combo_profile.setMinimumWidth(160)
+        self.combo_profile.setMaxVisibleItems(20)
         self.combo_profile.setEditable(True)
         self.combo_profile.setInsertPolicy(QComboBox.NoInsert)
         if self.combo_profile.completer() is not None:
@@ -195,7 +243,7 @@ class LensProfileWidget(QWidget):
         self.combo_make.clear()
         self.combo_make.addItem("Todos", userData="ALL")
 
-        makes = sorted({_normalize_make_label(it.get("camera_make", "")) for it in self._all_items})
+        makes = sorted({_extract_lens_brand(it) for it in self._all_items})
         for mk in makes:
             self.combo_make.addItem(mk, userData=mk)
 
@@ -221,11 +269,11 @@ class LensProfileWidget(QWidget):
 
         selected_make = self.combo_make.currentData() or "ALL"
         for item in self._all_items:
-            if selected_make != "ALL" and _normalize_make_label(item.get("camera_make", "")) != selected_make:
+            if selected_make != "ALL" and _extract_lens_brand(item) != selected_make:
                 continue
             src_tag = "Local" if item["source"] == "lcp_local" else "ACR"
             label = f"[{src_tag}] {item['lens_name']}"
-            if selected_make == "ALL" and item.get("camera_make"):
+            if item.get("camera_make"):
                 label += f" ({_normalize_make_label(item['camera_make'])})"
             self.combo_profile.addItem(label, userData={"mode": "manual", "path": item["path"]})
 
