@@ -1746,6 +1746,27 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
         if getattr(self, "_geometry_corrected", False):
             return
         self._lens_preview_backup_proxy = None
+
+        # Registrar snapshot en la pila de Deshacer (Ctrl+Z) antes de modificar image_32bit
+        if hasattr(self, "undo_stack"):
+            self.undo_stack.append({
+                "type": "lens_correction",
+                "image_32bit": self.image_32bit.copy(),
+                "image_starless": self.image_starless.copy() if getattr(self, "image_starless", None) is not None else None,
+                "raw_linear_starless": self.raw_linear_starless.copy() if getattr(self, "raw_linear_starless", None) is not None else None,
+                "starless_is_stretched": getattr(self, "starless_is_stretched", False),
+                "image_stars": self.image_stars.copy() if getattr(self, "image_stars", None) is not None else None,
+                "current_mask": self.current_mask.copy() if getattr(self, "current_mask", None) is not None else None,
+                "_cache_starless_ai": self._cache_starless_ai.copy() if getattr(self, "_cache_starless_ai", None) is not None else None,
+                "_cache_ground_ai": self._cache_ground_ai.copy() if getattr(self, "_cache_ground_ai", None) is not None else None,
+                "geometry_corrected": getattr(self, "_geometry_corrected", False),
+                "lens_profile_name": getattr(self, "_lens_profile_name", ""),
+            })
+            if len(self.undo_stack) > getattr(self, "MAX_UNDO_STEPS", 25):
+                self.undo_stack.pop(0)
+            if hasattr(self, "redo_stack"):
+                self.redo_stack.clear()
+
         from core.lens_profiles import apply_lens_correction_to_frame, apply_lens_correction_to_mask
 
         rectified = apply_lens_correction_to_frame(self.image_32bit, lens_cfg)
@@ -1767,5 +1788,7 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
         self._generate_before_reference()
         self._invalidate_pipeline_caches()
         self.update_stretch_preview(immediate=True)
+        if hasattr(self, "_update_undo_redo_buttons"):
+            self._update_undo_redo_buttons()
         self.log_message(f"[Óptica] Corrección aplicada en Revelador: {self._lens_profile_name}")
 

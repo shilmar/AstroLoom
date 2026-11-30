@@ -593,7 +593,7 @@ class HistoryPresetsMixin:
             target = src_stack.pop()
             op_type = target.get("type")
 
-            if op_type in ("crop", "bg_extract"):
+            if op_type in ("crop", "bg_extract", "lens_correction"):
                 dst_stack.append({
                     "type": op_type,
                     "image_32bit": self.image_32bit.copy(),
@@ -606,6 +606,8 @@ class HistoryPresetsMixin:
                     "_cache_ground_ai": self._cache_ground_ai.copy() if getattr(self, "_cache_ground_ai", None) is not None else None,
                     "mask_layers": [l.shallow_snapshot() for l in self.mask_layers_widget.layers] if hasattr(self, 'mask_layers_widget') else [],
                     "dust_spots": [dict(s) for s in self.canvas.get_dust_spots()] if hasattr(self, 'canvas') else [],
+                    "geometry_corrected": getattr(self, "_geometry_corrected", False),
+                    "lens_profile_name": getattr(self, "_lens_profile_name", ""),
                 })
                 self.image_32bit = target["image_32bit"]
                 self.image_starless = target["image_starless"]
@@ -631,6 +633,12 @@ class HistoryPresetsMixin:
                     if hasattr(self, 'panel_dust') and self.panel_dust is not None:
                         self.panel_dust.update_spot_count(len(target["dust_spots"] or []))
 
+                if "geometry_corrected" in target:
+                    self._geometry_corrected = bool(target.get("geometry_corrected", False))
+                    self._lens_profile_name = str(target.get("lens_profile_name", ""))
+                    if hasattr(self, "lens_widget"):
+                        self.lens_widget.set_already_corrected(self._geometry_corrected, self._lens_profile_name)
+
                 self.snapshot_before_pixmap = None
                 self.has_custom_snapshot = False
                 h, w = self.image_32bit.shape[:2]
@@ -642,7 +650,12 @@ class HistoryPresetsMixin:
                 self.update_stretch_preview(immediate=True)
                 self._update_canvas_info_label()
                 self._update_mask_status_ui()
-                op_label = "extracción de gradiente" if op_type == "bg_extract" else "recorte"
+                if op_type == "bg_extract":
+                    op_label = "extracción de gradiente"
+                elif op_type == "lens_correction":
+                    op_label = "corrección óptica"
+                else:
+                    op_label = "recorte"
                 self.log_message(f"{verb} {op_label}: Restaurada imagen ({w}x{h} px)")
 
             elif op_type == "starless":

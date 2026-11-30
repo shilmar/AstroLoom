@@ -153,3 +153,80 @@ def test_third_party_lens_brands_separated_from_camera_make(tmp_path: Path):
     w.combo_make.setCurrentIndex(w.combo_make.findData("Viltrox"))
     assert w.combo_profile.count() == 2  # Auto + 1 Viltrox
     assert w.combo_profile.maxVisibleItems() >= 20
+
+
+def test_developer_lens_correction_undo_redo_restores_pixels_and_lock():
+    from unittest.mock import MagicMock
+    from gui.developer.history_presets import HistoryPresetsMixin
+    from gui.tab_developer import DeveloperTab
+
+    class _DummyDev(HistoryPresetsMixin):
+        MAX_UNDO_STEPS = 25
+
+        def __init__(self):
+            self.undo_stack = []
+            self.redo_stack = []
+            self._is_undoing_or_redoing = False
+            self.image_32bit = np.full((32, 48, 3), 0.25, dtype=np.float32)
+            # Añadir un marcador brillante fuera del centro para verificar el warp
+            self.image_32bit[4:8, 4:8, :] = 0.9
+            self.image_starless = None
+            self.raw_linear_starless = None
+            self.starless_is_stretched = False
+            self.image_stars = None
+            self.current_mask = None
+            self._cache_starless_ai = None
+            self._cache_ground_ai = None
+            self._geometry_corrected = False
+            self._lens_profile_name = ""
+            self._is_dirty = False
+            self._update_project_ui_status = MagicMock()
+            self.canvas = MagicMock()
+            self.canvas.get_dust_spots.return_value = []
+            self.lens_widget = MagicMock()
+            self._generate_preview_proxy = MagicMock()
+            self._generate_before_reference = MagicMock()
+            self._invalidate_pipeline_caches = MagicMock()
+            self.update_stretch_preview = MagicMock()
+            self._update_canvas_info_label = MagicMock()
+            self._update_mask_status_ui = MagicMock()
+            self._update_undo_redo_buttons = MagicMock()
+            self.log_message = MagicMock()
+
+    dev = _DummyDev()
+    orig_copy = dev.image_32bit.copy()
+    lens_cfg = {
+        "lens_name": "Irix 21 mm F1.4",
+        "optical_center_x": 0.5,
+        "optical_center_y": 0.5,
+        "focal_length_norm_x": 0.62,
+        "focal_length_norm_y": 0.62,
+        "k1": -0.15,
+        "k2": 0.0,
+        "k3": 0.0,
+        "p1": 0.0,
+        "p2": 0.0,
+        "tca_red": None,
+        "tca_blue": None,
+        "vignette_coeffs": None,
+        "auto_crop": True,
+        "apply_vignette": False,
+    }
+
+    DeveloperTab._on_apply_lens_correction(dev, lens_cfg)
+    assert dev._geometry_corrected is True
+    assert len(dev.undo_stack) == 1
+    assert not np.allclose(dev.image_32bit, orig_copy, atol=1e-3)
+    rectified_copy = dev.image_32bit.copy()
+
+    # Deshacer (Ctrl+Z): restaura píxeles originales y desbloquea widget
+    dev.undo()
+    assert dev._geometry_corrected is False
+    assert np.allclose(dev.image_32bit, orig_copy, atol=1e-6)
+    dev.lens_widget.set_already_corrected.assert_called_with(False, "")
+
+    # Rehacer (Ctrl+Y): vuelve a aplicar la imagen rectificada y el bloqueo
+    dev.redo()
+    assert dev._geometry_corrected is True
+    assert np.allclose(dev.image_32bit, rectified_copy, atol=1e-6)
+    dev.lens_widget.set_already_corrected.assert_called_with(True, "Irix 21 mm F1.4")
