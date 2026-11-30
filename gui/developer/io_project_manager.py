@@ -129,6 +129,13 @@ class ProjectIOMixin:
                 self._generate_before_reference()
             self._update_canvas_info_label()
 
+            if not is_loading:
+                self._geometry_corrected = False
+                self._lens_profile_name = ""
+                if hasattr(self, "lens_widget"):
+                    self.lens_widget.set_already_corrected(False)
+                    self.lens_widget.detect_from_image(filepath)
+
             if self.current_mask is not None:
                 self.canvas.set_refined_mask(self.current_mask)
             else:
@@ -1106,6 +1113,11 @@ class ProjectIOMixin:
             on_progress(90, "Restaurando parámetros de revelado y curvas...")
             if dev_state:
                 self._restore_state(dev_state, render_preview=False)
+
+            self._geometry_corrected = bool(proj_data.get("geometry_corrected", False))
+            self._lens_profile_name = str(proj_data.get("lens_profile_name", ""))
+            if hasattr(self, "lens_widget"):
+                self.lens_widget.set_already_corrected(self._geometry_corrected, self._lens_profile_name)
 
             # 5b. Restaurar cachés de reducción de ruido IA (NAFNet) y estado visual de botones
             ai_denoise_dict = proj_data.get("ai_denoise") or {}

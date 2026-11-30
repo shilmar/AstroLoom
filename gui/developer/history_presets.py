@@ -529,6 +529,8 @@ class HistoryPresetsMixin:
         state["curves"] = self.curve_widget.get_state() if hasattr(self, 'curve_widget') else None
         state["mask_layers"] = self.mask_layers_widget.get_state() if (include_mask_layers and hasattr(self, 'mask_layers_widget')) else None
         state["starless_is_stretched"] = getattr(self, "starless_is_stretched", False)
+        state["geometry_corrected"] = getattr(self, "_geometry_corrected", False)
+        state["lens_profile_name"] = getattr(self, "_lens_profile_name", "")
         return state
 
     def _state_different(self, s1: Optional[dict], s2: Optional[dict]) -> bool:

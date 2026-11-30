@@ -309,6 +309,8 @@ def stitch_nightscape_panorama(
                             half_fov_v_rad=half_fov_v,
                         )
                         cameras = [True] * n
+                        if getattr(settings, "lens_config", None):
+                            lens_k1, lens_k2 = 0.0, 0.0
                         logger.info(
                             f"Ajuste astrométrico conjunto: f={focal_full:.1f} px, "
                             f"k1={lens_k1:.4f}, k2={lens_k2:.4f}, dcx={lens_dcx_full:.1f}, dcy={lens_dcy_full:.1f}."
@@ -641,6 +643,8 @@ def stitch_nightscape_panorama(
                     [0, 0, 1]
                 ], dtype=np.float32)
                 v_amt_gc = getattr(settings, 'vignette_amount', 0.35)
+                if getattr(settings, 'lens_config', None) and settings.lens_config.get('apply_vignette'):
+                    v_amt_gc = 0.0
                 gc_corners, gc_imgs, gc_masks = [], [], []
                 max_gc_dim = 0
                 for idx_c in range(n):
@@ -796,13 +800,21 @@ def stitch_nightscape_panorama(
                     img_f = cv2.resize(img_f, (cur_w, cur_h), interpolation=cv2.INTER_AREA)
             else:
                 img_f = load_image_as_float32(panels_paths[i])
+                if getattr(settings, "lens_config", None):
+                    from core.lens_profiles import apply_lens_correction_to_frame
+                    img_f = apply_lens_correction_to_frame(img_f, settings.lens_config)
                 if scale_canvas != 1.0:
                     img_f = cv2.resize(img_f, (cur_w, cur_h), interpolation=cv2.INTER_AREA)
 
             ih, iw = img_f.shape[:2]
 
             # Compensación adaptativa de caída óptica / viñeteo calibrada y ganancia fotométrica
-            v_amt = getattr(settings, 'vignette_amount', 0.5) if settings.exposure_comp else 0.0
+            lens_vig_active = bool(
+                getattr(settings, "lens_config", None) and settings.lens_config.get("apply_vignette")
+            )
+            v_amt = 0.0 if lens_vig_active else (
+                getattr(settings, 'vignette_amount', 0.5) if settings.exposure_comp else 0.0
+            )
             p_gain = float(panel_gains[i]) if i < len(panel_gains) else 1.0
 
             applied_in_rust = False

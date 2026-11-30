@@ -10,6 +10,7 @@ from core.lens_profiles import (
     apply_lens_correction_to_frame,
     apply_lens_correction_to_mask,
     get_or_build_lens_grid,
+    lens_config_signature,
     profile_to_grid_config,
 )
 from core.project_io import load_devloom_project, save_devloom_project
@@ -105,3 +106,15 @@ def test_mwstack_and_devloom_traceability(tmp_path: Path):
     loaded = load_devloom_project(str(dev_path))
     assert loaded["geometry_corrected"] is True
     assert loaded["lens_profile_name"] == "Irix 21 mm f/1.4"
+
+
+def test_lens_config_signature_for_mask_sync():
+    prof = _sample_profile()
+    cfg_a = profile_to_grid_config(prof, has_master_flat=False, apply_vignette=True)
+    cfg_b = profile_to_grid_config(prof, has_master_flat=True, apply_vignette=False)
+    # La firma geométrica no depende del viñeteo
+    assert lens_config_signature(cfg_a) == lens_config_signature(cfg_b)
+
+    cfg_c = dict(cfg_a)
+    cfg_c["k1"] = -0.15
+    assert lens_config_signature(cfg_a) != lens_config_signature(cfg_c)

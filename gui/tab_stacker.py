@@ -34,6 +34,7 @@ from gui.theme import (
 )
 from gui.icons import get_icon, ICON_COLOR_DEFAULT, ICON_COLOR_ACTIVE, ICON_COLOR_MUTED
 from gui.widgets.collapsible_section import CollapsibleSection
+from gui.widgets.lens_profile_widget import LensProfileWidget
 from gui.widgets.precision_slider import PrecisionSliderRow
 
 
@@ -655,6 +656,14 @@ class StackerTab(QWidget):
 
         left_layout.addWidget(self.grp_settings)
 
+        # SECCIÓN 3b: Corrección Óptica de Lente (.lcp)
+        self.grp_lens = CollapsibleSection("Corrección Óptica de Lente (.lcp)", is_expanded=False, icon_name="camera")
+        self.lens_widget = LensProfileWidget(show_preview_button=True)
+        self.lens_widget.preview_toggled.connect(self._on_lens_preview_toggled)
+        self.grp_lens.content_layout.setContentsMargins(10, 8, 10, 10)
+        self.grp_lens.content_layout.addWidget(self.lens_widget)
+        left_layout.addWidget(self.grp_lens)
+
         # SECCIÓN 4: Antipolución en Apilado
         self.grp_stack_lp = CollapsibleSection("4. Reducción de Polución Lumínica", icon_name="sparkles")
         layout_stack_lp = self.grp_stack_lp.content_layout
@@ -1018,6 +1027,8 @@ class StackerTab(QWidget):
                 self.current_ref_path = self.lights_list[0]
                 self.table_widget_lights.set_reference_index(0)
                 self.load_frame_to_canvas(self.lights_list[0])
+                if hasattr(self, "lens_widget"):
+                    self.lens_widget.detect_from_image(self.lights_list[0])
             self.tabs_files.setCurrentIndex(0)
             self._update_culling_summary_label()
             added_cnt = len(new_paths) if new_paths else len(paths)
@@ -1033,6 +1044,8 @@ class StackerTab(QWidget):
             new_paths = [p for p in paths if p not in self.flats_list]
             self.table_widget_flats.add_files(new_paths, meta_batch=meta_batch)
             self.tabs_files.setCurrentIndex(2)
+            if hasattr(self, "lens_widget"):
+                self.lens_widget.set_has_master_flat(bool(self.flats_list))
             self.log_message(f"Añadidos {len(new_paths)} Flats (Total: {len(self.flats_list)})")
 
         elif tab_name == "Bias":
@@ -1064,6 +1077,8 @@ class StackerTab(QWidget):
             self.log_message("Lista de Darks vaciada.")
         elif idx == 2:
             self.table_widget_flats.clear_files()
+            if hasattr(self, "lens_widget"):
+                self.lens_widget.set_has_master_flat(False)
             self.log_message("Lista de Flats vaciada.")
         elif idx == 3:
             self.table_widget_bias.clear_files()
@@ -1321,6 +1336,7 @@ class StackerTab(QWidget):
         QCoreApplication.processEvents()
         try:
             img = load_image_as_float32(path)
+            self._ref_canvas_raw = img
             self.canvas.load_image(img)
             if hasattr(self, 'canvas_footer') and img is not None:
                 h_img, w_img = img.shape[:2]
@@ -1329,6 +1345,26 @@ class StackerTab(QWidget):
         except Exception as e:
             self.log_message(f"[ERROR] Al cargar {os.path.basename(path)}: {e}")
             QMessageBox.critical(self, "Error al cargar imagen", f"No se pudo cargar {path}:\n{e}")
+        finally:
+            self.unsetCursor()
+
+    def _on_lens_preview_toggled(self, enabled: bool):
+        raw_ref = getattr(self, "_ref_canvas_raw", None)
+        if raw_ref is None:
+            return
+        if not enabled:
+            self.canvas.load_image(raw_ref)
+            return
+        cfg = self.lens_widget.build_lens_config() if hasattr(self, "lens_widget") else None
+        if not cfg:
+            return
+        from core.lens_profiles import apply_lens_correction_to_frame
+        self.setCursor(Qt.WaitCursor)
+        try:
+            preview = apply_lens_correction_to_frame(raw_ref, cfg)
+            if (preview < 0.0).any():
+                preview = np.where(preview < 0.0, 0.0, preview)
+            self.canvas.load_image(preview)
         finally:
             self.unsetCursor()
 
@@ -1431,8 +1467,26 @@ class StackerTab(QWidget):
         self.setCursor(Qt.WaitCursor)
 
         feather = self.spin_feather.value()
+        img_for_ai = getattr(self, "_ref_canvas_raw", None)
+        if img_for_ai is None:
+            img_for_ai = self.canvas.orig_rgb
+
+        lens_cfg = self.lens_widget.build_lens_config() if hasattr(self, "lens_widget") else None
+        if lens_cfg is not None and img_for_ai is not None:
+            from core.lens_profiles import apply_lens_correction_to_frame, lens_config_signature
+
+            self.log_message("[Óptica] Rectificando referencia antes de detectar horizonte por IA...")
+            rectified = apply_lens_correction_to_frame(img_for_ai, lens_cfg)
+            if (rectified < 0.0).any():
+                rectified = np.where(rectified < 0.0, 0.0, rectified)
+            img_for_ai = rectified
+            self.canvas.load_image(img_for_ai)
+            self._pending_ai_lens_sig = lens_config_signature(lens_cfg)
+        else:
+            self._pending_ai_lens_sig = None
+
         self.ai_worker = AIHorizonWorker(
-            image_rgb=self.canvas.orig_rgb,
+            image_rgb=img_for_ai,
             feather_radius=feather,
             parent=self
         )
@@ -1447,6 +1501,7 @@ class StackerTab(QWidget):
         self.unsetCursor()
 
         self.computed_mask = mask
+        self._mask_lens_signature = getattr(self, "_pending_ai_lens_sig", None)
         self.canvas.set_refined_mask(self.computed_mask)
         self.log_message(f"✓ [IA HORIZONTE] Suelo y cielo detectados con éxito usando {method_name}.")
 
@@ -1498,6 +1553,26 @@ class StackerTab(QWidget):
         finally:
             self.unsetCursor()
 
+    def _on_lens_preview_toggled(self, enabled: bool):
+        raw_ref = getattr(self, "_ref_canvas_raw", None)
+        if raw_ref is None:
+            return
+        if not enabled:
+            self.canvas.load_image(raw_ref)
+            return
+        cfg = self.lens_widget.build_lens_config() if hasattr(self, "lens_widget") else None
+        if not cfg:
+            return
+        from core.lens_profiles import apply_lens_correction_to_frame
+        self.setCursor(Qt.WaitCursor)
+        try:
+            preview = apply_lens_correction_to_frame(raw_ref, cfg)
+            if (preview < 0.0).any():
+                preview = np.where(preview < 0.0, 0.0, preview)
+            self.canvas.load_image(preview)
+        finally:
+            self.unsetCursor()
+
     def apply_direct_brush(self):
         """Aplica los trazos dibujados directamente sobre la máscara actual (aditivo/sustractivo)."""
         if self.canvas.orig_rgb is None or self.computed_mask is None:
@@ -1536,6 +1611,7 @@ class StackerTab(QWidget):
     def clear_mask(self):
         """Elimina todos los trazos y la máscara calculada para empezar de cero."""
         self.computed_mask = None
+        self._mask_lens_signature = None
         if hasattr(self.canvas, 'clear_all_masking'):
             self.canvas.clear_all_masking()
         if hasattr(self.canvas, 'set_refined_mask'):
@@ -1866,6 +1942,14 @@ class StackerTab(QWidget):
                 return
             external_path = self.ground_list[0]
 
+        lens_cfg = self.lens_widget.build_lens_config() if hasattr(self, "lens_widget") else None
+        mask_sig = getattr(self, "_mask_lens_signature", None)
+        if lens_cfg is not None and mask_sig is not None:
+            from core.lens_profiles import lens_config_signature
+            mask_already_corrected = (mask_sig == lens_config_signature(lens_cfg))
+        else:
+            mask_already_corrected = False
+
         cfg = {
             "lights": active_lights,
             "reference_frame": self.current_ref_path or active_lights[0],
@@ -1890,7 +1974,9 @@ class StackerTab(QWidget):
             "use_gpu": is_gpu_enabled(),
             "storage_strategy": saved_storage,
             "cpu_workers": cpu_workers,
-            "icc_profile": app_cfg.get("icc_profile", "srgb")
+            "icc_profile": app_cfg.get("icc_profile", "srgb"),
+            "lens_config": lens_cfg,
+            "mask_already_lens_corrected": mask_already_corrected,
         }
 
         self.worker = StackingWorker(cfg)
@@ -2047,6 +2133,14 @@ class StackerTab(QWidget):
 
         save_frames = self.chk_sub_save_frames.isChecked()
         frames_dir = os.path.splitext(out_path)[0] + "_frames" if save_frames else None
+
+        lens_cfg = self.lens_widget.build_lens_config() if hasattr(self, "lens_widget") else None
+        mask_sig = getattr(self, "_mask_lens_signature", None)
+        if lens_cfg is not None and mask_sig is not None:
+            from core.lens_profiles import lens_config_signature
+            mask_already_corrected = (mask_sig == lens_config_signature(lens_cfg))
+        else:
+            mask_already_corrected = False
 
         cfg = {
             "files": active_lights,

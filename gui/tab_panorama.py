@@ -46,6 +46,7 @@ from core.panorama import (
 from core.icc_manager import save_tiff_with_icc
 from core.log_hub import log_hub
 from gui.widgets.viewer_toolbar import ViewerToolbar, CanvasFooterBar
+from gui.widgets.lens_profile_widget import LensProfileWidget
 from gui.widgets.drop_widgets import DropTableWidget, collect_image_files_from_mime, SUPPORTED_IMAGE_EXTENSIONS
 from gui.theme import (
     STYLE_RUN_IDLE, STYLE_CANCEL_ACTIVE, STYLE_TRANSFER_BTN, STYLE_SECONDARY_BTN,
@@ -609,6 +610,15 @@ class PanoramaTab(QWidget):
         arch_bar.addWidget(self.lbl_arch_val)
         geo_layout.addLayout(arch_bar)
 
+        # Perfil Óptico de Lente (.lcp) en Disposición y Geometría
+        self.lens_group = QGroupBox("Corrección Óptica de Lente (.lcp)")
+        lens_box_layout = QVBoxLayout(self.lens_group)
+        lens_box_layout.setContentsMargins(8, 8, 8, 8)
+        self.lens_widget = LensProfileWidget()
+        self.lens_widget.config_changed.connect(self._on_pano_lens_changed)
+        lens_box_layout.addWidget(self.lens_widget)
+        geo_layout.addWidget(self.lens_group)
+
         left_layout.addWidget(self.sec_geo)
 
         # --- SECCIÓN 3: ALGORITMOS ASTRO Y FUSIÓN ---
@@ -1028,6 +1038,14 @@ class PanoramaTab(QWidget):
         self.chk_vignette_auto.setEnabled(checked)
         self.slider_vignette.setEnabled(checked and not self.chk_vignette_auto.isChecked())
 
+    def _on_pano_lens_changed(self):
+        cfg = self.lens_widget.build_lens_config() if hasattr(self, "lens_widget") else None
+        if cfg and cfg.get("apply_vignette"):
+            self.chk_vignette_auto.setEnabled(False)
+            self.slider_vignette.setEnabled(False)
+        else:
+            self._on_vignette_comp_toggled(self.chk_exposure_comp.isChecked())
+
     def _on_vignette_auto_toggled(self, checked: bool):
         self.slider_vignette.setEnabled(not checked if self.chk_exposure_comp.isChecked() else False)
         if checked:
@@ -1091,6 +1109,9 @@ class PanoramaTab(QWidget):
                 index=start_idx + i
             )
             self.panels_metadata.append(meta)
+
+        if start_idx == 0 and self.panels_metadata and hasattr(self, "lens_widget"):
+            self.lens_widget.detect_from_image(self.panels_metadata[0].filepath)
 
         self._refresh_table()
         self.log(f"Añadidos {len(new_paths)} paneles a la lista (total: {len(self.panels_metadata)} tomas).")
@@ -1358,6 +1379,7 @@ class PanoramaTab(QWidget):
             grid_rows=self.spin_rows.value(),
             grid_cols=self.spin_cols.value(),
             focal_length_override=None if self.chk_focal_auto.isChecked() else float(self.spin_focal.value()),
+            lens_config=self.lens_widget.build_lens_config() if hasattr(self, "lens_widget") else None,
             burst_stacking=is_burst,
             shots_per_panel=self.combo_burst_count.currentData() if is_burst else 0,
             mount_mode=self.combo_mount_mode.currentData() if is_burst else "tripod",

@@ -1,0 +1,409 @@
+"""
+gui/widgets/lens_profile_widget.py - Widget reutilizable de gestión de perfiles de lente (.lcp).
+
+Usado en Stacker, Panorámicas y Revelador para evitar duplicación de lógica UI.
+"""
+
+from __future__ import annotations
+
+from typing import Optional
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QFileDialog,
+    QHBoxLayout,
+    QLabel,
+    QMessageBox,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+from core.lens_profiles import (
+    LensCorrectionProfile,
+    LensProfileManager,
+    OpticalExifMetadata,
+    get_shared_lens_manager,
+    parse_lcp_file,
+    profile_to_grid_config,
+    select_best_profile_entry,
+)
+
+
+def _normalize_make_label(raw_make: str) -> str:
+    """Normaliza nombres de fabricante ('NIKON CORPORATION' -> 'Nikon') para agrupar en UI."""
+    s = (raw_make or "").strip()
+    if not s:
+        return "Otros"
+    low = s.lower()
+    for key, label in (
+        ("nikon", "Nikon"),
+        ("canon", "Canon"),
+        ("sony", "Sony"),
+        ("fujifilm", "Fujifilm"),
+        ("fuji", "Fujifilm"),
+        ("olympus", "OM / Olympus"),
+        ("om digital", "OM / Olympus"),
+        ("panasonic", "Panasonic"),
+        ("leica", "Leica"),
+        ("pentax", "Pentax"),
+        ("ricoh", "Ricoh"),
+        ("hasselblad", "Hasselblad"),
+        ("sigma", "Sigma"),
+        ("tamron", "Tamron"),
+        ("samyang", "Samyang"),
+        ("irix", "Irix"),
+        ("zeiss", "Zeiss"),
+        ("apple", "Apple"),
+        ("dji", "DJI"),
+    ):
+        if key in low:
+            return label
+    return s.split()[0].capitalize()
+
+
+class LensProfileWidget(QWidget):
+    """Panel compacto de selección, filtrado por fabricante, importación y vista previa óptica."""
+
+    config_changed = Signal()
+    apply_requested = Signal(dict)
+    preview_toggled = Signal(bool)
+
+    def __init__(
+        self,
+        parent: Optional[QWidget] = None,
+        *,
+        show_apply_button: bool = False,
+        show_preview_button: bool = False,
+        manager: Optional[LensProfileManager] = None,
+    ) -> None:
+        super().__init__(parent)
+        self._manager = manager or get_shared_lens_manager()
+        self._indexed_loaded = False
+        self._has_master_flat = False
+        self._already_corrected = False
+        self._locked_profile_name = ""
+        self._last_exif = OpticalExifMetadata()
+        self._auto_profile: Optional[LensCorrectionProfile] = None
+        self._active_profile: Optional[LensCorrectionProfile] = None
+        self._show_apply_button = show_apply_button
+        self._show_preview_button = show_preview_button
+        self._all_items: list[dict] = []
+
+        self._build_ui()
+        self._refresh_ui_state()
+
+    def _build_ui(self) -> None:
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(6)
+
+        # Fila principal: checkbox
+        top_row = QHBoxLayout()
+        top_row.setSpacing(6)
+        self.chk_enable = QCheckBox("Corregir distorsión geométrica")
+        self.chk_enable.toggled.connect(self._on_setting_changed)
+        top_row.addWidget(self.chk_enable)
+        top_row.addStretch()
+        layout.addLayout(top_row)
+
+        self.lbl_status = QLabel("Perfil: Sin tomas cargadas")
+        self.lbl_status.setWordWrap(True)
+        self.lbl_status.setStyleSheet("color: #9aa5b4; font-size: 11px;")
+        layout.addWidget(self.lbl_status)
+
+        # Filtro por fabricante + botón importar .lcp
+        filter_row = QHBoxLayout()
+        filter_row.setSpacing(6)
+        lbl_make = QLabel("Fabricante:")
+        lbl_make.setStyleSheet("font-size: 11px;")
+        filter_row.addWidget(lbl_make)
+
+        self.combo_make = QComboBox()
+        self.combo_make.setMinimumWidth(100)
+        self.combo_make.currentIndexChanged.connect(self._on_make_changed)
+        filter_row.addWidget(self.combo_make, 1)
+
+        self.btn_import = QPushButton("+ Importar .lcp")
+        self.btn_import.setToolTip("Importa un perfil oficial .lcp a ~/.astroloom/lens_profiles/")
+        self.btn_import.clicked.connect(self._on_import_clicked)
+        filter_row.addWidget(self.btn_import)
+        layout.addLayout(filter_row)
+
+        # Selector de objetivo filtrado (con búsqueda editable)
+        self.combo_profile = QComboBox()
+        self.combo_profile.setMinimumWidth(160)
+        self.combo_profile.setEditable(True)
+        self.combo_profile.setInsertPolicy(QComboBox.NoInsert)
+        if self.combo_profile.completer() is not None:
+            self.combo_profile.completer().setFilterMode(Qt.MatchContains)
+            self.combo_profile.completer().setCaseSensitivity(Qt.CaseInsensitive)
+        self.combo_profile.currentIndexChanged.connect(self._on_combo_changed)
+        layout.addWidget(self.combo_profile)
+
+        # Opciones avanzadas
+        self.chk_tca = QCheckBox("Corregir aberración cromática lateral (TCA)")
+        self.chk_tca.setChecked(True)
+        self.chk_tca.toggled.connect(self._on_setting_changed)
+        layout.addWidget(self.chk_tca)
+
+        self.chk_vignette = QCheckBox("Aplicar viñeteo del perfil")
+        self.chk_vignette.setChecked(False)
+        self.chk_vignette.toggled.connect(self._on_setting_changed)
+        layout.addWidget(self.chk_vignette)
+
+        self.chk_autocrop = QCheckBox("Recorte automático de bordes (Auto-Crop)")
+        self.chk_autocrop.setChecked(True)
+        self.chk_autocrop.toggled.connect(self._on_setting_changed)
+        layout.addWidget(self.chk_autocrop)
+
+        # Botones de acción (Previsualizar / Aplicar)
+        if self._show_preview_button or self._show_apply_button:
+            btn_row = QHBoxLayout()
+            btn_row.setSpacing(6)
+            self.btn_preview: Optional[QPushButton] = None
+            self.btn_apply: Optional[QPushButton] = None
+
+            if self._show_preview_button:
+                self.btn_preview = QPushButton("Previsualizar")
+                self.btn_preview.setCheckable(True)
+                self.btn_preview.setToolTip("Muestra una vista previa rápida con/sin corrección óptica")
+                self.btn_preview.toggled.connect(self.preview_toggled.emit)
+                btn_row.addWidget(self.btn_preview)
+
+            if self._show_apply_button:
+                self.btn_apply = QPushButton("Aplicar corrección óptica")
+                self.btn_apply.clicked.connect(self._on_apply_clicked)
+                btn_row.addWidget(self.btn_apply, 1)
+
+            layout.addLayout(btn_row)
+        else:
+            self.btn_preview = None
+            self.btn_apply = None
+
+    def _ensure_indexed(self) -> None:
+        if not self._indexed_loaded:
+            self._all_items = self._manager.list_available_profiles()
+            self._populate_makes()
+            self._populate_combo()
+            self._indexed_loaded = True
+
+    def _populate_makes(self, prefer_make: str = "") -> None:
+        self.combo_make.blockSignals(True)
+        self.combo_make.clear()
+        self.combo_make.addItem("Todos", userData="ALL")
+
+        makes = sorted({_normalize_make_label(it.get("camera_make", "")) for it in self._all_items})
+        for mk in makes:
+            self.combo_make.addItem(mk, userData=mk)
+
+        if prefer_make:
+            norm_pref = _normalize_make_label(prefer_make)
+            idx = self.combo_make.findData(norm_pref)
+            if idx >= 0:
+                self.combo_make.setCurrentIndex(idx)
+        self.combo_make.blockSignals(False)
+
+    def _populate_combo(self, select_path: Optional[str] = None) -> None:
+        self.combo_profile.blockSignals(True)
+        self.combo_profile.clear()
+
+        if self._auto_profile is not None:
+            src_lbl = ".lcp local" if self._auto_profile.source == "lcp_local" else "ACR"
+            self.combo_profile.addItem(
+                f"Auto: {self._auto_profile.lens_name} ({src_lbl})",
+                userData={"mode": "auto", "path": self._auto_profile.lcp_path},
+            )
+        else:
+            self.combo_profile.addItem("Auto: (No encontrado)", userData={"mode": "none", "path": None})
+
+        selected_make = self.combo_make.currentData() or "ALL"
+        for item in self._all_items:
+            if selected_make != "ALL" and _normalize_make_label(item.get("camera_make", "")) != selected_make:
+                continue
+            src_tag = "Local" if item["source"] == "lcp_local" else "ACR"
+            label = f"[{src_tag}] {item['lens_name']}"
+            if selected_make == "ALL" and item.get("camera_make"):
+                label += f" ({_normalize_make_label(item['camera_make'])})"
+            self.combo_profile.addItem(label, userData={"mode": "manual", "path": item["path"]})
+
+        if select_path:
+            for idx in range(1, self.combo_profile.count()):
+                data = self.combo_profile.itemData(idx)
+                if data and data.get("path") == select_path:
+                    self.combo_profile.setCurrentIndex(idx)
+                    break
+
+        self.combo_profile.blockSignals(False)
+
+    def detect_from_image(self, filepath: str) -> None:
+        """Detecta automáticamente el perfil óptico a partir de los metadatos de `filepath`."""
+        self._ensure_indexed()
+        prof, exif = self._manager.resolve_for_image(filepath)
+        self._last_exif = exif
+        self._auto_profile = prof
+        self._active_profile = prof
+        # Si no hay perfil auto, prefiltrar por fabricante de la cámara para facilitar búsqueda manual
+        self._populate_makes(prefer_make="" if prof is not None else exif.make)
+        self._populate_combo()
+        if prof is not None:
+            self.combo_profile.setCurrentIndex(0)
+        if self.btn_preview is not None and self.btn_preview.isChecked():
+            self.btn_preview.setChecked(False)
+        self._refresh_ui_state()
+        self.config_changed.emit()
+
+    def set_has_master_flat(self, has_flat: bool) -> None:
+        """Bloquea el viñeteo del perfil cuando hay un Master Flat activo."""
+        self._has_master_flat = bool(has_flat)
+        if self._has_master_flat and self.chk_vignette.isChecked():
+            self.chk_vignette.blockSignals(True)
+            self.chk_vignette.setChecked(False)
+            self.chk_vignette.blockSignals(False)
+        self._refresh_ui_state()
+        self.config_changed.emit()
+
+    def set_already_corrected(self, corrected: bool, profile_name: str = "") -> None:
+        """Bloquea la corrección en Revelador/Panorámicas si ya se aplicó en Stacker."""
+        self._already_corrected = bool(corrected)
+        self._locked_profile_name = profile_name or ""
+        if self._already_corrected:
+            self.chk_enable.blockSignals(True)
+            self.chk_enable.setChecked(False)
+            self.chk_enable.blockSignals(False)
+            if self.btn_preview is not None and self.btn_preview.isChecked():
+                self.btn_preview.blockSignals(True)
+                self.btn_preview.setChecked(False)
+                self.btn_preview.blockSignals(False)
+        self._refresh_ui_state()
+
+    def _on_make_changed(self, _idx: int) -> None:
+        self._ensure_indexed()
+        self._populate_combo()
+
+    def _on_combo_changed(self, idx: int) -> None:
+        data = self.combo_profile.itemData(idx)
+        if not data or data.get("mode") == "none":
+            self._active_profile = None
+        elif data.get("mode") == "auto":
+            self._active_profile = self._auto_profile
+        else:
+            path = data.get("path")
+            self._active_profile = None
+            if path:
+                try:
+                    entries = parse_lcp_file(path, source="lcp_local")
+                    self._active_profile = select_best_profile_entry(entries, self._last_exif)
+                except Exception:
+                    self._active_profile = None
+        self._refresh_ui_state()
+        self.config_changed.emit()
+
+    def _on_import_clicked(self) -> None:
+        self._ensure_indexed()
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Importar perfil de lente (.lcp)",
+            "",
+            "Adobe Lens Profile (*.lcp);;Todos (*.*)",
+        )
+        if not path:
+            return
+        try:
+            dst = self._manager.import_lcp(path)
+            self._all_items = self._manager.list_available_profiles()
+            self._populate_makes()
+            self._populate_combo(select_path=str(dst))
+            self._on_combo_changed(self.combo_profile.currentIndex())
+        except Exception as exc:
+            QMessageBox.warning(self, "Error al importar .lcp", str(exc))
+
+    def _on_setting_changed(self, *_args) -> None:
+        self._refresh_ui_state()
+        self.config_changed.emit()
+        if self.btn_preview is not None and self.btn_preview.isChecked():
+            self.preview_toggled.emit(True)
+
+    def _on_apply_clicked(self) -> None:
+        cfg = self.build_lens_config()
+        if cfg is not None:
+            self.apply_requested.emit(cfg)
+
+    def _refresh_ui_state(self) -> None:
+        if self._already_corrected:
+            self.chk_enable.setEnabled(False)
+            self.combo_make.setEnabled(False)
+            self.combo_profile.setEnabled(False)
+            self.btn_import.setEnabled(False)
+            self.chk_tca.setEnabled(False)
+            self.chk_vignette.setEnabled(False)
+            self.chk_autocrop.setEnabled(False)
+            if self.btn_preview is not None:
+                self.btn_preview.setEnabled(False)
+            if self.btn_apply is not None:
+                self.btn_apply.setEnabled(False)
+            prof_txt = f" ({self._locked_profile_name})" if self._locked_profile_name else ""
+            self.lbl_status.setText(f"Geometría ya aplicada en Stacker{prof_txt}")
+            return
+
+        self.combo_make.setEnabled(True)
+        self.combo_profile.setEnabled(True)
+        self.btn_import.setEnabled(True)
+
+        has_prof = self._active_profile is not None
+        self.chk_enable.setEnabled(has_prof)
+        if not has_prof and self.chk_enable.isChecked():
+            self.chk_enable.blockSignals(True)
+            self.chk_enable.setChecked(False)
+            self.chk_enable.blockSignals(False)
+
+        if has_prof:
+            p = self._active_profile
+            src_txt = ".lcp local" if p.source == "lcp_local" else "ACR"
+            self.lbl_status.setText(f"Perfil activo: {p.lens_name} ({src_txt})")
+            self.chk_enable.setToolTip("")
+        else:
+            lens_hint = self._last_exif.lens_model or "este objetivo"
+            self.lbl_status.setText("Perfil: No encontrado")
+            self.chk_enable.setToolTip(
+                f"Sin perfil óptico disponible para {lens_hint}. "
+                "Puedes importar un archivo .lcp oficial o seleccionarlo manualmente."
+            )
+
+        active = has_prof and self.chk_enable.isChecked()
+        has_tca = bool(has_prof and (self._active_profile.tca_red or self._active_profile.tca_blue))
+        self.chk_tca.setEnabled(active and has_tca)
+        self.chk_autocrop.setEnabled(active)
+
+        has_vig = bool(has_prof and self._active_profile.vignette_coeffs is not None)
+        if self._has_master_flat:
+            self.chk_vignette.setEnabled(False)
+            self.chk_vignette.setText("Aplicar viñeteo (Desactivado: Master Flat activo)")
+        else:
+            self.chk_vignette.setEnabled(active and has_vig)
+            self.chk_vignette.setText("Aplicar viñeteo del perfil")
+
+        if self.btn_preview is not None:
+            self.btn_preview.setEnabled(active)
+            if not active and self.btn_preview.isChecked():
+                self.btn_preview.blockSignals(True)
+                self.btn_preview.setChecked(False)
+                self.btn_preview.blockSignals(False)
+                self.preview_toggled.emit(False)
+
+        if self.btn_apply is not None:
+            self.btn_apply.setEnabled(active)
+
+    def build_lens_config(self) -> Optional[dict]:
+        """Devuelve el diccionario serializable para Rust/Worker o None si está desactivado."""
+        if self._already_corrected or self._active_profile is None or not self.chk_enable.isChecked():
+            return None
+        return profile_to_grid_config(
+            self._active_profile,
+            has_master_flat=self._has_master_flat,
+            apply_tca=self.chk_tca.isChecked(),
+            apply_vignette=self.chk_vignette.isChecked(),
+            auto_crop=self.chk_autocrop.isChecked(),
+        )

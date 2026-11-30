@@ -13,6 +13,7 @@ Etapa 1:
 from __future__ import annotations
 
 import io
+import json
 import os
 import re
 import shutil
@@ -410,13 +411,14 @@ def _norm_tokens(text: str) -> set[str]:
 
 
 class LensProfileManager:
-    """Indexa perfiles .lcp en Nivel 2 (local) y Nivel 3 (ACR) y resuelve por EXIF."""
+    """Indexa perfiles .lcp en Nivel 2 (local) y Nivel 3 (ACR) con caché en disco y parseo lazy."""
 
     def __init__(
         self,
         local_dir: Path | None = None,
         acr_dirs: list[Path] | None = None,
         extra_local_dirs: list[Path] | None = None,
+        cache_path: Path | None = None,
     ) -> None:
         self.local_dir = Path(local_dir) if local_dir is not None else default_local_profiles_dir()
         if extra_local_dirs is not None:
@@ -426,28 +428,110 @@ class LensProfileManager:
         else:
             self.extra_local_dirs = []
         self.acr_dirs = [Path(d) for d in acr_dirs] if acr_dirs is not None else default_acr_profile_dirs()
-        self._index: list[tuple[Literal["lcp_local", "lcp_acr"], Path, list[LensCorrectionProfile]]] = []
+        self.cache_path = (
+            Path(cache_path)
+            if cache_path is not None
+            else (self.local_dir.parent / "lens_profiles_index.json")
+        )
+        # Cada entrada del índice es un dict ligero; las entradas completas se parsean bajo demanda (lazy)
+        self._index: list[dict[str, Any]] = []
+        self._parsed_cache: dict[str, list[LensCorrectionProfile]] = {}
 
-    def refresh_index(self) -> int:
-        """Escanea las carpetas configuradas e indexa archivos .lcp válidos."""
-        self._index.clear()
-        roots: list[tuple[Literal["lcp_local", "lcp_acr"], Path]] = [("lcp_local", self.local_dir)]
-        for d in self.extra_local_dirs:
-            if d != self.local_dir:
-                roots.append(("lcp_local", d))
-        for d in self.acr_dirs:
-            roots.append(("lcp_acr", d))
+    def _get_entries_for_item(self, item: dict[str, Any]) -> list[LensCorrectionProfile]:
+        path = item["path"]
+        cached = self._parsed_cache.get(path)
+        if cached is None:
+            cached = parse_lcp_file(path, source=item["source"])
+            self._parsed_cache[path] = cached
+        return cached
 
-        for source, root in roots:
+    @staticmethod
+    def _scan_dir_lcp_meta(
+        root: Path, source: Literal["lcp_local", "lcp_acr"]
+    ) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        if not root.exists() or not root.is_dir():
+            return out
+        for lcp_path in sorted(root.rglob("*.lcp")):
+            try:
+                entries = parse_lcp_file(str(lcp_path), source=source)
+                if not entries:
+                    continue
+                rep = entries[0]
+                out.append(
+                    {
+                        "source": source,
+                        "path": str(lcp_path),
+                        "lens_name": rep.lens_name,
+                        "lens_exif_name": rep.lens_exif_name,
+                        "camera_make": rep.camera_make,
+                        "camera_model": rep.camera_model,
+                        "sensor_crop_factor": rep.sensor_crop_factor,
+                        "model_type": rep.model_type,
+                        "entries_count": len(entries),
+                    }
+                )
+            except Exception:
+                continue
+        return out
+
+    @staticmethod
+    def _acr_signature(acr_dirs: list[Path]) -> str:
+        count = 0
+        max_mtime = 0
+        for root in acr_dirs:
             if not root.exists() or not root.is_dir():
                 continue
-            for lcp_path in sorted(root.rglob("*.lcp")):
+            for p in root.rglob("*.lcp"):
+                count += 1
                 try:
-                    entries = parse_lcp_file(str(lcp_path), source=source)
-                    if entries:
-                        self._index.append((source, lcp_path, entries))
-                except Exception:
-                    continue
+                    mt = p.stat().st_mtime_ns
+                    if mt > max_mtime:
+                        max_mtime = mt
+                except OSError:
+                    pass
+        return f"{count}:{max_mtime}"
+
+    def _load_acr_cached(self) -> list[dict[str, Any]]:
+        sig = self._acr_signature(self.acr_dirs)
+        if sig.startswith("0:"):
+            return []
+        try:
+            if self.cache_path.exists():
+                data = json.loads(self.cache_path.read_text(encoding="utf-8"))
+                if data.get("acr_signature") == sig and isinstance(data.get("items"), list):
+                    return data["items"]
+        except Exception:
+            pass
+
+        items: list[dict[str, Any]] = []
+        for d in self.acr_dirs:
+            items.extend(self._scan_dir_lcp_meta(d, "lcp_acr"))
+
+        try:
+            self.cache_path.parent.mkdir(parents=True, exist_ok=True)
+            self.cache_path.write_text(
+                json.dumps({"acr_signature": sig, "items": items}, ensure_ascii=False),
+                encoding="utf-8",
+            )
+        except Exception:
+            pass
+        return items
+
+    def refresh_index(self) -> int:
+        """Escanea Nivel 2 (rápido) y carga Nivel 3 (ACR) desde caché JSON en disco si no cambió."""
+        self._index.clear()
+        self._parsed_cache.clear()
+
+        local_roots: list[Path] = [self.local_dir]
+        for d in self.extra_local_dirs:
+            if d != self.local_dir:
+                local_roots.append(d)
+
+        for d in local_roots:
+            self._index.extend(self._scan_dir_lcp_meta(d, "lcp_local"))
+
+        self._index.extend(self._load_acr_cached())
         return len(self._index)
 
     def import_lcp(self, src_filepath: str) -> Path:
@@ -470,21 +554,7 @@ class LensProfileManager:
         """Devuelve resumen de perfiles indexados para poblar el selector de la UI."""
         if not self._index:
             self.refresh_index()
-        out = []
-        for source, path, entries in self._index:
-            rep = entries[0]
-            out.append(
-                {
-                    "source": source,
-                    "path": str(path),
-                    "lens_name": rep.lens_name,
-                    "camera_make": rep.camera_make,
-                    "camera_model": rep.camera_model,
-                    "model_type": rep.model_type,
-                    "entries_count": len(entries),
-                }
-            )
-        return out
+        return list(self._index)
 
     def resolve_for_exif(self, exif: OpticalExifMetadata) -> LensCorrectionProfile | None:
         """
@@ -500,20 +570,19 @@ class LensProfileManager:
         exif_make_tokens = _norm_tokens(exif.make)
 
         best_rank: tuple[int, float, float] | None = None
-        best_entries: list[LensCorrectionProfile] | None = None
+        best_item: dict[str, Any] | None = None
 
-        for source, _path, entries in self._index:
-            rep = entries[0]
-
+        for item in self._index:
+            cam_make = item.get("camera_make", "")
             # Evitar falsos positivos cruzando fabricantes de cámara (p.ej. Leica vs Nikon)
-            if exif_make_tokens and rep.camera_make:
-                prof_make_tokens = _norm_tokens(rep.camera_make)
+            if exif_make_tokens and cam_make:
+                prof_make_tokens = _norm_tokens(cam_make)
                 if prof_make_tokens and not (exif_make_tokens & prof_make_tokens):
                     continue
 
-            candidate_token_sets = [_norm_tokens(rep.lens_name)]
-            if rep.lens_exif_name:
-                candidate_token_sets.append(_norm_tokens(rep.lens_exif_name))
+            candidate_token_sets = [_norm_tokens(item.get("lens_name", ""))]
+            if item.get("lens_exif_name"):
+                candidate_token_sets.append(_norm_tokens(item["lens_exif_name"]))
 
             best_jaccard = 0.0
             for prof_tokens in candidate_token_sets:
@@ -529,21 +598,36 @@ class LensProfileManager:
                 continue
 
             # Prioridad estricta de nivel: 0 = lcp_local, 1 = lcp_acr
-            level_prio = 0 if source == "lcp_local" else 1
-            cam_bonus = 0.0 if (exif_make_tokens and exif_make_tokens & _norm_tokens(rep.camera_make)) else 0.1
-            rank = (level_prio, -best_jaccard + cam_bonus, abs(rep.sensor_crop_factor - exif.sensor_crop_factor))
+            level_prio = 0 if item["source"] == "lcp_local" else 1
+            cam_bonus = 0.0 if (exif_make_tokens and exif_make_tokens & _norm_tokens(cam_make)) else 0.1
+            crop = float(item.get("sensor_crop_factor", 1.0) or 1.0)
+            rank = (level_prio, -best_jaccard + cam_bonus, abs(crop - exif.sensor_crop_factor))
             if best_rank is None or rank < best_rank:
                 best_rank = rank
-                best_entries = entries
+                best_item = item
 
-        if best_entries is None:
+        if best_item is None:
             return None
-        return select_best_profile_entry(best_entries, exif)
+        entries = self._get_entries_for_item(best_item)
+        return select_best_profile_entry(entries, exif)
 
     def resolve_for_image(self, filepath: str) -> tuple[LensCorrectionProfile | None, OpticalExifMetadata]:
         """Extrae EXIF de `filepath` y resuelve el perfil óptimo."""
         exif = extract_optical_exif(filepath)
         return self.resolve_for_exif(exif), exif
+
+
+_SHARED_MANAGER_LOCK = threading.Lock()
+_SHARED_MANAGER: LensProfileManager | None = None
+
+
+def get_shared_lens_manager() -> LensProfileManager:
+    """Singleton compartido entre Stacker, Panorámicas y Revelador para evitar re-escaneos."""
+    global _SHARED_MANAGER
+    with _SHARED_MANAGER_LOCK:
+        if _SHARED_MANAGER is None:
+            _SHARED_MANAGER = LensProfileManager()
+        return _SHARED_MANAGER
 
 
 # ============================================================================
@@ -665,3 +749,21 @@ def apply_lens_correction_to_mask(mask, lens_config: dict[str, Any] | None):
     grid = get_or_build_lens_grid(w, h, lens_config)
     arr = np.ascontiguousarray(np.squeeze(mask), dtype=np.float32)
     return grid.remap_mask_f32(arr)
+
+
+def lens_config_signature(lens_config: dict[str, Any] | None) -> tuple | None:
+    """Firma geométrica determinista para verificar si una máscara ya coincide con `lens_config`."""
+    if not lens_config:
+        return None
+    return (
+        round(float(lens_config.get("optical_center_x", 0.5)), 6),
+        round(float(lens_config.get("optical_center_y", 0.5)), 6),
+        round(float(lens_config.get("focal_length_norm_x", 1.0)), 6),
+        round(float(lens_config.get("focal_length_norm_y", 1.0)), 6),
+        round(float(lens_config.get("k1", 0.0)), 7),
+        round(float(lens_config.get("k2", 0.0)), 7),
+        round(float(lens_config.get("k3", 0.0)), 7),
+        round(float(lens_config.get("p1", 0.0)), 7),
+        round(float(lens_config.get("p2", 0.0)), 7),
+        bool(lens_config.get("auto_crop", True)),
+    )

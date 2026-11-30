@@ -88,6 +88,7 @@ from gui.widgets.curve_widget import CurveWidget
 from gui.widgets.live_histogram import LiveRGBHistogramWidget
 from gui.widgets.mask_layers_widget import MaskLayersWidget
 from gui.widgets.collapsible_section import CollapsibleSection
+from gui.widgets.lens_profile_widget import LensProfileWidget
 from gui.widgets.precision_slider import PrecisionSliderRow, PrecisionSpinBox
 from gui.widgets.export_button import ExportSplitButton
 from gui.icons import get_icon, get_svg_pixmap
@@ -577,6 +578,15 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
         self.panel_color_wb.action_committed.connect(self._commit_action)
 
         left_layout.addWidget(self.panel_color_wb)
+
+        # Corrección Óptica de Lente (.lcp) para RAWs cargados directamente
+        self.sec_lens = CollapsibleSection("Corrección Óptica de Lente (.lcp)", is_expanded=False, icon_name="camera")
+        self.lens_widget = LensProfileWidget(show_apply_button=True, show_preview_button=True)
+        self.lens_widget.apply_requested.connect(self._on_apply_lens_correction)
+        self.lens_widget.preview_toggled.connect(self._on_lens_preview_toggled)
+        self.sec_lens.content_layout.setContentsMargins(10, 8, 10, 10)
+        self.sec_lens.content_layout.addWidget(self.lens_widget)
+        left_layout.addWidget(self.sec_lens)
 
         # --- SECCIÓN: Corrección de Manchas y Polvo del Sensor (Módulo gui.developer.panels.DustPanel) ---
         self.panel_dust = DustPanel()
@@ -1702,4 +1712,60 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
         if hasattr(self, 'spin_mask_shift') and self.spin_mask_shift.value() != val:
             self.spin_mask_shift.setValue(val)
         self.update_stretch_preview()
+
+    def _on_lens_preview_toggled(self, enabled: bool):
+        """Previsualiza la corrección óptica en tiempo real sobre el proxy de baja resolución."""
+        if getattr(self, "preview_proxy", None) is None or getattr(self, "_geometry_corrected", False):
+            return
+        if not enabled:
+            backup = getattr(self, "_lens_preview_backup_proxy", None)
+            if backup is not None:
+                self.preview_proxy = backup
+                self._lens_preview_backup_proxy = None
+                self._invalidate_pipeline_caches()
+                self.update_stretch_preview(immediate=True)
+            return
+
+        cfg = self.lens_widget.build_lens_config() if hasattr(self, "lens_widget") else None
+        if not cfg:
+            return
+        if getattr(self, "_lens_preview_backup_proxy", None) is None:
+            self._lens_preview_backup_proxy = self.preview_proxy.copy()
+        from core.lens_profiles import apply_lens_correction_to_frame
+        warped = apply_lens_correction_to_frame(self._lens_preview_backup_proxy, cfg)
+        if (warped < 0.0).any():
+            warped = np.where(warped < 0.0, 0.0, warped)
+        self.preview_proxy = np.clip(warped, 0.0, 1.0).astype(np.float32)
+        self._invalidate_pipeline_caches()
+        self.update_stretch_preview(immediate=True)
+
+    def _on_apply_lens_correction(self, lens_cfg: dict):
+        """Aplica corrección óptica de lente una sola vez al RAW cargado en el Revelador."""
+        if getattr(self, "image_32bit", None) is None:
+            return
+        if getattr(self, "_geometry_corrected", False):
+            return
+        self._lens_preview_backup_proxy = None
+        from core.lens_profiles import apply_lens_correction_to_frame, apply_lens_correction_to_mask
+
+        rectified = apply_lens_correction_to_frame(self.image_32bit, lens_cfg)
+        if (rectified < 0.0).any():
+            rectified = np.where(rectified < 0.0, 0.0, rectified)
+        self.image_32bit = np.clip(rectified, 0.0, 1.0).astype(np.float32)
+
+        if getattr(self, "current_mask", None) is not None:
+            self.current_mask = apply_lens_correction_to_mask(self.current_mask, lens_cfg)
+            self.canvas.set_refined_mask(self.current_mask)
+            self._update_mask_status_ui()
+
+        self._geometry_corrected = True
+        self._lens_profile_name = str(lens_cfg.get("lens_name", ""))
+        if hasattr(self, "lens_widget"):
+            self.lens_widget.set_already_corrected(True, self._lens_profile_name)
+
+        self._generate_preview_proxy()
+        self._generate_before_reference()
+        self._invalidate_pipeline_caches()
+        self.update_stretch_preview(immediate=True)
+        self.log_message(f"[Óptica] Corrección aplicada en Revelador: {self._lens_profile_name}")
 

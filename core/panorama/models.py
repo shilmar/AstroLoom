@@ -83,6 +83,7 @@ class PanoramaSettings:
     use_plate_solving: bool = True         # Plate solving local offline (catálogo ALCAT001)
     plate_catalog_profile: str = "lite"    # Perfil de catálogo: "lite", "standard", "deep"
     view_pitch_deg: float = 0.0            # Inclinación 3D de la esfera de proyección (-45° a +45°)
+    lens_config: Optional[Dict[str, Any]] = None  # Perfil óptico (.lcp) para rectificado previo
     view_roll_deg: float = 0.0             # Rotación / nivelación 3D del horizonte (-20° a +20°)
     view_yaw_deg: float = 0.0              # Centrado horizontal 3D de la panorámica (-60° a +60°)
     arch_curvature: float = 0.0            # Deformación de arco / curvatura de horizonte (-0.25 a +0.25)

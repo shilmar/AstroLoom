@@ -265,9 +265,15 @@ class StackingWorker(QThread):
             if sky_mask is not None and sky_mask.shape != (h, w):
                 sky_mask = cv2.resize(sky_mask, (w, h), interpolation=cv2.INTER_LINEAR)
 
+            mask_already_corrected = bool(self.config.get("mask_already_lens_corrected", False))
             if lens_config is not None and sky_mask is not None:
-                from core.lens_profiles import apply_lens_correction_to_mask
-                sky_mask = apply_lens_correction_to_mask(sky_mask, lens_config)
+                if mask_already_corrected:
+                    self.status_changed.emit(
+                        "[Óptica] Máscara de cielo ya alineada con el perfil óptico."
+                    )
+                else:
+                    from core.lens_profiles import apply_lens_correction_to_mask
+                    sky_mask = apply_lens_correction_to_mask(sky_mask, lens_config)
 
             # Persistencia temporal de maestros en .bin (Cero sobrecarga IPC)
             p_mb = os.path.join(temp_dir, "master_bias.bin") if master_bias is not None else None
