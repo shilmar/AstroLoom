@@ -111,7 +111,7 @@ class SettingsTab(QWidget):
         left_content = QWidget()
         left_layout = QVBoxLayout(left_content)
         left_layout.setContentsMargins(6, 6, 12, 16)
-        left_layout.setSpacing(10)
+        left_layout.setSpacing(4)
 
         # Encabezado del módulo con icono SVG vectorial
         header_box = QWidget()

@@ -303,7 +303,7 @@ class MeteorTab(QWidget):
         scroll_content = QWidget()
         panel_layout = QVBoxLayout(scroll_content)
         panel_layout.setContentsMargins(2, 2, 6, 2)
-        panel_layout.setSpacing(8)
+        panel_layout.setSpacing(4)
 
         # SECCIÓN 1: Ingesta de Serie y Toma Maestra
         sec_ingest = CollapsibleSection("1. Ingesta de Serie Temporal", is_expanded=True, icon_name="camera")
@@ -618,12 +618,12 @@ class MeteorTab(QWidget):
         # 2. Tira Inferior: Galería de Culling e Inspección de Trazas
         culling_box = QGroupBox("Galería de Trazas Detectadas (Culling Interactivo)")
         culling_box.setStyleSheet(
-            f"QGroupBox {{ font-weight: bold; color: {TEXT_PRIMARY}; margin-top: 4px; padding-top: 14px; background-color: {BG_CARD}; border: 1px solid {BORDER_BASE}; border-radius: 6px; }}"
-            "QGroupBox::title { subcontrol-origin: margin; left: 8px; padding: 0 4px; }"
+            f"QGroupBox {{ font-weight: bold; color: {TEXT_PRIMARY}; margin-top: 8px; padding-top: 8px; background-color: {BG_CARD}; border: 1px solid {BORDER_BASE}; border-radius: 6px; }}"
+            "QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 1px 6px; }"
         )
         cull_l = QVBoxLayout(culling_box)
-        cull_l.setContentsMargins(6, 6, 6, 6)
-        cull_l.setSpacing(6)
+        cull_l.setContentsMargins(6, 6, 6, 4)
+        cull_l.setSpacing(4)
 
         # Barra de herramientas de culling rápido
         bar_cull = QHBoxLayout()
@@ -1123,6 +1123,7 @@ class MeteorTab(QWidget):
             if rows and rows[0].row() < len(self.candidates):
                 self._update_highlight_reticle(self.candidates[rows[0].row()])
             self._update_multi_highlight_reticles()
+            self._update_radiant_overlay()
 
     def _on_worker_error(self, err_msg: str) -> None:
         self.progress_bar.setVisible(False)
@@ -1379,31 +1380,35 @@ class MeteorTab(QWidget):
         self._update_multi_highlight_reticles()
 
     def _update_radiant_overlay(self) -> None:
-        """Actualiza en el visor el marcador del radiante y las líneas de convergencia."""
+        """Actualiza en el visor el marcador del radiante y la prolongación real de cada traza."""
         show_pt = hasattr(self, 'chk_show_radiant') and self.chk_show_radiant.isChecked()
         show_rays = hasattr(self, 'chk_show_radiant_rays') and self.chk_show_radiant_rays.isChecked()
-        if self.radiant_point is None or (not show_pt and not show_rays):
-            self.canvas.clear_radiant_overlay()
-            return
-
-        rx, ry = self.radiant_point
-        pt = self.radiant_point if show_pt else None
+        pt = self.radiant_point if (show_pt and self.radiant_point is not None) else None
         rays = []
         if show_rays:
+            ext = 20000.0
             for c in self.candidates:
                 if not c.is_meteor:
                     continue
                 start = c.reprojected_start if c.reprojected_start is not None else c.start_pt
                 end = c.reprojected_end if c.reprojected_end is not None else c.end_pt
-                # Conectar el radiante con el extremo más cercano de la traza para no tapar el meteoro
-                d_start = (start[0] - rx) ** 2 + (start[1] - ry) ** 2
-                d_end = (end[0] - rx) ** 2 + (end[1] - ry) ** 2
-                target_pt = start if d_start <= d_end else end
+                dx = float(end[0]) - float(start[0])
+                dy = float(end[1]) - float(start[1])
+                length = (dx * dx + dy * dy) ** 0.5
+                if length < 1e-4:
+                    continue
+                ux, uy = dx / length, dy / length
+                mx = 0.5 * (float(start[0]) + float(end[0]))
+                my = 0.5 * (float(start[1]) + float(end[1]))
                 rays.append({
-                    "radiant_pt": (float(rx), float(ry)),
-                    "target_pt": (float(target_pt[0]), float(target_pt[1])),
+                    "radiant_pt": (mx - ux * ext, my - uy * ext),
+                    "target_pt": (mx + ux * ext, my + uy * ext),
                     "color": "#64b5f6" if not c.is_sporadic else "#d49b72",
                 })
+
+        if pt is None and not rays:
+            self.canvas.clear_radiant_overlay()
+            return
 
         self.canvas.set_radiant_overlay(pt, rays)
 

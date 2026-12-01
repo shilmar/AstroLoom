@@ -8,7 +8,7 @@ import math
 import cv2
 import numpy as np
 from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QBrush, QColor, QCursor, QFont, QImage, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtGui import QBrush, QColor, QCursor, QFont, QImage, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import QSizePolicy, QVBoxLayout, QWidget
 from gui.canvas_viewport import (
     CpuViewportSurface,
@@ -3054,11 +3054,12 @@ class MaskCanvas(QWidget):
                     left_p = QPointF(ex + math.cos(ang + 2.5) * 8.0, ey + math.sin(ang + 2.5) * 8.0)
                     right_p = QPointF(ex + math.cos(ang - 2.5) * 8.0, ey + math.sin(ang - 2.5) * 8.0)
 
+                    arrow_poly = QPolygonF([tip, left_p, right_p])
                     painter.setPen(QPen(QColor(0, 0, 0, 210), 2.5))
                     painter.setBrush(QBrush(rad_color))
-                    painter.drawPolygon(tip, left_p, right_p)
+                    painter.drawPolygon(arrow_poly)
                     painter.setPen(QPen(rad_color, 1.4))
-                    painter.drawPolygon(tip, left_p, right_p)
+                    painter.drawPolygon(arrow_poly)
 
                     label = "Radiante"
                     painter.setFont(QFont("Segoe UI", 8, QFont.Bold))

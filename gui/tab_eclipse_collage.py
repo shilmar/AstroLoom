@@ -468,7 +468,7 @@ class EclipseCollageTab(QWidget):
         panel_content = QWidget()
         left_layout = QVBoxLayout(panel_content)
         left_layout.setContentsMargins(4, 4, 10, 4)
-        left_layout.setSpacing(10)
+        left_layout.setSpacing(4)
 
         # --- SECCIÓN 2: Recomendador Inteligente ---
         self.sec_rec = CollapsibleSection("2. Recomendador Inteligente de Fases", is_expanded=True, icon_name="sparkles")

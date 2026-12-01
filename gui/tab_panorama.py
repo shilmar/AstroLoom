@@ -385,7 +385,7 @@ class PanoramaTab(QWidget):
         left_container = QWidget()
         left_layout = QVBoxLayout(left_container)
         left_layout.setContentsMargins(4, 4, 8, 4)
-        left_layout.setSpacing(10)
+        left_layout.setSpacing(4)
 
         # --- SECCIÓN 1: INGESTA DE PANELES ---
         self.sec_ingest = CollapsibleSection("1. Ingesta de Paneles / Teselas", is_expanded=True, icon_name="camera")
@@ -468,13 +468,13 @@ class PanoramaTab(QWidget):
         self.box_burst.setCheckable(True)
         self.box_burst.setChecked(False)
         self.box_burst.setStyleSheet(
-            f"QGroupBox {{ font-weight: bold; color: {TEXT_PRIMARY}; margin-top: 4px; padding-top: 14px; background-color: {BG_CARD}; border: 1px solid {BORDER_BASE}; border-radius: 6px; }}"
-            "QGroupBox::title { subcontrol-origin: margin; left: 8px; padding: 0 4px; }"
+            f"QGroupBox {{ font-weight: bold; color: {TEXT_PRIMARY}; margin-top: 8px; padding-top: 8px; background-color: {BG_CARD}; border: 1px solid {BORDER_BASE}; border-radius: 6px; }}"
+            "QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 1px 6px; }"
         )
 
         burst_layout = QVBoxLayout(self.box_burst)
-        burst_layout.setContentsMargins(6, 6, 6, 6)
-        burst_layout.setSpacing(6)
+        burst_layout.setContentsMargins(6, 6, 6, 4)
+        burst_layout.setSpacing(4)
 
         row_burst_cfg = QHBoxLayout()
         row_burst_cfg.addWidget(QLabel("Tomas/tesela:"))

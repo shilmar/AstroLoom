@@ -567,7 +567,7 @@ class EclipseTab(QWidget):
         panel_content = QWidget()
         left_layout = QVBoxLayout(panel_content)
         left_layout.setContentsMargins(4, 4, 10, 4)
-        left_layout.setSpacing(12)
+        left_layout.setSpacing(4)
 
         # MODALIDAD DE ECLIPSE: Selector Compacto Boolean Toggle (Sol / Luna)
         self.mode_toggle = EclipseModeToggle(self, is_solar=True)
@@ -1308,7 +1308,7 @@ class EclipseTab(QWidget):
 
         self.btn_apply_filters = QPushButton("APLICAR FILTROS (VISTA PREVIA 50%)")
         self.btn_apply_filters.setIcon(get_icon("sparkles"))
-        self.btn_apply_filters.setFixedHeight(40)
+        self.btn_apply_filters.setFixedHeight(34)
         self.btn_apply_filters.setCursor(Qt.PointingHandCursor)
         self.btn_apply_filters.setStyleSheet(STYLE_SPECIAL_ACTION_BTN)
         self.btn_apply_filters.clicked.connect(self._on_apply_filters_btn_clicked)

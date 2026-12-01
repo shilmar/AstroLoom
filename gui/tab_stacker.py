@@ -7,7 +7,7 @@ import time
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLabel,
     QFileDialog, QTabWidget, QListWidget, QListWidgetItem, QProgressBar,
-    QMessageBox, QGroupBox, QRadioButton, QSlider, QDoubleSpinBox,
+    QMessageBox, QGroupBox, QRadioButton, QButtonGroup, QSlider, QDoubleSpinBox,
     QComboBox, QSplitter, QSizePolicy, QCheckBox, QSpinBox,
     QScrollArea, QProgressDialog, QFrame
 )
@@ -162,7 +162,7 @@ class StackerTab(QWidget):
         panel_content = QWidget()
         left_layout = QVBoxLayout(panel_content)
         left_layout.setContentsMargins(4, 4, 10, 4)
-        left_layout.setSpacing(12)
+        left_layout.setSpacing(4)
 
         # SECCIÓN 1: Gestión de Sesión / Proyecto
         self.grp_project = CollapsibleSection("1. Sesión y Proyecto (.stackloom)", icon_name="save")
@@ -721,14 +721,57 @@ class StackerTab(QWidget):
         row_mask_toggles.addWidget(self.chk_show_strokes)
         mask_layout.addLayout(row_mask_toggles)
 
-        self.rb_sky = QRadioButton("Pintar Cielo (Verde)")
-        self.rb_sky.setStyleSheet("color: #a5d6a7; font-weight: bold;")
-        self.rb_ground = QRadioButton("Pintar Suelo (Rojo)")
-        self.rb_ground.setStyleSheet("color: #ef9a9a; font-weight: bold;")
+        row_brush_seg = QHBoxLayout()
+        row_brush_seg.setContentsMargins(0, 0, 0, 0)
+        row_brush_seg.setSpacing(0)
+
+        self.bg_brush_target = QButtonGroup(self)
+        self.bg_brush_target.setExclusive(True)
+
+        self.rb_sky = QPushButton("Cielo (Verde)")
+        self.rb_sky.setCheckable(True)
         self.rb_sky.setChecked(True)
+        self.rb_sky.setFixedHeight(26)
+        self.rb_sky.setCursor(Qt.PointingHandCursor)
+        self.rb_sky.setStyleSheet("""
+            QPushButton {
+                background-color: #1E1E24; color: #a1a1aa;
+                border: 1px solid #2e2e35; border-right: none;
+                border-top-left-radius: 4px; border-bottom-left-radius: 4px;
+                border-top-right-radius: 0px; border-bottom-right-radius: 0px;
+                font-size: 11px; font-weight: 600; padding: 2px 8px;
+            }
+            QPushButton:hover { background-color: #26262D; color: #e4e4e7; }
+            QPushButton:checked {
+                background-color: #1B3B28; color: #a5d6a7; border: 1px solid #4CAF50;
+            }
+        """)
+
+        self.rb_ground = QPushButton("Suelo (Rojo)")
+        self.rb_ground.setCheckable(True)
+        self.rb_ground.setFixedHeight(26)
+        self.rb_ground.setCursor(Qt.PointingHandCursor)
+        self.rb_ground.setStyleSheet("""
+            QPushButton {
+                background-color: #1E1E24; color: #a1a1aa;
+                border: 1px solid #2e2e35;
+                border-top-left-radius: 0px; border-bottom-left-radius: 0px;
+                border-top-right-radius: 4px; border-bottom-right-radius: 4px;
+                font-size: 11px; font-weight: 600; padding: 2px 8px;
+            }
+            QPushButton:hover { background-color: #26262D; color: #e4e4e7; }
+            QPushButton:checked {
+                background-color: #3D1E22; color: #ef9a9a; border: 1px solid #E57373;
+            }
+        """)
+
+        self.bg_brush_target.addButton(self.rb_sky)
+        self.bg_brush_target.addButton(self.rb_ground)
         self.rb_sky.toggled.connect(self.update_brush_mode)
-        mask_layout.addWidget(self.rb_sky)
-        mask_layout.addWidget(self.rb_ground)
+
+        row_brush_seg.addWidget(self.rb_sky, 1)
+        row_brush_seg.addWidget(self.rb_ground, 1)
+        mask_layout.addLayout(row_brush_seg)
 
         # Precision Slider para tamaño de pincel
         self.slider_brush = PrecisionSliderRow(

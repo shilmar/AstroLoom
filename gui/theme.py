@@ -682,30 +682,46 @@ def get_application_stylesheet() -> str:
             color: {TEXT_MUTED};
         }}
         QRadioButton::indicator {{
-            width: 14px;
-            height: 14px;
+            width: 12px;
+            height: 12px;
             background-color: #1E1E24;
-            border: 1.5px solid #55555F;
-            border-radius: 7px;
+            border: 2px solid #55555F;
+            border-radius: 8px;
         }}
         QRadioButton::indicator:hover {{
             border-color: #888896;
             background-color: #26262D;
         }}
         QRadioButton::indicator:checked {{
-            background-color: {ACCENT_COBALT};
-            border: 3.5px solid #1E1E24;
+            border: 2px solid {ACCENT_COBALT};
+            border-radius: 8px;
+            background-color: qradialgradient(
+                cx:0.5, cy:0.5, radius:0.45, fx:0.5, fy:0.5,
+                stop:0 {ACCENT_COBALT}, stop:0.52 {ACCENT_COBALT},
+                stop:0.60 #1E1E24, stop:1 #1E1E24
+            );
         }}
         QRadioButton::indicator:checked:hover {{
-            background-color: {ACCENT_COBALT_HOVER};
+            border-color: {ACCENT_COBALT_HOVER};
+            background-color: qradialgradient(
+                cx:0.5, cy:0.5, radius:0.45, fx:0.5, fy:0.5,
+                stop:0 {ACCENT_COBALT_HOVER}, stop:0.52 {ACCENT_COBALT_HOVER},
+                stop:0.60 #26262D, stop:1 #26262D
+            );
         }}
         QRadioButton::indicator:disabled {{
             background-color: #18181B;
-            border: 1.5px solid #383842;
+            border: 2px solid #383842;
+            border-radius: 8px;
         }}
         QRadioButton::indicator:checked:disabled {{
-            background-color: {TEXT_MUTED};
-            border: 3.5px solid #18181B;
+            border: 2px solid #2D3748;
+            border-radius: 8px;
+            background-color: qradialgradient(
+                cx:0.5, cy:0.5, radius:0.45, fx:0.5, fy:0.5,
+                stop:0 {TEXT_MUTED}, stop:0.52 {TEXT_MUTED},
+                stop:0.60 #18181B, stop:1 #18181B
+            );
         }}
 
         /* --- TABLAS Y LISTAS DE ARCHIVOS (QTableWidget, QListWidget) --- */

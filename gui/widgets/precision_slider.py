@@ -173,6 +173,8 @@ class PrecisionSliderRow(QWidget):
 
         if action_button is not None:
             btn_w = action_button.sizeHint().width() if action_button.sizeHint().width() > 0 else 18
+            if action_button.maximumHeight() > 20 or action_button.minimumHeight() > 20:
+                action_button.setFixedHeight(20)
             self.lbl_title.setFixedWidth(max(40, label_width - 10 - btn_w - 4))
             layout.addWidget(self.lbl_title, alignment=Qt.AlignVCenter)
             layout.addWidget(action_button, alignment=Qt.AlignVCenter)
@@ -212,6 +214,7 @@ class PrecisionSliderRow(QWidget):
         self.lbl_value = self.spin
         self.spin_val = self.spin
 
+        self.setFixedHeight(21)
         self._update_styles()
 
     def _format_value(self, raw_val: int) -> str:

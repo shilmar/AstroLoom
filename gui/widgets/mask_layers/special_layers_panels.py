@@ -468,16 +468,16 @@ class StarsSpecialPanel(QGroupBox):
         self.box_sl_star_diff.setStyleSheet("""
             QGroupBox#sl_star_diff_box {
                 font-weight: bold; border: 1px solid #2e2e35; border-radius: 6px;
-                margin-top: 14px; padding-top: 14px; background-color: #222227; color: #e4e4e7;
+                margin-top: 8px; padding-top: 8px; background-color: #222227; color: #e4e4e7;
             }
             QGroupBox#sl_star_diff_box::title {
-                subcontrol-origin: margin; subcontrol-position: top left; left: 10px; top: 2px; padding: 2px 8px;
+                subcontrol-origin: margin; subcontrol-position: top left; left: 10px; top: 1px; padding: 1px 6px;
                 color: #e4e4e7; font-weight: bold; font-size: 10px; background-color: #1a1a1e; border: 1px solid #2e2e35; border-radius: 4px; text-transform: uppercase;
             }
         """)
         sl_sd_layout = QVBoxLayout(self.box_sl_star_diff)
-        sl_sd_layout.setContentsMargins(8, 8, 8, 8)
-        sl_sd_layout.setSpacing(6)
+        sl_sd_layout.setContentsMargins(6, 6, 6, 4)
+        sl_sd_layout.setSpacing(4)
 
         self.row_sl_star_diff_strength = PrecisionSliderRow("Intensidad Difusor:", 0, 100, 0, unit="%", label_width=130)
         self.slider_sl_star_diff_strength = self.row_sl_star_diff_strength.slider
@@ -748,16 +748,16 @@ class StarlessSpecialPanel(QGroupBox):
         self.box_sl_orton.setStyleSheet("""
             QGroupBox#sl_orton_box {
                 font-weight: bold; border: 1px solid #2e2e35; border-radius: 6px;
-                margin-top: 14px; padding-top: 14px; background-color: #222227; color: #e4e4e7;
+                margin-top: 8px; padding-top: 8px; background-color: #222227; color: #e4e4e7;
             }
             QGroupBox#sl_orton_box::title {
-                subcontrol-origin: margin; subcontrol-position: top left; left: 10px; top: 2px; padding: 2px 8px;
+                subcontrol-origin: margin; subcontrol-position: top left; left: 10px; top: 1px; padding: 1px 6px;
                 color: #e4e4e7; font-weight: bold; font-size: 10px; background-color: #1a1a1e; border: 1px solid #2e2e35; border-radius: 4px; text-transform: uppercase;
             }
         """)
         orton_layout = QVBoxLayout(self.box_sl_orton)
-        orton_layout.setContentsMargins(8, 8, 8, 8)
-        orton_layout.setSpacing(6)
+        orton_layout.setContentsMargins(6, 6, 6, 4)
+        orton_layout.setSpacing(4)
 
         self.row_sl_orton_strength = PrecisionSliderRow("Intensidad Glow:", 0, 100, 0, unit="%", label_width=130)
         self.slider_sl_orton_strength = self.row_sl_orton_strength.slider

@@ -160,7 +160,7 @@ class StartrailsTab(QWidget):
         panel_content = QWidget()
         left_layout = QVBoxLayout(panel_content)
         left_layout.setContentsMargins(4, 4, 10, 4)
-        left_layout.setSpacing(12)
+        left_layout.setSpacing(4)
 
         # 1. GRUPO: CALIBRACIÓN Y TOMAS
         grp_files = CollapsibleSection("1. Calibración y Tomas", icon_name="camera")
