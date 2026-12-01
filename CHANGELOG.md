@@ -3,6 +3,32 @@
 Todas las novedades, mejoras y correcciones notables de **AstroLoom** (anteriormente *Apilator*) se documentan en este archivo.
 El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/) y este proyecto se adhiere a [Semantic Versioning](https://semver.org/lang/es/).
 
+## [0.20.0] - 2026-12-01
+
+### Añadido
+* **Corrección Óptica de Lente con Perfiles `.lcp` y Lensfun (`core/lens_profiles.py`, `astroloom_rs/src/lens_correction.rs`, `gui/widgets/lens_profile_widget.py`):**
+  - Parser de perfiles Adobe `.lcp` y base de datos XML de **Lensfun** (con descarga integrada `↓ Lensfun` y soporte `ptlens`/`poly3` TCA), lectura EXIF óptica, resolución en cascada, caché ACR, filtro por marca real de lente (53 marcas ACR) e integración transversal en Apilador, Revelador (con soporte Undo/Redo completo), Panorámicas, Startrails, Meteoros, Eclipses HDR y Collage.
+  - Motor nativo en Rust (`LensRemapGrid`) con remapeo Lanczos-3, corrección de aberración cromática transversal (TCA con `ScaleFactor`), viñeteo (`VignetteModel` anidado) y Auto-Crop, además de bloqueo de Master Flat en el Apilador y rectificación previa de miniaturas panorámicas antes de máscara IA, borrador y ajuste astrométrico (`k1`/`k2` en BA).
+* **Viewport GPU OpenGL (GLSL 330) y Superficies Desacopladas (`gui/canvas_viewport.py`, `gui/canvas.py`):**
+  - Desacoplamiento del lienzo en superficies CPU/GPU con fallback automático a CPU en plataformas `offscreen` o entornos sin soporte OpenGL.
+  - Shader GLSL 330 para LUT STF de 16 bits, alertas de clipping, comparador Antes/Después (`split-view`) y rotación en GPU, con invalidación de caché de `QImage` al pintar máscaras en OpenGL.
+* **Alineación Astrométrica de Meteoros en 3 Niveles (`core/meteors.py`, `gui/tab_meteors.py`):**
+  - Nueva resolución de homografías en cascada (`resolve_meteor_homographies`): **Nivel 1** (*Plate Solving* offline + interpolación temporal EXIF en SO(3) mediante `homography_from_so3` y `predict_so3_from_timestamps`), **Nivel 2** (asterismos/ORB con máscara de cielo `extract_sky_mask` y rechazo de enganches estáticos sobre el paisaje) y **Nivel 3** (encadenamiento adyacente para series largas sin solape directo).
+  - Rebase dinámico de homografías al cambiar la toma de referencia (`rebase_meteor_homographies`) y recálculo automático del radiante.
+
+### Modificado
+* **Compactación de Interfaz en el Revelador (`gui/tab_developer.py`, `gui/widgets/collapsible_section.py`, `gui/widgets/precision_slider.py`, `gui/widgets/mask_layers_widget.py`):**
+  - Diseño vertical compacto con deslizadores y secciones colapsables optimizadas, barra de creación de capas y botones de reinicio por grupo.
+* **Modularización Arquitectónica y Portado a Rust (`core/panorama/`, `gui/ai_workers.py`, `gui/eclipse_worker.py`, `gui/developer/pipeline_stages.py`, `astroloom_rs/src/eclipse/nrgf.rs`, `core/icc_manager.py`):**
+  - División de `core/panorama.py` en paquete modular (`geometry.py`, `models.py`, `session.py`, `stitcher.py`), extracción de workers dedicados (`ai_workers.py`, `eclipse_worker.py`) y etapas del pipeline (`pipeline_stages.py`).
+  - Portado de la cadena NRGF y conversión `u8` ICC a Rust, junto con unificación del despacho de filtros coronales.
+* **Sincronización de Versión (`v0.20.0`):**
+  - Actualizada la versión a `0.20.0` en `core/__init__.py`, `astroloom_rs` (`Cargo.toml`, `Cargo.lock`, `pyproject.toml`), `packaging/AstroLoom.iss` y documentación.
+
+### Corregido
+* **Estabilidad de Lienzo, Apilado y Panorámicas (`core/stacking.py`, `gui/canvas.py`, `core/panorama/`):**
+  - Corregido el formato de puntos TPS en apilado, refresco de caché de textura/pixmap GL e ignorado del perfil problemático Irix 21mm.
+
 ## [0.19.4] - 2026-11-29
 
 ### Añadido

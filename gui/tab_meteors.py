@@ -38,7 +38,8 @@ from core.meteors import (
     MeteorCandidate,
     MeteorSessionConfig,
     detect_streaks_in_frame,
-    compute_frame_homography_to_ref,
+    resolve_meteor_homographies,
+    rebase_meteor_homographies,
     reproject_candidate_to_ref,
     estimate_radiant_intersection,
     classify_sporadics,
@@ -119,7 +120,13 @@ class MeteorWorker(QThread):
         w_ref_full = int(round(w_ref_scan * scale_ref))
 
         self.progress.emit(5, "Extrayendo asterismos estelares de referencia...")
-        pts_ref = extract_bright_stars(ref_img_scan, max_stars=90)
+        ref_sky_img = ref_img_scan
+        if ground_mask is not None:
+            from core.meteors import extract_sky_mask
+            sky_ref_u8 = extract_sky_mask(ground_mask, ref_img_scan.shape[:2], erode_px=15)
+            if sky_ref_u8 is not None:
+                ref_sky_img = ref_img_scan * (sky_ref_u8[..., None] if ref_img_scan.ndim == 3 else sky_ref_u8)
+        pts_ref = extract_bright_stars(ref_sky_img, max_stars=90)
         feats_ref, quads_ref = (None, None)
         if len(pts_ref) >= 6:
             feats_ref, quads_ref = build_star_asterisms(pts_ref)
@@ -135,9 +142,9 @@ class MeteorWorker(QThread):
 
         frame_cache = ThreadSafeFrameCache(max_items=max(eff_workers * 2, 8))
 
-        def _process_single_frame(idx: int) -> Tuple[int, List[MeteorCandidate], Optional[np.ndarray]]:
+        def _process_single_frame(idx: int) -> Tuple[int, List[MeteorCandidate]]:
             if self._is_cancelled:
-                return idx, [], None
+                return idx, []
 
             target_fp = files[idx]
             neighbor_idx = idx - 1 if idx > 0 else min(1, total - 1)
@@ -161,25 +168,10 @@ class MeteorWorker(QThread):
                 ground_mask=ground_mask
             )
 
-            H_res = None
-            if cands:
-                if idx == ref_idx:
-                    H_res = np.eye(3, dtype=np.float32)
-                else:
-                    H_res = compute_frame_homography_to_ref(
-                        img_target=curr_img,
-                        img_ref=ref_img_scan,
-                        ref_asterisms=ref_asterisms,
-                        scale_factor=scale_factor
-                    )
-
-                for c in cands:
-                    reproject_candidate_to_ref(c, H_res)
-
-            return idx, cands, H_res
+            return idx, cands
 
         self.progress.emit(10, f"Iniciando escaneo paralelo ({eff_workers} hilos CPU)...")
-        completed_tasks: List[Tuple[int, List[MeteorCandidate], Optional[np.ndarray]]] = []
+        completed_tasks: List[Tuple[int, List[MeteorCandidate]]] = []
 
         with ThreadPoolExecutor(max_workers=eff_workers) as executor:
             future_to_idx = {executor.submit(_process_single_frame, i): i for i in range(total)}
@@ -189,22 +181,34 @@ class MeteorWorker(QThread):
                     executor.shutdown(wait=False, cancel_futures=True)
                     raise InterruptedError("Operación cancelada por el usuario.")
 
-                idx_res, cands_res, H_res = fut.result()
-                completed_tasks.append((idx_res, cands_res, H_res))
+                idx_res, cands_res = fut.result()
+                completed_tasks.append((idx_res, cands_res))
                 done_count += 1
-                prog = int(10 + 75 * (done_count / total))
+                prog = int(10 + 70 * (done_count / total))
                 self.progress.emit(prog, f"Escaneadas ({done_count}/{total}) tomas: {os.path.basename(files[idx_res])}...")
 
-        # Ordenar por índice de fotograma y consolidar
+        # Ordenar por índice de fotograma y resolver alineación astrométrica (Plate Solving + EXIF SO(3) + fallback)
         completed_tasks.sort(key=lambda t: t[0])
+        frames_with_cands = [idx_res for idx_res, cands_res in completed_tasks if cands_res]
+        homographies_map = resolve_meteor_homographies(
+            files=files,
+            ref_idx=ref_idx,
+            target_indices=frames_with_cands,
+            frame_cache=frame_cache,
+            ref_img_scan=ref_img_scan,
+            scale_ref=scale_ref,
+            ref_asterisms=ref_asterisms,
+            ground_mask=ground_mask,
+            progress_callback=lambda p, m: self.progress.emit(p, m),
+        )
+
         all_candidates: List[MeteorCandidate] = []
-        homographies_map: Dict[int, Optional[np.ndarray]] = {ref_idx: np.eye(3, dtype=np.float32)}
         next_cand_id = 1
 
-        for idx_res, cands_res, H_res in completed_tasks:
-            if H_res is not None:
-                homographies_map[idx_res] = H_res
+        for idx_res, cands_res in completed_tasks:
+            H_res = homographies_map.get(idx_res)
             for c in cands_res:
+                reproject_candidate_to_ref(c, H_res)
                 c.id = next_cand_id
                 next_cand_id += 1
                 all_candidates.append(c)
@@ -226,7 +230,9 @@ class MeteorWorker(QThread):
             "candidates": all_candidates,
             "radiant_pt": radiant_pt,
             "homographies": homographies_map,
-            "ref_img": ref_img_scan
+            "ref_img": ref_img_scan,
+            "files": files,
+            "ref_idx": ref_idx,
         }
         self.finished.emit(result, "scan_meteors")
 
@@ -238,6 +244,26 @@ class MeteorWorker(QThread):
         include_sporadics: bool = self.params.get("include_sporadics", False)
         ground_mask: Optional[np.ndarray] = self.params.get("ground_mask")
         feather: int = self.params.get("feather_px", 10)
+        scanned_files: List[str] = self.params.get("scanned_files") or []
+        old_ref_idx: Optional[int] = self.params.get("old_ref_idx")
+        new_ref_path: Optional[str] = self.params.get("new_ref_path")
+
+        new_ref_idx = old_ref_idx
+        radiant_pt = None
+        if scanned_files and old_ref_idx is not None and new_ref_path and new_ref_path in scanned_files:
+            target_idx = scanned_files.index(new_ref_path)
+            if target_idx != old_ref_idx:
+                homographies_map = rebase_meteor_homographies(
+                    files=scanned_files,
+                    old_ref_idx=old_ref_idx,
+                    new_ref_idx=target_idx,
+                    homographies_map=homographies_map,
+                    candidates=candidates,
+                    ground_mask=ground_mask,
+                    progress_callback=self.progress.emit,
+                )
+                new_ref_idx = target_idx
+                radiant_pt = estimate_radiant_intersection(candidates, base_img.shape[:2])
 
         fused = compose_meteor_shower_image(
             base_image=base_img,
@@ -249,7 +275,15 @@ class MeteorWorker(QThread):
             feather_px=feather,
             progress_callback=self.progress.emit
         )
-        self.finished.emit(fused, "fuse_meteors")
+        self.finished.emit(
+            {
+                "fused": fused,
+                "homographies": homographies_map,
+                "ref_idx": new_ref_idx,
+                "radiant_pt": radiant_pt,
+            },
+            "fuse_meteors",
+        )
 
 
 class MeteorTab(QWidget):
@@ -261,6 +295,9 @@ class MeteorTab(QWidget):
         self.files_list: List[str] = []
         self.excluded_files: Set[str] = set()
         self.ref_idx: int = 0
+        self._scanned_files: List[str] = []
+        self._scanned_ref_idx: Optional[int] = None
+        self._base_ref_path: Optional[str] = None
         self.candidates: List[MeteorCandidate] = []
         self.homographies_map: Dict[int, Optional[np.ndarray]] = {}
         self.radiant_point: Optional[Tuple[float, float]] = None
@@ -1031,14 +1068,24 @@ class MeteorTab(QWidget):
             QMessageBox.warning(self, "Atención", "No hay meteoros seleccionados en la galería para componer.")
             return
 
+        target_ref_path = (
+            self.files_list[self.ref_idx]
+            if (self.files_list and 0 <= self.ref_idx < len(self.files_list))
+            else None
+        )
         if self.custom_stacked_sky is not None:
             base_img = self.custom_stacked_sky
-        elif self.files_list:
-            if self.base_reference_img is None or getattr(self, '_base_ref_is_fast_preview', False):
-                self.log("Cargando fotograma maestro a resolución nativa completa para composición...")
-                base_img = load_image_as_float32(self.files_list[self.ref_idx])
+        elif target_ref_path is not None:
+            if (
+                self.base_reference_img is None
+                or getattr(self, '_base_ref_is_fast_preview', False)
+                or self._base_ref_path != target_ref_path
+            ):
+                self.log(f"Cargando fotograma maestro a resolución nativa ({os.path.basename(target_ref_path)})...")
+                base_img = load_image_as_float32(target_ref_path)
                 self.base_reference_img = base_img
                 self._base_ref_is_fast_preview = False
+                self._base_ref_path = target_ref_path
             else:
                 base_img = self.base_reference_img
         else:
@@ -1061,7 +1108,10 @@ class MeteorTab(QWidget):
             "homographies": self.homographies_map,
             "boost_flux": self.slider_boost.float_value(),
             "include_sporadics": self.chk_include_sporadics.isChecked(),
-            "ground_mask": self.current_mask
+            "ground_mask": self.current_mask,
+            "scanned_files": self._scanned_files,
+            "old_ref_idx": self._scanned_ref_idx,
+            "new_ref_path": target_ref_path if self.custom_stacked_sky is None else None,
         }
 
         self.worker = MeteorWorker("fuse_meteors", params)
@@ -1090,9 +1140,13 @@ class MeteorTab(QWidget):
             self.candidates = data["candidates"]
             self.radiant_point = data["radiant_pt"]
             self.homographies_map = data["homographies"]
+            self._scanned_files = data.get("files", [])
+            self._scanned_ref_idx = data.get("ref_idx")
             if self.base_reference_img is None:
                 self.base_reference_img = data["ref_img"]
                 self._base_ref_is_fast_preview = True
+                if self._scanned_ref_idx is not None and self._scanned_ref_idx < len(self._scanned_files):
+                    self._base_ref_path = self._scanned_files[self._scanned_ref_idx]
 
             if self.radiant_point is not None:
                 self.lbl_radiant_info.setText(
@@ -1111,12 +1165,21 @@ class MeteorTab(QWidget):
             self.log(f"Escaneo completado: {len(self.candidates)} trazas detectadas y registradas.")
 
         elif task_type == "fuse_meteors":
-            self.composite_result = result
+            fused_img = result["fused"] if isinstance(result, dict) else result
+            if isinstance(result, dict):
+                self.homographies_map = result["homographies"]
+                self._scanned_ref_idx = result["ref_idx"]
+                if result.get("radiant_pt") is not None:
+                    self.radiant_point = result["radiant_pt"]
+                    self.lbl_radiant_info.setText(
+                        f"Radiante detectado: ({self.radiant_point[0]:.1f}, {self.radiant_point[1]:.1f}) px"
+                    )
+            self.composite_result = fused_img
             self._base_ref_is_fast_preview = False
             if hasattr(self, 'btn_view_composite'):
                 self.btn_view_composite.setEnabled(True)
                 self.btn_view_composite.setChecked(True)
-            self._display_image_in_canvas(result)
+            self._display_image_in_canvas(fused_img)
             self.lbl_view_status.setText("Compuesto final de meteoros")
             self.log("Composición final de lluvia de meteoros completada con flujo neto.")
             rows = self.table_cull.selectionModel().selectedRows()

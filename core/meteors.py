@@ -86,7 +86,14 @@ class MeteorSessionConfig:
 # =============================================================================
 
 def extract_frame_timestamp(filepath: str) -> float:
-    """Extrae la fecha y hora de captura desde los metadatos EXIF o fecha de archivo."""
+    """Extrae la fecha y hora de captura desde los metadatos EXIF (incluyendo RAW/NEF) o fecha de archivo."""
+    try:
+        from core.panorama import extract_panel_metadata
+        meta = extract_panel_metadata(filepath, 0)
+        if meta.timestamp and meta.timestamp > 0.0:
+            return float(meta.timestamp)
+    except Exception:
+        pass
     try:
         with Image.open(filepath) as img:
             exif = img.getexif()
@@ -261,6 +268,32 @@ def merge_collinear_segments(
     return merged
 
 
+def extract_sky_mask(
+    ground_mask: Optional[np.ndarray],
+    target_hw: Tuple[int, int],
+    erode_px: int = 15,
+) -> Optional[np.ndarray]:
+    """Convierte una máscara de horizonte/suelo en máscara binaria de cielo (1=cielo, 0=suelo) al tamaño dado."""
+    if ground_mask is None or ground_mask.size == 0:
+        return None
+    h, w = target_hw
+    g_raw = ground_mask.astype(np.float32)
+    if g_raw.ndim == 3:
+        g_raw = cv2.cvtColor(g_raw, cv2.COLOR_RGB2GRAY)
+    if np.max(g_raw) > 1.05:
+        max_val = 65535.0 if np.max(g_raw) > 255.0 else 255.0
+        g_raw /= max_val
+    h_m = g_raw.shape[0]
+    top_mean = float(np.mean(g_raw[:max(1, int(h_m * 0.15)), :]))
+    bot_mean = float(np.mean(g_raw[-max(1, int(h_m * 0.15)):, :]))
+    sky_f = (g_raw > 0.5) if (top_mean >= bot_mean) else (g_raw < 0.5)
+    sky_mask_u8 = cv2.resize(sky_f.astype(np.uint8), (w, h), interpolation=cv2.INTER_NEAREST)
+    if erode_px > 1:
+        k_safe = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (erode_px, erode_px))
+        sky_mask_u8 = cv2.erode(sky_mask_u8, k_safe, borderType=cv2.BORDER_REPLICATE)
+    return sky_mask_u8
+
+
 def detect_streaks_in_frame(
     img_curr: np.ndarray,
     img_bg: np.ndarray,
@@ -310,24 +343,7 @@ def detect_streaks_in_frame(
         diff = np.maximum(0.0, raw_diff)
 
     # 3. Procesar máscara de exclusión de suelo / horizonte
-    sky_mask_u8 = None
-    if ground_mask is not None and ground_mask.size > 0:
-        g_raw = ground_mask.astype(np.float32)
-        if g_raw.ndim == 3:
-            g_raw = cv2.cvtColor(g_raw, cv2.COLOR_RGB2GRAY)
-        if np.max(g_raw) > 1.05:
-            max_val = 65535.0 if np.max(g_raw) > 255.0 else 255.0
-            g_raw /= max_val
-        h_m, w_m = g_raw.shape[:2]
-        top_mean = float(np.mean(g_raw[:max(1, int(h_m * 0.15)), :]))
-        bot_mean = float(np.mean(g_raw[-max(1, int(h_m * 0.15)):, :]))
-        # Polaridad adaptativa: el cielo siempre está hacia el cenit
-        sky_f = (g_raw > 0.5) if (top_mean >= bot_mean) else (g_raw < 0.5)
-        sky_mask_u8 = cv2.resize(sky_f.astype(np.uint8), (w, h), interpolation=cv2.INTER_NEAREST)
-
-        # Margen de seguridad contra movimiento de vegetación/viento en la frontera de horizonte
-        k_safe = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (15, 15))
-        sky_mask_u8 = cv2.erode(sky_mask_u8, k_safe, borderType=cv2.BORDER_REPLICATE)
+    sky_mask_u8 = extract_sky_mask(ground_mask, (h, w), erode_px=15)
 
     if sky_mask_u8 is not None:
         diff *= sky_mask_u8
@@ -603,7 +619,8 @@ def compute_frame_homography_to_ref(
     img_target: np.ndarray,
     img_ref: Optional[np.ndarray] = None,
     ref_asterisms: Optional[Tuple[np.ndarray, np.ndarray, np.ndarray]] = None,
-    scale_factor: float = 1.0
+    scale_factor: float = 1.0,
+    ground_mask: Optional[np.ndarray] = None,
 ) -> Optional[np.ndarray]:
     """
     Calcula la matriz homográfica 3x3 de transformación estelar que mapea
@@ -613,6 +630,15 @@ def compute_frame_homography_to_ref(
     Escala la matriz homográfica al espacio de coordenadas nativo si scale_factor != 1.0.
     """
     try:
+        if ground_mask is not None:
+            sky_t = extract_sky_mask(ground_mask, img_target.shape[:2], erode_px=15)
+            if sky_t is not None:
+                img_target = img_target * (sky_t[..., None] if img_target.ndim == 3 else sky_t)
+            if img_ref is not None:
+                sky_r = extract_sky_mask(ground_mask, img_ref.shape[:2], erode_px=15)
+                if sky_r is not None:
+                    img_ref = img_ref * (sky_r[..., None] if img_ref.ndim == 3 else sky_r)
+
         pts_target = extract_bright_stars(img_target, max_stars=90)
 
         feats_ref, quads_ref, pts_ref = (None, None, None)
@@ -631,7 +657,7 @@ def compute_frame_homography_to_ref(
                 tolerance=0.030, min_votes=2
             )
             if inliers >= 4:
-                H_down, _ = cv2.findHomography(m_tgt, m_ref, cv2.RANSAC, 4.0)
+                H_down, _ = cv2.findHomography(m_tgt, m_ref, cv2.RANSAC, 2.5)
                 if is_valid_homography_matrix(H_down):
                     if abs(scale_factor - 1.0) > 1e-4:
                         S = np.diag([scale_factor, scale_factor, 1.0])
@@ -656,7 +682,7 @@ def compute_frame_homography_to_ref(
                 if len(matches) >= 6:
                     src_pts = np.float32([kp1[m.queryIdx].pt for m in matches]).reshape(-1, 1, 2)
                     dst_pts = np.float32([kp2[m.trainIdx].pt for m in matches]).reshape(-1, 1, 2)
-                    H_down, _ = cv2.findHomography(src_pts, dst_pts, cv2.RANSAC, 4.0)
+                    H_down, _ = cv2.findHomography(src_pts, dst_pts, cv2.RANSAC, 2.5)
                     if is_valid_homography_matrix(H_down):
                         if abs(scale_factor - 1.0) > 1e-4:
                             S = np.diag([scale_factor, scale_factor, 1.0])
@@ -685,6 +711,377 @@ def reproject_candidate_to_ref(
     warped = cv2.perspectiveTransform(pts, H_to_ref)
     cand.reprojected_start = (float(warped[0, 0, 0]), float(warped[0, 0, 1]))
     cand.reprojected_end = (float(warped[1, 0, 0]), float(warped[1, 0, 1]))
+
+
+def homography_from_so3(
+    R_i_to_ref: np.ndarray,
+    focal_px: float,
+    width: int,
+    height: int,
+) -> Optional[np.ndarray]:
+    """Convierte una rotación relativa SO(3) y focal en píxeles a homografía 3x3 en coordenadas nativas."""
+    if focal_px <= 10.0 or width <= 0 or height <= 0:
+        return None
+    cx, cy = width * 0.5, height * 0.5
+    K = np.array([[focal_px, 0.0, cx], [0.0, focal_px, cy], [0.0, 0.0, 1.0]], dtype=np.float64)
+    K_inv = np.array(
+        [[1.0 / focal_px, 0.0, -cx / focal_px], [0.0, 1.0 / focal_px, -cy / focal_px], [0.0, 0.0, 1.0]],
+        dtype=np.float64,
+    )
+    H = K @ np.asarray(R_i_to_ref, dtype=np.float64) @ K_inv
+    if not np.all(np.isfinite(H)) or abs(H[2, 2]) < 1e-6:
+        return None
+    H_f32 = (H / H[2, 2]).astype(np.float32)
+    return H_f32 if is_valid_homography_matrix(H_f32) else None
+
+
+def predict_so3_from_timestamps(
+    solved_poses: Dict[int, np.ndarray],
+    timestamps: Dict[int, float],
+    ref_idx: int,
+    target_idx: int,
+) -> Optional[np.ndarray]:
+    """
+    Estima la rotación relativa R_{target -> ref} en SO(3) interpolando la velocidad
+    angular sidérea observada entre tomas resueltas usando sus sellos temporales EXIF.
+    """
+    t_target = timestamps.get(target_idx, 0.0)
+    t_ref = timestamps.get(ref_idx, 0.0)
+    if t_target <= 0.0 or t_ref <= 0.0 or len(solved_poses) < 2:
+        return None
+
+    valid_solved = [i for i in solved_poses if timestamps.get(i, 0.0) > 0.0]
+    if len(valid_solved) < 2:
+        return None
+
+    anchor_a = ref_idx if ref_idx in valid_solved else min(valid_solved, key=lambda i: abs(i - ref_idx))
+    anchor_b = max(valid_solved, key=lambda i: abs(timestamps[i] - timestamps[anchor_a]))
+    dt_ab = timestamps[anchor_b] - timestamps[anchor_a]
+    if abs(dt_ab) < 1.0:
+        return None
+
+    R_a = solved_poses[anchor_a]
+    R_b = solved_poses[anchor_b]
+    rvec_ab, _ = cv2.Rodrigues(R_a.T @ R_b)
+    omega_in_a = rvec_ab.flatten() / dt_ab
+
+    R_target_to_a, _ = cv2.Rodrigues(omega_in_a * (t_target - timestamps[anchor_a]))
+    if anchor_a == ref_idx:
+        return R_target_to_a
+    R_ref_to_a, _ = cv2.Rodrigues(omega_in_a * (t_ref - timestamps[anchor_a]))
+    return R_ref_to_a.T @ R_target_to_a
+
+
+def _is_suspicious_static_homography(
+    H: np.ndarray,
+    dt_sec: float,
+    width: int,
+    height: int,
+) -> bool:
+    """Detecta homografías de fallback enganchadas al suelo estático cuando pasó tiempo suficiente para haber giro celeste."""
+    if abs(dt_sec) < 45.0:
+        return False
+    center = np.array([[[width * 0.5, height * 0.5]]], dtype=np.float32)
+    warped = cv2.perspectiveTransform(center, H)[0, 0]
+    shift_px = float(np.hypot(warped[0] - center[0, 0, 0], warped[1] - center[0, 0, 1]))
+    rot_deg = abs(float(np.degrees(np.arctan2(H[1, 0], H[0, 0]))))
+    return shift_px < 1.5 and rot_deg < 0.05
+
+
+def resolve_meteor_homographies(
+    files: List[str],
+    ref_idx: int,
+    target_indices: List[int],
+    frame_cache: Any,
+    ref_img_scan: np.ndarray,
+    scale_ref: float,
+    ref_asterisms: Optional[Tuple[np.ndarray, np.ndarray, np.ndarray]] = None,
+    ground_mask: Optional[np.ndarray] = None,
+    progress_callback: Optional[Callable[[int, str], None]] = None,
+) -> Dict[int, Optional[np.ndarray]]:
+    """
+    Calcula homografías H_{idx -> ref} de alta precisión combinando:
+    1. Plate solving astrométrico (SO(3)) a <=1400 px con focal EXIF y cascada de catálogos.
+    2. Interpolación temporal SO(3) vía EXIF DateTimeOriginal para tomas sin solución directa.
+    3. Asterismos/ORB directos (con máscara de cielo) y encadenamiento adyacente como fallback.
+    """
+    homographies_map: Dict[int, Optional[np.ndarray]] = {ref_idx: np.eye(3, dtype=np.float32)}
+    needed = sorted(set(i for i in target_indices if 0 <= i < len(files) and i != ref_idx))
+    if not needed:
+        return homographies_map
+
+    h_ref_full = int(round(ref_img_scan.shape[0] * scale_ref))
+    w_ref_full = int(round(ref_img_scan.shape[1] * scale_ref))
+    max_dim_full = max(w_ref_full, h_ref_full)
+
+    # Hint inicial de focal desde EXIF (como en sky_annotations.py)
+    focal_px_full: Optional[float] = None
+    try:
+        from core.panorama import extract_panel_metadata
+        meta_ref = extract_panel_metadata(files[ref_idx], 0)
+        if meta_ref.focal_length_mm and meta_ref.focal_length_mm > 1.0:
+            focal_px_full = float(meta_ref.focal_length_mm) * (max_dim_full / 36.0)
+    except Exception:
+        pass
+
+    # Tier 1: Plate solving offline + interpolación temporal EXIF en SO(3)
+    try:
+        from core.plate_solver import HAS_RUST_PLATE_SOLVER, get_catalog_path, solve_frame
+        is_wide = focal_px_full is not None and (focal_px_full / float(max(1, max_dim_full))) < 1.25
+        profiles = ("lite", "standard") if is_wide else ("lite", "standard", "deep")
+        cat_paths = []
+        if HAS_RUST_PLATE_SOLVER:
+            for prof in profiles:
+                cp = get_catalog_path(prof)
+                if cp and cp not in cat_paths:
+                    cat_paths.append(cp)
+    except Exception:
+        cat_paths = []
+
+    solved_poses: Dict[int, np.ndarray] = {}
+
+    if cat_paths:
+        def _solve_idx(frame_i: int, img_s: Optional[np.ndarray] = None, sc: Optional[float] = None):
+            nonlocal focal_px_full, cat_paths
+            if img_s is None or sc is None:
+                img_s, sc = frame_cache.get_or_load(files[frame_i])
+            hs, ws = img_s.shape[:2]
+            sky_u8 = extract_sky_mask(ground_mask, (hs, ws), erode_px=5)
+            sky_f32 = sky_u8.astype(np.float32) if sky_u8 is not None else None
+
+            # Reescalar a <= 1400 px con INTER_AREA para limpiar ruido fino (igual que Revelador)
+            scale_work = min(1.0, 1400.0 / float(max(1, ws, hs)))
+            if scale_work < 0.99:
+                ww = max(64, int(round(ws * scale_work)))
+                wh = max(64, int(round(hs * scale_work)))
+                work_img = cv2.resize(img_s, (ww, wh), interpolation=cv2.INTER_AREA)
+                work_mask = cv2.resize(sky_f32, (ww, wh), interpolation=cv2.INTER_LINEAR) if sky_f32 is not None else None
+                sc_to_full = (ws * sc) / float(ww)
+            else:
+                work_img = img_s
+                work_mask = sky_f32
+                sc_to_full = sc
+
+            f_hint = (focal_px_full / sc_to_full) if (focal_px_full and sc_to_full > 0) else None
+            sol = None
+            for cp in cat_paths:
+                sol = solve_frame(
+                    work_img,
+                    sky_mask=work_mask,
+                    focal_px_hint=f_hint,
+                    catalog_path=cp,
+                    scale_to_full=sc_to_full,
+                    filepath=files[frame_i],
+                )
+                if sol is not None:
+                    cat_paths = [cp]
+                    break
+
+            if sol is not None and "rotation_icrf" in sol:
+                solved_poses[frame_i] = np.asarray(sol["rotation_icrf"], dtype=np.float64)
+                if sol.get("focal_px", 0.0) > 10.0:
+                    focal_px_full = float(sol["focal_px"])
+            return sol
+
+        if progress_callback:
+            progress_callback(82, "Alineando tomas por Plate Solving astrométrico...")
+
+        _solve_idx(ref_idx, ref_img_scan, scale_ref)
+        if ref_idx in solved_poses:
+            for idx in needed:
+                _solve_idx(idx)
+                if idx in solved_poses and focal_px_full:
+                    H_so3 = homography_from_so3(
+                        solved_poses[ref_idx].T @ solved_poses[idx],
+                        focal_px_full, w_ref_full, h_ref_full,
+                    )
+                    if H_so3 is not None:
+                        homographies_map[idx] = H_so3
+
+            # Si alguna toma falló el plate solving, intentar ancla lejana + interpolación EXIF SO(3)
+            missing_after_ps = [idx for idx in needed if idx not in homographies_map]
+            if missing_after_ps and focal_px_full:
+                if len(solved_poses) == 1 and len(files) >= 2:
+                    only_idx = next(iter(solved_poses))
+                    far_idx = 0 if only_idx >= len(files) // 2 else (len(files) - 1)
+                    if far_idx != only_idx:
+                        _solve_idx(far_idx)
+
+                if len(solved_poses) >= 2:
+                    ts_indices = set(solved_poses.keys()) | {ref_idx} | set(missing_after_ps)
+                    timestamps = {i: extract_frame_timestamp(files[i]) for i in ts_indices}
+                    for idx in missing_after_ps:
+                        R_pred = predict_so3_from_timestamps(solved_poses, timestamps, ref_idx, idx)
+                        if R_pred is not None:
+                            H_pred = homography_from_so3(R_pred, focal_px_full, w_ref_full, h_ref_full)
+                            if H_pred is not None:
+                                homographies_map[idx] = H_pred
+
+    # Tier 2: Asterismos / ORB directos contra referencia (enmascarando suelo y rechazando enganches estáticos)
+    still_missing = [idx for idx in needed if idx not in homographies_map]
+    if still_missing:
+        if progress_callback:
+            progress_callback(84, "Refinando alineación por asterismos estelares...")
+        t_ref = extract_frame_timestamp(files[ref_idx])
+
+        def _align_direct(idx: int) -> Tuple[int, Optional[np.ndarray]]:
+            curr_img, scale_c = frame_cache.get_or_load(files[idx])
+            H_dir = compute_frame_homography_to_ref(
+                img_target=curr_img,
+                img_ref=ref_img_scan,
+                ref_asterisms=ref_asterisms,
+                scale_factor=scale_c,
+                ground_mask=ground_mask,
+            )
+            if H_dir is not None:
+                dt = extract_frame_timestamp(files[idx]) - t_ref if t_ref > 0 else 0.0
+                if not _is_suspicious_static_homography(H_dir, dt, w_ref_full, h_ref_full):
+                    return idx, H_dir
+            return idx, None
+
+        if len(still_missing) == 1:
+            idx0, H0 = _align_direct(still_missing[0])
+            if H0 is not None:
+                homographies_map[idx0] = H0
+        else:
+            from concurrent.futures import ThreadPoolExecutor
+            from core.config_manager import get_config_val
+            n_workers = max(1, int(get_config_val("cpu_workers", 8) or 8))
+            with ThreadPoolExecutor(max_workers=min(n_workers, len(still_missing))) as ex:
+                for idx_res, H_res in ex.map(_align_direct, still_missing):
+                    if H_res is not None:
+                        homographies_map[idx_res] = H_res
+
+    # Tier 3: Encadenamiento adyacente (idx -> idx±1 -> ... -> ref_idx) para series largas sin solape directo
+    still_missing = [idx for idx in needed if idx not in homographies_map]
+    if still_missing:
+        adj_cache: Dict[Tuple[int, int], Optional[np.ndarray]] = {}
+        if len(still_missing) > 1:
+            pairs_needed: List[Tuple[int, int]] = []
+            seen_pairs = set()
+            for idx in still_missing:
+                step = 1 if idx < ref_idx else -1
+                cur = idx
+                while cur != ref_idx:
+                    nxt = cur + step
+                    if (cur, nxt) not in seen_pairs:
+                        seen_pairs.add((cur, nxt))
+                        pairs_needed.append((cur, nxt))
+                    if homographies_map.get(nxt) is not None:
+                        break
+                    cur = nxt
+
+            def _compute_adj(pair: Tuple[int, int]) -> Tuple[Tuple[int, int], Optional[np.ndarray]]:
+                c, nx = pair
+                img_cur, sc_cur = frame_cache.get_or_load(files[c])
+                img_nxt, _ = frame_cache.get_or_load(files[nx])
+                return pair, compute_frame_homography_to_ref(
+                    img_target=img_cur, img_ref=img_nxt, scale_factor=sc_cur, ground_mask=ground_mask,
+                )
+
+            from concurrent.futures import ThreadPoolExecutor
+            from core.config_manager import get_config_val
+            n_workers = max(1, int(get_config_val("cpu_workers", 8) or 8))
+            with ThreadPoolExecutor(max_workers=min(n_workers, len(pairs_needed))) as ex:
+                for pair, H_step in ex.map(_compute_adj, pairs_needed):
+                    adj_cache[pair] = H_step
+
+        for idx in still_missing:
+            step = 1 if idx < ref_idx else -1
+            H_acc = np.eye(3, dtype=np.float64)
+            ok = True
+            cur = idx
+            while cur != ref_idx:
+                nxt = cur + step
+                if (cur, nxt) not in adj_cache:
+                    img_cur, sc_cur = frame_cache.get_or_load(files[cur])
+                    img_nxt, _ = frame_cache.get_or_load(files[nxt])
+                    adj_cache[(cur, nxt)] = compute_frame_homography_to_ref(
+                        img_target=img_cur, img_ref=img_nxt, scale_factor=sc_cur, ground_mask=ground_mask,
+                    )
+                H_step = adj_cache[(cur, nxt)]
+                if H_step is None:
+                    ok = False
+                    break
+                H_acc = H_step.astype(np.float64) @ H_acc
+                if nxt in homographies_map and homographies_map[nxt] is not None:
+                    H_acc = homographies_map[nxt].astype(np.float64) @ H_acc
+                    break
+                cur = nxt
+            if ok and abs(H_acc[2, 2]) > 1e-6:
+                H_f32 = (H_acc / H_acc[2, 2]).astype(np.float32)
+                if is_valid_homography_matrix(H_f32):
+                    homographies_map[idx] = H_f32
+
+    return homographies_map
+
+
+def rebase_meteor_homographies(
+    files: List[str],
+    old_ref_idx: int,
+    new_ref_idx: int,
+    homographies_map: Dict[int, Optional[np.ndarray]],
+    candidates: List[MeteorCandidate],
+    ground_mask: Optional[np.ndarray] = None,
+    progress_callback: Optional[Callable[[int, str], None]] = None,
+) -> Dict[int, Optional[np.ndarray]]:
+    """
+    Reproyecta un mapa de homografías existente desde `old_ref_idx` hacia `new_ref_idx`
+    sin necesidad de reescanear las trazas, actualizando `reprojected_start/end`.
+    """
+    if old_ref_idx == new_ref_idx or not (0 <= new_ref_idx < len(files)):
+        return homographies_map
+
+    if progress_callback:
+        progress_callback(5, f"Reproyectando alineación hacia nueva referencia ({os.path.basename(files[new_ref_idx])})...")
+
+    new_ref_img, scale_new = load_fast_meteor_frame(files[new_ref_idx])
+    frame_cache = ThreadSafeFrameCache(max_items=8)
+    new_map: Dict[int, Optional[np.ndarray]] = {new_ref_idx: np.eye(3, dtype=np.float32)}
+
+    if 0 <= old_ref_idx < len(files):
+        pair_map = resolve_meteor_homographies(
+            files=files,
+            ref_idx=new_ref_idx,
+            target_indices=[old_ref_idx],
+            frame_cache=frame_cache,
+            ref_img_scan=new_ref_img,
+            scale_ref=scale_new,
+            ground_mask=ground_mask,
+            progress_callback=progress_callback,
+        )
+        H_old_to_new = pair_map.get(old_ref_idx)
+        if H_old_to_new is not None:
+            H_o2n = H_old_to_new.astype(np.float64)
+            for idx, H_i_to_old in homographies_map.items():
+                if idx == new_ref_idx or H_i_to_old is None:
+                    continue
+                H_comp = H_o2n @ H_i_to_old.astype(np.float64)
+                if abs(H_comp[2, 2]) > 1e-6:
+                    H_f32 = (H_comp / H_comp[2, 2]).astype(np.float32)
+                    if is_valid_homography_matrix(H_f32):
+                        new_map[idx] = H_f32
+
+    missing_indices = sorted(set(c.frame_index for c in candidates if c.frame_index not in new_map))
+    if missing_indices:
+        direct_map = resolve_meteor_homographies(
+            files=files,
+            ref_idx=new_ref_idx,
+            target_indices=missing_indices,
+            frame_cache=frame_cache,
+            ref_img_scan=new_ref_img,
+            scale_ref=scale_new,
+            ground_mask=ground_mask,
+            progress_callback=progress_callback,
+        )
+        for idx in missing_indices:
+            if direct_map.get(idx) is not None:
+                new_map[idx] = direct_map[idx]
+
+    for c in candidates:
+        reproject_candidate_to_ref(c, new_map.get(c.frame_index))
+
+    return new_map
 
 
 def estimate_radiant_intersection(

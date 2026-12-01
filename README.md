@@ -4,7 +4,7 @@
 
 **Suite y Estación de Trabajo Integral para Astrofotografía de Paisaje, Cielo Profundo y Eventos Astronómicos**
 
-[![Version](https://img.shields.io/badge/version-v0.19.4-blue.svg)](https://github.com/shilmar/AstroLoom/releases)
+[![Version](https://img.shields.io/badge/version-v0.20.0-blue.svg)](https://github.com/shilmar/AstroLoom/releases)
 [![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12%20%7C%203.13-blue)](https://www.python.org/)
 [![Rust](https://img.shields.io/badge/rust-2021%20edition-orange.svg)](https://www.rust-lang.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
@@ -47,6 +47,19 @@ Impulsada por una arquitectura híbrida que combina una interfaz gráfica reacti
 | **5. Startrails** | Circumpolares continuas o efecto cometa en streaming $O(1)$, supresión automática de satélites y aviones, relleno de pausas (*gap filling*), recuperación cromática de estrellas y exportación de vídeo 4K. |
 | **6. Lluvias de Meteoros** | Detección algorítmica de bólidos, cribado en galería interactiva, filtros anti-aviones/satélites y reproyección al radiante celeste con flujo neto. |
 | **7. Panorámicas (Mosaicos)** | Cosido 2D multifila de ultra-alta resolución, alineación por asterismos en Rust (<2 ms), fusión híbrida *Dual-Zone* (árboles nítidos sin efecto fantasma) y auto-recorte rectangular $O(H \times W)$. |
+
+---
+
+## 🚀 Novedades de la Versión v0.20.0
+
+* **Corrección Óptica de Lente con Perfiles `.lcp` y Lensfun (`astroloom_rs/src/lens_correction.rs`, `core/lens_profiles.py`, `gui/widgets/lens_profile_widget.py`):**
+  - Soporte nativo para perfiles Adobe `.lcp` y base de datos XML abierta de **Lensfun** (`↓ Lensfun`) con detección automática EXIF, filtro por 53 marcas ACR, remapeo Lanczos-3 en Rust (`LensRemapGrid`), corrección de distorsión, viñeteo y aberración cromática transversal (TCA) con Auto-Crop en todas las pestañas de la suite y Undo/Redo completo en el Revelador.
+* **Viewport GPU OpenGL (GLSL 330) y Fallback Automático a CPU (`gui/canvas_viewport.py`, `gui/canvas.py`):**
+  - Renderizado acelerado por shader GLSL 330 para LUT STF de 16 bits, clipping, split-view y rotación en GPU, con conmutación segura a CPU en entornos sin OpenGL o `offscreen`.
+* **Interfaz Compacta del Revelador y Modularización (`gui/tab_developer.py`, `core/panorama/`, `astroloom_rs/src/eclipse/nrgf.rs`):**
+  - Disposición vertical más compacta con botones de reinicio por grupo y barra de creación de capas, división modular del paquete `core/panorama/` y portado de la cadena NRGF y conversión `u8` ICC a Rust.
+* **Alineación Astrométrica de Meteoros en 3 Niveles (`core/meteors.py`, `gui/tab_meteors.py`):**
+  - Resolución automática de homografías por *Plate Solving* offline + interpolación temporal EXIF en SO(3), asterismos/ORB con enmascarado de suelo y encadenamiento adyacente, además de rebase dinámico al cambiar la toma de referencia.
 
 ---
 
@@ -230,6 +243,7 @@ AstroLoom integra ideas y algoritmos inspirados en investigaciones pioneras de l
 - **Miloslav Druckmüller**: Fundamentos matemáticos de filtrado multiescala (MGN) y ecualización adaptativa difusa (NAFE).
 - **Agencia Espacial Europea (ESA) — Hipparcos, Tycho-2 y Gaia DR3**: Catálogos astrométricos y fotométricos públicos que impulsan la calibración fotométrica (PCC) y el motor de *Plate Solving* offline de AstroLoom.
 - **Unión Astronómica Internacional (IAU) y Catálogo HYG**: Datos oficiales de las 88 constelaciones, estrellas nombradas y objetos Messier/NGC para las anotaciones celestes.
+- **[Lensfun](https://lensfun.github.io/)** (comunidad Lensfun): Base de datos abierta de perfiles ópticos XML y modelos de distorsión/TCA (`ptlens`, `poly3`) para objetivos fotográficos.
 
 ---
 
