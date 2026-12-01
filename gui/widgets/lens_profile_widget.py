@@ -10,7 +10,7 @@ import re
 from pathlib import Path
 from typing import Optional
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -27,8 +27,11 @@ from core.lens_profiles import (
     LensCorrectionProfile,
     LensProfileManager,
     OpticalExifMetadata,
+    download_lensfun_db,
     get_shared_lens_manager,
+    has_lensfun_db,
     parse_lcp_file,
+    parse_lensfun_file,
     profile_to_grid_config,
     select_best_profile_entry,
 )
@@ -111,6 +114,34 @@ def _extract_lens_brand(item: dict) -> str:
     return _normalize_make_label(item.get("camera_make", ""))
 
 
+def _source_label(source: str, short: bool = False) -> str:
+    if source == "lcp_local":
+        return "Local" if short else ".lcp local"
+    if source == "lensfun":
+        return "Lensfun"
+    return "ACR"
+
+
+class _LensfunDownloadThread(QThread):
+    progress = Signal(int, int)
+    finished_ok = Signal(int)
+    failed = Signal(str)
+
+    def __init__(self, target_dir=None, parent=None) -> None:
+        super().__init__(parent)
+        self._target_dir = target_dir
+
+    def run(self) -> None:
+        try:
+            count = download_lensfun_db(
+                target_dir=self._target_dir,
+                progress_cb=lambda dl, tot: self.progress.emit(dl, tot),
+            )
+            self.finished_ok.emit(count)
+        except Exception as exc:
+            self.failed.emit(str(exc))
+
+
 class LensProfileWidget(QWidget):
     """Panel compacto de selección, filtrado por fabricante, importación y vista previa óptica."""
 
@@ -139,6 +170,7 @@ class LensProfileWidget(QWidget):
         self._show_apply_button = show_apply_button
         self._show_preview_button = show_preview_button
         self._all_items: list[dict] = []
+        self._dl_thread: Optional[_LensfunDownloadThread] = None
 
         self._build_ui()
         self._refresh_ui_state()
@@ -180,9 +212,16 @@ class LensProfileWidget(QWidget):
         filter_row.addWidget(self.btn_import)
 
         self.btn_refresh = QPushButton("Refrescar")
-        self.btn_refresh.setToolTip("Reescanea las carpetas locales y de Adobe Camera Raw")
+        self.btn_refresh.setToolTip("Reescanea las carpetas locales, ACR y Lensfun")
         self.btn_refresh.clicked.connect(self._on_refresh_clicked)
         filter_row.addWidget(self.btn_refresh)
+
+        self.btn_lensfun = QPushButton("↓ Lensfun")
+        self.btn_lensfun.setToolTip(
+            "Descarga o actualiza la base de datos XML oficial de Lensfun en lens_profiles/lensfun/"
+        )
+        self.btn_lensfun.clicked.connect(self._on_download_lensfun_clicked)
+        filter_row.addWidget(self.btn_lensfun)
         layout.addLayout(filter_row)
 
         # Selector de objetivo filtrado (con búsqueda editable y lista amplia)
@@ -273,10 +312,15 @@ class LensProfileWidget(QWidget):
         self.combo_profile.clear()
 
         if self._auto_profile is not None:
-            src_lbl = ".lcp local" if self._auto_profile.source == "lcp_local" else "ACR"
+            src_lbl = _source_label(self._auto_profile.source, short=False)
             self.combo_profile.addItem(
                 f"Auto: {self._auto_profile.lens_name} ({src_lbl})",
-                userData={"mode": "auto", "path": self._auto_profile.lcp_path},
+                userData={
+                    "mode": "auto",
+                    "path": self._auto_profile.lcp_path,
+                    "source": self._auto_profile.source,
+                    "lens_name": self._auto_profile.lens_name,
+                },
             )
         else:
             self.combo_profile.addItem("Auto: (No encontrado)", userData={"mode": "none", "path": None})
@@ -285,11 +329,19 @@ class LensProfileWidget(QWidget):
         for item in self._all_items:
             if selected_make != "ALL" and _extract_lens_brand(item) != selected_make:
                 continue
-            src_tag = "Local" if item["source"] == "lcp_local" else "ACR"
+            src_tag = _source_label(item["source"], short=True)
             label = f"[{src_tag}] {item['lens_name']}"
-            if item.get("camera_make"):
+            if item.get("camera_make") and item["source"] != "lensfun":
                 label += f" ({_normalize_make_label(item['camera_make'])})"
-            self.combo_profile.addItem(label, userData={"mode": "manual", "path": item["path"]})
+            self.combo_profile.addItem(
+                label,
+                userData={
+                    "mode": "manual",
+                    "path": item["path"],
+                    "source": item["source"],
+                    "lens_name": item["lens_name"],
+                },
+            )
 
         if select_path:
             for idx in range(1, self.combo_profile.count()):
@@ -395,11 +447,18 @@ class LensProfileWidget(QWidget):
             self._active_profile = self._auto_profile
         else:
             path = data.get("path")
+            src = data.get("source", "lcp_local")
+            lens_name = data.get("lens_name")
             self._active_profile = None
             if path:
                 try:
-                    entries = parse_lcp_file(path, source="lcp_local")
+                    if src == "lensfun":
+                        entries = parse_lensfun_file(path, lens_name_filter=lens_name)
+                    else:
+                        entries = parse_lcp_file(path, source=src)
                     self._active_profile = select_best_profile_entry(entries, self._last_exif)
+                    if self._active_profile and src == "lensfun" and self._last_exif.sensor_crop_factor > 0:
+                        self._active_profile.sensor_crop_factor = self._last_exif.sensor_crop_factor
                 except Exception:
                     self._active_profile = None
         self._refresh_ui_state()
@@ -465,15 +524,16 @@ class LensProfileWidget(QWidget):
 
         if has_prof:
             p = self._active_profile
-            src_txt = ".lcp local" if p.source == "lcp_local" else "ACR"
+            src_txt = _source_label(p.source, short=False)
             self.lbl_status.setText(f"Perfil activo: {p.lens_name} ({src_txt})")
             self.chk_enable.setToolTip("")
         else:
             lens_hint = self._last_exif.lens_model or "este objetivo"
-            self.lbl_status.setText("Perfil: No encontrado")
+            lf_hint = "" if has_lensfun_db(self._manager.lensfun_dir) else " (pulsa '↓ Lensfun' para bajar la BD)"
+            self.lbl_status.setText(f"Perfil: No encontrado{lf_hint}")
             self.chk_enable.setToolTip(
                 f"Sin perfil óptico disponible para {lens_hint}. "
-                "Puedes importar un archivo .lcp oficial o seleccionarlo manualmente."
+                "Puedes importar un archivo .lcp, descargar Lensfun o seleccionarlo manualmente."
             )
 
         active = has_prof and self.chk_enable.isChecked()
@@ -500,6 +560,30 @@ class LensProfileWidget(QWidget):
 
         if self.btn_apply is not None:
             self.btn_apply.setEnabled(active)
+
+    def _on_download_lensfun_clicked(self) -> None:
+        if self._dl_thread is not None and self._dl_thread.isRunning():
+            return
+        self.btn_lensfun.setEnabled(False)
+        self.lbl_status.setText("Descargando base de datos Lensfun...")
+        self._dl_thread = _LensfunDownloadThread(target_dir=self._manager.lensfun_dir, parent=self)
+        self._dl_thread.progress.connect(
+            lambda dl, _tot: self.lbl_status.setText(f"Descargando Lensfun... ({dl // 1024} KB)")
+        )
+        self._dl_thread.finished_ok.connect(self._on_lensfun_downloaded)
+        self._dl_thread.failed.connect(self._on_lensfun_download_failed)
+        self._dl_thread.start()
+
+    def _on_lensfun_downloaded(self, xml_count: int) -> None:
+        self.btn_lensfun.setEnabled(True)
+        self._on_refresh_clicked()
+        if self._active_profile is None:
+            self.lbl_status.setText(f"Lensfun listo ({xml_count} XML). Perfil: No encontrado")
+
+    def _on_lensfun_download_failed(self, err: str) -> None:
+        self.btn_lensfun.setEnabled(True)
+        self._refresh_ui_state()
+        QMessageBox.warning(self, "Error al descargar Lensfun", err)
 
     def _on_refresh_clicked(self) -> None:
         self._manager.refresh_index()
@@ -545,15 +629,19 @@ class LensProfileWidget(QWidget):
             return
         self._ensure_indexed()
         target_path = str(state.get("profile_path", "") or "")
+        target_lens = str(state.get("lens_name", "") or "")
         if target_path:
             for idx in range(self.combo_profile.count()):
                 data = self.combo_profile.itemData(idx)
-                if isinstance(data, dict) and data.get("path") == target_path:
-                    self.combo_profile.blockSignals(True)
-                    self.combo_profile.setCurrentIndex(idx)
-                    self.combo_profile.blockSignals(False)
-                    self._on_combo_changed(idx)
-                    break
+                if not isinstance(data, dict) or data.get("path") != target_path:
+                    continue
+                if data.get("source") == "lensfun" and target_lens and data.get("lens_name") != target_lens:
+                    continue
+                self.combo_profile.blockSignals(True)
+                self.combo_profile.setCurrentIndex(idx)
+                self.combo_profile.blockSignals(False)
+                self._on_combo_changed(idx)
+                break
 
         for chk, key, default in (
             (self.chk_enable, "enabled", False),

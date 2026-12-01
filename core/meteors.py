@@ -38,18 +38,6 @@ from core.panorama import extract_bright_stars, build_star_asterisms, match_star
 # 1. MODELOS DE DATOS Y CONFIGURACIÓN
 # =============================================================================
 
-# Catálogo astronómico de coordenadas celestes aproximadas de lluvias de meteoros anuales
-METEOR_SHOWER_PRESETS = {
-    "Perseidas": {"name": "Perseidas (Agosto)", "ra_deg": 46.0, "dec_deg": 58.0, "peak_date": "12-Ago"},
-    "Gemínidas": {"name": "Gemínidas (Diciembre)", "ra_deg": 112.0, "dec_deg": 33.0, "peak_date": "14-Dic"},
-    "Cuadrántidas": {"name": "Cuadrántidas (Enero)", "ra_deg": 230.0, "dec_deg": 49.0, "peak_date": "03-Ene"},
-    "Líridas": {"name": "Líridas (Abril)", "ra_deg": 271.0, "dec_deg": 34.0, "peak_date": "22-Abr"},
-    "Oriónidas": {"name": "Oriónidas (Octubre)", "ra_deg": 95.0, "dec_deg": 16.0, "peak_date": "21-Oct"},
-    "Eta Acuáridas": {"name": "Eta Acuáridas (Mayo)", "ra_deg": 338.0, "dec_deg": -1.0, "peak_date": "06-May"},
-    "Leónidas": {"name": "Leónidas (Noviembre)", "ra_deg": 152.0, "dec_deg": 22.0, "peak_date": "17-Nov"},
-    "Auto-Detectar": {"name": "Auto-Detectar Radiante (Intersección)", "ra_deg": 0.0, "dec_deg": 0.0, "peak_date": "-"}
-}
-
 
 @dataclass
 class MeteorCandidate:

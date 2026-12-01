@@ -37,7 +37,6 @@ from core.stacking import load_image_as_float32
 from core.meteors import (
     MeteorCandidate,
     MeteorSessionConfig,
-    METEOR_SHOWER_PRESETS,
     detect_streaks_in_frame,
     compute_frame_homography_to_ref,
     reproject_candidate_to_ref,
@@ -456,16 +455,8 @@ class MeteorTab(QWidget):
         panel_layout.addWidget(sec_detect)
 
         # SECCIÓN 4: Radiante Celeste y Clasificación
-        sec_radiant = CollapsibleSection("4. Radiante Celeste y Reproyección", is_expanded=True, icon_name="sparkles")
+        sec_radiant = CollapsibleSection("4. Radiante Celeste y Clasificación", is_expanded=True, icon_name="sparkles")
         rad_l = sec_radiant.content_layout
-
-        row_preset = QHBoxLayout()
-        row_preset.addWidget(QLabel("Lluvia:"))
-        self.combo_shower = QComboBox()
-        for k, v in METEOR_SHOWER_PRESETS.items():
-            self.combo_shower.addItem(f"{k} ({v['name']})", k)
-        row_preset.addWidget(self.combo_shower)
-        rad_l.addLayout(row_preset)
 
         self.slider_tol = PrecisionSliderRow(
             title="Tolerancia Radiante",
@@ -658,6 +649,18 @@ class MeteorTab(QWidget):
         self.chk_highlight_all.setToolTip("Muestra cápsulas y etiquetas luminosas sobre todas las trazas incluidas simultáneamente en el visor")
         self.chk_highlight_all.toggled.connect(self._on_toggle_highlight_all)
         bar_cull.addWidget(self.chk_highlight_all)
+
+        self.chk_show_radiant = QCheckBox("✨ Radiante")
+        self.chk_show_radiant.setChecked(False)
+        self.chk_show_radiant.setToolTip("Marca en el visor el punto radiante estimado (o una flecha direccional si queda fuera del encuadre)")
+        self.chk_show_radiant.toggled.connect(self._on_toggle_radiant_overlay)
+        bar_cull.addWidget(self.chk_show_radiant)
+
+        self.chk_show_radiant_rays = QCheckBox("📐 Caminos Radiante")
+        self.chk_show_radiant_rays.setChecked(False)
+        self.chk_show_radiant_rays.setToolTip("Dibuja líneas discontinuas de convergencia desde el radiante hacia los meteoros incluidos")
+        self.chk_show_radiant_rays.toggled.connect(self._on_toggle_radiant_overlay)
+        bar_cull.addWidget(self.chk_show_radiant_rays)
 
         self.btn_zoom_streak = QPushButton("🔍 Centrar Traza (1:1)")
         self.btn_zoom_streak.setToolTip("Centra y amplía la vista al 100% exactamente sobre la traza seleccionada")
@@ -852,6 +855,7 @@ class MeteorTab(QWidget):
             self.btn_view_composite.setEnabled(False)
         self.canvas.clear_image()
         self.canvas.clear_multi_highlight_reticles()
+        self.canvas.clear_radiant_overlay()
         self.lbl_view_status.setText("")
         self.log("Serie de meteoros vaciada.")
 
@@ -1103,6 +1107,7 @@ class MeteorTab(QWidget):
             if self.candidates:
                 self.table_cull.selectRow(0)
             self._update_multi_highlight_reticles()
+            self._update_radiant_overlay()
             self.log(f"Escaneo completado: {len(self.candidates)} trazas detectadas y registradas.")
 
         elif task_type == "fuse_meteors":
@@ -1248,6 +1253,7 @@ class MeteorTab(QWidget):
                 self._preview_frame(c.frame_index)
                 self._update_highlight_reticle(c)
             self._update_multi_highlight_reticles()
+            self._update_radiant_overlay()
 
     def _update_highlight_reticle(self, c: MeteorCandidate) -> None:
         """Actualiza el óvalo luminoso en el visor para la traza indicada."""
@@ -1321,6 +1327,7 @@ class MeteorTab(QWidget):
         if rows and rows[0].row() < len(self.candidates):
             self._update_highlight_reticle(self.candidates[rows[0].row()])
         self._update_multi_highlight_reticles()
+        self._update_radiant_overlay()
 
     def _update_multi_highlight_reticles(self) -> None:
         """Actualiza el resalte simultáneo de todas las trazas activas en el visor."""
@@ -1370,6 +1377,45 @@ class MeteorTab(QWidget):
                     self._preview_frame(c.frame_index)
                 self._update_highlight_reticle(c)
         self._update_multi_highlight_reticles()
+
+    def _update_radiant_overlay(self) -> None:
+        """Actualiza en el visor el marcador del radiante y las líneas de convergencia."""
+        show_pt = hasattr(self, 'chk_show_radiant') and self.chk_show_radiant.isChecked()
+        show_rays = hasattr(self, 'chk_show_radiant_rays') and self.chk_show_radiant_rays.isChecked()
+        if self.radiant_point is None or (not show_pt and not show_rays):
+            self.canvas.clear_radiant_overlay()
+            return
+
+        rx, ry = self.radiant_point
+        pt = self.radiant_point if show_pt else None
+        rays = []
+        if show_rays:
+            for c in self.candidates:
+                if not c.is_meteor:
+                    continue
+                start = c.reprojected_start if c.reprojected_start is not None else c.start_pt
+                end = c.reprojected_end if c.reprojected_end is not None else c.end_pt
+                # Conectar el radiante con el extremo más cercano de la traza para no tapar el meteoro
+                d_start = (start[0] - rx) ** 2 + (start[1] - ry) ** 2
+                d_end = (end[0] - rx) ** 2 + (end[1] - ry) ** 2
+                target_pt = start if d_start <= d_end else end
+                rays.append({
+                    "radiant_pt": (float(rx), float(ry)),
+                    "target_pt": (float(target_pt[0]), float(target_pt[1])),
+                    "color": "#64b5f6" if not c.is_sporadic else "#d49b72",
+                })
+
+        self.canvas.set_radiant_overlay(pt, rays)
+
+    def _on_toggle_radiant_overlay(self, enabled: bool) -> None:
+        if enabled:
+            if self.composite_result is not None:
+                if hasattr(self, 'btn_view_composite') and not self.btn_view_composite.isChecked():
+                    self.btn_view_composite.setChecked(True)
+            elif self.files_list:
+                self._preview_frame(self.ref_idx)
+                self.lbl_view_status.setText(f"Toma de referencia: {os.path.basename(self.files_list[self.ref_idx])}")
+        self._update_radiant_overlay()
 
     # -------------------------------------------------------------
     # IMPORTACIÓN DE SUELO Y CIELO APILADO

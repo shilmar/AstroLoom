@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import io
 import json
+import math
 import os
 import re
 import shutil
@@ -72,6 +73,11 @@ class LensCorrectionProfile:
     # Viñeteo radial (opcional, ignorado en backend si hay Master Flat)
     vignette_coeffs: tuple[float, float, float] | None = None
     lcp_path: str | None = None
+    distortion_model: Literal["perspective", "ptlens"] = "perspective"
+    tca_model: Literal["brown", "poly3"] = "brown"
+    lensfun_norm_mode: Literal["lcp", "hugin", "acm"] = "lcp"
+    lensfun_aspect_ratio: float = 1.5
+    lensfun_calib_crop: float = 1.0
 
 
 def _to_float(val) -> float | None:
@@ -340,6 +346,212 @@ def parse_lcp_file(
     return profiles
 
 
+def _parse_aspect_ratio(raw: str | None, default: float = 1.5) -> float:
+    if not raw:
+        return default
+    s = raw.strip()
+    if ":" in s:
+        parts = s.split(":", 1)
+        try:
+            num, den = float(parts[0]), float(parts[1])
+            return num / den if den > 0 else default
+        except ValueError:
+            return default
+    try:
+        val = float(s)
+        return val if val > 0 else default
+    except ValueError:
+        return default
+
+
+def _attr_float(elem: ET.Element, name: str, default: float | None = None) -> float | None:
+    raw = elem.attrib.get(name)
+    if raw is None or raw == "":
+        return default
+    try:
+        return float(raw)
+    except ValueError:
+        return default
+
+
+def _extract_lensfun_tca(
+    tca_elems: list[ET.Element], focal: float
+) -> tuple[Literal["brown", "poly3"], tuple[float, ...] | None, tuple[float, ...] | None]:
+    if not tca_elems:
+        return "brown", None, None
+    best = min(tca_elems, key=lambda e: abs((_attr_float(e, "focal", focal) or focal) - focal))
+    model = (best.attrib.get("model") or "poly3").strip().lower()
+    if model == "linear":
+        kr = _attr_float(best, "kr")
+        kb = _attr_float(best, "kb")
+        if kr is None and kb is None:
+            return "brown", None, None
+        return (
+            "brown",
+            (1.0 / kr if kr else 1.0, 0.0, 0.0, 0.0) if kr is not None else None,
+            (1.0 / kb if kb else 1.0, 0.0, 0.0, 0.0) if kb is not None else None,
+        )
+    if model == "poly3":
+        vr = _attr_float(best, "vr", 1.0) or 1.0
+        vb = _attr_float(best, "vb", 1.0) or 1.0
+        cr = _attr_float(best, "cr", 0.0) or 0.0
+        cb = _attr_float(best, "cb", 0.0) or 0.0
+        br = _attr_float(best, "br", 0.0) or 0.0
+        bb = _attr_float(best, "bb", 0.0) or 0.0
+        return "poly3", (vr, cr, br, 0.0), (vb, cb, bb, 0.0)
+    return "brown", None, None
+
+
+def parse_lensfun_file(
+    filepath: str,
+    lens_name_filter: str | None = None,
+) -> list[LensCorrectionProfile]:
+    """
+    Parsea un archivo XML de Lensfun (<lensdatabase>) devolviendo entradas `LensCorrectionProfile`.
+    Soporta modelos de distorsión `ptlens`, `poly3`, `poly5`, `acm`, TCA `linear`/`poly3` y viñeteo `pa`.
+    """
+    tree = ET.parse(filepath)
+    root = tree.getroot()
+    profiles: list[LensCorrectionProfile] = []
+
+    for lens_el in root.findall("lens"):
+        maker = (lens_el.findtext("maker") or "").strip()
+        model = (lens_el.findtext("model") or "").strip()
+        if not model:
+            continue
+        lens_name = model if (not maker or maker.lower() in model.lower()) else f"{maker} {model}"
+        if lens_name_filter is not None and lens_name != lens_name_filter:
+            continue
+
+        calib = lens_el.find("calibration")
+        if calib is None:
+            continue
+
+        mounts = [m.text.strip() for m in lens_el.findall("mount") if m.text and m.text.strip()]
+        camera_make = " ".join(mounts) if mounts else maker
+        try:
+            calib_crop = float((lens_el.findtext("cropfactor") or "1.0").strip())
+        except ValueError:
+            calib_crop = 1.0
+        aspect = _parse_aspect_ratio(lens_el.findtext("aspect-ratio"), 1.5)
+
+        tca_elems = calib.findall("tca")
+        vig_elems = [v for v in calib.findall("vignetting") if (v.attrib.get("model") or "pa").lower() == "pa"]
+
+        for dist in calib.findall("distortion"):
+            d_model = (dist.attrib.get("model") or "").strip().lower()
+            focal = _attr_float(dist, "focal", 0.0) or 0.0
+            real_focal = _attr_float(dist, "real-focal")
+            eff_focal = real_focal if (real_focal and real_focal > 0) else focal
+
+            dist_type: Literal["perspective", "ptlens"] = "perspective"
+            norm_mode: Literal["lcp", "hugin", "acm"] = "hugin"
+            k1 = k2 = k3 = p1 = p2 = 0.0
+
+            if d_model == "ptlens":
+                a = _attr_float(dist, "a", 0.0) or 0.0
+                b = _attr_float(dist, "b", 0.0) or 0.0
+                c = _attr_float(dist, "c", 0.0) or 0.0
+                d = 1.0 - a - b - c
+                if abs(d) < 1e-6:
+                    continue
+                k1 = a / (d ** 4)
+                k2 = b / (d ** 3)
+                k3 = c / (d ** 2)
+                dist_type = "ptlens"
+            elif d_model == "poly3":
+                k1_raw = _attr_float(dist, "k1")
+                if k1_raw is None:
+                    continue
+                d = 1.0 - k1_raw
+                if abs(d) < 1e-6:
+                    continue
+                k1 = k1_raw / (d ** 3)
+            elif d_model == "poly5":
+                k1_raw = _attr_float(dist, "k1")
+                if k1_raw is None:
+                    continue
+                k1 = k1_raw
+                k2 = _attr_float(dist, "k2", 0.0) or 0.0
+            elif d_model == "acm":
+                k1_raw = _attr_float(dist, "k1")
+                if k1_raw is None:
+                    continue
+                k1 = k1_raw
+                k2 = _attr_float(dist, "k2", 0.0) or 0.0
+                k3 = _attr_float(dist, "k3", 0.0) or 0.0
+                p1 = _attr_float(dist, "k4", 0.0) or 0.0
+                p2 = _attr_float(dist, "k5", 0.0) or 0.0
+                norm_mode = "acm"
+            else:
+                continue
+
+            tca_mode, tca_red, tca_blue = _extract_lensfun_tca(tca_elems, focal)
+
+            # Emparejar viñeteo más cercano en focal si existe
+            matching_vigs = (
+                sorted(
+                    vig_elems,
+                    key=lambda v: abs((_attr_float(v, "focal", focal) or focal) - focal),
+                )
+                if vig_elems
+                else [None]
+            )
+            best_vig_focal = (
+                _attr_float(matching_vigs[0], "focal", focal) if matching_vigs[0] is not None else focal
+            )
+            if matching_vigs[0] is not None:
+                matching_vigs = [
+                    v
+                    for v in matching_vigs
+                    if abs((_attr_float(v, "focal", focal) or focal) - (best_vig_focal or focal)) < 1e-3
+                ]
+
+            for vig in matching_vigs:
+                vig_coeffs: tuple[float, float, float] | None = None
+                aperture = 0.0
+                focus_dist: float | None = None
+                if vig is not None:
+                    v1 = _attr_float(vig, "k1")
+                    v2 = _attr_float(vig, "k2", 0.0) or 0.0
+                    v3 = _attr_float(vig, "k3", 0.0) or 0.0
+                    if v1 is not None:
+                        vig_coeffs = (v1, v2, v3)
+                    aperture = _attr_float(vig, "aperture", 0.0) or 0.0
+                    focus_dist = _attr_float(vig, "distance")
+
+                profiles.append(
+                    LensCorrectionProfile(
+                        source="lensfun",
+                        lens_name=lens_name,
+                        focal_length_mm=eff_focal,
+                        aperture_f=aperture,
+                        focus_distance_m=focus_dist,
+                        sensor_crop_factor=calib_crop,
+                        camera_make=camera_make,
+                        camera_model="",
+                        lens_exif_name=model,
+                        model_type="perspective",
+                        k1=k1,
+                        k2=k2,
+                        k3=k3,
+                        p1=p1,
+                        p2=p2,
+                        tca_red=tca_red,
+                        tca_blue=tca_blue,
+                        vignette_coeffs=vig_coeffs,
+                        lcp_path=str(filepath),
+                        distortion_model=dist_type,
+                        tca_model=tca_mode,
+                        lensfun_norm_mode=norm_mode,
+                        lensfun_aspect_ratio=aspect,
+                        lensfun_calib_crop=calib_crop,
+                    )
+                )
+
+    return profiles
+
+
 def select_best_profile_entry(
     entries: Iterable[LensCorrectionProfile],
     exif: OpticalExifMetadata,
@@ -382,6 +594,11 @@ def default_workspace_profiles_dir() -> Path:
     return Path(__file__).resolve().parent.parent / "lens_profiles"
 
 
+def default_lensfun_dir() -> Path:
+    """Carpeta local donde se aloja la base de datos XML de Lensfun."""
+    return default_workspace_profiles_dir() / "lensfun"
+
+
 def default_acr_profile_dirs() -> list[Path]:
     """Rutas estándar de Adobe Camera Raw / DNG Converter según SO (solo lectura)."""
     dirs: list[Path] = []
@@ -409,14 +626,77 @@ def _norm_tokens(text: str) -> set[str]:
     return {t for t in re.findall(r"[a-z0-9]+(?:\.[0-9]+)?", s) if len(t) >= 2}
 
 
+LENSFUN_DB_URL = "https://codeload.github.com/lensfun/lensfun/tar.gz/refs/heads/master"
+
+
+def has_lensfun_db(lensfun_dir: Path | None = None) -> bool:
+    """Indica si hay archivos XML de Lensfun en `lens_profiles/lensfun/`."""
+    root = Path(lensfun_dir) if lensfun_dir is not None else default_lensfun_dir()
+    return root.exists() and root.is_dir() and any(root.glob("*.xml"))
+
+
+def download_lensfun_db(
+    target_dir: Path | None = None,
+    progress_cb=None,
+    timeout: int = 30,
+) -> int:
+    """
+    Descarga la base de datos XML oficial de Lensfun (data/db/*.xml) y la aloja en `lens_profiles/lensfun/`.
+    Devuelve el número de archivos XML instalados.
+    """
+    import tarfile
+    import urllib.request
+
+    dest = Path(target_dir) if target_dir is not None else default_lensfun_dir()
+    dest.mkdir(parents=True, exist_ok=True)
+
+    req = urllib.request.Request(LENSFUN_DB_URL, headers={"User-Agent": "AstroLoom/1.0"})
+    buf = io.BytesIO()
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        total = int(resp.headers.get("Content-Length") or 0)
+        downloaded = 0
+        while True:
+            chunk = resp.read(65536)
+            if not chunk:
+                break
+            buf.write(chunk)
+            downloaded += len(chunk)
+            if progress_cb is not None:
+                progress_cb(downloaded, total)
+
+    buf.seek(0)
+    count = 0
+    with tarfile.open(fileobj=buf, mode="r:gz") as tf:
+        for member in tf.getmembers():
+            if not member.isfile():
+                continue
+            norm_name = member.name.replace("\\", "/")
+            if "/data/db/" not in norm_name or not norm_name.lower().endswith(".xml"):
+                continue
+            fname = Path(norm_name).name
+            fobj = tf.extractfile(member)
+            if fobj is None:
+                continue
+            tmp_path = dest / f".{fname}.tmp"
+            final_path = dest / fname
+            tmp_path.write_bytes(fobj.read())
+            tmp_path.replace(final_path)
+            count += 1
+
+    if count == 0:
+        raise RuntimeError("El paquete de Lensfun no contenía archivos XML en data/db/")
+    return count
+
+
 class LensProfileManager:
-    """Indexa perfiles .lcp en Nivel 2 (local) y Nivel 3 (ACR) con caché en disco y parseo lazy."""
+    """Indexa perfiles .lcp (Nivel 2 local, Nivel 3 ACR) y XML de Lensfun (Nivel 4) con caché en disco."""
 
     def __init__(
         self,
         local_dir: Path | None = None,
         acr_dirs: list[Path] | None = None,
         extra_local_dirs: list[Path] | None = None,
+        lensfun_dir: Path | None = None,
         cache_path: Path | None = None,
     ) -> None:
         self.local_dir = Path(local_dir) if local_dir is not None else default_local_profiles_dir()
@@ -426,6 +706,12 @@ class LensProfileManager:
             self.extra_local_dirs = [default_workspace_profiles_dir()]
         else:
             self.extra_local_dirs = []
+        if lensfun_dir is not None:
+            self.lensfun_dir: Path | None = Path(lensfun_dir)
+        elif local_dir is None:
+            self.lensfun_dir = default_lensfun_dir()
+        else:
+            self.lensfun_dir = None
         self.acr_dirs = [Path(d) for d in acr_dirs] if acr_dirs is not None else default_acr_profile_dirs()
         self.cache_path = (
             Path(cache_path)
@@ -434,14 +720,19 @@ class LensProfileManager:
         )
         # Cada entrada del índice es un dict ligero; las entradas completas se parsean bajo demanda (lazy)
         self._index: list[dict[str, Any]] = []
-        self._parsed_cache: dict[str, list[LensCorrectionProfile]] = {}
+        self._parsed_cache: dict[tuple[str, str], list[LensCorrectionProfile]] = {}
 
     def _get_entries_for_item(self, item: dict[str, Any]) -> list[LensCorrectionProfile]:
         path = item["path"]
-        cached = self._parsed_cache.get(path)
+        src = item["source"]
+        cache_key = (path, item.get("lens_name", "") if src == "lensfun" else "")
+        cached = self._parsed_cache.get(cache_key)
         if cached is None:
-            cached = parse_lcp_file(path, source=item["source"])
-            self._parsed_cache[path] = cached
+            if src == "lensfun":
+                cached = parse_lensfun_file(path, lens_name_filter=item.get("lens_name"))
+            else:
+                cached = parse_lcp_file(path, source=src)
+            self._parsed_cache[cache_key] = cached
         return cached
 
     @staticmethod
@@ -475,13 +766,43 @@ class LensProfileManager:
         return out
 
     @staticmethod
-    def _acr_signature(acr_dirs: list[Path]) -> str:
+    def _scan_dir_lensfun_meta(root: Path) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        if not root.exists() or not root.is_dir():
+            return out
+        for xml_path in sorted(root.glob("*.xml")):
+            try:
+                entries = parse_lensfun_file(str(xml_path))
+                by_lens: dict[str, list[LensCorrectionProfile]] = {}
+                for e in entries:
+                    by_lens.setdefault(e.lens_name, []).append(e)
+                for lens_name, group in by_lens.items():
+                    rep = group[0]
+                    out.append(
+                        {
+                            "source": "lensfun",
+                            "path": str(xml_path),
+                            "lens_name": lens_name,
+                            "lens_exif_name": rep.lens_exif_name,
+                            "camera_make": rep.camera_make,
+                            "camera_model": "",
+                            "sensor_crop_factor": rep.sensor_crop_factor,
+                            "model_type": rep.model_type,
+                            "entries_count": len(group),
+                        }
+                    )
+            except Exception:
+                continue
+        return out
+
+    @staticmethod
+    def _dir_signature(dirs: list[Path], pattern: str) -> str:
         count = 0
         max_mtime = 0
-        for root in acr_dirs:
+        for root in dirs:
             if not root.exists() or not root.is_dir():
                 continue
-            for p in root.rglob("*.lcp"):
+            for p in root.rglob(pattern):
                 count += 1
                 try:
                     mt = p.stat().st_mtime_ns
@@ -491,34 +812,33 @@ class LensProfileManager:
                     pass
         return f"{count}:{max_mtime}"
 
-    def _load_acr_cached(self) -> list[dict[str, Any]]:
-        sig = self._acr_signature(self.acr_dirs)
+    def _load_cached_group(
+        self, sig_key: str, items_key: str, dirs: list[Path], pattern: str, scanner
+    ) -> list[dict[str, Any]]:
+        sig = self._dir_signature(dirs, pattern)
         if sig.startswith("0:"):
             return []
+        data: dict[str, Any] = {}
         try:
             if self.cache_path.exists():
                 data = json.loads(self.cache_path.read_text(encoding="utf-8"))
-                if data.get("acr_signature") == sig and isinstance(data.get("items"), list):
-                    return data["items"]
+                if data.get(sig_key) == sig and isinstance(data.get(items_key), list):
+                    return data[items_key]
         except Exception:
-            pass
+            data = {}
 
-        items: list[dict[str, Any]] = []
-        for d in self.acr_dirs:
-            items.extend(self._scan_dir_lcp_meta(d, "lcp_acr"))
-
+        items = scanner()
         try:
             self.cache_path.parent.mkdir(parents=True, exist_ok=True)
-            self.cache_path.write_text(
-                json.dumps({"acr_signature": sig, "items": items}, ensure_ascii=False),
-                encoding="utf-8",
-            )
+            data[sig_key] = sig
+            data[items_key] = items
+            self.cache_path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
         except Exception:
             pass
         return items
 
     def refresh_index(self) -> int:
-        """Escanea Nivel 2 (rápido) y carga Nivel 3 (ACR) desde caché JSON en disco si no cambió."""
+        """Escanea Nivel 2 (local) y carga Nivel 3 (ACR) + Nivel 4 (Lensfun) desde caché JSON."""
         self._index.clear()
         self._parsed_cache.clear()
 
@@ -530,7 +850,26 @@ class LensProfileManager:
         for d in local_roots:
             self._index.extend(self._scan_dir_lcp_meta(d, "lcp_local"))
 
-        self._index.extend(self._load_acr_cached())
+        self._index.extend(
+            self._load_cached_group(
+                "acr_signature",
+                "items",
+                self.acr_dirs,
+                "*.lcp",
+                lambda: [it for d in self.acr_dirs for it in self._scan_dir_lcp_meta(d, "lcp_acr")],
+            )
+        )
+        if self.lensfun_dir is not None:
+            lf_dir = self.lensfun_dir
+            self._index.extend(
+                self._load_cached_group(
+                    "lensfun_signature",
+                    "lensfun_items",
+                    [lf_dir],
+                    "*.xml",
+                    lambda: self._scan_dir_lensfun_meta(lf_dir),
+                )
+            )
         return len(self._index)
 
     def import_lcp(self, src_filepath: str) -> Path:
@@ -596,8 +935,9 @@ class LensProfileManager:
             if best_jaccard < 0.5:
                 continue
 
-            # Prioridad estricta de nivel: 0 = lcp_local, 1 = lcp_acr
-            level_prio = 0 if item["source"] == "lcp_local" else 1
+            # Prioridad estricta de nivel: 0 = lcp_local, 1 = lcp_acr, 2 = lensfun
+            src = item["source"]
+            level_prio = 0 if src == "lcp_local" else (1 if src == "lcp_acr" else 2)
             cam_bonus = 0.0 if (exif_make_tokens and exif_make_tokens & _norm_tokens(cam_make)) else 0.1
             crop = float(item.get("sensor_crop_factor", 1.0) or 1.0)
             rank = (level_prio, -best_jaccard + cam_bonus, abs(crop - exif.sensor_crop_factor))
@@ -608,7 +948,10 @@ class LensProfileManager:
         if best_item is None:
             return None
         entries = self._get_entries_for_item(best_item)
-        return select_best_profile_entry(entries, exif)
+        best = select_best_profile_entry(entries, exif)
+        if best is not None and best.source == "lensfun" and exif.sensor_crop_factor > 0:
+            best.sensor_crop_factor = exif.sensor_crop_factor
+        return best
 
     def resolve_for_image(self, filepath: str) -> tuple[LensCorrectionProfile | None, OpticalExifMetadata]:
         """Extrae EXIF de `filepath` y resuelve el perfil óptimo."""
@@ -669,6 +1012,13 @@ def profile_to_grid_config(
         ),
         "auto_crop": bool(auto_crop),
         "apply_vignette": eff_vignette,
+        "distortion_model": profile.distortion_model,
+        "tca_model": profile.tca_model,
+        "lensfun_norm_mode": profile.lensfun_norm_mode,
+        "lensfun_aspect_ratio": float(profile.lensfun_aspect_ratio),
+        "lensfun_calib_crop": float(profile.lensfun_calib_crop),
+        "sensor_crop_factor": float(profile.sensor_crop_factor),
+        "focal_length_mm": float(profile.focal_length_mm),
     }
 
 
@@ -681,14 +1031,41 @@ def get_or_build_lens_grid(width: int, height: int, lens_config: dict[str, Any])
     vig = tuple(lens_config["vignette_coeffs"]) if lens_config.get("vignette_coeffs") else None
     apply_vig = bool(lens_config.get("apply_vignette", False))
     auto_crop = bool(lens_config.get("auto_crop", True))
+    dist_model = str(lens_config.get("distortion_model", "perspective"))
+    tca_model = str(lens_config.get("tca_model", "brown"))
+    norm_mode = str(lens_config.get("lensfun_norm_mode", "lcp"))
+
+    fx_norm = float(lens_config.get("focal_length_norm_x", 1.0))
+    fy_norm = float(lens_config.get("focal_length_norm_y", 1.0))
+    vig_norm_scale = 1.0
+
+    if norm_mode in {"hugin", "acm"}:
+        max_dim = float(max(width, height))
+        diag = math.hypot(width, height)
+        calib_crop = float(lens_config.get("lensfun_calib_crop", 1.0) or 1.0)
+        sensor_crop = float(lens_config.get("sensor_crop_factor", 1.0) or 1.0)
+        crop_ratio = sensor_crop / calib_crop
+        if norm_mode == "hugin":
+            aspect = float(lens_config.get("lensfun_aspect_ratio", 0.0) or 0.0)
+            if aspect <= 0:
+                aspect = max_dim / max(1.0, float(min(width, height)))
+            norm_px = diag / (2.0 * math.hypot(aspect, 1.0)) * crop_ratio
+        else:
+            focal_mm = float(lens_config.get("focal_length_mm", 50.0) or 50.0)
+            norm_px = focal_mm * sensor_crop * diag / math.hypot(36.0, 24.0)
+        fx_norm = norm_px / max_dim
+        fy_norm = fx_norm
+        vig_norm_px = 0.5 * diag * crop_ratio
+        if vig_norm_px > 0:
+            vig_norm_scale = norm_px / vig_norm_px
 
     key = (
         int(width),
         int(height),
         float(lens_config.get("optical_center_x", 0.5)),
         float(lens_config.get("optical_center_y", 0.5)),
-        float(lens_config.get("focal_length_norm_x", 1.0)),
-        float(lens_config.get("focal_length_norm_y", 1.0)),
+        fx_norm,
+        fy_norm,
         float(lens_config.get("k1", 0.0)),
         float(lens_config.get("k2", 0.0)),
         float(lens_config.get("k3", 0.0)),
@@ -699,6 +1076,9 @@ def get_or_build_lens_grid(width: int, height: int, lens_config: dict[str, Any])
         vig if apply_vig else None,
         auto_crop,
         apply_vig,
+        dist_model,
+        tca_model,
+        round(vig_norm_scale, 8),
     )
 
     with _GRID_CACHE_LOCK:
@@ -721,6 +1101,9 @@ def get_or_build_lens_grid(width: int, height: int, lens_config: dict[str, Any])
                 vig,
                 auto_crop,
                 apply_vig,
+                dist_model,
+                tca_model,
+                vig_norm_scale,
             )
             _GRID_CACHE[key] = grid
         return grid
@@ -755,6 +1138,8 @@ def lens_config_signature(lens_config: dict[str, Any] | None) -> tuple | None:
     if not lens_config:
         return None
     return (
+        str(lens_config.get("distortion_model", "perspective")),
+        str(lens_config.get("lensfun_norm_mode", "lcp")),
         round(float(lens_config.get("optical_center_x", 0.5)), 6),
         round(float(lens_config.get("optical_center_y", 0.5)), 6),
         round(float(lens_config.get("focal_length_norm_x", 1.0)), 6),

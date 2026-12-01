@@ -185,6 +185,8 @@ class MaskCanvas(QWidget):
         self.native_image_size: Optional[Tuple[int, int]] = None  # (width, height) reales del sensor
         self.highlight_streak: Optional[Dict[str, Any]] = None
         self.highlight_streaks_multi: List[Dict[str, Any]] = []
+        self.radiant_point: Optional[Tuple[float, float]] = None
+        self.radiant_rays: List[Dict[str, Any]] = []
 
         # Herramienta Interactiva de Muestreo de Fondo (DBE / RBF)
         self.bg_sample_mode: bool = False
@@ -369,6 +371,8 @@ class MaskCanvas(QWidget):
         self.scribble_pixmap = None
         self.highlight_streak = None
         self.highlight_streaks_multi = []
+        self.radiant_point = None
+        self.radiant_rays = []
         self.update()
 
     def set_mask_visible(self, visible: bool) -> None:
@@ -762,6 +766,23 @@ class MaskCanvas(QWidget):
         """Elimina el resalte colectivo de trazas."""
         if self.highlight_streaks_multi:
             self.highlight_streaks_multi = []
+            self.update()
+
+    def set_radiant_overlay(
+        self,
+        point: Optional[Tuple[float, float]],
+        rays: Optional[List[Dict[str, Any]]] = None,
+    ) -> None:
+        """Establece el marcador del punto radiante y las líneas de convergencia de meteoros."""
+        self.radiant_point = (float(point[0]), float(point[1])) if point is not None else None
+        self.radiant_rays = list(rays) if rays else []
+        self.update()
+
+    def clear_radiant_overlay(self) -> None:
+        """Elimina el marcador del radiante y sus líneas de convergencia."""
+        if self.radiant_point is not None or self.radiant_rays:
+            self.radiant_point = None
+            self.radiant_rays = []
             self.update()
 
     def set_bg_sample_mode(self, enabled: bool) -> None:
@@ -2501,6 +2522,10 @@ class MaskCanvas(QWidget):
         if self.highlight_streak or self.highlight_streaks_multi:
             self._draw_streak_highlight(painter)
 
+        # Marcador del Radiante y Caminos de Convergencia
+        if self.radiant_point is not None or self.radiant_rays:
+            self._draw_radiant_overlay(painter)
+
         # Lupa de Inspección Flotante (Floating Magnifier)
         if self.magnifier_active:
             self._draw_magnifier(painter)
@@ -2937,6 +2962,119 @@ class MaskCanvas(QWidget):
         # 2. Dibujar cápsula individual seleccionada (con trazo más grueso y prioridad visual)
         if self.highlight_streak:
             self._draw_single_streak_capsule(painter, self.highlight_streak, target_rect, source_rect, is_selected=True)
+
+    def _draw_radiant_overlay(self, painter: QPainter) -> None:
+        """Dibuja el punto radiante celeste (o flecha direccional si queda fuera) y las líneas de convergencia."""
+        if not self.base_pixmap or self.base_pixmap.isNull():
+            return
+
+        target_rect, source_rect, _ = self.get_render_geometry()
+        if target_rect.isEmpty() or source_rect.isEmpty():
+            return
+
+        scale_x = target_rect.width() / source_rect.width()
+        scale_y = target_rect.height() / source_rect.height()
+
+        def to_screen(pt: Tuple[float, float]) -> Tuple[float, float]:
+            return (
+                target_rect.x() + (pt[0] - source_rect.x()) * scale_x,
+                target_rect.y() + (pt[1] - source_rect.y()) * scale_y,
+            )
+
+        # 1. Líneas discontinuas de convergencia desde/hacia el radiante
+        if self.radiant_rays:
+            painter.save()
+            painter.setRenderHint(QPainter.Antialiasing)
+            painter.setClipRect(target_rect)
+            for ray in self.radiant_rays:
+                sx1, sy1 = to_screen(ray["radiant_pt"])
+                sx2, sy2 = to_screen(ray["target_pt"])
+                col = QColor(ray.get("color", "#64b5f6"))
+                if not col.isValid():
+                    col = QColor("#64b5f6")
+                col.setAlpha(105)
+                pen = QPen(col, 1.0, Qt.DashLine)
+                pen.setDashPattern([5.0, 4.0])
+                painter.setPen(pen)
+                painter.drawLine(QPointF(sx1, sy1), QPointF(sx2, sy2))
+            painter.restore()
+
+        # 2. Marcador del punto radiante
+        if self.radiant_point is not None:
+            rx, ry = to_screen(self.radiant_point)
+            rad_color = QColor("#ff4081")
+            painter.save()
+            painter.setRenderHint(QPainter.Antialiasing)
+
+            if target_rect.contains(QPointF(rx, ry)):
+                painter.setClipRect(target_rect)
+                # Halo oscuro de contraste
+                painter.setPen(QPen(QColor(0, 0, 0, 210), 4.0))
+                painter.setBrush(Qt.NoBrush)
+                painter.drawEllipse(QPointF(rx, ry), 10.0, 10.0)
+                painter.drawLine(QPointF(rx - 16.0, ry), QPointF(rx + 16.0, ry))
+                painter.drawLine(QPointF(rx, ry - 16.0), QPointF(rx, ry + 16.0))
+
+                # Diana principal
+                painter.setPen(QPen(rad_color, 2.0))
+                painter.setBrush(QBrush(QColor(255, 64, 129, 35)))
+                painter.drawEllipse(QPointF(rx, ry), 10.0, 10.0)
+                painter.drawLine(QPointF(rx - 16.0, ry), QPointF(rx + 16.0, ry))
+                painter.drawLine(QPointF(rx, ry - 16.0), QPointF(rx, ry + 16.0))
+
+                label = "Radiante"
+                painter.setFont(QFont("Segoe UI", 8, QFont.Bold))
+                fm = painter.fontMetrics()
+                tw = fm.horizontalAdvance(label) + 10
+                th = 16
+                lbl_x = max(target_rect.left() + 4, min(target_rect.right() - tw - 4, rx + 14.0))
+                lbl_y = max(target_rect.top() + 4, min(target_rect.bottom() - th - 4, ry - th / 2.0))
+                badge_rect = QRectF(lbl_x, lbl_y, tw, th)
+                painter.setPen(QPen(rad_color, 1.1))
+                painter.setBrush(QBrush(QColor(16, 20, 28, 225)))
+                painter.drawRoundedRect(badge_rect, 3.0, 3.0)
+                painter.setPen(rad_color)
+                painter.drawText(badge_rect, Qt.AlignCenter, label)
+            else:
+                # Si el radiante cae fuera del encuadre, dibujar flecha direccional en el borde
+                cx, cy = target_rect.center().x(), target_rect.center().y()
+                dx, dy = rx - cx, ry - cy
+                if abs(dx) > 1e-4 or abs(dy) > 1e-4:
+                    inset = 18.0
+                    half_w = max(1.0, target_rect.width() / 2.0 - inset)
+                    half_h = max(1.0, target_rect.height() / 2.0 - inset)
+                    tx = abs(dx) / half_w if abs(dx) > 1e-6 else 0.0
+                    ty = abs(dy) / half_h if abs(dy) > 1e-6 else 0.0
+                    t = max(tx, ty, 1e-6)
+                    ex = cx + dx / t
+                    ey = cy + dy / t
+
+                    ang = math.atan2(dy, dx)
+                    tip = QPointF(ex + math.cos(ang) * 9.0, ey + math.sin(ang) * 9.0)
+                    left_p = QPointF(ex + math.cos(ang + 2.5) * 8.0, ey + math.sin(ang + 2.5) * 8.0)
+                    right_p = QPointF(ex + math.cos(ang - 2.5) * 8.0, ey + math.sin(ang - 2.5) * 8.0)
+
+                    painter.setPen(QPen(QColor(0, 0, 0, 210), 2.5))
+                    painter.setBrush(QBrush(rad_color))
+                    painter.drawPolygon(tip, left_p, right_p)
+                    painter.setPen(QPen(rad_color, 1.4))
+                    painter.drawPolygon(tip, left_p, right_p)
+
+                    label = "Radiante"
+                    painter.setFont(QFont("Segoe UI", 8, QFont.Bold))
+                    fm = painter.fontMetrics()
+                    tw = fm.horizontalAdvance(label) + 10
+                    th = 16
+                    lbl_x = max(target_rect.left() + 4, min(target_rect.right() - tw - 4, ex - tw / 2.0 - math.cos(ang) * 20.0))
+                    lbl_y = max(target_rect.top() + 4, min(target_rect.bottom() - th - 4, ey - th / 2.0 - math.sin(ang) * 16.0))
+                    badge_rect = QRectF(lbl_x, lbl_y, tw, th)
+                    painter.setPen(QPen(rad_color, 1.1))
+                    painter.setBrush(QBrush(QColor(16, 20, 28, 225)))
+                    painter.drawRoundedRect(badge_rect, 3.0, 3.0)
+                    painter.setPen(rad_color)
+                    painter.drawText(badge_rect, Qt.AlignCenter, label)
+
+            painter.restore()
 
     def _draw_magnifier(self, painter: QPainter) -> None:
         """Renderiza una lupa circular flotante de alta precisión centrada en la posición del cursor."""

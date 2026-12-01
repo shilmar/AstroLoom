@@ -339,3 +339,132 @@ def test_substacking_detect_features_accepts_lens_config(tmp_path: Path):
     assert idx == 0
     assert gray is not None and gray.shape == (48, 64)
     assert kps is not None
+
+
+SAMPLE_LENSFUN_XML = """<?xml version="1.0" encoding="utf-8"?>
+<lensdatabase version="2">
+  <lens>
+    <maker>Samyang</maker>
+    <model>Samyang 14mm f/2.8 IF ED UMC Aspherical</model>
+    <mount>Nikon F</mount>
+    <cropfactor>1.0</cropfactor>
+    <calibration>
+      <distortion model="ptlens" focal="14" a="0.01484" b="-0.04457" c="0.0157" />
+      <tca model="poly3" focal="14" vr="1.0002" vb="0.9997" cr="0.0001" cb="-0.0001" br="0.0002" bb="-0.0002" />
+      <vignetting model="pa" focal="14" aperture="2.8" distance="1000" k1="-0.45" k2="0.12" k3="-0.02" />
+    </calibration>
+  </lens>
+  <lens>
+    <maker>Nikon</maker>
+    <model>Nikkor Z 20mm f/1.8 S</model>
+    <mount>Nikon Z</mount>
+    <cropfactor>1.0</cropfactor>
+    <calibration>
+      <distortion model="poly3" focal="20" k1="-0.012" />
+      <tca model="linear" focal="20" kr="1.0003" kb="0.9998" />
+    </calibration>
+  </lens>
+</lensdatabase>
+"""
+
+
+def test_lensfun_parse_cascade_and_rust_ptlens_remap(tmp_path: Path):
+    from core.lens_profiles import (
+        OpticalExifMetadata,
+        apply_lens_correction_to_frame,
+        parse_lensfun_file,
+        profile_to_grid_config,
+    )
+
+    lf_dir = tmp_path / "lensfun"
+    lf_dir.mkdir()
+    xml_path = lf_dir / "mil-nikon.xml"
+    xml_path.write_text(SAMPLE_LENSFUN_XML, encoding="utf-8")
+
+    entries = parse_lensfun_file(str(xml_path))
+    assert len(entries) == 2
+    samyang = next(e for e in entries if "14mm" in e.lens_name)
+    assert samyang.source == "lensfun"
+    assert samyang.distortion_model == "ptlens"
+    assert samyang.tca_model == "poly3"
+    assert samyang.lensfun_norm_mode == "hugin"
+    # Verificar reescalado exacto por d = 1 - a - b - c
+    d = 1.0 - (0.01484 - 0.04457 + 0.0157)
+    assert abs(samyang.k1 - 0.01484 / (d ** 4)) < 1e-7
+    assert abs(samyang.k2 - (-0.04457) / (d ** 3)) < 1e-7
+    assert abs(samyang.k3 - 0.0157 / (d ** 2)) < 1e-7
+
+    # Cascada: Lensfun resuelve si no hay LCP local/ACR, y LCP local tiene prioridad si existe
+    local_dir = tmp_path / "local"
+    local_dir.mkdir()
+    mgr = LensProfileManager(
+        local_dir=local_dir,
+        acr_dirs=[],
+        extra_local_dirs=[],
+        lensfun_dir=lf_dir,
+        cache_path=tmp_path / "cache.json",
+    )
+    exif = OpticalExifMetadata(
+        make="NIKON CORPORATION",
+        model="NIKON Z 6",
+        lens_model="Samyang 14mm f/2.8 IF ED UMC Aspherical",
+        focal_length_mm=14.0,
+        aperture_f=2.8,
+        sensor_crop_factor=1.0,
+    )
+    resolved = mgr.resolve_for_exif(exif)
+    assert resolved is not None
+    assert resolved.source == "lensfun"
+    assert resolved.distortion_model == "ptlens"
+
+    # Ejecutar remap completo en Rust con ptlens + tca poly3 + vignetting pa
+    cfg = profile_to_grid_config(
+        resolved, has_master_flat=False, apply_tca=True, apply_vignette=True, auto_crop=True
+    )
+    frame = np.full((64, 96, 3), 0.25, dtype=np.float32)
+    frame[12:16, 18:22, :] = 0.9
+    out = apply_lens_correction_to_frame(frame, cfg)
+    assert out.shape == frame.shape
+    assert out.dtype == np.float32
+    assert not np.allclose(out, frame, atol=1e-3)
+
+
+def test_lensfun_download_db_extracts_xmls(tmp_path: Path, monkeypatch):
+    import io
+    import tarfile
+    from core.lens_profiles import download_lensfun_db, has_lensfun_db
+
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+        for arcname, payload in (
+            ("lensfun-master/data/db/slr-nikon.xml", SAMPLE_LENSFUN_XML.encode("utf-8")),
+            ("lensfun-master/README.md", b"ignored"),
+        ):
+            info = tarfile.TarInfo(arcname)
+            info.size = len(payload)
+            tf.addfile(info, io.BytesIO(payload))
+    tar_bytes = buf.getvalue()
+
+    class _FakeResp:
+        headers = {"Content-Length": str(len(tar_bytes))}
+
+        def __init__(self):
+            self._bio = io.BytesIO(tar_bytes)
+
+        def read(self, n=-1):
+            return self._bio.read(n)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    monkeypatch.setattr("urllib.request.urlopen", lambda req, timeout=30: _FakeResp())
+    dest = tmp_path / "lensfun"
+    assert has_lensfun_db(dest) is False
+    count = download_lensfun_db(target_dir=dest)
+    assert count == 1
+    assert has_lensfun_db(dest) is True
+    assert (dest / "slr-nikon.xml").exists()
+    assert not (dest / "README.md").exists()

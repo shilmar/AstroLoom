@@ -106,8 +106,10 @@ AGENTS.md
 .ignore
 hooks/
 
-# Perfiles propietarios no redistribuibles
+# Perfiles propietarios y base de datos Lensfun descargable
 lens_profiles/NIKON (Irix 21mm f1.4) - RAW.lcp
+lens_profiles/lensfun/
+
 
 
 

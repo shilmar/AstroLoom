@@ -18,6 +18,18 @@ fn lanczos3_weight(x: f32) -> f32 {
     (pix.sin() / pix) * (pix3.sin() / pix3)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DistortionModel {
+    Perspective,
+    Ptlens,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TcaModel {
+    Brown,
+    Poly3,
+}
+
 #[derive(Clone, Copy)]
 struct DistortionParams {
     cx: f64,
@@ -29,9 +41,27 @@ struct DistortionParams {
     k3: f64,
     p1: f64,
     p2: f64,
+    model: DistortionModel,
+    tca_model: TcaModel,
 }
 
 impl DistortionParams {
+    #[inline(always)]
+    fn radial_factor(&self, r2: f64) -> f64 {
+        match self.model {
+            DistortionModel::Perspective => {
+                let r4 = r2 * r2;
+                let r6 = r4 * r2;
+                1.0 + self.k1 * r2 + self.k2 * r4 + self.k3 * r6
+            }
+            // Lensfun ptlens tras reescalado por d: k1=a_, k2=b_, k3=c_
+            DistortionModel::Ptlens => {
+                let r = r2.sqrt();
+                1.0 + self.k1 * r2 * r + self.k2 * r2 + self.k3 * r
+            }
+        }
+    }
+
     #[inline(always)]
     fn map_point(&self, dst_x: f64, dst_y: f64, crop_scale: f64) -> (f64, f64, f64) {
         let eff_x = self.cx + (dst_x - self.cx) / crop_scale;
@@ -39,9 +69,7 @@ impl DistortionParams {
         let xn = (eff_x - self.cx) / self.fx;
         let yn = (eff_y - self.cy) / self.fy;
         let r2 = xn * xn + yn * yn;
-        let r4 = r2 * r2;
-        let r6 = r4 * r2;
-        let f_rad = 1.0 + self.k1 * r2 + self.k2 * r4 + self.k3 * r6;
+        let f_rad = self.radial_factor(r2);
         let xd = xn * f_rad + 2.0 * self.p1 * xn * yn + self.p2 * (r2 + 2.0 * xn * xn);
         let yd = yn * f_rad + self.p1 * (r2 + 2.0 * yn * yn) + 2.0 * self.p2 * xn * yn;
         (self.cx + self.fx * xd, self.cy + self.fy * yd, r2)
@@ -60,15 +88,19 @@ impl DistortionParams {
         let xn = (eff_x - self.cx) / self.fx;
         let yn = (eff_y - self.cy) / self.fy;
         let r2 = xn * xn + yn * yn;
-        let r4 = r2 * r2;
-        let r6 = r4 * r2;
-        let tca_scale = tca.0 + tca.1 * r2 + tca.2 * r4 + tca.3 * r6;
+        let tca_scale = match self.tca_model {
+            TcaModel::Brown => {
+                let r4 = r2 * r2;
+                let r6 = r4 * r2;
+                tca.0 + tca.1 * r2 + tca.2 * r4 + tca.3 * r6
+            }
+            // Lensfun TCA poly3: tca = (v, c, b, 0) -> b*r^2 + c*r + v
+            TcaModel::Poly3 => tca.0 + tca.1 * r2.sqrt() + tca.2 * r2,
+        };
         let xt = xn * tca_scale;
         let yt = yn * tca_scale;
         let rt2 = xt * xt + yt * yt;
-        let rt4 = rt2 * rt2;
-        let rt6 = rt4 * rt2;
-        let f_rad = 1.0 + self.k1 * rt2 + self.k2 * rt4 + self.k3 * rt6;
+        let f_rad = self.radial_factor(rt2);
         let xd = xt * f_rad + 2.0 * self.p1 * xt * yt + self.p2 * (rt2 + 2.0 * xt * xt);
         let yd = yt * f_rad + self.p1 * (rt2 + 2.0 * yt * yt) + 2.0 * self.p2 * xt * yt;
         ((self.cx + self.fx * xd) as f32, (self.cy + self.fy * yd) as f32)
@@ -246,7 +278,10 @@ impl LensRemapGrid {
         tca_blue=None,
         vignette_coeffs=None,
         auto_crop=true,
-        apply_vignette=false
+        apply_vignette=false,
+        distortion_model="perspective",
+        tca_model="brown",
+        vignette_norm_scale=1.0
     ))]
     #[allow(clippy::too_many_arguments)]
     pub fn new(
@@ -266,6 +301,9 @@ impl LensRemapGrid {
         vignette_coeffs: Option<(f64, f64, f64)>,
         auto_crop: bool,
         apply_vignette: bool,
+        distortion_model: &str,
+        tca_model: &str,
+        vignette_norm_scale: f64,
     ) -> PyResult<Self> {
         let tca_red_parsed = parse_tca_tuple(tca_red)?;
         let tca_blue_parsed = parse_tca_tuple(tca_blue)?;
@@ -274,6 +312,27 @@ impl LensRemapGrid {
                 "width y height deben ser > 0",
             ));
         }
+
+        let model = match distortion_model {
+            "perspective" => DistortionModel::Perspective,
+            "ptlens" => DistortionModel::Ptlens,
+            other => {
+                return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                    "distortion_model no soportado: {}",
+                    other
+                )))
+            }
+        };
+        let tca_m = match tca_model {
+            "brown" => TcaModel::Brown,
+            "poly3" => TcaModel::Poly3,
+            other => {
+                return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                    "tca_model no soportado: {}",
+                    other
+                )))
+            }
+        };
 
         let max_dim = width.max(height) as f64;
         let params = DistortionParams {
@@ -286,6 +345,8 @@ impl LensRemapGrid {
             k3,
             p1,
             p2,
+            model,
+            tca_model: tca_m,
         };
 
         let crop_scale = if auto_crop {
@@ -304,6 +365,7 @@ impl LensRemapGrid {
 
         if let Some(ref mut vg) = vig_gain {
             let vc = vignette_coeffs.unwrap();
+            let vig_scale2 = vignette_norm_scale * vignette_norm_scale;
             grid_g
                 .par_chunks_mut(width)
                 .zip(vg.par_chunks_mut(width))
@@ -313,9 +375,10 @@ impl LensRemapGrid {
                     for x in 0..width {
                         let (sx, sy, r2) = params.map_point(x as f64, yf, crop_scale);
                         row_g[x] = (sx as f32, sy as f32);
-                        let r4 = r2 * r2;
-                        let r6 = r4 * r2;
-                        let atten = (1.0 + vc.0 * r2 + vc.1 * r4 + vc.2 * r6).max(0.1);
+                        let rv2 = r2 * vig_scale2;
+                        let rv4 = rv2 * rv2;
+                        let rv6 = rv4 * rv2;
+                        let atten = (1.0 + vc.0 * rv2 + vc.1 * rv4 + vc.2 * rv6).max(0.1);
                         row_v[x] = (1.0 / atten) as f32;
                     }
                 });

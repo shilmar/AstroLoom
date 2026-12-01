@@ -1,7 +1,10 @@
 import os
 import sys
 import json
+import logging
 import threading
+
+logger = logging.getLogger("AstroLoom.ConfigManager")
 
 _CONFIG_LOCK = threading.RLock()
 _CACHED_CONFIG: dict | None = None
@@ -174,12 +177,26 @@ def save_config(config: dict) -> None:
     global _CACHED_CONFIG
     with _CONFIG_LOCK:
         ensure_workspace_directories(config)
+        prev = _CACHED_CONFIG
         try:
             with open(CONFIG_FILE, "w", encoding="utf-8") as f:
                 json.dump(config, f, indent=4, ensure_ascii=False)
             _CACHED_CONFIG = config.copy()
         except Exception as e:
+            logger.error(f"Error guardando '{CONFIG_FILE}': {e}")
             print(f"[ConfigManager] Error guardando config.json: {e}")
+            return
+
+        if prev is not None:
+            changed = [
+                k for k in sorted(set(config) | set(prev))
+                if prev.get(k) != config.get(k)
+            ]
+            if changed:
+                detail = ", ".join(f"{k}={config.get(k)!r}" for k in changed)
+                logger.info(f"Configuración guardada en '{CONFIG_FILE}' (cambios: {detail})")
+                return
+        logger.info(f"Configuración guardada en '{CONFIG_FILE}'")
 
 
 def get_config_val(key: str, default=None):
