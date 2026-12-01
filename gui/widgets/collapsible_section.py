@@ -138,12 +138,12 @@ class CollapsibleSection(QWidget):
 
     def _setup_ui(self) -> None:
         main_layout = QVBoxLayout(self)
-        main_layout.setContentsMargins(0, 2, 0, 4)
+        main_layout.setContentsMargins(0, 1, 0, 2)
         main_layout.setSpacing(0)
 
         # 1. Cabecera interactiva
         self.header = QFrame(self)
-        self.header.setFixedHeight(34)
+        self.header.setFixedHeight(26)
         self.header.setCursor(Qt.PointingHandCursor)
         self.header.setObjectName("CollapsibleHeader")
 
@@ -191,7 +191,7 @@ class CollapsibleSection(QWidget):
 
         # Botón de reinicio rápido en cabecera con icono SVG vectorial
         self.btn_reset = QPushButton()
-        self.btn_reset.setFixedSize(22, 22)
+        self.btn_reset.setFixedSize(20, 20)
         self.btn_reset.setCursor(Qt.PointingHandCursor)
         self.btn_reset.setToolTip("Restablecer controles de esta sección")
         self.btn_reset.setIcon(get_icon("refresh", color="#71717a", hover_color="#e4e4e7", active_color="#2f81f7", size=13))
@@ -253,8 +253,8 @@ class CollapsibleSection(QWidget):
         self.content_area = QWidget()
         self.content_area.setObjectName("CollapsibleContentArea")
         self.content_layout = QVBoxLayout(self.content_area)
-        self.content_layout.setContentsMargins(6, 6, 6, 6)
-        self.content_layout.setSpacing(6)
+        self.content_layout.setContentsMargins(4, 3, 4, 4)
+        self.content_layout.setSpacing(4)
         main_layout.addWidget(self.content_area)
 
         # Evento de clic en toda la cabecera

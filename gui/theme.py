@@ -393,17 +393,17 @@ def get_application_stylesheet() -> str:
             font-weight: bold;
             border: 1px solid {BORDER_BASE};
             border-radius: 6px;
-            margin-top: 14px;
-            padding: 14px 10px 10px 10px;
+            margin-top: 8px;
+            padding: 8px 8px 6px 8px;
             background-color: {BG_CARD};
             color: {TEXT_PRIMARY};
         }}
         QGroupBox::title {{
             subcontrol-origin: margin;
             subcontrol-position: top left;
-            left: 12px;
-            top: 4px;
-            padding: 2px 8px;
+            left: 10px;
+            top: 2px;
+            padding: 1px 6px;
             background-color: {BG_PANEL};
             border: 1px solid {BORDER_BASE};
             border-radius: 4px;

@@ -445,20 +445,26 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
         proj_vbox.addLayout(proj_btn_row)
         left_container_layout.addWidget(self.proj_container, 0)
 
-        # Carga externa (Siempre fijada arriba)
-        self.btn_open_img = QPushButton("Abrir Imagen (TIFF / FITS / RAW)...")
-        self.btn_open_img.setIcon(get_icon("folder", color="#e4e4e7", size=16))
+        # Carga externa + Arranque Rápido en una sola línea
+        row_open_reveal = QHBoxLayout()
+        row_open_reveal.setContentsMargins(0, 0, 0, 0)
+        row_open_reveal.setSpacing(4)
+
+        self.btn_open_img = QPushButton("Abrir Imagen...")
+        self.btn_open_img.setIcon(get_icon("folder", color="#e4e4e7", size=14))
+        self.btn_open_img.setToolTip("Abrir imagen (TIFF / FITS / RAW)...")
         self.btn_open_img.setStyleSheet(STYLE_SECONDARY_BTN)
+        self.btn_open_img.setFixedHeight(28)
         self.btn_open_img.setCursor(Qt.PointingHandCursor)
         self.btn_open_img.clicked.connect(self.open_image_file)
-        left_container_layout.addWidget(self.btn_open_img, 0)
+        row_open_reveal.addWidget(self.btn_open_img, 1)
 
         # Botón de Arranque Rápido: 1-Click Start Astro-Reveal
-        self.btn_start_reveal = QPushButton("✨ 1-Click Start Astro-Reveal")
-        self.btn_start_reveal.setIcon(get_icon("sparkles", color="#8B5CF6", hover_color="#A78BFA", size=16))
-        self.btn_start_reveal.setToolTip("Arranque en 1 clic para paisaje: detecta horizonte por IA, neutraliza el fondo celestial, auto-estira el cielo y evalúa el suelo con Smart Ground Lift.")
+        self.btn_start_reveal = QPushButton("✨ Astro-Reveal")
+        self.btn_start_reveal.setIcon(get_icon("sparkles", color="#8B5CF6", hover_color="#A78BFA", size=14))
+        self.btn_start_reveal.setToolTip("1-Click Start Astro-Reveal: detecta horizonte por IA, neutraliza el fondo celestial, auto-estira el cielo y evalúa el suelo con Smart Ground Lift.")
         self.btn_start_reveal.setCursor(Qt.PointingHandCursor)
-        self.btn_start_reveal.setFixedHeight(34)
+        self.btn_start_reveal.setFixedHeight(28)
         self.btn_start_reveal.setStyleSheet("""
             QPushButton {
                 font-weight: 600;
@@ -467,7 +473,7 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
                 color: #E4E4E7;
                 border: 1px solid #3B82F6;
                 border-radius: 6px;
-                padding: 6px 14px;
+                padding: 4px 10px;
             }
             QPushButton:hover {
                 background-color: #273147;
@@ -485,7 +491,8 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
             }
         """)
         self.btn_start_reveal.clicked.connect(self.start_astro_reveal)
-        left_container_layout.addWidget(self.btn_start_reveal, 0)
+        row_open_reveal.addWidget(self.btn_start_reveal, 1)
+        left_container_layout.addLayout(row_open_reveal, 0)
 
         # Scroll área para los acordeones
         self.left_scroll_area = QScrollArea()
@@ -499,7 +506,7 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
         left_panel.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
         left_layout = QVBoxLayout(left_panel)
         left_layout.setContentsMargins(0, 0, 4, 0)
-        left_layout.setSpacing(6)
+        left_layout.setSpacing(3)
 
         # --- SECCIÓN 1: Estilos y Presets de Revelado (Módulo gui.developer.panels.PresetsPanel) ---
         self.panel_presets = PresetsPanel()
@@ -1106,19 +1113,6 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
         self.right_container.setMinimumWidth(280)
         self.right_container.setMaximumWidth(1200)
 
-        # Cabecera de Columna Derecha
-        right_header = QWidget()
-        right_header.setFixedHeight(28)
-        right_header_layout = QHBoxLayout(right_header)
-        right_header_layout.setContentsMargins(6, 2, 6, 2)
-        right_header_layout.setSpacing(6)
-
-        lbl_right_title = QLabel("HISTOGRAMA Y CAPAS")
-        lbl_right_title.setStyleSheet(f"font-weight: 700; font-size: 11px; color: {TEXT_SECONDARY}; letter-spacing: 0.6px;")
-        right_header_layout.addWidget(lbl_right_title)
-        right_header_layout.addStretch()
-        right_container_layout.addWidget(right_header, 0)
-
         # Widget Histograma RGB en Vivo (Fijo en la parte superior, fuera del scroll)
         self.live_histogram = LiveRGBHistogramWidget(self)
         self.live_histogram.clippingChanged.connect(self._on_live_histogram_clipping_changed)
@@ -1277,7 +1271,7 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
     def retranslate_ui(self) -> None:
         """Actualiza todos los textos visibles del Revelador según el idioma activo."""
         if hasattr(self, 'btn_open_img'):
-            self.btn_open_img.setText(tr("developer.btn_open", "Abrir Imagen (TIFF / FITS / RAW)..."))
+            self.btn_open_img.setText(tr("developer.btn_open", "Abrir Imagen..."))
         if hasattr(self, 'btn_export'):
             self.btn_export.setText(tr("developer.btn_export", "EXPORTAR IMAGEN REVELADA..."))
 

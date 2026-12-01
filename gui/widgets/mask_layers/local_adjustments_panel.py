@@ -25,7 +25,7 @@ from gui.icons import get_icon
 from gui.widgets.precision_slider import PrecisionSliderRow
 from gui.widgets.curve_widget import CurveWidget
 from gui.widgets.collapsible_section import CollapsibleSection
-from gui.widgets.mask_layers.common import make_box_qss
+from gui.widgets.mask_layers.common import make_box_qss, attach_groupbox_reset_button
 
 
 class LocalAdjustmentsPanel(QGroupBox):
@@ -79,8 +79,8 @@ class LocalAdjustmentsPanel(QGroupBox):
 
     def _setup_ui(self) -> None:
         adj_layout = QVBoxLayout(self)
-        adj_layout.setContentsMargins(8, 12, 8, 8)
-        adj_layout.setSpacing(6)
+        adj_layout.setContentsMargins(6, 6, 6, 4)
+        adj_layout.setSpacing(4)
 
         # Exposición (EV)
         self.row_adj_ev = PrecisionSliderRow("Exposición:", -300, 300, 0, scale=100.0, decimals=2, unit=" EV", force_sign=True, label_width=115)
@@ -245,12 +245,9 @@ class LocalAdjustmentsPanel(QGroupBox):
         self.sec_layer_sharp.set_content_widget(w_sharp)
         adj_layout.addWidget(self.sec_layer_sharp)
 
-        # Botón restablecer ajustes de la capa
-        self.btn_reset_local = QPushButton("Restablecer Ajustes Locales")
-        self.btn_reset_local.setIcon(get_icon("rotate_ccw", color="#94a3b8", size=13))
-        self.btn_reset_local.setCursor(Qt.PointingHandCursor)
-        self.btn_reset_local.clicked.connect(self._reset_local_adjustments)
-        adj_layout.addWidget(self.btn_reset_local)
+        self.btn_reset_local = attach_groupbox_reset_button(
+            self, "Restablecer Ajustes Locales", self._reset_local_adjustments
+        )
 
     def is_curve_expanded(self) -> bool:
         return bool(hasattr(self, 'sec_layer_curve') and self.sec_layer_curve.is_expanded)

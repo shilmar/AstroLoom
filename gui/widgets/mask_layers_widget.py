@@ -10,12 +10,12 @@ from typing import Optional, List, Dict, Any, Callable, Tuple
 import cv2
 import numpy as np
 from PySide6.QtCore import Qt, Signal, QSize, QTimer, QRect
-from PySide6.QtGui import QColor, QFont, QCursor, QImage, QPixmap, QPainter, QPen
+from PySide6.QtGui import QColor, QFont, QCursor, QImage, QPixmap, QPainter, QPen, QAction
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLabel,
     QListWidget, QListWidgetItem, QSlider, QCheckBox, QComboBox,
     QLineEdit, QGroupBox, QFrame, QSizePolicy, QMessageBox,
-    QButtonGroup, QApplication
+    QButtonGroup, QApplication, QMenu
 )
 
 from core.mask_layers import (
@@ -329,103 +329,126 @@ class MaskLayersWidget(QWidget):
         main_layout.setContentsMargins(0, 0, 0, 0)
         main_layout.setSpacing(8)
 
-        # 1. Barra de creación rápida de máscaras (en 2 filas compactas y ergonómicas)
-        layout_create = QVBoxLayout()
-        layout_create.setSpacing(4)
+        # 1. Barra compacta de creación rápida de máscaras (1 sola fila de iconos + menú desplegable)
+        row_create = QHBoxLayout()
+        row_create.setContentsMargins(0, 0, 0, 0)
+        row_create.setSpacing(3)
 
-        row_create_1 = QHBoxLayout()
-        row_create_1.setSpacing(4)
+        _icon_btn_qss = """
+            QPushButton {
+                padding: 0px;
+                min-width: 26px;
+                max-width: 26px;
+                min-height: 26px;
+                max-height: 26px;
+                border-radius: 4px;
+            }
+        """
 
-        self.btn_add_brush = QPushButton(" Pincel")
-        self.btn_add_brush.setIcon(get_icon("brush", size=13))
-        self.btn_add_brush.setCursor(Qt.PointingHandCursor)
-        self.btn_add_brush.setToolTip("Crea una capa con máscara pintada a mano con dureza y opacidad de trazo")
-        self.btn_add_brush.clicked.connect(lambda: self.add_new_layer(MASK_TYPE_BRUSH))
-        row_create_1.addWidget(self.btn_add_brush)
+        def _make_create_btn(icon_name: str, tooltip: str, slot) -> QPushButton:
+            btn = QPushButton("")
+            btn.setIcon(get_icon(icon_name, size=14))
+            btn.setIconSize(QSize(14, 14))
+            btn.setFixedSize(26, 26)
+            btn.setStyleSheet(_icon_btn_qss)
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.setToolTip(tooltip)
+            btn.clicked.connect(slot)
+            row_create.addWidget(btn)
+            return btn
 
-        self.btn_add_linear = QPushButton(" Lineal")
-        self.btn_add_linear.setIcon(get_icon("sliders", size=13))
-        self.btn_add_linear.setCursor(Qt.PointingHandCursor)
-        self.btn_add_linear.setToolTip("Filtro degradado lineal vectorial analítico (ideal para cúpulas de polución lumínica)")
-        self.btn_add_linear.clicked.connect(lambda: self.add_new_layer(MASK_TYPE_GRADIENT_LINEAR))
-        row_create_1.addWidget(self.btn_add_linear)
+        self.btn_add_brush = _make_create_btn(
+            "brush",
+            "Pincel: crea una capa con máscara pintada a mano con dureza y opacidad de trazo",
+            lambda: self.add_new_layer(MASK_TYPE_BRUSH),
+        )
+        self.btn_add_linear = _make_create_btn(
+            "sliders",
+            "Lineal: filtro degradado lineal vectorial analítico (ideal para cúpulas de polución lumínica)",
+            lambda: self.add_new_layer(MASK_TYPE_GRADIENT_LINEAR),
+        )
+        self.btn_add_radial = _make_create_btn(
+            "target",
+            "Radial: filtro graduado radial elíptico analítico (ideal para el núcleo de la Vía Láctea)",
+            lambda: self.add_new_layer(MASK_TYPE_GRADIENT_RADIAL),
+        )
+        self.btn_add_raster = _make_create_btn(
+            "layers",
+            "Ráster: carga una imagen externa (H-Alfa, Suelo hora azul, cometa) como capa ráster con modo de fusión",
+            self._on_add_raster_clicked,
+        )
+        self.btn_add_luma = _make_create_btn(
+            "sparkles",
+            "Luminancia: crea una máscara basada en el rango de brillo (Sombras, Medios, Luces)",
+            lambda: self.add_new_layer(MASK_TYPE_LUMA),
+        )
+        self.btn_add_color = _make_create_btn(
+            "palette",
+            "Color: crea una máscara basada en tono cromático (H-Alfa, OIII, Sodio, etc.)",
+            lambda: self.add_new_layer(MASK_TYPE_COLOR),
+        )
+        self.btn_add_gnd = _make_create_btn(
+            "mountain",
+            "Suelo: crea una capa vinculada a la segmentación del terreno",
+            lambda: self.add_new_layer(MASK_TYPE_GROUND),
+        )
+        self.btn_add_sky = _make_create_btn(
+            "cloud",
+            "Cielo: crea una capa vinculada a la segmentación del cielo / bóveda celeste",
+            lambda: self.add_new_layer(MASK_TYPE_SKY),
+        )
 
-        self.btn_add_radial = QPushButton(" Radial")
-        self.btn_add_radial.setIcon(get_icon("target", size=13))
-        self.btn_add_radial.setCursor(Qt.PointingHandCursor)
-        self.btn_add_radial.setToolTip("Filtro graduado radial elíptico analítico (ideal para el núcleo de la Vía Láctea)")
-        self.btn_add_radial.clicked.connect(lambda: self.add_new_layer(MASK_TYPE_GRADIENT_RADIAL))
-        row_create_1.addWidget(self.btn_add_radial)
+        row_create.addStretch(1)
 
-        self.btn_add_raster = QPushButton(" Ráster")
-        self.btn_add_raster.setIcon(get_icon("layers", size=13))
-        self.btn_add_raster.setCursor(Qt.PointingHandCursor)
-        self.btn_add_raster.setToolTip("Carga una imagen externa (H-Alfa, Suelo hora azul, cometa) como capa ráster con modo de fusión")
-        self.btn_add_raster.clicked.connect(self._on_add_raster_clicked)
-        row_create_1.addWidget(self.btn_add_raster)
+        # Controles ocultos preservados por compatibilidad con tests e io_project_manager
+        self.btn_add_sky_annotations = QPushButton("Anotar Constelaciones y Estrellas (Plate Solving)", self)
+        self.btn_add_sky_annotations.setVisible(False)
+        self.btn_add_sky_annotations.clicked.connect(self.sky_annotations_requested.emit)
 
-        layout_create.addLayout(row_create_1)
+        self.chk_annot_constellations = QCheckBox("Constelaciones", self)
+        self.chk_annot_constellations.setChecked(True)
+        self.chk_annot_constellations.setVisible(False)
+        self.chk_annot_stars = QCheckBox("Estrellas", self)
+        self.chk_annot_stars.setChecked(True)
+        self.chk_annot_stars.setVisible(False)
+        self.chk_annot_dso = QCheckBox("Messier/NGC", self)
+        self.chk_annot_dso.setChecked(True)
+        self.chk_annot_dso.setVisible(False)
 
-        row_create_2 = QHBoxLayout()
-        row_create_2.setSpacing(4)
-
-        self.btn_add_luma = QPushButton(" Luminancia")
-        self.btn_add_luma.setIcon(get_icon("sparkles", size=13))
-        self.btn_add_luma.setCursor(Qt.PointingHandCursor)
-        self.btn_add_luma.setToolTip("Crea una máscara basada en el rango de brillo (Sombras, Medios, Luces)")
-        self.btn_add_luma.clicked.connect(lambda: self.add_new_layer(MASK_TYPE_LUMA))
-        row_create_2.addWidget(self.btn_add_luma)
-
-        self.btn_add_color = QPushButton(" Color")
-        self.btn_add_color.setIcon(get_icon("palette", size=13))
-        self.btn_add_color.setCursor(Qt.PointingHandCursor)
-        self.btn_add_color.setToolTip("Crea una máscara basada en tono cromático (H-Alfa, OIII, Sodio, etc.)")
-        self.btn_add_color.clicked.connect(lambda: self.add_new_layer(MASK_TYPE_COLOR))
-        row_create_2.addWidget(self.btn_add_color)
-
-        self.btn_add_gnd = QPushButton(" Suelo")
-        self.btn_add_gnd.setIcon(get_icon("mountain", size=13))
-        self.btn_add_gnd.setCursor(Qt.PointingHandCursor)
-        self.btn_add_gnd.setToolTip("Crea una capa vinculada a la segmentación del terreno")
-        self.btn_add_gnd.clicked.connect(lambda: self.add_new_layer(MASK_TYPE_GROUND))
-        row_create_2.addWidget(self.btn_add_gnd)
-
-        self.btn_add_sky = QPushButton(" Cielo")
-        self.btn_add_sky.setIcon(get_icon("cloud", size=13))
-        self.btn_add_sky.setCursor(Qt.PointingHandCursor)
-        self.btn_add_sky.setToolTip("Crea una capa vinculada a la segmentación del cielo / bóveda celeste")
-        self.btn_add_sky.clicked.connect(lambda: self.add_new_layer(MASK_TYPE_SKY))
-        row_create_2.addWidget(self.btn_add_sky)
-
-        layout_create.addLayout(row_create_2)
-
-        row_create_3 = QHBoxLayout()
-        row_create_3.setSpacing(4)
-        self.btn_add_sky_annotations = QPushButton(" Anotar Constelaciones y Estrellas (Plate Solving)")
-        self.btn_add_sky_annotations.setIcon(get_icon("sparkles", size=13))
-        self.btn_add_sky_annotations.setCursor(Qt.PointingHandCursor)
-        self.btn_add_sky_annotations.setToolTip(
+        self.btn_sky_annot_menu = QPushButton(" Anotar")
+        self.btn_sky_annot_menu.setIcon(get_icon("sparkles", size=13))
+        self.btn_sky_annot_menu.setFixedHeight(26)
+        self.btn_sky_annot_menu.setStyleSheet("QPushButton { padding: 2px 8px; font-size: 11px; }")
+        self.btn_sky_annot_menu.setCursor(Qt.PointingHandCursor)
+        self.btn_sky_annot_menu.setToolTip(
             "Resuelve el campo estelar (Plate Solving) y genera una capa con las constelaciones, estrellas y objetos Messier/NGC"
         )
-        self.btn_add_sky_annotations.clicked.connect(self.sky_annotations_requested.emit)
-        row_create_3.addWidget(self.btn_add_sky_annotations)
-        layout_create.addLayout(row_create_3)
 
-        row_annot_opts = QHBoxLayout()
-        row_annot_opts.setSpacing(8)
-        self.chk_annot_constellations = QCheckBox("Constelaciones")
-        self.chk_annot_constellations.setChecked(True)
-        self.chk_annot_stars = QCheckBox("Estrellas")
-        self.chk_annot_stars.setChecked(True)
-        self.chk_annot_dso = QCheckBox("Messier/NGC")
-        self.chk_annot_dso.setChecked(True)
-        for chk in (self.chk_annot_constellations, self.chk_annot_stars, self.chk_annot_dso):
-            chk.setStyleSheet("font-size: 10px; color: #94a3b8;")
-            row_annot_opts.addWidget(chk)
-        row_annot_opts.addStretch(1)
-        layout_create.addLayout(row_annot_opts)
+        self._menu_sky_annot = QMenu(self.btn_sky_annot_menu)
+        self._act_run_sky_annot = QAction("Anotar Constelaciones y Estrellas (Plate Solving)", self._menu_sky_annot)
+        self._act_run_sky_annot.triggered.connect(self.btn_add_sky_annotations.click)
+        self._menu_sky_annot.addAction(self._act_run_sky_annot)
+        self._menu_sky_annot.addSeparator()
 
-        main_layout.addLayout(layout_create)
+        def _bind_annot_action(label: str, chk: QCheckBox) -> QAction:
+            act = QAction(label, self._menu_sky_annot)
+            act.setCheckable(True)
+            act.setChecked(chk.isChecked())
+            act.toggled.connect(chk.setChecked)
+            chk.toggled.connect(act.setChecked)
+            self._menu_sky_annot.addAction(act)
+            return act
+
+        self._act_annot_constellations = _bind_annot_action("Constelaciones", self.chk_annot_constellations)
+        self._act_annot_stars = _bind_annot_action("Estrellas", self.chk_annot_stars)
+        self._act_annot_dso = _bind_annot_action("Messier/NGC", self.chk_annot_dso)
+        self._menu_sky_annot.aboutToShow.connect(
+            lambda: self._act_run_sky_annot.setEnabled(self.btn_add_sky_annotations.isEnabled())
+        )
+        self.btn_sky_annot_menu.setMenu(self._menu_sky_annot)
+        row_create.addWidget(self.btn_sky_annot_menu)
+
+        main_layout.addLayout(row_create)
 
         # Panel superior: Cabecera con selector S/M/L + Lista de capas + Acciones
         top_container = QWidget()

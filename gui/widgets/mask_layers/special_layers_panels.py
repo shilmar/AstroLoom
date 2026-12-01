@@ -18,7 +18,7 @@ from core.mask_layers import MaskLayer
 from gui.icons import get_icon
 from gui.theme import STYLE_SECONDARY_BTN, STYLE_SPECIAL_ACTION_BTN
 from gui.widgets.precision_slider import PrecisionSliderRow
-from gui.widgets.mask_layers.common import make_box_qss
+from gui.widgets.mask_layers.common import make_box_qss, attach_groupbox_reset_button
 
 
 class RasterTransformPanel(QGroupBox):
@@ -46,8 +46,8 @@ class RasterTransformPanel(QGroupBox):
 
     def _setup_ui(self) -> None:
         trans_layout = QVBoxLayout(self)
-        trans_layout.setContentsMargins(8, 10, 8, 8)
-        trans_layout.setSpacing(6)
+        trans_layout.setContentsMargins(6, 6, 6, 4)
+        trans_layout.setSpacing(4)
 
         self.btn_toggle_move = QPushButton(" Mover y Redimensionar en Lienzo")
         self.btn_toggle_move.setIcon(get_icon("maximize", color="#2f81f7", size=13))
@@ -113,12 +113,9 @@ class RasterTransformPanel(QGroupBox):
         self.row_trans_angle.sliderReleased.connect(self.slider_released.emit)
         trans_layout.addWidget(self.row_trans_angle)
 
-        self.btn_reset_transform = QPushButton(" Restablecer Posición y Escala")
-        self.btn_reset_transform.setIcon(get_icon("rotate-ccw", color="#a1a1aa", size=12))
-        self.btn_reset_transform.setCursor(Qt.PointingHandCursor)
-        self.btn_reset_transform.setStyleSheet(STYLE_SECONDARY_BTN)
-        self.btn_reset_transform.clicked.connect(self._reset_layer_transform)
-        trans_layout.addWidget(self.btn_reset_transform)
+        self.btn_reset_transform = attach_groupbox_reset_button(
+            self, "Restablecer Posición y Escala", self._reset_layer_transform
+        )
 
     def _on_toggle_move_mode(self, checked: bool) -> None:
         if checked:
@@ -276,8 +273,8 @@ class GroundSpecialPanel(QGroupBox):
 
     def _setup_ui(self) -> None:
         gnd_spec_layout = QVBoxLayout(self)
-        gnd_spec_layout.setContentsMargins(8, 12, 8, 8)
-        gnd_spec_layout.setSpacing(6)
+        gnd_spec_layout.setContentsMargins(6, 6, 6, 4)
+        gnd_spec_layout.setSpacing(4)
 
         lbl_gnd_notice = QLabel("Ajustes lineales pre-estirado (EV lineal, sombras, anti-halo y reducción de ruido).")
         lbl_gnd_notice.setStyleSheet("color: #a1a1aa; font-size: 11px; font-style: italic;")
@@ -347,12 +344,9 @@ class GroundSpecialPanel(QGroupBox):
         self.slider_gnd_special_edge_shift.sliderReleased.connect(self.slider_released.emit)
         gnd_spec_layout.addWidget(self.row_gnd_special_edge_shift)
 
-        self.btn_reset_gnd_special = QPushButton("Restablecer Tono Suelo")
-        self.btn_reset_gnd_special.setIcon(get_icon("rotate_ccw", color="#a1a1aa", size=13))
-        self.btn_reset_gnd_special.setCursor(Qt.PointingHandCursor)
-        self.btn_reset_gnd_special.setStyleSheet(STYLE_SECONDARY_BTN)
-        self.btn_reset_gnd_special.clicked.connect(self.ground_reset_requested.emit)
-        gnd_spec_layout.addWidget(self.btn_reset_gnd_special)
+        self.btn_reset_gnd_special = attach_groupbox_reset_button(
+            self, "Restablecer Tono Suelo", self.ground_reset_requested.emit
+        )
 
     def _on_gnd_special_ev_changed(self, val: int) -> None:
         if self._updating_ui: return
@@ -449,8 +443,12 @@ class StarsSpecialPanel(QGroupBox):
 
     def _setup_ui(self) -> None:
         stars_spec_layout = QVBoxLayout(self)
-        stars_spec_layout.setContentsMargins(8, 12, 8, 8)
-        stars_spec_layout.setSpacing(6)
+        stars_spec_layout.setContentsMargins(6, 6, 6, 4)
+        stars_spec_layout.setSpacing(4)
+
+        self.btn_reset_stars_special = attach_groupbox_reset_button(
+            self, "Restablecer Estrellas", self.stars_reset_requested.emit, self.slider_released.emit
+        )
 
         lbl_stars_notice = QLabel("Ajuste de densidad y presencia estelar separada.")
         lbl_stars_notice.setStyleSheet("color: #a1a1aa; font-size: 11px; font-style: italic;")
@@ -528,14 +526,6 @@ class StarsSpecialPanel(QGroupBox):
         sl_sd_layout.addLayout(row_sd_mode)
 
         stars_spec_layout.addWidget(self.box_sl_star_diff)
-
-        self.btn_reset_stars_special = QPushButton("Restablecer Estrellas")
-        self.btn_reset_stars_special.setIcon(get_icon("rotate_ccw", color="#a1a1aa", size=13))
-        self.btn_reset_stars_special.setCursor(Qt.PointingHandCursor)
-        self.btn_reset_stars_special.setStyleSheet(STYLE_SECONDARY_BTN)
-        self.btn_reset_stars_special.clicked.connect(self.stars_reset_requested.emit)
-        self.btn_reset_stars_special.clicked.connect(self.slider_released.emit)
-        stars_spec_layout.addWidget(self.btn_reset_stars_special)
 
     def _on_stars_special_changed(self, val: int) -> None:
         if self._updating_ui: return
@@ -636,8 +626,8 @@ class StarlessSpecialPanel(QGroupBox):
 
     def _setup_ui(self) -> None:
         sl_layout = QVBoxLayout(self)
-        sl_layout.setContentsMargins(8, 12, 8, 8)
-        sl_layout.setSpacing(6)
+        sl_layout.setContentsMargins(6, 6, 6, 4)
+        sl_layout.setSpacing(4)
 
         lbl_sl_notice = QLabel("Ajustes avanzados para resaltar estructuras nebulares y contraste galáctico.")
         lbl_sl_notice.setStyleSheet("color: #a1a1aa; font-size: 11px; font-style: italic;")
@@ -876,12 +866,9 @@ class StarlessSpecialPanel(QGroupBox):
         self.btn_sl_autostretch_expand.toggled.connect(self.w_sl_autostretch_advanced.setVisible)
         sl_layout.addWidget(self.w_sl_autostretch_advanced)
 
-        self.btn_reset_sl_special = QPushButton("Restablecer Ajustes de Fondo")
-        self.btn_reset_sl_special.setIcon(get_icon("rotate_ccw", color="#a1a1aa", size=13))
-        self.btn_reset_sl_special.setCursor(Qt.PointingHandCursor)
-        self.btn_reset_sl_special.setStyleSheet(STYLE_SECONDARY_BTN)
-        self.btn_reset_sl_special.clicked.connect(self.starless_reset_requested.emit)
-        sl_layout.addWidget(self.btn_reset_sl_special)
+        self.btn_reset_sl_special = attach_groupbox_reset_button(
+            self, "Restablecer Ajustes de Fondo", self.starless_reset_requested.emit
+        )
 
     def _on_sl_clarity_changed(self, val: int) -> None:
         if self._updating_ui: return

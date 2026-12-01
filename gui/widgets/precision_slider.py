@@ -33,7 +33,7 @@ class PrecisionSpinBox(QDoubleSpinBox):
         super().resizeEvent(event)
         le = self.lineEdit()
         if le:
-            le.setGeometry(self.rect().adjusted(2, 1, -2, -1))
+            le.setGeometry(self.rect().adjusted(2, 0, -2, 0))
 
     def set_modified(self, modified: bool) -> None:
         if self._is_modified != modified:
@@ -51,7 +51,7 @@ class PrecisionSpinBox(QDoubleSpinBox):
                     color: #2f81f7;
                     font-size: 11px;
                     font-weight: 600;
-                    padding: 1px 4px;
+                    padding: 0px 4px;
                 }}
                 QDoubleSpinBox:hover {{
                     border-color: #388bfd;
@@ -73,7 +73,7 @@ class PrecisionSpinBox(QDoubleSpinBox):
                     color: #a1a1aa;
                     font-size: 11px;
                     font-weight: 500;
-                    padding: 1px 4px;
+                    padding: 0px 4px;
                 }}
                 QDoubleSpinBox:hover {{
                     border-color: #3f3f46;
@@ -154,7 +154,7 @@ class PrecisionSliderRow(QWidget):
         self._syncing = False
 
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(0, 1, 0, 1)
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(6)
         layout.setAlignment(Qt.AlignVCenter)
 
@@ -195,6 +195,7 @@ class PrecisionSliderRow(QWidget):
         # 3. Pastilla de lectura / edición
         self.spin = PrecisionSpinBox(decimals=decimals, force_sign=force_sign)
         self.spin.setFixedWidth(value_width)
+        self.spin.setFixedHeight(21)
         self.spin.setDecimals(decimals)
         self.spin.setRange(min_val / self.scale, max_val / self.scale)
         self.spin.setSingleStep(1.0 / self.scale if self.scale > 1 else 1.0)

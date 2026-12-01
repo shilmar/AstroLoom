@@ -3,8 +3,58 @@
 Utilidades compartidas para los paneles de capas de máscaras.
 """
 from typing import Callable, Optional
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QLabel
+from PySide6.QtCore import Qt, QObject, QEvent
+from PySide6.QtWidgets import QLabel, QPushButton, QGroupBox
+from gui.icons import get_icon
+
+
+class _GroupBoxResetPositioner(QObject):
+    """Mantiene el botón de reinicio alineado en la esquina superior derecha del QGroupBox."""
+    def __init__(self, box: QGroupBox, btn: QPushButton):
+        super().__init__(box)
+        self._box = box
+        self._btn = btn
+
+    def eventFilter(self, obj, event):
+        if obj is self._box and event.type() in (QEvent.Resize, QEvent.Show):
+            self._btn.move(max(0, self._box.width() - self._btn.width() - 10), 0)
+            self._btn.raise_()
+        return super().eventFilter(obj, event)
+
+
+def attach_groupbox_reset_button(
+    box: QGroupBox,
+    tooltip: str,
+    *slots: Callable[[], None],
+) -> QPushButton:
+    """Crea un botón circular de reinicio junto al título del QGroupBox sin ocupar fila inferior."""
+    btn = QPushButton("", box)
+    btn.setIcon(get_icon("rotate_ccw", color="#a1a1aa", hover_color="#e4e4e7", size=12))
+    btn.setFixedSize(20, 20)
+    btn.setCursor(Qt.PointingHandCursor)
+    btn.setToolTip(tooltip)
+    btn.setStyleSheet("""
+        QPushButton {
+            background-color: #18181b;
+            border: 1px solid #2e2e35;
+            border-radius: 10px;
+            padding: 0px;
+        }
+        QPushButton:hover {
+            background-color: #2c2c32;
+            border-color: #3f3f46;
+        }
+        QPushButton:pressed {
+            background-color: #383840;
+        }
+    """)
+    for slot in slots:
+        btn.clicked.connect(slot)
+    pos = _GroupBoxResetPositioner(box, btn)
+    box.installEventFilter(pos)
+    btn.move(max(0, box.width() - btn.width() - 10), 0)
+    btn.raise_()
+    return btn
 
 
 def make_resettable_label(lbl: QLabel, reset_action: Callable[[], None], default_desc: str = "") -> QLabel:
@@ -23,17 +73,17 @@ def make_box_qss(obj_name: str, border_col: str, title_col: str, bg_col: str) ->
             font-weight: bold;
             border: 1px solid #2e2e35;
             border-radius: 6px;
-            margin-top: 14px;
-            padding-top: 14px;
+            margin-top: 8px;
+            padding-top: 8px;
             background-color: #222226;
             color: #e4e4e7;
         }}
         QGroupBox#{obj_name}::title {{
             subcontrol-origin: margin;
             subcontrol-position: top left;
-            left: 12px;
-            top: 2px;
-            padding: 2px 8px;
+            left: 10px;
+            top: 1px;
+            padding: 1px 6px;
             background-color: #18181b;
             border: 1px solid #2e2e35;
             border-radius: 4px;

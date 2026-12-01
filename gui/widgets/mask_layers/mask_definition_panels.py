@@ -33,7 +33,7 @@ from core.mask_layers import (
 from gui.icons import get_icon
 from gui.theme import STYLE_SECONDARY_BTN, STYLE_SPECIAL_ACTION_BTN
 from gui.widgets.precision_slider import PrecisionSliderRow
-from gui.widgets.mask_layers.common import make_resettable_label, make_box_qss
+from gui.widgets.mask_layers.common import make_resettable_label, make_box_qss, attach_groupbox_reset_button
 
 
 class MaskDefinitionWidget(QGroupBox):
@@ -97,8 +97,8 @@ class MaskDefinitionWidget(QGroupBox):
 
     def _setup_ui(self) -> None:
         self.layout_mask_def = QVBoxLayout(self)
-        self.layout_mask_def.setContentsMargins(8, 10, 8, 8)
-        self.layout_mask_def.setSpacing(6)
+        self.layout_mask_def.setContentsMargins(6, 6, 6, 4)
+        self.layout_mask_def.setSpacing(4)
 
         # 1. Sub-panel Pincel
         self._setup_brush_panel()
@@ -595,14 +595,12 @@ class MaskDefinitionWidget(QGroupBox):
 
         grad_layout.addWidget(self.container_radial_props)
 
-        row_grad_reset = QHBoxLayout()
-        self.btn_reset_grad_geom = QPushButton(" Restablecer Geometría")
-        self.btn_reset_grad_geom.setIcon(get_icon("rotate_ccw", color="#80d8ff", size=12))
-        self.btn_reset_grad_geom.setCursor(Qt.PointingHandCursor)
-        self.btn_reset_grad_geom.setToolTip("Restablece el gradiente a su posición, tamaño y orientación por defecto")
-        self.btn_reset_grad_geom.clicked.connect(self._reset_gradient_geometry)
-        row_grad_reset.addWidget(self.btn_reset_grad_geom)
-        grad_layout.addLayout(row_grad_reset)
+        self.btn_reset_grad_geom = attach_groupbox_reset_button(
+            self,
+            "Restablecer el gradiente a su posición, tamaño y orientación por defecto",
+            self._reset_gradient_geometry,
+        )
+        self.btn_reset_grad_geom.setVisible(False)
 
         self.layout_mask_def.addWidget(self.panel_gradient)
 
@@ -636,7 +634,9 @@ class MaskDefinitionWidget(QGroupBox):
         self.panel_luma.setVisible(mtype == MASK_TYPE_LUMA)
         self.panel_color.setVisible(mtype == MASK_TYPE_COLOR)
         self.panel_ground.setVisible(mtype in (MASK_TYPE_GROUND, MASK_TYPE_SKY))
-        self.panel_gradient.setVisible(getattr(layer, 'is_gradient', False))
+        is_grad = getattr(layer, 'is_gradient', False)
+        self.panel_gradient.setVisible(is_grad)
+        self.btn_reset_grad_geom.setVisible(is_grad)
 
         # Acciones ráster
         self.container_raster_mask_actions.setVisible(is_raster)
