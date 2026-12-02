@@ -410,6 +410,15 @@ class CanvasFooterBar(QWidget):
             self.progress_bar.setFormat("%p%")
         QCoreApplication.processEvents()
 
+    def show_notice(self, text: str) -> None:
+        """Muestra un aviso o precondición no bloqueante en la barra de progreso."""
+        if not self.progress_bar.isVisible():
+            self.progress_bar.setVisible(True)
+        self.progress_bar.setRange(0, 100)
+        self.progress_bar.setValue(0)
+        self.progress_bar.setFormat(text)
+        QCoreApplication.processEvents()
+
     def hide_progress(self) -> None:
         """Oculta y reinicia la barra de progreso compacta."""
         self.progress_bar.setValue(0)

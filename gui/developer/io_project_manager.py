@@ -230,10 +230,8 @@ class ProjectIOMixin:
     def _on_generate_sky_annotations(self) -> None:
         """Ejecuta plate solving sobre la imagen base del Revelador y crea una capa con constelaciones y estrellas."""
         if self.image_32bit is None:
-            QMessageBox.information(
-                self, "Sin Imagen Base",
-                "Carga primero una imagen en el Revelador antes de anotar constelaciones."
-            )
+            if hasattr(self, "show_canvas_notice"):
+                self.show_canvas_notice("Carga primero una imagen antes de anotar constelaciones.")
             return
 
         from PySide6.QtCore import QThread, Signal
@@ -381,10 +379,8 @@ class ProjectIOMixin:
     def _on_import_raster_layer(self) -> None:
         """Abre un diálogo de archivo para cargar una imagen externa como nueva capa ráster (H-Alfa, Suelo, etc.)."""
         if self.image_32bit is None:
-            QMessageBox.information(
-                self, "Sin Imagen Base",
-                "Debes abrir primero una imagen base en el Revelador antes de añadir capas ráster de composición."
-            )
+            if hasattr(self, "show_canvas_notice"):
+                self.show_canvas_notice("Abre primero una imagen base antes de añadir capas ráster.")
             return
 
         filtros = (
@@ -817,7 +813,8 @@ class ProjectIOMixin:
     def export_web_image(self) -> None:
         """Abre inmediatamente el diálogo modal de exportación web mientras la composición se genera en segundo plano."""
         if self.image_32bit is None:
-            QMessageBox.warning(self, "Atención", "No hay ninguna imagen cargada para exportar.")
+            if hasattr(self, "show_canvas_notice"):
+                self.show_canvas_notice("No hay ninguna imagen cargada para exportar.")
             return
 
         h_full, w_full = self.image_32bit.shape[:2]

@@ -902,12 +902,8 @@ class MeteorTab(QWidget):
     def open_blink_viewer(self) -> None:
         """Abre el visor interactivo Blink para revisar la serie de meteoros y cribar tomas."""
         if not self.files_list:
-            QMessageBox.information(
-                self,
-                "Visor Blink",
-                "No hay tomas cargadas para inspeccionar.\n\n"
-                "Carga primero una serie de tomas de meteoros antes de abrir el visor Blink."
-            )
+            if hasattr(self, "canvas_footer"):
+                self.canvas_footer.show_notice("No hay tomas cargadas para inspeccionar en Visor Blink.")
             return
 
         from gui.dialog_blink import BlinkDialog
@@ -1022,7 +1018,8 @@ class MeteorTab(QWidget):
 
         active_files = [f for f in self.files_list if f not in self.excluded_files]
         if len(active_files) < 2:
-            QMessageBox.warning(self, "Atención", "Carga al menos 2 tomas activas (no excluidas) de la serie para detectar trazas de meteoros.")
+            if hasattr(self, "canvas_footer"):
+                self.canvas_footer.show_notice("Carga al menos 2 tomas activas para detectar trazas de meteoros.")
             return
 
         if hasattr(self, 'canvas_footer'):
@@ -1060,7 +1057,8 @@ class MeteorTab(QWidget):
 
         active_cands = [c for c in self.candidates if c.is_meteor]
         if not active_cands:
-            QMessageBox.warning(self, "Atención", "No hay meteoros seleccionados en la galería para componer.")
+            if hasattr(self, "canvas_footer"):
+                self.canvas_footer.show_notice("No hay meteoros seleccionados en la galería para componer.")
             return
 
         target_ref_path = (
@@ -1087,7 +1085,8 @@ class MeteorTab(QWidget):
             base_img = None
 
         if base_img is None:
-            QMessageBox.warning(self, "Atención", "No hay imagen base de referencia cargada.")
+            if hasattr(self, "canvas_footer"):
+                self.canvas_footer.show_notice("No hay imagen base de referencia cargada.")
             return
 
         if hasattr(self, 'canvas_footer'):
@@ -1549,7 +1548,8 @@ class MeteorTab(QWidget):
             target = self.files_list[self.ref_idx]
 
         if target is None:
-            QMessageBox.warning(self, "Atención", "Carga primero la serie temporal para detectar el horizonte con IA.")
+            if hasattr(self, "canvas_footer"):
+                self.canvas_footer.show_notice("Carga primero la serie temporal para detectar el horizonte con IA.")
             return
 
         self.btn_detect_ai_mask.setEnabled(False)
@@ -1604,9 +1604,11 @@ class MeteorTab(QWidget):
             mask = self._mask_provider()
             if mask is not None:
                 self._set_active_mask(mask, "Importada del Apilador")
-                QMessageBox.information(self, "Máscara Importada", "Máscara de horizonte vinculada con éxito desde el Apilador.\nEl suelo y follaje quedarán automáticamente excluidos del escaneo.")
+                if hasattr(self, "canvas_footer"):
+                    self.canvas_footer.set_progress(100, "Máscara del Apilador vinculada")
                 return
-        QMessageBox.warning(self, "Aviso", "No hay máscara de horizonte generada en el Apilador. Créala primero en la Pestaña 1 o usa 'Cargar Máscara...' para abrir una desde disco.")
+        if hasattr(self, "canvas_footer"):
+            self.canvas_footer.show_notice("No hay máscara de horizonte en el Apilador; créala o cárgala desde disco.")
 
     def _on_load_mask_file_clicked(self) -> None:
         filters = "Imágenes de Máscara (*.png *.tif *.tiff *.jpg *.jpeg);;Todos (*.*)"
@@ -1621,7 +1623,8 @@ class MeteorTab(QWidget):
                 m = cv2.cvtColor(m, cv2.COLOR_BGR2GRAY)
             m_f32 = m.astype(np.float32) / (65535.0 if m.dtype == np.uint16 else 255.0)
             self._set_active_mask(m_f32, os.path.basename(path))
-            QMessageBox.information(self, "Máscara Cargada", f"Máscara de horizonte cargada exitosamente:\n{os.path.basename(path)}\nEl suelo quedará protegido contra falsos positivos.")
+            if hasattr(self, "canvas_footer"):
+                self.canvas_footer.set_progress(100, f"Máscara cargada: {os.path.basename(path)}")
         except Exception as e:
             QMessageBox.critical(self, "Error al cargar máscara", f"Fallo al leer la máscara:\n{e}")
 
@@ -1632,7 +1635,8 @@ class MeteorTab(QWidget):
         """Abre el diálogo unificado de guardado permitiendo elegir formato por extensión o filtro (TIFF 16/32, PSD, PNG, JPEG)."""
         img = self.composite_result if self.composite_result is not None else self.base_reference_img
         if img is None:
-            QMessageBox.warning(self, "Aviso", "No hay imagen compuesta disponible para guardar.")
+            if hasattr(self, "canvas_footer"):
+                self.canvas_footer.show_notice("No hay imagen compuesta disponible para guardar.")
             return
 
         from gui.export_utils import ask_export_path, save_flat_image
@@ -1666,7 +1670,8 @@ class MeteorTab(QWidget):
     def _do_save_psd(self, path: str) -> None:
         base = self.custom_stacked_sky if self.custom_stacked_sky is not None else self.base_reference_img
         if base is None:
-            QMessageBox.warning(self, "Aviso", "No hay imagen base para exportar en capas PSD.")
+            if hasattr(self, "canvas_footer"):
+                self.canvas_footer.show_notice("No hay imagen base para exportar en capas PSD.")
             return
 
         ok = export_meteor_layered_psd(
@@ -1689,7 +1694,8 @@ class MeteorTab(QWidget):
         """Abre el diálogo modal de exportación optimizada para Web y Redes Sociales."""
         img = self.composite_result if self.composite_result is not None else self.base_reference_img
         if img is None:
-            QMessageBox.warning(self, "Aviso", "No hay imagen compuesta disponible para guardar.")
+            if hasattr(self, "canvas_footer"):
+                self.canvas_footer.show_notice("No hay imagen compuesta disponible para guardar.")
             return
 
         from gui.dialog_web_export import WebExportDialog, extract_exif_bytes
@@ -1716,7 +1722,8 @@ class MeteorTab(QWidget):
     def _on_send_to_developer_clicked(self) -> None:
         img = self.composite_result if self.composite_result is not None else self.base_reference_img
         if img is None:
-            QMessageBox.warning(self, "Aviso", "Genera o carga primero un compuesto de meteoros para transferir.")
+            if hasattr(self, "canvas_footer"):
+                self.canvas_footer.show_notice("Genera o carga primero un compuesto de meteoros para transferir.")
             return
 
         export_dir = os.path.abspath("exportaciones")

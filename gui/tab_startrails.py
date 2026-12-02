@@ -1019,12 +1019,8 @@ class StartrailsTab(QWidget):
     def open_blink_viewer(self) -> None:
         """Abre el visor interactivo Blink para revisar la serie de startrails y cribar tomas."""
         if not self.files_list:
-            QMessageBox.information(
-                self,
-                "Visor Blink",
-                "No hay tomas cargadas para inspeccionar.\n\n"
-                "Carga primero una serie de tomas de startrails antes de abrir el visor Blink."
-            )
+            if hasattr(self, "canvas_footer"):
+                self.canvas_footer.show_notice("No hay tomas cargadas para inspeccionar en Visor Blink.")
             return
 
         from gui.dialog_blink import BlinkDialog
@@ -1229,7 +1225,8 @@ class StartrailsTab(QWidget):
     def _on_ai_mask_clicked(self) -> None:
         """Detección automática de cielo/suelo mediante IA Ligera U²-Net para Startrails."""
         if not self.files_list:
-            QMessageBox.information(self, "Aviso", "Añade primero tomas a la serie para detectar el suelo.")
+            if hasattr(self, "canvas_footer"):
+                self.canvas_footer.show_notice("Añade primero tomas a la serie para detectar el suelo.")
             return
 
         ref_img = self.canvas.orig_rgb
@@ -1371,14 +1368,12 @@ class StartrailsTab(QWidget):
                 self._update_mask_status_label()
                 self._update_canvas_mask_overlay()
                 self.log("Máscara del Apilador importada correctamente.")
-                QMessageBox.information(self, "Máscara Importada", "Se ha importado con éxito la máscara de horizonte desde el módulo Apilador.")
+                if hasattr(self, "canvas_footer"):
+                    self.canvas_footer.set_progress(100, "Máscara del Apilador importada")
                 return
 
-        QMessageBox.warning(
-            self, "Sin Máscara Disponible",
-            "No hay ninguna máscara calculada en el módulo de Apilado.\n"
-            "Calcula primero una segmentación en el Apilador o carga una máscara externa con 'Cargar Máscara...'."
-        )
+        if hasattr(self, "canvas_footer"):
+            self.canvas_footer.show_notice("No hay máscara calculada en el Apilador; créala o cárgala desde disco.")
 
     def _update_mask_status_label(self) -> None:
         """Actualiza el texto descriptivo del estado de la máscara."""
@@ -1448,7 +1443,8 @@ class StartrailsTab(QWidget):
 
         active_files = [f for f in self.files_list if f not in self.excluded_files]
         if len(active_files) < 2:
-            QMessageBox.warning(self, "Atención", "Debes tener al menos dos tomas activas (no excluidas) para generar trazas.")
+            if hasattr(self, "canvas_footer"):
+                self.canvas_footer.show_notice("Debes tener al menos dos tomas activas para generar trazas.")
             return
 
         mode = "comet" if self.rb_comet.isChecked() else "lighten"
@@ -1672,7 +1668,8 @@ class StartrailsTab(QWidget):
         """Abre el diálogo unificado de guardado permitiendo elegir formato por extensión o filtro (TIFF 16/32, PSD, PNG, JPEG)."""
         img = self._get_best_image()
         if img is None:
-            QMessageBox.warning(self, "Atención", "No hay imagen disponible para guardar.")
+            if hasattr(self, "canvas_footer"):
+                self.canvas_footer.show_notice("No hay imagen disponible para guardar.")
             return
 
         from gui.export_utils import ask_export_path, save_flat_image
@@ -1721,7 +1718,8 @@ class StartrailsTab(QWidget):
         """Abre el diálogo modal de exportación optimizada para Web y Redes Sociales."""
         img = self._get_best_image()
         if img is None:
-            QMessageBox.warning(self, "Atención", "No hay imagen disponible para guardar.")
+            if hasattr(self, "canvas_footer"):
+                self.canvas_footer.show_notice("No hay imagen disponible para guardar.")
             return
 
         from gui.dialog_web_export import WebExportDialog, extract_exif_bytes
@@ -1742,7 +1740,8 @@ class StartrailsTab(QWidget):
         """Transfiere la imagen generada directamente al Revelador / Editor."""
         img = self._get_best_image()
         if img is None:
-            QMessageBox.warning(self, "Atención", "No hay imagen disponible para transferir.")
+            if hasattr(self, "canvas_footer"):
+                self.canvas_footer.show_notice("No hay imagen disponible para transferir.")
             return
 
         out_dir = os.path.join(os.getcwd(), "exportaciones")

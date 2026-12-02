@@ -37,7 +37,8 @@ class AIWorkersMixin:
 
     def run_starnet(self):
         if self.image_32bit is None:
-            QMessageBox.warning(self, "Aviso", "Carga o apila una imagen primero.")
+            if hasattr(self, "show_canvas_notice"):
+                self.show_canvas_notice("Carga o apila una imagen primero.")
             return
 
         if self.image_starless is not None:
@@ -429,11 +430,8 @@ class AIWorkersMixin:
         """Inicia o conmuta la reducción de ruido neuronal profunda NAFNet sobre la capa Starless."""
         if self.image_starless is None:
             self.log_message("[IA DENOISE] No hay capa StarNet generada todavía. Separa las estrellas primero.")
-            QMessageBox.information(
-                self,
-                "Reducción de Ruido con IA",
-                "Primero debes desacoplar las estrellas con StarNet para poder aplicar reducción de ruido profunda al fondo."
-            )
+            if hasattr(self, "show_canvas_notice"):
+                self.show_canvas_notice("Desacopla primero las estrellas con StarNet.")
             return
 
         # Si ya existe un buffer de IA calculado, conmutar inmediatamente entre modo Clásico e IA
@@ -609,7 +607,8 @@ class AIWorkersMixin:
         """Ejecuta el estirado no lineal adaptativo sobre la capa starless (Estirado Adaptativo RGB)."""
         if self.image_starless is None:
             self.log_message("[AUTO-STRETCH] No hay capa StarNet generada todavía. Separa las estrellas primero.")
-            QMessageBox.information(self, "Estirado Adaptativo Starless", "Primero debes desacoplar las estrellas con StarNet.")
+            if hasattr(self, "show_canvas_notice"):
+                self.show_canvas_notice("Desacopla primero las estrellas con StarNet.")
             return
 
         has_ai_denoise = (getattr(self, '_cache_starless_ai', None) is not None) or getattr(self, 'starless_ai_denoise_enabled', False)
@@ -740,11 +739,8 @@ class AIWorkersMixin:
             img_target = self.preview_proxy
 
         if img_target is None:
-            QMessageBox.information(
-                self,
-                "Deconvolución",
-                "Carga primero una imagen para poder estimar la PSF óptica de las estrellas."
-            )
+            if hasattr(self, "show_canvas_notice"):
+                self.show_canvas_notice("Carga primero una imagen para estimar la PSF.")
             return
 
         sky_mask_2d = None
@@ -1044,7 +1040,8 @@ class AIWorkersMixin:
                 self.auto_generate_bg_samples()
                 pts = self.canvas.get_bg_samples()
             if len(pts) < 4:
-                QMessageBox.warning(self, "Aviso", "No se detectó suficiente cielo para muestrear fondo.")
+                if hasattr(self, "show_canvas_notice"):
+                    self.show_canvas_notice("No se detectó suficiente cielo para muestrear fondo.")
                 return
 
             mode = getattr(self.panel_lp, 'rbf_mode', 'subtraction')

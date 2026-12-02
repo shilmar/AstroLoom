@@ -1377,7 +1377,8 @@ class StackerTab(QWidget):
     def start_culling_analysis(self):
         """Lanza el análisis paralelo de calidad estelar sobre las tomas de Lights."""
         if not self.lights_list:
-            QMessageBox.information(self, "Aviso", "Añade primero tomas de Lights para analizar.")
+            if hasattr(self, "canvas_footer"):
+                self.canvas_footer.show_notice("Añade primero tomas de Lights para analizar.")
             return
 
         self.btn_cull_analyze.setEnabled(False)
@@ -1497,12 +1498,8 @@ class StackerTab(QWidget):
         """Abre el visor interactivo Blink para revisar tomas a alta velocidad y cribar con teclado."""
         lights = self.lights_list
         if not lights:
-            QMessageBox.information(
-                self,
-                "Visor Blink",
-                "No hay tomas cargadas para inspeccionar.\n\n"
-                "Añade primero tomas de luz (Lights) en la lista antes de abrir el visor Blink."
-            )
+            if hasattr(self, "canvas_footer"):
+                self.canvas_footer.show_notice("No hay tomas cargadas para inspeccionar en Visor Blink.")
             return
 
         from gui.dialog_blink import BlinkDialog
@@ -1624,7 +1621,8 @@ class StackerTab(QWidget):
                 ref_path = self.current_ref_path or self.lights_list[0]
                 self.load_frame_to_canvas(ref_path)
             else:
-                QMessageBox.information(self, "Aviso", "Añade primero tomas de Lights para detectar el suelo.")
+                if hasattr(self, "canvas_footer"):
+                    self.canvas_footer.show_notice("Añade primero tomas de Lights para detectar el suelo.")
                 return
 
         if self.canvas.orig_rgb is None:
@@ -1756,17 +1754,20 @@ class StackerTab(QWidget):
 
     def refine_mask(self):
         if self.canvas.orig_rgb is None:
-            QMessageBox.warning(self, "Aviso", "Abre primero una toma base.")
+            if hasattr(self, "canvas_footer"):
+                self.canvas_footer.show_notice("Abre primero una toma base.")
             return
         
         scribbles = self.canvas.get_scribbles_matrix()
         has_any_stroke = scribbles is not None and (np.any(scribbles == 1) or np.any(scribbles == 2))
         if not has_any_stroke:
-            QMessageBox.warning(self, "Aviso", "Pinta primero al menos un trazo en el visor (Verde = Cielo, Rojo = Suelo).")
+            if hasattr(self, "canvas_footer"):
+                self.canvas_footer.show_notice("Pinta primero al menos un trazo en el visor (Verde = Cielo, Rojo = Suelo).")
             return
 
         if self.computed_mask is None and not (np.any(scribbles == 1) and np.any(scribbles == 2)):
-            QMessageBox.warning(self, "Aviso", "Sin máscara previa, debes pintar al menos un trazo verde (cielo) y uno rojo (suelo).")
+            if hasattr(self, "canvas_footer"):
+                self.canvas_footer.show_notice("Pinta al menos un trazo verde (cielo) y uno rojo (suelo).")
             return
 
         self.log_message("[MÁSCARA] Iniciando refinamiento con GrabCut asistido...")
@@ -1797,11 +1798,13 @@ class StackerTab(QWidget):
     def apply_direct_brush(self):
         """Aplica los trazos dibujados directamente sobre la máscara actual (aditivo/sustractivo)."""
         if self.canvas.orig_rgb is None or self.computed_mask is None:
-            QMessageBox.warning(self, "Aviso", "Genera o carga primero una máscara (ej. con IA 1-Click).")
+            if hasattr(self, "canvas_footer"):
+                self.canvas_footer.show_notice("Genera o carga primero una máscara (ej. con IA 1-Click).")
             return
         scribbles = self.canvas.get_scribbles_matrix()
         if scribbles is None or not (np.any(scribbles == 1) or np.any(scribbles == 2)):
-            QMessageBox.warning(self, "Aviso", "Pinta primero trazos en el visor (Verde = Cielo, Rojo = Suelo).")
+            if hasattr(self, "canvas_footer"):
+                self.canvas_footer.show_notice("Pinta primero trazos en el visor (Verde = Cielo, Rojo = Suelo).")
             return
         feather = self.spin_feather.value()
         self.computed_mask = apply_direct_brush_to_mask(self.computed_mask, scribbles, feather_radius=max(1, feather // 2))
@@ -1815,7 +1818,8 @@ class StackerTab(QWidget):
     def expand_ground(self, pixels: int = 2):
         """Expande o contrae la silueta del suelo para asegurar cobertura en follaje fino."""
         if self.computed_mask is None:
-            QMessageBox.warning(self, "Aviso", "Genera o carga primero una máscara de horizonte.")
+            if hasattr(self, "canvas_footer"):
+                self.canvas_footer.show_notice("Genera o carga primero una máscara de horizonte.")
             return
         k_size = 2 * abs(pixels) + 1
         kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k_size, k_size))
@@ -2127,11 +2131,8 @@ class StackerTab(QWidget):
                 active_lights.remove(self.current_ref_path)
                 active_lights.insert(0, self.current_ref_path)
         if len(active_lights) < 2:
-            QMessageBox.warning(
-                self, "Aviso", 
-                f"Añade al menos 2 tomas de luz (Lights) activas para apilar.\n"
-                f"(Activas: {len(active_lights)} / Total: {len(self.lights_list)}, Excluidas: {len(self.excluded_lights)})"
-            )
+            if hasattr(self, "canvas_footer"):
+                self.canvas_footer.show_notice(f"Añade al menos 2 tomas Lights activas para apilar ({len(active_lights)}/{len(self.lights_list)}).")
             return
 
         app_cfg = load_config()
@@ -2176,11 +2177,8 @@ class StackerTab(QWidget):
             if not self.ground_list:
                 self._set_ui_busy(False)
                 self._reset_run_button()
-                QMessageBox.warning(
-                    self, "Aviso", 
-                    "Has seleccionado 'Usar Toma de Pestaña Suelo' pero la pestaña Suelo está vacía.\n"
-                    "Añade una toma en la pestaña Suelo o cambia el modo de suelo."
-                )
+                if hasattr(self, "canvas_footer"):
+                    self.canvas_footer.show_notice("La pestaña Suelo está vacía; añade una toma o cambia de modo.")
                 return
             external_path = self.ground_list[0]
 
@@ -2301,7 +2299,8 @@ class StackerTab(QWidget):
     def on_new_session_clicked(self):
         """Pide confirmación y resetea la sesión en todo el software."""
         if self.worker is not None and self.worker.isRunning():
-            QMessageBox.warning(self, "Aviso", "No puedes reiniciar la sesión mientras el apilado está en ejecución.")
+            if hasattr(self, "canvas_footer"):
+                self.canvas_footer.show_notice("No puedes reiniciar la sesión mientras el apilado está en ejecución.")
             return
 
         resp = QMessageBox.question(
@@ -2350,11 +2349,8 @@ class StackerTab(QWidget):
                 active_lights.remove(self.current_ref_path)
                 active_lights.insert(0, self.current_ref_path)
         if len(active_lights) < 2:
-            QMessageBox.warning(
-                self, "Aviso",
-                f"Añade al menos 2 tomas de luz (Lights) activas para generar el vídeo time-lapse.\n"
-                f"(Activas: {len(active_lights)} / Total: {len(self.lights_list)})"
-            )
+            if hasattr(self, "canvas_footer"):
+                self.canvas_footer.show_notice(f"Añade al menos 2 tomas Lights activas para el vídeo ({len(active_lights)}/{len(self.lights_list)}).")
             return
 
         w_val = self.slider_sub_w.value()

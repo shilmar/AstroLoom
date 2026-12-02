@@ -1939,12 +1939,8 @@ class EclipseTab(QWidget):
     def open_blink_viewer(self):
         """Abre el visor interactivo Blink para revisar tomas del bracketing de eclipse."""
         if not self.bracketing_files:
-            QMessageBox.information(
-                self,
-                "Visor Blink",
-                "No hay tomas cargadas para inspeccionar.\n\n"
-                "Carga primero tomas de bracketing antes de abrir el visor Blink."
-            )
+            if hasattr(self, "canvas_footer"):
+                self.canvas_footer.show_notice("No hay tomas cargadas para inspeccionar en Visor Blink.")
             return
 
         from gui.dialog_blink import BlinkDialog
@@ -2087,7 +2083,8 @@ class EclipseTab(QWidget):
         """Auto-detecta el limbo únicamente en la toma activa seleccionada."""
         rows = self.table_brack.selectionModel().selectedRows()
         if not rows or self.current_preview_img is None:
-            QMessageBox.warning(self, "Atención", "Selecciona primero una toma para detectar su limbo.")
+            if hasattr(self, "canvas_footer"):
+                self.canvas_footer.show_notice("Selecciona primero una toma para detectar su limbo.")
             return
 
         idx = rows[0].row()
@@ -2119,7 +2116,8 @@ class EclipseTab(QWidget):
         """Ajuste fino de precisión milimétrica usando escaneo radial en el centro actual."""
         rows = self.table_brack.selectionModel().selectedRows()
         if not rows or self.current_preview_img is None:
-            QMessageBox.warning(self, "Atención", "Selecciona primero una toma para refinar su limbo.")
+            if hasattr(self, "canvas_footer"):
+                self.canvas_footer.show_notice("Selecciona primero una toma para refinar su limbo.")
             return
 
         idx = rows[0].row()
@@ -2147,7 +2145,8 @@ class EclipseTab(QWidget):
         if self.worker is not None and self.worker.isRunning():
             return
         if not self.bracketing_files:
-            QMessageBox.warning(self, "Atención", "Carga tomas de bracketing antes de detectar el limbo.")
+            if hasattr(self, "canvas_footer"):
+                self.canvas_footer.show_notice("Carga tomas de bracketing antes de detectar el limbo.")
             return
 
         mode = "solar" if self.rb_solar.isChecked() else "lunar"
@@ -2285,7 +2284,8 @@ class EclipseTab(QWidget):
                     active_centers.append(None)
 
         if len(active_files) < 2:
-            QMessageBox.warning(self, "Atención", "Selecciona al menos 2 tomas activas para la fusión HDR.")
+            if hasattr(self, "canvas_footer"):
+                self.canvas_footer.show_notice("Selecciona al menos 2 tomas activas para la fusión HDR.")
             return
 
         sat_thresh = self.slider_sat.value() / 100.0
@@ -2384,13 +2384,15 @@ class EclipseTab(QWidget):
             return
         base_img = self.fused_hdr_img if self.fused_hdr_img is not None else self.current_preview_img
         if base_img is None:
-            QMessageBox.warning(self, "Atención", "No hay imagen cargada o fusionada sobre la cual aplicar filtros.")
+            if hasattr(self, "canvas_footer"):
+                self.canvas_footer.show_notice("No hay imagen cargada o fusionada sobre la cual aplicar filtros.")
             return
 
         cx, cy, r = self._get_active_geometry_for_image(base_img)
 
         if r <= 5:
-            QMessageBox.warning(self, "Atención", "Define o auto-detecta el radio del limbo antes de aplicar los filtros.")
+            if hasattr(self, "canvas_footer"):
+                self.canvas_footer.show_notice("Define o auto-detecta el radio del limbo antes de aplicar los filtros.")
             return
 
         h_orig, w_orig = base_img.shape[:2]
@@ -2528,13 +2530,15 @@ class EclipseTab(QWidget):
     def _on_export_psd_clicked(self, out_path: Optional[str] = None):
         base_img = self.fused_hdr_img if self.fused_hdr_img is not None else self.current_preview_img
         if base_img is None:
-            QMessageBox.warning(self, "Atención", "No hay imagen cargada o fusionada para exportar como PSD.")
+            if hasattr(self, "canvas_footer"):
+                self.canvas_footer.show_notice("No hay imagen cargada o fusionada para exportar como PSD.")
             return
 
         cx, cy, r = self._get_active_geometry_for_image(base_img)
 
         if r <= 5:
-            QMessageBox.warning(self, "Atención", "Define o auto-detecta el radio del limbo antes de exportar el PSD multicapa.")
+            if hasattr(self, "canvas_footer"):
+                self.canvas_footer.show_notice("Define o auto-detecta el radio del limbo antes de exportar PSD.")
             return
 
         if not out_path:
@@ -2799,7 +2803,8 @@ class EclipseTab(QWidget):
         """Abre el diálogo unificado de guardado permitiendo elegir formato por filtro o extensión."""
         img = self._get_best_current_image()
         if img is None:
-            QMessageBox.warning(self, "Atención", "No hay imagen disponible para guardar.")
+            if hasattr(self, "canvas_footer"):
+                self.canvas_footer.show_notice("No hay imagen disponible para guardar.")
             return
 
         from gui.export_utils import ask_export_path, save_flat_image
@@ -2861,7 +2866,8 @@ class EclipseTab(QWidget):
         """Abre el diálogo modal de exportación optimizada para Web y Redes Sociales."""
         img = self._get_best_current_image()
         if img is None:
-            QMessageBox.warning(self, "Atención", "No hay imagen disponible para exportar.")
+            if hasattr(self, "canvas_footer"):
+                self.canvas_footer.show_notice("No hay imagen disponible para exportar.")
             return
 
         from gui.dialog_web_export import WebExportDialog, extract_exif_bytes
@@ -2888,7 +2894,8 @@ class EclipseTab(QWidget):
     def _on_send_to_developer_clicked(self):
         img = self._get_best_current_image()
         if img is None:
-            QMessageBox.warning(self, "Atención", "No hay imagen disponible para transferir.")
+            if hasattr(self, "canvas_footer"):
+                self.canvas_footer.show_notice("No hay imagen disponible para transferir.")
             return
 
         out_dir = os.path.join(os.getcwd(), "exportaciones")
@@ -2907,13 +2914,15 @@ class EclipseTab(QWidget):
     def _on_send_coronal_stack_clicked(self):
         base_img = self.fused_hdr_img if self.fused_hdr_img is not None else self.current_preview_img
         if base_img is None:
-            QMessageBox.warning(self, "Atención", "No hay imagen cargada o fusionada para transferir.")
+            if hasattr(self, "canvas_footer"):
+                self.canvas_footer.show_notice("No hay imagen cargada o fusionada para transferir.")
             return
 
         cx, cy, r = self._get_active_geometry_for_image(base_img)
 
         if r <= 5:
-            QMessageBox.warning(self, "Atención", "Define o auto-detecta el centro y radio del limbo antes de generar la multicapa coronal.")
+            if hasattr(self, "canvas_footer"):
+                self.canvas_footer.show_notice("Define o auto-detecta el centro y radio del limbo antes de transferir.")
             return
 
         dlg = CoronalStackDialog(self)

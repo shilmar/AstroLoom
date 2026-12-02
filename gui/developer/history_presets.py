@@ -1103,7 +1103,8 @@ class HistoryPresetsMixin:
             return
 
         if self.image_32bit is None:
-            QMessageBox.warning(self, "Aviso", "Carga o apila una imagen en el Revelador primero.")
+            if hasattr(self, "show_canvas_notice"):
+                self.show_canvas_notice("Carga o apila una imagen en el Revelador primero.")
             return
 
         # Capturamos el estado base y máscara ANTES de cualquier modificación del preset.

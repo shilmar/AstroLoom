@@ -750,7 +750,8 @@ class EclipseCollageTab(QWidget):
     # -----------------------------------------------------------------
     def _on_save_session_clicked(self):
         if not self.frames_meta:
-            QMessageBox.warning(self, "Aviso", "No hay fotos cargadas ni analizadas para guardar en la sesión.")
+            if hasattr(self, "canvas_footer"):
+                self.canvas_footer.show_notice("No hay fotos cargadas ni analizadas para guardar en la sesión.")
             return
 
         sessions_dir = get_config_val("sessions_dir", "sesiones")
@@ -1053,12 +1054,8 @@ class EclipseCollageTab(QWidget):
     def open_blink_viewer(self):
         """Abre el visor interactivo Blink para revisar tomas del eclipse."""
         if not self.frames_meta:
-            QMessageBox.information(
-                self,
-                "Visor Blink",
-                "No hay fotogramas cargados para inspeccionar.\n\n"
-                "Carga primero tomas del eclipse antes de abrir el visor Blink."
-            )
+            if hasattr(self, "canvas_footer"):
+                self.canvas_footer.show_notice("No hay fotogramas cargados para inspeccionar en Visor Blink.")
             return
 
         from gui.dialog_blink import BlinkDialog
@@ -1147,7 +1144,8 @@ class EclipseCollageTab(QWidget):
 
     def _start_analysis(self):
         if not self.frames_meta:
-            QMessageBox.information(self, "Aviso", "Añade fotos primero.")
+            if hasattr(self, "canvas_footer"):
+                self.canvas_footer.show_notice("Añade fotos primero.")
             return
 
         fps = [f.filepath for f in self.frames_meta]
@@ -1332,7 +1330,8 @@ class EclipseCollageTab(QWidget):
         """Guarda el collage en el formato seleccionado por extensión o filtro (TIFF 16/32, PSD, PNG, JPG)."""
         selected = self._get_selected_frames()
         if not selected:
-            QMessageBox.warning(self, "Aviso", "No hay fases seleccionadas para exportar.")
+            if hasattr(self, "canvas_footer"):
+                self.canvas_footer.show_notice("No hay fases seleccionadas para exportar.")
             return
 
         export_dir = get_config_val("export_dir", "exportaciones")
@@ -1397,7 +1396,8 @@ class EclipseCollageTab(QWidget):
         """Abre inmediatamente el diálogo modal de exportación web mientras el collage se genera en segundo plano."""
         selected = self._get_selected_frames()
         if not selected:
-            QMessageBox.warning(self, "Aviso", "No hay fases seleccionadas para exportar.")
+            if hasattr(self, "canvas_footer"):
+                self.canvas_footer.show_notice("No hay fases seleccionadas para exportar.")
             return
 
         layout_mode = self._get_current_layout_mode()
@@ -1543,7 +1543,8 @@ class EclipseCollageTab(QWidget):
         """Exporta el collage como imagen plana y la abre inmediatamente en el Revelador."""
         selected = self._get_selected_frames()
         if not selected:
-            QMessageBox.warning(self, "Aviso", "No hay fases seleccionadas para enviar al Revelador.")
+            if hasattr(self, "canvas_footer"):
+                self.canvas_footer.show_notice("No hay fases seleccionadas para enviar al Revelador.")
             return
 
         layout_mode = self._get_current_layout_mode()

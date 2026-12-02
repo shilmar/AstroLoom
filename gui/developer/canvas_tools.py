@@ -269,6 +269,11 @@ class CanvasToolsMixin:
         if hasattr(self, 'canvas_footer') and self.canvas_footer is not None:
             self.canvas_footer.set_progress(percent, text)
 
+    def show_canvas_notice(self, text: str) -> None:
+        """Muestra un aviso o precondición no bloqueante en la barra de progreso del lienzo."""
+        if hasattr(self, 'canvas_footer') and self.canvas_footer is not None:
+            self.canvas_footer.show_notice(text)
+
     def hide_canvas_progress(self) -> None:
         """Oculta la barra de progreso compacta del lienzo."""
         if hasattr(self, 'canvas_footer') and self.canvas_footer is not None:
@@ -993,16 +998,12 @@ class CanvasToolsMixin:
     def _compute_mask_from_scribbles(self) -> None:
         """Calcula la segmentación continua cielo/suelo mediante GrabCut y fotometría guiada."""
         if self.image_32bit is None:
-            QMessageBox.warning(self, "Aviso", "Abre primero una toma en el revelador.")
+            self.show_canvas_notice("Abre primero una toma en el revelador.")
             return
 
         scribbles = self.canvas.get_scribbles_matrix()
         if scribbles is None or not (np.any(scribbles == 1) and np.any(scribbles == 2)):
-            QMessageBox.warning(
-                self, 
-                "Trazos insuficientes", 
-                "Debes pintar al menos un trazo verde (● Cielo) y un trazo rojo (● Suelo) sobre la imagen."
-            )
+            self.show_canvas_notice("Pinta al menos un trazo verde (Cielo) y uno rojo (Suelo).")
             return
 
         self.log_message("[MÁSCARA] Iniciando segmentación inteligente de cielo y suelo...")
@@ -1144,7 +1145,7 @@ class CanvasToolsMixin:
     def _load_mask_from_toolbar(self) -> None:
         """Permite cargar una máscara de cielo/suelo previamente generada en el apilado o desde archivo."""
         if self.image_32bit is None:
-            QMessageBox.warning(self, "Aviso", "Abre primero una toma en el revelador.")
+            self.show_canvas_notice("Abre primero una toma en el revelador.")
             return
 
         # Comprobar si existe una máscara activa en el Apilador (Stacker) o Startrails

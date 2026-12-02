@@ -1271,12 +1271,8 @@ class PanoramaTab(QWidget):
     def open_blink_viewer(self):
         """Abre el visor interactivo Blink para revisar tomas de la panorámica."""
         if not self.panels_metadata:
-            QMessageBox.information(
-                self,
-                "Visor Blink",
-                "No hay paneles cargados para inspeccionar.\n\n"
-                "Añade primero tomas a la panorámica antes de abrir el visor Blink."
-            )
+            if hasattr(self, "canvas_footer"):
+                self.canvas_footer.show_notice("No hay paneles cargados para inspeccionar en Visor Blink.")
             return
 
         from gui.dialog_blink import BlinkDialog
@@ -1336,19 +1332,13 @@ class PanoramaTab(QWidget):
             shots_n = self.combo_burst_count.currentData()
             grouped = group_panel_paths(paths, shots_per_panel=shots_n)
             if len(grouped) < 2:
-                QMessageBox.warning(
-                    self,
-                    "Tomas Insuficientes",
-                    "Se requieren al menos 2 paneles o teselas distintas para componer la panorámica."
-                )
+                if hasattr(self, "canvas_footer"):
+                    self.canvas_footer.show_notice("Se requieren al menos 2 paneles distintos para componer la panorámica.")
                 return
         else:
             if len(paths) < 2:
-                QMessageBox.warning(
-                    self,
-                    "Tomas Insuficientes",
-                    "Por favor selecciona al menos 2 paneles con la casilla activada para componer la panorámica."
-                )
+                if hasattr(self, "canvas_footer"):
+                    self.canvas_footer.show_notice("Selecciona al menos 2 paneles activados para componer la panorámica.")
                 return
 
         self._is_draft_active = is_preview
@@ -1532,7 +1522,8 @@ class PanoramaTab(QWidget):
     def _on_export_web_clicked(self):
         """Abre el diálogo modal de exportación optimizada para Web y Redes Sociales."""
         if self.current_result is None:
-            QMessageBox.warning(self, "Atención", "No hay panorámica procesada para exportar.")
+            if hasattr(self, "canvas_footer"):
+                self.canvas_footer.show_notice("No hay panorámica procesada para exportar.")
             return
 
         is_cropped = self.btn_toggle_crop.isChecked() and self.current_result.cropped_image is not None
@@ -1652,7 +1643,8 @@ class PanoramaTab(QWidget):
 
     def _on_save_session(self):
         if not self.panels_metadata:
-            QMessageBox.warning(self, "Sesión Vacía", "No hay paneles cargados para guardar.")
+            if hasattr(self, "canvas_footer"):
+                self.canvas_footer.show_notice("No hay paneles cargados para guardar.")
             return
 
         path, _ = QFileDialog.getSaveFileName(
@@ -1805,4 +1797,5 @@ class PanoramaTab(QWidget):
 
         self._update_ingest_summary()
         self.log(f"Sesión de panorámica cargada exitosamente: {path} ({len(paths)} paneles restaurados).")
-        QMessageBox.information(self, "Sesión Cargada", f"Sesión cargada exitosamente.")
+        if hasattr(self, "canvas_footer"):
+            self.canvas_footer.set_progress(100, f"Sesión cargada: {os.path.basename(path)}")
