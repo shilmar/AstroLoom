@@ -70,6 +70,7 @@ from gui.widgets.drop_widgets import DropTableWidget, collect_image_files_from_m
 from gui.theme import (
     STYLE_RUN_IDLE, STYLE_TRANSFER_BTN, STYLE_SECONDARY_BTN, STYLE_SPECIAL_ACTION_BTN,
     apply_compact_table_style,
+    ACCENT_COBALT, STATUS_INFO, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY
 )
 from gui.icons import get_icon, get_svg_pixmap, ICON_COLOR_DEFAULT, ICON_COLOR_ACTIVE, ICON_COLOR_ACCENT
 from gui.widgets.collapsible_section import CollapsibleSection
@@ -145,12 +146,12 @@ class EclipseModeToggle(QWidget):
         self._is_solar = solar
         if solar:
             self.btn_solar.setChecked(True)
-            self.btn_solar.setIcon(get_icon("sun", color="#2f81f7"))
-            self.btn_lunar.setIcon(get_icon("moon", color="#71717a"))
+            self.btn_solar.setIcon(get_icon("sun", color=ACCENT_COBALT))
+            self.btn_lunar.setIcon(get_icon("moon", color=TEXT_MUTED))
         else:
             self.btn_lunar.setChecked(True)
-            self.btn_solar.setIcon(get_icon("sun", color="#71717a"))
-            self.btn_lunar.setIcon(get_icon("moon", color="#2f81f7"))
+            self.btn_solar.setIcon(get_icon("sun", color=TEXT_MUTED))
+            self.btn_lunar.setIcon(get_icon("moon", color=ACCENT_COBALT))
 
     def is_solar(self) -> bool:
         return self._is_solar
@@ -465,7 +466,7 @@ class EclipseCanvas(QWidget):
         """Dibuja un marco delimitador punteado y una insignia informativa durante el arrastre."""
         painter.save()
         painter.setRenderHint(QPainter.Antialiasing)
-        pen = QPen(QColor("#2f81f7"), 2, Qt.DashLine)
+        pen = QPen(QColor(ACCENT_COBALT), 2, Qt.DashLine)
         painter.setPen(pen)
         painter.setBrush(QBrush(QColor(18, 18, 20, 180)))
         painter.drawRoundedRect(QRectF(self.rect()).adjusted(6, 6, -6, -6), 8.0, 8.0)
@@ -474,7 +475,7 @@ class EclipseCanvas(QWidget):
         cx = (self.width() - cw) / 2
         cy = (self.height() - ch) / 2
         pill_rect = QRectF(cx, cy, cw, ch)
-        painter.setPen(QPen(QColor("#2f81f7"), 1.5))
+        painter.setPen(QPen(QColor(ACCENT_COBALT), 1.5))
         painter.setBrush(QBrush(QColor(26, 26, 30, 240)))
         painter.drawRoundedRect(pill_rect, 6.0, 6.0)
         painter.setPen(QColor("#ffffff"))
@@ -740,7 +741,7 @@ class EclipseTab(QWidget):
         row_mask.addWidget(self.spin_mask_offset)
 
         self.lbl_mask_r_disp = QLabel("R_mask: 97.5 px")
-        self.lbl_mask_r_disp.setStyleSheet("color: #a1a1aa; font-size: 11px; font-weight: bold;")
+        self.lbl_mask_r_disp.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px; font-weight: bold;")
         row_mask.addWidget(self.lbl_mask_r_disp)
         geom_layout.addLayout(row_mask)
 
@@ -856,7 +857,7 @@ class EclipseTab(QWidget):
             "Atenúa la caída abrupta de varianza distribuyendo el peso con la exposición más corta (AEL 1.4.0), "
             "eliminando discontinuidades y falsos anillos en las isófotas de transición."
         )
-        self.chk_gradual_handover.setStyleSheet("color: #a1a1aa; font-size: 11px;")
+        self.chk_gradual_handover.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px;")
         hdr_layout.addWidget(self.chk_gradual_handover)
 
         self.btn_fuse_hdr = QPushButton("FUSIONAR BRACKETING HDR")
@@ -873,7 +874,7 @@ class EclipseTab(QWidget):
         nrgf_layout = self.grp_nrgf.content_layout
 
         lbl_algo = QLabel("Algoritmo de Corona Solar:")
-        lbl_algo.setStyleSheet("font-weight: bold; color: #e4e4e7; font-size: 11px;")
+        lbl_algo.setStyleSheet(f"font-weight: bold; color: {TEXT_PRIMARY}; font-size: 11px;")
         nrgf_layout.addWidget(lbl_algo)
 
         self.combo_filter_algo = QComboBox()
@@ -895,7 +896,7 @@ class EclipseTab(QWidget):
             "Normaliza el detalle coronal anillo por anillo con mediana y MAD radiales continuas (AEL 1.3.4 / Issue #9), "
             "evitando la saturación a blanco/negro puro cerca del limbo solar."
         )
-        self.chk_detail_rings.setStyleSheet("color: #a1a1aa; font-size: 11px;")
+        self.chk_detail_rings.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px;")
         nrgf_layout.addWidget(self.chk_detail_rings)
 
         # 1. Contenedor Steerable G2
@@ -1018,7 +1019,7 @@ class EclipseTab(QWidget):
         self.chk_ls_prominences = QCheckBox("Proteger protuberancias H-alfa (anti-fantasmas)")
         self.chk_ls_prominences.setChecked(True)
         self.chk_ls_prominences.setToolTip("Enmascara el exceso cromático R/G en el limbo para evitar que protuberancias intensas creen réplicas oscuras (AEL 1.4.2).")
-        self.chk_ls_prominences.setStyleSheet("color: #a1a1aa; font-size: 11px;")
+        self.chk_ls_prominences.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px;")
         ls_box_layout.addWidget(self.chk_ls_prominences)
 
         self.slider_blend_ls = PrecisionSliderRow(
@@ -1292,13 +1293,13 @@ class EclipseTab(QWidget):
 
         self.chk_dark_protect_prom = QCheckBox("Proteger protuberancias en cavidades")
         self.chk_dark_protect_prom.setChecked(True)
-        self.chk_dark_protect_prom.setStyleSheet("color: #a1a1aa; font-size: 11px;")
+        self.chk_dark_protect_prom.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px;")
         self.chk_dark_protect_prom.setToolTip("Evita que las protuberancias de hidrógeno alfa sean atenuadas por el realce de estructuras oscuras.")
         nrgf_layout.addWidget(self.chk_dark_protect_prom)
 
         self.chk_proxy_preview = QCheckBox("Previsualización rápida Proxy 50% (4x más veloz)")
         self.chk_proxy_preview.setChecked(True)
-        self.chk_proxy_preview.setStyleSheet("color: #a1a1aa; font-size: 11px;")
+        self.chk_proxy_preview.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px;")
         self.chk_proxy_preview.setToolTip(
             "Ejecuta los filtros coronales sobre una matriz proxy al 50% para previsualizar y calibrar "
             "deslizadores con máxima fluidez. Pulsa 'RENDER FINAL 1:1' para procesar la resolución nativa completa."
@@ -1327,7 +1328,7 @@ class EclipseTab(QWidget):
             "✦ Algoritmos de corona inspirados en las investigaciones de M. Druckmüller y "
             "la librería Agentic-Eclipse-Library de Pere Guerra (PeterWar)."
         )
-        lbl_credits.setStyleSheet("color: #71717a; font-size: 10px; font-style: italic; padding: 4px 2px;")
+        lbl_credits.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 10px; font-style: italic; padding: 4px 2px;")
         lbl_credits.setWordWrap(True)
         lbl_credits.setToolTip(
             "Multi-scale Gaussian Normalization (MGN), balance de blancos coronal y "
@@ -1370,7 +1371,7 @@ class EclipseTab(QWidget):
 
         # Enlace directo al Revelador (Multicapa Coronal / Base) en línea junto a Guardar
         self.btn_send_coronal_stack_to_dev = QPushButton("Enviar al Revelador")
-        self.btn_send_coronal_stack_to_dev.setIcon(get_icon("sliders", size=13, color="#2f81f7"))
+        self.btn_send_coronal_stack_to_dev.setIcon(get_icon("sliders", size=13, color=ACCENT_COBALT))
         self.btn_send_coronal_stack_to_dev.setFixedHeight(36)
         self.btn_send_coronal_stack_to_dev.setCursor(Qt.PointingHandCursor)
         self.btn_send_coronal_stack_to_dev.setStyleSheet(STYLE_SPECIAL_ACTION_BTN)
@@ -1430,7 +1431,7 @@ class EclipseTab(QWidget):
 
         # Botón Guía Disco en la barra
         self.btn_toggle_guide_tb = QPushButton("Guía Disco")
-        self.btn_toggle_guide_tb.setIcon(get_icon("target", color="#94a3b8", hover_color="#ffffff", active_color="#38bdf8", size=13))
+        self.btn_toggle_guide_tb.setIcon(get_icon("target", color=TEXT_SECONDARY, hover_color="#ffffff", active_color=STATUS_INFO, size=13))
         self.btn_toggle_guide_tb.setCheckable(True)
         self.btn_toggle_guide_tb.setChecked(True)
         self.btn_toggle_guide_tb.setCursor(Qt.PointingHandCursor)
@@ -1440,7 +1441,7 @@ class EclipseTab(QWidget):
 
         # Botón Comparar A/B (Bypass Filtros Coronales)
         self.btn_bypass_tb = QPushButton("Comparar A/B")
-        self.btn_bypass_tb.setIcon(get_icon("eye", color="#94a3b8", hover_color="#ffffff", active_color="#38bdf8", size=13))
+        self.btn_bypass_tb.setIcon(get_icon("eye", color=TEXT_SECONDARY, hover_color="#ffffff", active_color=STATUS_INFO, size=13))
         self.btn_bypass_tb.setCheckable(True)
         self.btn_bypass_tb.setChecked(False)
         self.btn_bypass_tb.setEnabled(False)
@@ -1451,7 +1452,7 @@ class EclipseTab(QWidget):
 
         # Botón Cortina Divisoria (Split-View Antes/Después)
         self.btn_split_view = QPushButton("Cortina")
-        self.btn_split_view.setIcon(get_icon("split", color="#94a3b8", hover_color="#ffffff", active_color="#38bdf8", size=13))
+        self.btn_split_view.setIcon(get_icon("split", color=TEXT_SECONDARY, hover_color="#ffffff", active_color=STATUS_INFO, size=13))
         self.btn_split_view.setCheckable(True)
         self.btn_split_view.setChecked(False)
         self.btn_split_view.setEnabled(False)
@@ -1466,7 +1467,7 @@ class EclipseTab(QWidget):
 
         # Botón Orientación Cortina (Vertical / Horizontal)
         self.btn_split_orientation = QPushButton("Vertical")
-        self.btn_split_orientation.setIcon(get_icon("sliders", color="#94a3b8", hover_color="#ffffff", active_color="#38bdf8", size=13))
+        self.btn_split_orientation.setIcon(get_icon("sliders", color=TEXT_SECONDARY, hover_color="#ffffff", active_color=STATUS_INFO, size=13))
         self.btn_split_orientation.setCursor(Qt.PointingHandCursor)
         self.btn_split_orientation.setEnabled(False)
         self.btn_split_orientation.setToolTip(
@@ -1488,7 +1489,7 @@ class EclipseTab(QWidget):
         self.toolbar.add_widget(self.lbl_mode_badge)
 
         self.lbl_canvas_status = QLabel("Listo.")
-        self.lbl_canvas_status.setStyleSheet("color: #a1a1aa; font-size: 11px;")
+        self.lbl_canvas_status.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px;")
         self.toolbar.add_widget(self.lbl_canvas_status)
 
         right_layout.addWidget(self.toolbar)
@@ -1893,7 +1894,7 @@ class EclipseTab(QWidget):
             item_ref = QTableWidgetItem(ref_txt)
             item_ref.setTextAlignment(Qt.AlignCenter)
             if item.get("is_ref", False):
-                item_ref.setForeground(QColor("#2f81f7"))
+                item_ref.setForeground(QColor(ACCENT_COBALT))
                 font = self.table_brack.font()
                 font.setBold(True)
                 item_ref.setFont(font)

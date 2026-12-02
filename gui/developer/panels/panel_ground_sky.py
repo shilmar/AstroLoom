@@ -12,6 +12,7 @@ from PySide6.QtCore import Qt, Signal
 
 from gui.widgets.collapsible_section import CollapsibleSection
 from gui.icons import get_icon
+from gui.theme import (ACCENT_COBALT, DOMAIN_GROUND, TEXT_MUTED, TEXT_SECONDARY)
 
 
 class GroundSkyPanel(QWidget):
@@ -55,13 +56,13 @@ class GroundSkyPanel(QWidget):
         # 1. Estado de la Máscara de Suelo
         row_mask_status = QHBoxLayout()
         self.lbl_gnd_mask_status = QLabel("Sin máscara de suelo activa")
-        self.lbl_gnd_mask_status.setStyleSheet("color: #a1a1aa; font-size: 11px;")
+        self.lbl_gnd_mask_status.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px;")
         row_mask_status.addWidget(self.lbl_gnd_mask_status, stretch=1)
         gnd_tone_layout.addLayout(row_mask_status)
 
         # 2. Botón principal: Detección Automática con IA (Ghost / Outline Azul Cobalto)
         self.btn_ai_mask = QPushButton("Detectar Suelo con IA")
-        self.btn_ai_mask.setIcon(get_icon("sparkles", color="#2f81f7", size=14))
+        self.btn_ai_mask.setIcon(get_icon("sparkles", color=ACCENT_COBALT, size=14))
         self.btn_ai_mask.setCursor(Qt.PointingHandCursor)
         self.btn_ai_mask.setFixedHeight(32)
         self.btn_ai_mask.setStyleSheet("""
@@ -177,7 +178,7 @@ class GroundSkyPanel(QWidget):
             "Si tu toma no contiene paisaje (solo cielo / cielo profundo), puedes ignorar este paso."
         )
         self.lbl_gnd_tip.setWordWrap(True)
-        self.lbl_gnd_tip.setStyleSheet("color: #71717a; font-size: 10px; line-height: 1.3;")
+        self.lbl_gnd_tip.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 10px; line-height: 1.3;")
         gnd_tone_layout.addWidget(self.lbl_gnd_tip)
 
         # 5. Tarjeta informativa de la Capa de Suelo en el gestor
@@ -199,7 +200,7 @@ class GroundSkyPanel(QWidget):
             "en la Capa de Suelo dentro del Gestor de Capas."
         )
         self.lbl_gnd_info.setWordWrap(True)
-        self.lbl_gnd_info.setStyleSheet("color: #a1a1aa; font-size: 10px; line-height: 1.3;")
+        self.lbl_gnd_info.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 10px; line-height: 1.3;")
         layout_card_gnd.addWidget(self.lbl_gnd_info)
 
         gnd_tone_layout.addWidget(self.card_gnd_info)
@@ -263,13 +264,13 @@ class GroundSkyPanel(QWidget):
         if has_mask:
             desc = f"Máscara activa ({source_name})" if source_name else "Máscara de suelo activa"
             self.lbl_gnd_mask_status.setText(f"● {desc}")
-            self.lbl_gnd_mask_status.setStyleSheet("color: #D97706; font-size: 11px; font-weight: bold;")
+            self.lbl_gnd_mask_status.setStyleSheet(f"color: {DOMAIN_GROUND}; font-size: 11px; font-weight: bold;")
             self.btn_edit_ground_mask.setText("Refinar Pincel (M)")
             self.btn_delete_mask.setEnabled(True)
             self.btn_overlay_mask.setEnabled(True)
         else:
             self.lbl_gnd_mask_status.setText("Sin máscara de suelo (Todo cielo)")
-            self.lbl_gnd_mask_status.setStyleSheet("color: #71717a; font-size: 11px;")
+            self.lbl_gnd_mask_status.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 11px;")
             self.btn_edit_ground_mask.setText("Pintar en Lienzo (M)")
             self.btn_delete_mask.setEnabled(False)
             self.btn_overlay_mask.setEnabled(False)

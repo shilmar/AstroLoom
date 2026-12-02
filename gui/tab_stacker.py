@@ -34,7 +34,8 @@ from gui.theme import (
     STYLE_SPECIAL_ACTION_BTN, STYLE_SECONDARY_BTN,
     BG_CANVAS, BG_PANEL, BG_CARD, BG_INPUT,
     BORDER_BASE, BORDER_HOVER, ACCENT_COBALT,
-    TEXT_PRIMARY, TEXT_SECONDARY
+    TEXT_PRIMARY, TEXT_SECONDARY,
+    STATUS_ERROR, STATUS_SUCCESS
 )
 from gui.icons import get_icon, ICON_COLOR_DEFAULT, ICON_COLOR_ACTIVE, ICON_COLOR_MUTED
 from gui.widgets.collapsible_section import CollapsibleSection
@@ -184,24 +185,24 @@ class StackerTab(QWidget):
         btn_proj_row.setSpacing(6)
         
         self.btn_new_sess = QPushButton("Nueva")
-        self.btn_new_sess.setIcon(get_icon("plus", size=13, color="#a1a1aa"))
+        self.btn_new_sess.setIcon(get_icon("plus", size=13, color=TEXT_SECONDARY))
         self.btn_new_sess.setStyleSheet(STYLE_SECONDARY_BTN)
         self.btn_new_sess.setToolTip("Reiniciar proyecto completo, vaciar tomas, máscaras y revelador")
         self.btn_new_sess.clicked.connect(self.on_new_session_clicked)
         btn_proj_row.addWidget(self.btn_new_sess)
 
         self.btn_open_sess = QPushButton("Cargar")
-        self.btn_open_sess.setIcon(get_icon("folder", size=13, color="#a1a1aa"))
+        self.btn_open_sess.setIcon(get_icon("folder", size=13, color=TEXT_SECONDARY))
         self.btn_open_sess.setStyleSheet(STYLE_SECONDARY_BTN)
         self.btn_open_sess.clicked.connect(self.open_project)
 
         self.btn_save_sess = QPushButton("Guardar")
-        self.btn_save_sess.setIcon(get_icon("save", size=13, color="#a1a1aa"))
+        self.btn_save_sess.setIcon(get_icon("save", size=13, color=TEXT_SECONDARY))
         self.btn_save_sess.setStyleSheet(STYLE_SECONDARY_BTN)
         self.btn_save_sess.clicked.connect(self.save_project)
 
         self.btn_save_as_sess = QPushButton("Guardar Como...")
-        self.btn_save_as_sess.setIcon(get_icon("copy", size=13, color="#a1a1aa"))
+        self.btn_save_as_sess.setIcon(get_icon("copy", size=13, color=TEXT_SECONDARY))
         self.btn_save_as_sess.setStyleSheet(STYLE_SECONDARY_BTN)
         self.btn_save_as_sess.clicked.connect(self.save_project_as)
 
@@ -220,11 +221,11 @@ class StackerTab(QWidget):
         btn_box = QHBoxLayout()
         btn_box.setSpacing(6)
         self.btn_add_files = QPushButton("Añadir Tomas...")
-        self.btn_add_files.setIcon(get_icon("plus", size=13, color="#a1a1aa"))
+        self.btn_add_files.setIcon(get_icon("plus", size=13, color=TEXT_SECONDARY))
         self.btn_add_files.setStyleSheet(STYLE_SECONDARY_BTN)
         self.btn_add_files.clicked.connect(self.add_current_tab_files)
         self.btn_clear_files = QPushButton("Limpiar Pestaña")
-        self.btn_clear_files.setIcon(get_icon("trash", size=13, color="#a1a1aa"))
+        self.btn_clear_files.setIcon(get_icon("trash", size=13, color=TEXT_SECONDARY))
         self.btn_clear_files.setStyleSheet(STYLE_SECONDARY_BTN)
         self.btn_clear_files.clicked.connect(self.clear_current_tab_files)
         btn_box.addWidget(self.btn_add_files)
@@ -276,28 +277,28 @@ class StackerTab(QWidget):
         self.table_widget_lights.file_removed.connect(self._on_light_file_removed)
         self.table_widget_lights.files_dropped.connect(lambda paths: self.add_files_to_tab("Lights", paths))
         self.list_lights = self.table_widget_lights.table
-        self.tabs_files.addTab(self.table_widget_lights, get_icon("star", size=14, color="#a1a1aa"), "Lights")
+        self.tabs_files.addTab(self.table_widget_lights, get_icon("star", size=14, color=TEXT_SECONDARY), "Lights")
 
         self.table_widget_darks = SeriesFilesTableWidget(mode="darks", allow_delete=True)
         self.table_widget_darks.setMinimumHeight(150)
         self.table_widget_darks.files_dropped.connect(lambda paths: self.add_files_to_tab("Darks", paths))
         self.table_widget_darks.file_removed.connect(lambda p: self.log_message(f"Eliminado Dark: {os.path.basename(p)}"))
         self.list_darks = self.table_widget_darks.table
-        self.tabs_files.addTab(self.table_widget_darks, get_icon("moon", size=14, color="#a1a1aa"), "Darks")
+        self.tabs_files.addTab(self.table_widget_darks, get_icon("moon", size=14, color=TEXT_SECONDARY), "Darks")
 
         self.table_widget_flats = SeriesFilesTableWidget(mode="flats", allow_delete=True)
         self.table_widget_flats.setMinimumHeight(150)
         self.table_widget_flats.files_dropped.connect(lambda paths: self.add_files_to_tab("Flats", paths))
         self.table_widget_flats.file_removed.connect(lambda p: self.log_message(f"Eliminado Flat: {os.path.basename(p)}"))
         self.list_flats = self.table_widget_flats.table
-        self.tabs_files.addTab(self.table_widget_flats, get_icon("sun", size=14, color="#a1a1aa"), "Flats")
+        self.tabs_files.addTab(self.table_widget_flats, get_icon("sun", size=14, color=TEXT_SECONDARY), "Flats")
 
         self.table_widget_bias = SeriesFilesTableWidget(mode="bias", allow_delete=True)
         self.table_widget_bias.setMinimumHeight(150)
         self.table_widget_bias.files_dropped.connect(lambda paths: self.add_files_to_tab("Bias", paths))
         self.table_widget_bias.file_removed.connect(lambda p: self.log_message(f"Eliminado Bias: {os.path.basename(p)}"))
         self.list_bias = self.table_widget_bias.table
-        self.tabs_files.addTab(self.table_widget_bias, get_icon("zap", size=14, color="#a1a1aa"), "Bias")
+        self.tabs_files.addTab(self.table_widget_bias, get_icon("zap", size=14, color=TEXT_SECONDARY), "Bias")
 
         self.table_widget_ground = SeriesFilesTableWidget(mode="ground", allow_delete=True)
         self.table_widget_ground.setMinimumHeight(150)
@@ -305,7 +306,7 @@ class StackerTab(QWidget):
         self.table_widget_ground.files_dropped.connect(lambda paths: self.add_files_to_tab("Suelo", paths))
         self.table_widget_ground.file_removed.connect(lambda p: self.log_message(f"Eliminado Suelo: {os.path.basename(p)}"))
         self.list_ground = self.table_widget_ground.table
-        self.tabs_files.addTab(self.table_widget_ground, get_icon("mountain", size=14, color="#a1a1aa"), "Suelo")
+        self.tabs_files.addTab(self.table_widget_ground, get_icon("mountain", size=14, color=TEXT_SECONDARY), "Suelo")
         
         files_layout.addWidget(self.tabs_files)
 
@@ -329,7 +330,7 @@ class StackerTab(QWidget):
         row_cull_btns.setSpacing(6)
 
         self.btn_cull_analyze = QPushButton("Analizar Calidad")
-        self.btn_cull_analyze.setIcon(get_icon("search", size=13, color="#2f81f7"))
+        self.btn_cull_analyze.setIcon(get_icon("search", size=13, color=ACCENT_COBALT))
         self.btn_cull_analyze.setCursor(Qt.PointingHandCursor)
         self.btn_cull_analyze.setStyleSheet(STYLE_SPECIAL_ACTION_BTN)
         self.btn_cull_analyze.setToolTip("Analiza FWHM, redondez de estrellas (viento/deriva) y presencia de nubes en todo el lote")
@@ -337,7 +338,7 @@ class StackerTab(QWidget):
         row_cull_btns.addWidget(self.btn_cull_analyze)
 
         self.btn_cull_discard = QPushButton("Auto-Descartar")
-        self.btn_cull_discard.setIcon(get_icon("zap", size=13, color="#a1a1aa"))
+        self.btn_cull_discard.setIcon(get_icon("zap", size=13, color=TEXT_SECONDARY))
         self.btn_cull_discard.setCursor(Qt.PointingHandCursor)
         self.btn_cull_discard.setStyleSheet(STYLE_SECONDARY_BTN)
         self.btn_cull_discard.setToolTip("Desmarca automáticamente las tomas clasificadas como defectuosas o con estrellas movidas")
@@ -345,7 +346,7 @@ class StackerTab(QWidget):
         row_cull_btns.addWidget(self.btn_cull_discard)
 
         self.btn_cull_best_ref = QPushButton("Fijar Mejor Ref.")
-        self.btn_cull_best_ref.setIcon(get_icon("target", size=13, color="#a1a1aa"))
+        self.btn_cull_best_ref.setIcon(get_icon("target", size=13, color=TEXT_SECONDARY))
         self.btn_cull_best_ref.setCursor(Qt.PointingHandCursor)
         self.btn_cull_best_ref.setStyleSheet(STYLE_SECONDARY_BTN)
         self.btn_cull_best_ref.setToolTip("Selecciona y fija automáticamente como base de alineación la toma con mejor FWHM y mayor calidad estelar")
@@ -353,7 +354,7 @@ class StackerTab(QWidget):
         row_cull_btns.addWidget(self.btn_cull_best_ref)
 
         self.btn_blink = QPushButton("Visor Blink")
-        self.btn_blink.setIcon(get_icon("eye", size=13, color="#a1a1aa"))
+        self.btn_blink.setIcon(get_icon("eye", size=13, color=TEXT_SECONDARY))
         self.btn_blink.setCursor(Qt.PointingHandCursor)
         self.btn_blink.setStyleSheet(STYLE_SECONDARY_BTN)
         self.btn_blink.setToolTip("Abre el visor interactivo Blink para revisar tomas en bucle, estirar al vuelo y descartar con teclado (X/P)")
@@ -386,7 +387,7 @@ class StackerTab(QWidget):
         row_cull_opts.addStretch(1)
 
         self.lbl_cull_summary = QLabel("")
-        self.lbl_cull_summary.setStyleSheet("font-size: 11px; color: #2f81f7; font-weight: bold;")
+        self.lbl_cull_summary.setStyleSheet(f"font-size: 11px; color: {ACCENT_COBALT}; font-weight: bold;")
         self.lbl_cull_summary.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         row_cull_opts.addWidget(self.lbl_cull_summary)
 
@@ -507,7 +508,7 @@ class StackerTab(QWidget):
         row_sp = QHBoxLayout()
         row_sp.setSpacing(6)
         lbl_stride = QLabel("Paso:")
-        lbl_stride.setStyleSheet("color: #90a4ae; font-size: 11px;")
+        lbl_stride.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px;")
         lbl_stride.setFixedWidth(lbl_w)
         self.combo_sub_stride = QComboBox()
         self.combo_sub_stride.addItem("1 toma (Vídeo fluido 24/30 fps)", 1)
@@ -520,7 +521,7 @@ class StackerTab(QWidget):
         row_wmode = QHBoxLayout()
         row_wmode.setSpacing(6)
         lbl_wmode = QLabel("Ponderación:")
-        lbl_wmode.setStyleSheet("color: #90a4ae; font-size: 11px;")
+        lbl_wmode.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px;")
         lbl_wmode.setFixedWidth(lbl_w)
         self.combo_sub_weight = QComboBox()
         self.combo_sub_weight.addItem("Gaussiana (Máxima Nitidez Temporal)", "gaussian")
@@ -535,7 +536,7 @@ class StackerTab(QWidget):
         row_s_gnd = QHBoxLayout()
         row_s_gnd.setSpacing(6)
         lbl_s_gnd = QLabel("Suelo en Vídeo:")
-        lbl_s_gnd.setStyleSheet("color: #90a4ae; font-size: 11px;")
+        lbl_s_gnd.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px;")
         lbl_s_gnd.setFixedWidth(lbl_w)
         self.combo_sub_ground = QComboBox()
         self.combo_sub_ground.addItem("Suelo Limpio Apilado (Trípode fijo)", "temporal_average")
@@ -549,7 +550,7 @@ class StackerTab(QWidget):
         row_vid = QHBoxLayout()
         row_vid.setSpacing(6)
         lbl_res = QLabel("Resolución:")
-        lbl_res.setStyleSheet("color: #90a4ae; font-size: 11px;")
+        lbl_res.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px;")
         lbl_res.setFixedWidth(lbl_w)
         self.combo_sub_res = QComboBox()
         self.combo_sub_res.addItem("1080p Full HD", "1080p")
@@ -557,7 +558,7 @@ class StackerTab(QWidget):
         self.combo_sub_res.addItem("Original", "original")
 
         lbl_fps = QLabel("FPS:")
-        lbl_fps.setStyleSheet("color: #90a4ae; font-size: 11px;")
+        lbl_fps.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px;")
         self.combo_sub_fps = QComboBox()
         self.combo_sub_fps.addItems(["24", "25", "30", "60"])
         self.combo_sub_fps.setCurrentText("24")
@@ -603,7 +604,7 @@ class StackerTab(QWidget):
         row_col1.setSpacing(4)
 
         lbl_ag_rad = QLabel("Radio Frontera:")
-        lbl_ag_rad.setStyleSheet("font-size: 11px; color: #90a4ae;")
+        lbl_ag_rad.setStyleSheet(f"font-size: 11px; color: {TEXT_SECONDARY};")
         self.spin_ag_radius = QSpinBox()
         self.spin_ag_radius.setRange(5, 60)
         self.spin_ag_radius.setValue(25)
@@ -616,7 +617,7 @@ class StackerTab(QWidget):
 
         # Columna 2: Follaje (alineado con los dropdowns superiores)
         lbl_ag_sens = QLabel("Follaje:")
-        lbl_ag_sens.setStyleSheet("font-size: 11px; color: #90a4ae;")
+        lbl_ag_sens.setStyleSheet(f"font-size: 11px; color: {TEXT_SECONDARY};")
         self.combo_ag_sens = QComboBox()
         self.combo_ag_sens.addItem("Equilibrada (Recomendada)", 0.5)
         self.combo_ag_sens.addItem("Fino / Con Viento (Alta opacidad)", 0.8)
@@ -813,7 +814,7 @@ class StackerTab(QWidget):
 
         # Botón principal 1-Click IA
         self.btn_auto_ai_mask = QPushButton("Auto-Detectar Suelo (IA 1-Click)")
-        self.btn_auto_ai_mask.setIcon(get_icon("sparkles", size=15, color="#2f81f7"))
+        self.btn_auto_ai_mask.setIcon(get_icon("sparkles", size=15, color=ACCENT_COBALT))
         self.btn_auto_ai_mask.setFixedHeight(34)
         self.btn_auto_ai_mask.setCursor(Qt.PointingHandCursor)
         self.btn_auto_ai_mask.setStyleSheet(STYLE_SPECIAL_ACTION_BTN)
@@ -825,19 +826,19 @@ class StackerTab(QWidget):
         btn_mask_actions = QHBoxLayout()
         btn_mask_actions.setSpacing(6)
         self.btn_refine = QPushButton("Refinar con GrabCut")
-        self.btn_refine.setIcon(get_icon("brush", size=13, color="#a1a1aa"))
+        self.btn_refine.setIcon(get_icon("brush", size=13, color=TEXT_SECONDARY))
         self.btn_refine.setStyleSheet(STYLE_SECONDARY_BTN)
         self.btn_refine.setToolTip("Refina la máscara usando GrabCut y los trazos verde (cielo) y rojo (suelo) sobre la foto base.")
         self.btn_refine.clicked.connect(self.refine_mask)
 
         self.btn_direct_brush = QPushButton("Pintar en Máscara")
-        self.btn_direct_brush.setIcon(get_icon("sparkles", size=13, color="#a1a1aa"))
+        self.btn_direct_brush.setIcon(get_icon("sparkles", size=13, color=TEXT_SECONDARY))
         self.btn_direct_brush.setStyleSheet(STYLE_SECONDARY_BTN)
         self.btn_direct_brush.setToolTip("Aplica los trazos dibujados directamente sobre la máscara actual (aditivo/sustractivo) al instante sin esperar.")
         self.btn_direct_brush.clicked.connect(self.apply_direct_brush)
 
         self.btn_clear_m = QPushButton("Limpiar")
-        self.btn_clear_m.setIcon(get_icon("trash", size=13, color="#a1a1aa"))
+        self.btn_clear_m.setIcon(get_icon("trash", size=13, color=TEXT_SECONDARY))
         self.btn_clear_m.setStyleSheet(STYLE_SECONDARY_BTN)
         self.btn_clear_m.setToolTip("Elimina la máscara actual y los trazos de pincel para empezar de cero.")
         self.btn_clear_m.clicked.connect(self.clear_mask)
@@ -867,11 +868,11 @@ class StackerTab(QWidget):
         btn_mask_io = QHBoxLayout()
         btn_mask_io.setSpacing(6)
         self.btn_load_m = QPushButton("Cargar PNG")
-        self.btn_load_m.setIcon(get_icon("folder", size=13, color="#a1a1aa"))
+        self.btn_load_m.setIcon(get_icon("folder", size=13, color=TEXT_SECONDARY))
         self.btn_load_m.setStyleSheet(STYLE_SECONDARY_BTN)
         self.btn_load_m.clicked.connect(self.load_mask)
         self.btn_save_m = QPushButton("Exportar PNG")
-        self.btn_save_m.setIcon(get_icon("save", size=13, color="#a1a1aa"))
+        self.btn_save_m.setIcon(get_icon("save", size=13, color=TEXT_SECONDARY))
         self.btn_save_m.setStyleSheet(STYLE_SECONDARY_BTN)
         self.btn_save_m.clicked.connect(self.save_mask)
         btn_mask_io.addWidget(self.btn_load_m)
@@ -1046,7 +1047,7 @@ class StackerTab(QWidget):
         self.toolbar.insert_custom_widget_before_stretch(self.btn_tb_load_mask)
 
         self.btn_tb_mask_overlay = QPushButton("Ver")
-        self.btn_tb_mask_overlay.setIcon(get_icon("eye", color=TEXT_SECONDARY, hover_color="#ffffff", active_color="#4ade80", size=13))
+        self.btn_tb_mask_overlay.setIcon(get_icon("eye", color=TEXT_SECONDARY, hover_color="#ffffff", active_color=STATUS_SUCCESS, size=13))
         self.btn_tb_mask_overlay.setCheckable(True)
         self.btn_tb_mask_overlay.setChecked(self.chk_show_mask.isChecked())
         self.btn_tb_mask_overlay.setCursor(Qt.PointingHandCursor)
@@ -1063,7 +1064,7 @@ class StackerTab(QWidget):
         self.toolbar.insert_custom_widget_before_stretch(self.btn_tb_clear_scribbles)
 
         self.btn_tb_delete_mask = QPushButton("Quitar")
-        self.btn_tb_delete_mask.setIcon(get_icon("x", color="#f87171", size=13))
+        self.btn_tb_delete_mask.setIcon(get_icon("x", color=STATUS_ERROR, size=13))
         self.btn_tb_delete_mask.setCursor(Qt.PointingHandCursor)
         self.btn_tb_delete_mask.setToolTip("Elimina la máscara activa y los trazos")
         self.btn_tb_delete_mask.clicked.connect(self.clear_mask)
@@ -1688,7 +1689,7 @@ class StackerTab(QWidget):
         if hasattr(self, 'btn_tb_ai_mask'):
             self.btn_tb_ai_mask.setEnabled(False)
         self.btn_auto_ai_mask.setText("Detectando suelo...")
-        self.btn_auto_ai_mask.setIcon(get_icon("refresh", size=15, color="#2f81f7"))
+        self.btn_auto_ai_mask.setIcon(get_icon("refresh", size=15, color=ACCENT_COBALT))
         self.log_message("[IA HORIZONTE] Ejecutando segmentación de cielo y suelo...")
         self.setCursor(Qt.WaitCursor)
 
@@ -1725,7 +1726,7 @@ class StackerTab(QWidget):
         if hasattr(self, 'btn_tb_ai_mask'):
             self.btn_tb_ai_mask.setEnabled(True)
         self.btn_auto_ai_mask.setText("Auto-Detectar Suelo (IA 1-Click)")
-        self.btn_auto_ai_mask.setIcon(get_icon("sparkles", size=15, color="#2f81f7"))
+        self.btn_auto_ai_mask.setIcon(get_icon("sparkles", size=15, color=ACCENT_COBALT))
         self.unsetCursor()
 
         self.computed_mask = mask
@@ -1738,7 +1739,7 @@ class StackerTab(QWidget):
         if hasattr(self, 'btn_tb_ai_mask'):
             self.btn_tb_ai_mask.setEnabled(True)
         self.btn_auto_ai_mask.setText("Auto-Detectar Suelo (IA 1-Click)")
-        self.btn_auto_ai_mask.setIcon(get_icon("sparkles", size=15, color="#2f81f7"))
+        self.btn_auto_ai_mask.setIcon(get_icon("sparkles", size=15, color=ACCENT_COBALT))
         self.unsetCursor()
         self.log_message(f"[ERROR IA HORIZONTE] {err_msg}")
         QMessageBox.warning(self, "Error en Detección IA", f"No se pudo completar la segmentación automática:\n{err_msg}")

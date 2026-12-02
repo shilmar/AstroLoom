@@ -61,6 +61,7 @@ from gui.theme import (
     STYLE_RUN_IDLE, STYLE_RUN_ACTIVE, STYLE_RUN_CANCELLING, STYLE_TRANSFER_BTN,
     STYLE_SPECIAL_ACTION_BTN, STYLE_SECONDARY_BTN, BG_CARD, BORDER_BASE,
     TEXT_PRIMARY, TEXT_SECONDARY, apply_compact_table_style,
+    ACCENT_COBALT, STATUS_INFO
 )
 from gui.icons import get_icon
 from gui.widgets.collapsible_section import CollapsibleSection
@@ -348,23 +349,23 @@ class MeteorTab(QWidget):
 
         btn_row_load = QHBoxLayout()
         self.btn_load_series = QPushButton("Cargar Serie...")
-        self.btn_load_series.setIcon(get_icon("folder", color="#a1a1aa"))
+        self.btn_load_series.setIcon(get_icon("folder", color=TEXT_SECONDARY))
         self.btn_load_series.setStyleSheet(STYLE_SECONDARY_BTN)
         self.btn_load_series.clicked.connect(self._on_load_series_clicked)
 
         self.btn_clear_series = QPushButton("Limpiar")
-        self.btn_clear_series.setIcon(get_icon("trash", color="#a1a1aa"))
+        self.btn_clear_series.setIcon(get_icon("trash", color=TEXT_SECONDARY))
         self.btn_clear_series.setStyleSheet(STYLE_SECONDARY_BTN)
         self.btn_clear_series.clicked.connect(self._on_clear_series_clicked)
 
         self.btn_set_ref = QPushButton("Marcar REF")
-        self.btn_set_ref.setIcon(get_icon("target", color="#a1a1aa"))
+        self.btn_set_ref.setIcon(get_icon("target", color=TEXT_SECONDARY))
         self.btn_set_ref.setStyleSheet(STYLE_SECONDARY_BTN)
         self.btn_set_ref.setToolTip("Establece la toma seleccionada como marco de referencia astronómica y composición")
         self.btn_set_ref.clicked.connect(self._on_set_ref_clicked)
 
         self.btn_blink = QPushButton("Visor Blink")
-        self.btn_blink.setIcon(get_icon("eye", color="#a1a1aa"))
+        self.btn_blink.setIcon(get_icon("eye", color=TEXT_SECONDARY))
         self.btn_blink.setStyleSheet(STYLE_SECONDARY_BTN)
         self.btn_blink.setToolTip("Abre el visor interactivo Blink para revisar la serie de meteoros y descartar tomas con teclado (X/P)")
         self.btn_blink.clicked.connect(self.open_blink_viewer)
@@ -393,19 +394,19 @@ class MeteorTab(QWidget):
 
         row_mask_btns = QHBoxLayout()
         self.btn_detect_ai_mask = QPushButton("Detectar por IA")
-        self.btn_detect_ai_mask.setIcon(get_icon("sparkles", color="#2f81f7"))
+        self.btn_detect_ai_mask.setIcon(get_icon("sparkles", color=ACCENT_COBALT))
         self.btn_detect_ai_mask.setStyleSheet(STYLE_SPECIAL_ACTION_BTN)
         self.btn_detect_ai_mask.setToolTip("Segmentación semántica neuronal local (U²-Net) para delimitar el cielo y suelo automáticamente en 1 segundo.")
         self.btn_detect_ai_mask.clicked.connect(self._on_detect_ai_mask_clicked)
 
         self.btn_load_mask_file = QPushButton("Cargar Archivo...")
-        self.btn_load_mask_file.setIcon(get_icon("folder", color="#a1a1aa"))
+        self.btn_load_mask_file.setIcon(get_icon("folder", color=TEXT_SECONDARY))
         self.btn_load_mask_file.setStyleSheet(STYLE_SECONDARY_BTN)
         self.btn_load_mask_file.setToolTip("Carga una imagen de máscara desde archivo (PNG, TIFF, JPG).")
         self.btn_load_mask_file.clicked.connect(self._on_load_mask_file_clicked)
 
         self.btn_import_mask = QPushButton("Del Apilador")
-        self.btn_import_mask.setIcon(get_icon("layers", color="#a1a1aa"))
+        self.btn_import_mask.setIcon(get_icon("layers", color=TEXT_SECONDARY))
         self.btn_import_mask.setStyleSheet(STYLE_SECONDARY_BTN)
         self.btn_import_mask.setToolTip("Importa la máscara de horizonte calculada en el Apilador (Pestaña 1).")
         self.btn_import_mask.clicked.connect(self._on_import_mask_clicked)
@@ -422,7 +423,7 @@ class MeteorTab(QWidget):
         self.chk_show_mask.toggled.connect(self._on_toggle_show_mask)
 
         self.btn_clear_mask = QPushButton("Limpiar")
-        self.btn_clear_mask.setIcon(get_icon("trash", color="#a1a1aa"))
+        self.btn_clear_mask.setIcon(get_icon("trash", color=TEXT_SECONDARY))
         self.btn_clear_mask.setStyleSheet(STYLE_SECONDARY_BTN)
         self.btn_clear_mask.setToolTip("Elimina la máscara actual y permite el escaneo en todo el encuadre.")
         self.btn_clear_mask.clicked.connect(self._on_clear_mask_clicked)
@@ -513,7 +514,7 @@ class MeteorTab(QWidget):
         rad_l.addWidget(self.chk_include_sporadics)
 
         self.lbl_radiant_info = QLabel("Radiante: No calculado (ejecuta el escaneo)")
-        self.lbl_radiant_info.setStyleSheet("color: #2f81f7; font-size: 11px; font-weight: bold;")
+        self.lbl_radiant_info.setStyleSheet(f"color: {ACCENT_COBALT}; font-size: 11px; font-weight: bold;")
         rad_l.addWidget(self.lbl_radiant_info)
 
         panel_layout.addWidget(sec_radiant)
@@ -524,7 +525,7 @@ class MeteorTab(QWidget):
 
         row_sky = QHBoxLayout()
         self.btn_load_sky_stack = QPushButton("Cargar Cielo Apilado...")
-        self.btn_load_sky_stack.setIcon(get_icon("layers", color="#a1a1aa"))
+        self.btn_load_sky_stack.setIcon(get_icon("layers", color=TEXT_SECONDARY))
         self.btn_load_sky_stack.setStyleSheet(STYLE_SECONDARY_BTN)
         self.btn_load_sky_stack.setToolTip("Opcional: Si tienes una imagen del cielo previamente apilada sin ruido (Pestaña 1), úsala como fondo maestro.")
         self.btn_load_sky_stack.clicked.connect(self._on_load_sky_stack_clicked)
@@ -580,7 +581,7 @@ class MeteorTab(QWidget):
         self.btn_save_psd = self.btn_save_tiff
 
         self.btn_send_dev = QPushButton("Enviar al Revelador")
-        self.btn_send_dev.setIcon(get_icon("sliders", color="#2f81f7"))
+        self.btn_send_dev.setIcon(get_icon("sliders", color=ACCENT_COBALT))
         self.btn_send_dev.setFixedHeight(36)
         self.btn_send_dev.setStyleSheet(STYLE_SPECIAL_ACTION_BTN)
         self.btn_send_dev.setToolTip("Transfiere el compuesto de meteoros 32-bit directamente al Revelador.")
@@ -712,7 +713,7 @@ class MeteorTab(QWidget):
         # Botón plegar/desplegar galería inferior (detrás de la etiqueta de meteoros seleccionados)
         self.btn_toggle_cull_panel = QPushButton()
         self.btn_toggle_cull_panel.setIcon(
-            get_icon("chevron_down", color="#94a3b8", hover_color="#ffffff", active_color="#38bdf8", size=13)
+            get_icon("chevron_down", color=TEXT_SECONDARY, hover_color="#ffffff", active_color=STATUS_INFO, size=13)
         )
         self.btn_toggle_cull_panel.setCheckable(True)
         self.btn_toggle_cull_panel.setChecked(True)
@@ -800,7 +801,7 @@ class MeteorTab(QWidget):
             self.btn_toggle_cull_panel.setChecked(visible)
             icon_name = "chevron_down" if visible else "chevron_up"
             self.btn_toggle_cull_panel.setIcon(
-                get_icon(icon_name, color="#94a3b8", hover_color="#ffffff", active_color="#38bdf8", size=13)
+                get_icon(icon_name, color=TEXT_SECONDARY, hover_color="#ffffff", active_color=STATUS_INFO, size=13)
             )
             self.btn_toggle_cull_panel.blockSignals(False)
         if visible:
@@ -1572,7 +1573,7 @@ class MeteorTab(QWidget):
     def _on_ai_mask_worker_finished(self, mask: np.ndarray, method_name: str) -> None:
         self.btn_detect_ai_mask.setEnabled(True)
         self.btn_detect_ai_mask.setText("Detectar por IA")
-        self.btn_detect_ai_mask.setIcon(get_icon("sparkles", color="#2f81f7"))
+        self.btn_detect_ai_mask.setIcon(get_icon("sparkles", color=ACCENT_COBALT))
         self.unsetCursor()
         if hasattr(self, 'canvas_footer'):
             self.canvas_footer.hide_progress()
@@ -1587,7 +1588,7 @@ class MeteorTab(QWidget):
     def _on_ai_mask_worker_error(self, err_msg: str) -> None:
         self.btn_detect_ai_mask.setEnabled(True)
         self.btn_detect_ai_mask.setText("Detectar por IA")
-        self.btn_detect_ai_mask.setIcon(get_icon("sparkles", color="#2f81f7"))
+        self.btn_detect_ai_mask.setIcon(get_icon("sparkles", color=ACCENT_COBALT))
         self.unsetCursor()
         if hasattr(self, 'canvas_footer'):
             self.canvas_footer.hide_progress()

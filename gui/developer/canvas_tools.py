@@ -20,7 +20,8 @@ from gui.icons import get_icon, get_svg_pixmap
 from gui.theme import (
     STYLE_RUN_IDLE, STYLE_TRANSFER_BTN, BG_PANEL, BORDER_BASE,
     TEXT_PRIMARY, TEXT_SECONDARY, TEXT_MUTED, TEXT_CYAN, ACCENT_CYAN,
-    ACCENT_COBALT, STATUS_INFO
+    ACCENT_COBALT, STATUS_INFO,
+    DOMAIN_GROUND, STATUS_ERROR, STATUS_SUCCESS
 )
 from gui.widgets.viewer_toolbar import CanvasFooterBar
 from gui.widgets.precision_slider import PrecisionSliderRow
@@ -143,7 +144,7 @@ class CanvasToolsMixin:
 
         # 3. Botón Indicador de Recorte (Clipping)
         self.btn_toggle_clipping = QPushButton("Aviso recorte")
-        self.btn_toggle_clipping.setIcon(get_icon("alert", color=TEXT_SECONDARY, hover_color="#ffffff", active_color="#f87171", size=13))
+        self.btn_toggle_clipping.setIcon(get_icon("alert", color=TEXT_SECONDARY, hover_color="#ffffff", active_color=STATUS_ERROR, size=13))
         self.btn_toggle_clipping.setCheckable(True)
         self.btn_toggle_clipping.setCursor(Qt.PointingHandCursor)
         self.btn_toggle_clipping.setToolTip(
@@ -812,7 +813,7 @@ class CanvasToolsMixin:
 
         # 5c. Cargar Máscara (del Apilado o desde Archivo)
         self.btn_load_mask = QPushButton("Cargar...")
-        self.btn_load_mask.setIcon(get_icon("folder", color="#80d8ff", size=13))
+        self.btn_load_mask.setIcon(get_icon("folder", color=STATUS_INFO, size=13))
         self.btn_load_mask.setCursor(Qt.PointingHandCursor)
         self.btn_load_mask.setStyleSheet("""
             QPushButton {
@@ -838,7 +839,7 @@ class CanvasToolsMixin:
 
         # 6. Ver / Ocultar Máscara Overlay
         self.btn_mask_overlay_toggle = QPushButton("Ver")
-        self.btn_mask_overlay_toggle.setIcon(get_icon("eye", color=TEXT_SECONDARY, active_color="#4ade80", size=13))
+        self.btn_mask_overlay_toggle.setIcon(get_icon("eye", color=TEXT_SECONDARY, active_color=STATUS_SUCCESS, size=13))
         self.btn_mask_overlay_toggle.setCheckable(True)
         self.btn_mask_overlay_toggle.setChecked(False)
         self.btn_mask_overlay_toggle.setEnabled(False)
@@ -877,7 +878,7 @@ class CanvasToolsMixin:
 
         # 8. Quitar / Eliminar Máscara
         self.btn_delete_mask = QPushButton("Quitar")
-        self.btn_delete_mask.setIcon(get_icon("x", color="#f87171", size=13))
+        self.btn_delete_mask.setIcon(get_icon("x", color=STATUS_ERROR, size=13))
         self.btn_delete_mask.setCursor(Qt.PointingHandCursor)
         self.btn_delete_mask.setToolTip("Elimina la máscara activa por completo de la imagen")
         self.btn_delete_mask.clicked.connect(self._delete_mask)
@@ -1180,9 +1181,9 @@ class CanvasToolsMixin:
         act_stacker = None
         if stacker_mask is not None:
             act_stacker = menu.addAction("Usar Máscara generada en el Apilado")
-            act_stacker.setIcon(get_icon("layers", color="#80d8ff", size=14))
+            act_stacker.setIcon(get_icon("layers", color=STATUS_INFO, size=14))
         act_file = menu.addAction("Cargar Archivo de Máscara (.png, .tif, .fits)...")
-        act_file.setIcon(get_icon("folder", color="#80d8ff", size=14))
+        act_file.setIcon(get_icon("folder", color=STATUS_INFO, size=14))
 
         pos = self.btn_load_mask.mapToGlobal(self.btn_load_mask.rect().bottomLeft())
         selected = menu.exec(pos)
@@ -1353,14 +1354,14 @@ class CanvasToolsMixin:
         if is_mask_present:
             desc = f"Máscara de suelo activa ({self._mask_source_name})" if self._mask_source_name else "Máscara de suelo activa"
             self.lbl_gnd_mask_status.setText(desc)
-            self.lbl_gnd_mask_status.setStyleSheet("color: #D97706; font-size: 11px; font-weight: bold;")
+            self.lbl_gnd_mask_status.setStyleSheet(f"color: {DOMAIN_GROUND}; font-size: 11px; font-weight: bold;")
             if hasattr(self, 'btn_edit_ground_mask'):
                 self.btn_edit_ground_mask.setText("Editar Máscara...")
             if hasattr(self, 'btn_delete_mask'):
                 self.btn_delete_mask.setEnabled(True)
         else:
             self.lbl_gnd_mask_status.setText("Sin máscara de suelo activa")
-            self.lbl_gnd_mask_status.setStyleSheet("color: #a1a1aa; font-size: 11px;")
+            self.lbl_gnd_mask_status.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px;")
             if hasattr(self, 'btn_edit_ground_mask'):
                 self.btn_edit_ground_mask.setText("Crear Máscara Suelo...")
             if hasattr(self, 'btn_delete_mask'):
@@ -2240,7 +2241,7 @@ class CanvasToolsMixin:
                 self.lbl_tool_badge.setStyleSheet("color: #f59e0b; font-size: 11px; font-weight: 600;")
             elif getattr(self.canvas, 'enable_masking', False):
                 self.lbl_tool_badge.setText("● Modo: Máscara Suelo (M)")
-                self.lbl_tool_badge.setStyleSheet("color: #4ade80; font-size: 11px; font-weight: 600;")
+                self.lbl_tool_badge.setStyleSheet(f"color: {STATUS_SUCCESS}; font-size: 11px; font-weight: 600;")
             elif getattr(self.canvas, 'layer_brush_active', False):
                 self.lbl_tool_badge.setText("● Modo: Pincel de Máscara")
                 self.lbl_tool_badge.setStyleSheet("color: #a855f7; font-size: 11px; font-weight: 600;")
@@ -2249,14 +2250,14 @@ class CanvasToolsMixin:
                 self.lbl_tool_badge.setStyleSheet("color: #ffd54f; font-size: 11px; font-weight: 600;")
             elif getattr(self.canvas, 'magnifier_active', False):
                 self.lbl_tool_badge.setText("● Modo: Lupa de Inspección (Z)")
-                self.lbl_tool_badge.setStyleSheet("color: #38bdf8; font-size: 11px; font-weight: 600;")
+                self.lbl_tool_badge.setStyleSheet(f"color: {STATUS_INFO}; font-size: 11px; font-weight: 600;")
             elif getattr(self.canvas, 'split_view_enabled', False):
                 ori_txt = "Vertical" if self.canvas.split_orientation == "vertical" else "Horizontal"
                 self.lbl_tool_badge.setText(f"● Modo: Comparación Split ({ori_txt})")
-                self.lbl_tool_badge.setStyleSheet("color: #38bdf8; font-size: 11px; font-weight: 600;")
+                self.lbl_tool_badge.setStyleSheet(f"color: {STATUS_INFO}; font-size: 11px; font-weight: 600;")
             else:
                 self.lbl_tool_badge.setText("● Modo: Vista General")
-                self.lbl_tool_badge.setStyleSheet("color: #94a3b8; font-size: 11px; font-weight: 500;")
+                self.lbl_tool_badge.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px; font-weight: 500;")
 
         if hasattr(self, 'lbl_canvas_zoom'):
             zoom_txt = "Zoom 100% (1:1)" if self.is_zoomed_100 else "Ajustar (Fit)"

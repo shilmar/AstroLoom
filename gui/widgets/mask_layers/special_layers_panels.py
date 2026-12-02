@@ -16,7 +16,9 @@ from PySide6.QtWidgets import (
 
 from core.mask_layers import MaskLayer
 from gui.icons import get_icon
-from gui.theme import STYLE_SECONDARY_BTN, STYLE_SPECIAL_ACTION_BTN
+from gui.theme import (
+    STYLE_SECONDARY_BTN, STYLE_SPECIAL_ACTION_BTN, ACCENT_COBALT, BG_CARD_ALT, BORDER_BASE, TEXT_SECONDARY
+)
 from gui.widgets.precision_slider import PrecisionSliderRow
 from gui.widgets.mask_layers.common import make_box_qss, attach_groupbox_reset_button
 
@@ -50,7 +52,7 @@ class RasterTransformPanel(QGroupBox):
         trans_layout.setSpacing(4)
 
         self.btn_toggle_move = QPushButton(" Mover y Redimensionar en Lienzo")
-        self.btn_toggle_move.setIcon(get_icon("maximize", color="#2f81f7", size=13))
+        self.btn_toggle_move.setIcon(get_icon("maximize", color=ACCENT_COBALT, size=13))
         self.btn_toggle_move.setCheckable(True)
         self.btn_toggle_move.setCursor(Qt.PointingHandCursor)
         self.btn_toggle_move.setToolTip(
@@ -88,7 +90,7 @@ class RasterTransformPanel(QGroupBox):
 
         self.chk_link_scales = QCheckBox("Vincular relación de aspecto (Escala X = Y)")
         self.chk_link_scales.setChecked(True)
-        self.chk_link_scales.setStyleSheet("color: #a1a1aa; font-size: 11px; margin-top: 2px; margin-bottom: 2px;")
+        self.chk_link_scales.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px; margin-top: 2px; margin-bottom: 2px;")
         trans_layout.addWidget(self.chk_link_scales)
 
         self.row_trans_scale_x = PrecisionSliderRow("Escala X:", 10, 400, 100, scale=1.0, unit=" %", decimals=0, label_width=115)
@@ -277,7 +279,7 @@ class GroundSpecialPanel(QGroupBox):
         gnd_spec_layout.setSpacing(4)
 
         lbl_gnd_notice = QLabel("Ajustes lineales pre-estirado (EV lineal, sombras, anti-halo y reducción de ruido).")
-        lbl_gnd_notice.setStyleSheet("color: #a1a1aa; font-size: 11px; font-style: italic;")
+        lbl_gnd_notice.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px; font-style: italic;")
         gnd_spec_layout.addWidget(lbl_gnd_notice)
 
         self.row_gnd_special_ev = PrecisionSliderRow("Exposición Suelo:", -200, 300, 0, scale=100.0, decimals=2, unit=" EV", force_sign=True, label_width=120)
@@ -451,7 +453,7 @@ class StarsSpecialPanel(QGroupBox):
         )
 
         lbl_stars_notice = QLabel("Ajuste de densidad y presencia estelar separada.")
-        lbl_stars_notice.setStyleSheet("color: #a1a1aa; font-size: 11px; font-style: italic;")
+        lbl_stars_notice.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px; font-style: italic;")
         stars_spec_layout.addWidget(lbl_stars_notice)
 
         self.row_stars_special = PrecisionSliderRow("Intensidad Estrellas:", 0, 200, 100, unit="%", label_width=130)
@@ -515,7 +517,7 @@ class StarsSpecialPanel(QGroupBox):
         row_sd_mode.setContentsMargins(14, 0, 0, 0)
         lbl_sd_mode = QLabel("Fusión:")
         lbl_sd_mode.setFixedWidth(120)
-        lbl_sd_mode.setStyleSheet("color: #94a3b8; font-size: 11px;")
+        lbl_sd_mode.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px;")
         row_sd_mode.addWidget(lbl_sd_mode)
         self.combo_sl_star_diff_mode = QComboBox()
         self.combo_sl_star_diff_mode.addItem("Trama (Velo Etéreo)", "screen")
@@ -630,7 +632,7 @@ class StarlessSpecialPanel(QGroupBox):
         sl_layout.setSpacing(4)
 
         lbl_sl_notice = QLabel("Ajustes avanzados para resaltar estructuras nebulares y contraste galáctico.")
-        lbl_sl_notice.setStyleSheet("color: #a1a1aa; font-size: 11px; font-style: italic;")
+        lbl_sl_notice.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px; font-style: italic;")
         sl_layout.addWidget(lbl_sl_notice)
 
         self.row_sl_clarity = PrecisionSliderRow("Claridad (Gauss):", -200, 200, 0, scale=100.0, decimals=2, force_sign=True, label_width=130)
@@ -677,7 +679,7 @@ class StarlessSpecialPanel(QGroupBox):
 
         # Reducción Ruido con botón IA y expandir
         self.btn_sl_denoise_expand = QPushButton()
-        self.btn_sl_denoise_expand.setIcon(get_icon("settings", color="#a1a1aa", active_color="#2f81f7", size=11))
+        self.btn_sl_denoise_expand.setIcon(get_icon("settings", color=TEXT_SECONDARY, active_color=ACCENT_COBALT, size=11))
         self.btn_sl_denoise_expand.setCheckable(True)
         self.btn_sl_denoise_expand.setChecked(False)
         self.btn_sl_denoise_expand.setFixedSize(18, 18)
@@ -723,7 +725,7 @@ class StarlessSpecialPanel(QGroupBox):
         layout_sl_dn_adv = QVBoxLayout(self.w_sl_denoise_advanced)
         layout_sl_dn_adv.setContentsMargins(8, 6, 8, 6)
         layout_sl_dn_adv.setSpacing(4)
-        self.w_sl_denoise_advanced.setStyleSheet("background-color: #26262c; border-radius: 5px; border: 1px solid #2e2e35;")
+        self.w_sl_denoise_advanced.setStyleSheet(f"background-color: {BG_CARD_ALT}; border-radius: 5px; border: 1px solid {BORDER_BASE};")
 
         self.row_sl_denoise_color = PrecisionSliderRow("Ruido Color (Croma):", 0, 100, 50, unit="%", label_width=130)
         self.slider_sl_denoise_color = self.row_sl_denoise_color.slider
@@ -814,7 +816,7 @@ class StarlessSpecialPanel(QGroupBox):
         row_as_header.setSpacing(4)
 
         self.btn_sl_autostretch = QPushButton("Estirado Adaptativo RGB")
-        self.btn_sl_autostretch.setIcon(get_icon("sparkles", color="#2f81f7", size=13))
+        self.btn_sl_autostretch.setIcon(get_icon("sparkles", color=ACCENT_COBALT, size=13))
         self.btn_sl_autostretch.setCursor(Qt.PointingHandCursor)
         self.btn_sl_autostretch.setStyleSheet("""
             QPushButton {
@@ -827,7 +829,7 @@ class StarlessSpecialPanel(QGroupBox):
         row_as_header.addWidget(self.btn_sl_autostretch, stretch=1)
 
         self.btn_sl_autostretch_expand = QPushButton()
-        self.btn_sl_autostretch_expand.setIcon(get_icon("settings", color="#a1a1aa", active_color="#2f81f7", size=12))
+        self.btn_sl_autostretch_expand.setIcon(get_icon("settings", color=TEXT_SECONDARY, active_color=ACCENT_COBALT, size=12))
         self.btn_sl_autostretch_expand.setCheckable(True)
         self.btn_sl_autostretch_expand.setChecked(False)
         self.btn_sl_autostretch_expand.setFixedSize(28, 28)
@@ -860,7 +862,7 @@ class StarlessSpecialPanel(QGroupBox):
 
         self.chk_sl_as_unlinked = QCheckBox("Canales RGB independientes (neutraliza dominante)")
         self.chk_sl_as_unlinked.setChecked(True)
-        self.chk_sl_as_unlinked.setStyleSheet("color: #a1a1aa; font-size: 11px; margin-left: 12px; margin-top: 2px;")
+        self.chk_sl_as_unlinked.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px; margin-left: 12px; margin-top: 2px;")
         w_as_layout.addWidget(self.chk_sl_as_unlinked)
 
         self.btn_sl_autostretch_expand.toggled.connect(self.w_sl_autostretch_advanced.setVisible)

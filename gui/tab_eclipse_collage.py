@@ -68,6 +68,7 @@ from core.log_hub import log_hub
 from gui.theme import (
     STYLE_RUN_IDLE, STYLE_TRANSFER_BTN, STYLE_SECONDARY_BTN, STYLE_SPECIAL_ACTION_BTN,
     apply_compact_table_style,
+    ACCENT_COBALT, BORDER_BASE, STATUS_ERROR, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY
 )
 from core.icc_manager import save_tiff_with_icc
 from gui.widgets.drop_widgets import DropTableWidget
@@ -92,7 +93,7 @@ class CollageInteractiveCanvas(QWidget):
         super().__init__(parent)
         self.setMouseTracking(True)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        self.setStyleSheet("background: #0a0a0b; border: 1px solid #2e2e35; border-radius: 4px;")
+        self.setStyleSheet(f"background: #0a0a0b; border: 1px solid {BORDER_BASE}; border-radius: 4px;")
 
         self._pixmap: Optional[QPixmap] = None
         self._zoom: float = 1.0
@@ -539,7 +540,7 @@ class EclipseCollageTab(QWidget):
 
         self.btn_bg_custom = QPushButton()
         self.btn_bg_custom.setFixedSize(26, 24)
-        self.btn_bg_custom.setStyleSheet(f"background-color: {self.canvas_bg_hex}; border: 1px solid #2e2e35; border-radius: 3px;")
+        self.btn_bg_custom.setStyleSheet(f"background-color: {self.canvas_bg_hex}; border: 1px solid {BORDER_BASE}; border-radius: 3px;")
         self.btn_bg_custom.setToolTip("Elegir color de fondo personalizado")
         self.btn_bg_custom.clicked.connect(self._choose_custom_bg_color)
         row_bg.addWidget(self.btn_bg_custom)
@@ -591,7 +592,7 @@ class EclipseCollageTab(QWidget):
 
         # Enlace directo al Revelador (en línea a la derecha de Guardar)
         self.btn_export_developer = QPushButton("Enviar al Revelador")
-        self.btn_export_developer.setIcon(get_icon("sliders", size=13, color="#2f81f7"))
+        self.btn_export_developer.setIcon(get_icon("sliders", size=13, color=ACCENT_COBALT))
         self.btn_export_developer.setFixedHeight(36)
         self.btn_export_developer.setStyleSheet(STYLE_TRANSFER_BTN)
         self.btn_export_developer.setToolTip("Exporta el collage como imagen plana y la abre inmediatamente en el Revelador para ajuste tonal y color")
@@ -653,19 +654,19 @@ class EclipseCollageTab(QWidget):
 
         # Botones de navegación interactiva y zoom gradual (+ / - / %)
         self.btn_zoom_out = QPushButton()
-        self.btn_zoom_out.setIcon(get_icon("zoom_out", color="#94a3b8", hover_color="#ffffff", size=13))
+        self.btn_zoom_out.setIcon(get_icon("zoom_out", color=TEXT_SECONDARY, hover_color="#ffffff", size=13))
         self.btn_zoom_out.setToolTip("Alejar zoom (-)")
         self.btn_zoom_out.setFixedSize(28, 26)
         self.btn_zoom_out.clicked.connect(lambda: self.canvas_preview.zoom_by(1.0 / 1.25))
         self.toolbar.insert_custom_widget_before_stretch(self.btn_zoom_out)
 
         self.lbl_zoom_val = QLabel("100%")
-        self.lbl_zoom_val.setStyleSheet("color: #2f81f7; font-weight: bold; min-width: 44px;")
+        self.lbl_zoom_val.setStyleSheet(f"color: {ACCENT_COBALT}; font-weight: bold; min-width: 44px;")
         self.lbl_zoom_val.setAlignment(Qt.AlignCenter)
         self.toolbar.insert_custom_widget_before_stretch(self.lbl_zoom_val)
 
         self.btn_zoom_in = QPushButton()
-        self.btn_zoom_in.setIcon(get_icon("zoom_in", color="#94a3b8", hover_color="#ffffff", size=13))
+        self.btn_zoom_in.setIcon(get_icon("zoom_in", color=TEXT_SECONDARY, hover_color="#ffffff", size=13))
         self.btn_zoom_in.setToolTip("Acercar zoom (+)")
         self.btn_zoom_in.setFixedSize(28, 26)
         self.btn_zoom_in.clicked.connect(lambda: self.canvas_preview.zoom_by(1.25))
@@ -680,7 +681,7 @@ class EclipseCollageTab(QWidget):
 
         # Etiqueta informativa de fases
         self.lbl_info = QLabel("0 fases seleccionadas")
-        self.lbl_info.setStyleSheet("color: #a1a1aa; font-size: 11px;")
+        self.lbl_info.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px;")
         self.toolbar.add_widget(self.lbl_info)
 
         right_layout.addWidget(self.toolbar)
@@ -975,19 +976,19 @@ class EclipseCollageTab(QWidget):
             phase_item = QTableWidgetItem(phase_text)
             phase_item.setTextAlignment(Qt.AlignCenter)
             if "TOTALIDAD" in phase_text:
-                phase_item.setForeground(QColor("#2f81f7"))
+                phase_item.setForeground(QColor(ACCENT_COBALT))
                 font = self.table_files.font()
                 font.setBold(True)
                 phase_item.setFont(font)
             elif "Diamante" in phase_text or "Baily" in phase_text:
-                phase_item.setForeground(QColor("#e4e4e7"))
+                phase_item.setForeground(QColor(TEXT_PRIMARY))
                 font = self.table_files.font()
                 font.setBold(True)
                 phase_item.setFont(font)
             elif "Entrada" in phase_text or "Salida" in phase_text:
-                phase_item.setForeground(QColor("#a1a1aa"))
+                phase_item.setForeground(QColor(TEXT_SECONDARY))
             else:
-                phase_item.setForeground(QColor("#71717a"))
+                phase_item.setForeground(QColor(TEXT_MUTED))
             self.table_files.setItem(row, 4, phase_item)
 
             # Columna 5: Nitidez / Estado
@@ -997,13 +998,13 @@ class EclipseCollageTab(QWidget):
                     color = QColor("#ef4444")
                 elif f.sharpness_score >= 80:
                     status_text = f"● {f.sharpness_score:.0f} (Nítida)"
-                    color = QColor("#2f81f7")
+                    color = QColor(ACCENT_COBALT)
                 else:
                     status_text = f"● {f.sharpness_score:.0f}"
-                    color = QColor("#a1a1aa")
+                    color = QColor(TEXT_SECONDARY)
             else:
                 status_text = "Pendiente"
-                color = QColor("#71717a")
+                color = QColor(TEXT_MUTED)
 
             status_item = QTableWidgetItem(status_text)
             status_item.setForeground(color)
@@ -1161,7 +1162,7 @@ class EclipseCollageTab(QWidget):
         self.progress_bar.setValue(0)
         self.btn_analyze.setText("Cancelar Análisis")
         self.btn_analyze.setIcon(get_icon("stop"))
-        self.btn_analyze.setStyleSheet("font-weight: bold; background: #352020; color: #f87171; border: 1px solid #7f1d1d; border-radius: 4px; padding: 6px;")
+        self.btn_analyze.setStyleSheet(f"font-weight: bold; background: #352020; color: {STATUS_ERROR}; border: 1px solid #7f1d1d; border-radius: 4px; padding: 6px;")
         self.btn_analyze.setEnabled(True)
 
         fast_mode = bool(self.combo_analysis_speed.currentData())
@@ -1262,7 +1263,7 @@ class EclipseCollageTab(QWidget):
         self.canvas_bg_hex = hex_str
         c = QColor(hex_str)
         self.canvas_bg_color = (c.redF(), c.greenF(), c.blueF())
-        self.btn_bg_custom.setStyleSheet(f"background-color: {hex_str}; border: 1px solid #2e2e35; border-radius: 3px;")
+        self.btn_bg_custom.setStyleSheet(f"background-color: {hex_str}; border: 1px solid {BORDER_BASE}; border-radius: 3px;")
 
 
     def _on_zoom_changed(self, zoom: float):

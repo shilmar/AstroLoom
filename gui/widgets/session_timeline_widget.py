@@ -23,7 +23,8 @@ from PySide6.QtGui import (
 
 from gui.theme import (
     BG_CANVAS, BG_PANEL, BG_CARD, BORDER_BASE, TEXT_PRIMARY,
-    TEXT_SECONDARY, TEXT_MUTED, ACCENT_COBALT, ACCENT_RED
+    TEXT_SECONDARY, TEXT_MUTED, ACCENT_COBALT, ACCENT_RED,
+    DOMAIN_AI, DOMAIN_GROUND, STATUS_INFO, STATUS_SUCCESS, STATUS_WARNING
 )
 
 
@@ -662,7 +663,7 @@ class SessionTimelineWidget(QWidget):
                 w_tot = max(2.0, x_c3 - x_c2)
                 rect_tot = QRectF(x_c2, y, w_tot, h - 2.0)
                 painter.fillRect(QRectF(x_c2, y, w_tot, h - 2.0), QColor(139, 92, 246, 20))
-                painter.fillRect(QRectF(x_c2, y + h - 2.0, w_tot, 2.0), QColor("#8b5cf6"))
+                painter.fillRect(QRectF(x_c2, y + h - 2.0, w_tot, 2.0), QColor(DOMAIN_AI))
                 tot_s = int(max(0.0, c3 - c2))
                 tot_m, tot_sec = tot_s // 60, tot_s % 60
                 dur_tot_str = f" ({tot_m}m {tot_sec}s)" if tot_m > 0 else f" ({tot_sec}s)"
@@ -738,7 +739,7 @@ class SessionTimelineWidget(QWidget):
             painter.fillRect(gap_rect, QBrush(QColor(245, 158, 11, 46), Qt.BDiagPattern))
 
             # 2. Bordes delimitadores laterales finos (#D97706)
-            painter.setPen(QPen(QColor("#d97706"), 1.0))
+            painter.setPen(QPen(QColor(DOMAIN_GROUND), 1.0))
             painter.drawLine(QPointF(x1, y_top), QPointF(x1, y_top + h_total))
             painter.drawLine(QPointF(x2, y_top), QPointF(x2, y_top + h_total))
 
@@ -749,7 +750,7 @@ class SessionTimelineWidget(QWidget):
                     QPointF(x1 + 6.0, y_top + h_total),
                     QPointF(x1 + 3.0, y_top + h_total - 5.0)
                 ])
-                painter.setBrush(QColor("#d97706"))
+                painter.setBrush(QColor(DOMAIN_GROUND))
                 painter.setPen(Qt.NoPen)
                 painter.drawPolygon(tri)
 
@@ -762,7 +763,7 @@ class SessionTimelineWidget(QWidget):
                     lbl = f"{dt_s / 60.0:.0f}m"
                 else:
                     lbl = f"{dt_s:.0f}s"
-                painter.setPen(QColor("#fbbf24"))
+                painter.setPen(QColor(STATUS_WARNING))
                 painter.setFont(QFont("Segoe UI", 7, QFont.Bold))
                 painter.drawText(gap_rect, Qt.AlignCenter, lbl)
 
@@ -793,11 +794,11 @@ class SessionTimelineWidget(QWidget):
                 if is_exc:
                     # Toma descartada: Ámbar (#f59e0b) avisando de discontinuidad en trazos
                     painter.setBrush(QColor("#f59e0b"))
-                    painter.setPen(QPen(QColor("#d97706"), 1))
+                    painter.setPen(QPen(QColor(DOMAIN_GROUND), 1))
                     painter.drawRect(bar_rect)
                 elif is_ref:
                     # Toma de referencia: Dorado
-                    painter.setBrush(QColor("#fbbf24"))
+                    painter.setBrush(QColor(STATUS_WARNING))
                     painter.setPen(QPen(QColor("#f59e0b"), 1))
                     painter.drawRect(bar_rect)
                 else:
@@ -955,7 +956,7 @@ class SessionTimelineWidget(QWidget):
                     painter.setBrush(QColor("#fde047"))
                 elif it.get("is_ref", False):
                     painter.setPen(QPen(QColor("#f59e0b"), 1.0))
-                    painter.setBrush(QColor("#fbbf24"))
+                    painter.setBrush(QColor(STATUS_WARNING))
                 else:
                     painter.setPen(QPen(QColor("#0284c7"), 1.0))
                     painter.setBrush(QColor(ACCENT_COBALT))
@@ -1006,7 +1007,7 @@ class SessionTimelineWidget(QWidget):
                     painter.drawEllipse(QPointF(x, y), 2.0, 2.0)
                 elif is_ref:
                     painter.setPen(QColor("#f59e0b"))
-                    painter.setBrush(QColor("#fbbf24"))
+                    painter.setBrush(QColor(STATUS_WARNING))
                     poly = QPolygonF([
                         QPointF(x, y - 4.5),
                         QPointF(x + 3.5, y),
@@ -1074,10 +1075,10 @@ class SessionTimelineWidget(QWidget):
 
             # Contactos C2 y C3 en la regla inferior (Franja 3)
             if c2_x is not None:
-                painter.setPen(QColor("#fbbf24"))
+                painter.setPen(QColor(STATUS_WARNING))
                 painter.drawText(QRectF(c2_x - 14.0, y + 3.0, 28.0, 11.0), Qt.AlignCenter, "C2")
             if c3_x is not None:
-                painter.setPen(QColor("#fbbf24"))
+                painter.setPen(QColor(STATUS_WARNING))
                 painter.drawText(QRectF(c3_x - 14.0, y + 3.0, 28.0, 11.0), Qt.AlignCenter, "C3")
 
             # Contacto MAX: línea dorada vertical fina (#FACC15) desde Franja 1 hasta Franja 3
@@ -1377,17 +1378,17 @@ class SessionTimelineWidget(QWidget):
             it = self._items[idx]
             fname = os.path.basename(it["path"])
             if self.mode == "eclipse":
-                status = "<font color='#94a3b8'>DISPONIBLE</font>" if it["is_excluded"] else "<font color='#38bdf8'>EN COLLAGE</font>"
+                status = "<font color=TEXT_SECONDARY>DISPONIBLE</font>" if it["is_excluded"] else "<font color=STATUS_INFO>EN COLLAGE</font>"
                 p_text = it.get("phase_label")
                 phase_line = f"<br>Fase: <b>{p_text}</b>" if p_text and p_text != "Pendiente" else ""
             elif self.mode == "meteors":
                 status = "<font color='#64748b'>DESCARTADA</font>" if it["is_excluded"] else "<font color='#10b981'><b>METEORO / CONSERVAR</b></font>"
                 phase_line = ""
             elif self.mode == "startrails":
-                status = "<font color='#f59e0b'>DESCARTADA (Discontinuidad)</font>" if it["is_excluded"] else "<font color='#38bdf8'>INCLUIDA</font>"
+                status = "<font color='#f59e0b'>DESCARTADA (Discontinuidad)</font>" if it["is_excluded"] else "<font color=STATUS_INFO>INCLUIDA</font>"
                 phase_line = ""
             else:
-                status = "<font color='#ef4444'>DESCARTADA</font>" if it["is_excluded"] else "<font color='#4ade80'>INCLUIDA</font>"
+                status = "<font color='#ef4444'>DESCARTADA</font>" if it["is_excluded"] else "<font color=STATUS_SUCCESS>INCLUIDA</font>"
                 phase_line = ""
 
             exp_val = it.get("exp")

@@ -31,7 +31,9 @@ from core.mask_layers import (
     LIMIT_MASK_GROUND,
 )
 from gui.icons import get_icon
-from gui.theme import STYLE_SECONDARY_BTN, STYLE_SPECIAL_ACTION_BTN
+from gui.theme import (
+    STYLE_SECONDARY_BTN, STYLE_SPECIAL_ACTION_BTN, ACCENT_COBALT, STATUS_INFO, TEXT_SECONDARY
+)
 from gui.widgets.precision_slider import PrecisionSliderRow
 from gui.widgets.mask_layers.common import make_resettable_label, make_box_qss, attach_groupbox_reset_button
 
@@ -133,13 +135,13 @@ class MaskDefinitionWidget(QGroupBox):
         row_refine.addWidget(self.slider_refine_strength, stretch=1)
 
         self.lbl_refine_val = QLabel("100%")
-        self.lbl_refine_val.setStyleSheet("color: #2f81f7; font-weight: bold; min-width: 35px;")
+        self.lbl_refine_val.setStyleSheet(f"color: {ACCENT_COBALT}; font-weight: bold; min-width: 35px;")
         row_refine.addWidget(self.lbl_refine_val)
         self.layout_mask_def.addLayout(row_refine)
 
         # 7. Botón de previsualización en lienzo
         self.btn_preview_mask = QPushButton(" Previsualizar Máscara en Lienzo")
-        self.btn_preview_mask.setIcon(get_icon("eye", color="#2f81f7", size=13))
+        self.btn_preview_mask.setIcon(get_icon("eye", color=ACCENT_COBALT, size=13))
         self.btn_preview_mask.setCheckable(True)
         self.btn_preview_mask.setCursor(Qt.PointingHandCursor)
         self.btn_preview_mask.setStyleSheet("""
@@ -236,7 +238,7 @@ class MaskDefinitionWidget(QGroupBox):
         row_b_radius = QHBoxLayout()
         row_b_radius.addWidget(make_resettable_label(QLabel("Radio (Tamaño):"), lambda: self.slider_b_radius.setValue(35), "35 px"))
         self.lbl_b_radius = QLabel("35 px")
-        self.lbl_b_radius.setStyleSheet("color: #2f81f7; font-weight: bold;")
+        self.lbl_b_radius.setStyleSheet(f"color: {ACCENT_COBALT}; font-weight: bold;")
         row_b_radius.addWidget(self.lbl_b_radius)
         self.slider_b_radius = QSlider(Qt.Horizontal)
         self.slider_b_radius.setRange(5, 250)
@@ -249,7 +251,7 @@ class MaskDefinitionWidget(QGroupBox):
         row_b_hard = QHBoxLayout()
         row_b_hard.addWidget(make_resettable_label(QLabel("Dureza:"), lambda: self.slider_b_hardness.setValue(50), "50%"))
         self.lbl_b_hardness = QLabel("50%")
-        self.lbl_b_hardness.setStyleSheet("color: #2f81f7; font-weight: bold;")
+        self.lbl_b_hardness.setStyleSheet(f"color: {ACCENT_COBALT}; font-weight: bold;")
         row_b_hard.addWidget(self.lbl_b_hardness)
         self.slider_b_hardness = QSlider(Qt.Horizontal)
         self.slider_b_hardness.setRange(0, 100)
@@ -262,7 +264,7 @@ class MaskDefinitionWidget(QGroupBox):
         row_b_flow = QHBoxLayout()
         row_b_flow.addWidget(make_resettable_label(QLabel("Flujo / Opacidad:"), lambda: self.slider_b_flow.setValue(80), "80%"))
         self.lbl_b_flow = QLabel("80%")
-        self.lbl_b_flow.setStyleSheet("color: #2f81f7; font-weight: bold;")
+        self.lbl_b_flow.setStyleSheet(f"color: {ACCENT_COBALT}; font-weight: bold;")
         row_b_flow.addWidget(self.lbl_b_flow)
         self.slider_b_flow = QSlider(Qt.Horizontal)
         self.slider_b_flow.setRange(5, 100)
@@ -296,7 +298,7 @@ class MaskDefinitionWidget(QGroupBox):
         # Fila Modos de pincel
         row_b_mode = QHBoxLayout()
         self.btn_b_paint = QPushButton(" Pintar (+)")
-        self.btn_b_paint.setIcon(get_icon("brush", color="#2f81f7", size=13))
+        self.btn_b_paint.setIcon(get_icon("brush", color=ACCENT_COBALT, size=13))
         self.btn_b_paint.setCheckable(True)
         self.btn_b_paint.setChecked(True)
         self.btn_b_paint.setCursor(Qt.PointingHandCursor)
@@ -305,7 +307,7 @@ class MaskDefinitionWidget(QGroupBox):
         row_b_mode.addWidget(self.btn_b_paint)
 
         self.btn_b_erase = QPushButton(" Borrar (-)")
-        self.btn_b_erase.setIcon(get_icon("x", color="#a1a1aa", size=13))
+        self.btn_b_erase.setIcon(get_icon("x", color=TEXT_SECONDARY, size=13))
         self.btn_b_erase.setCheckable(True)
         self.btn_b_erase.setCursor(Qt.PointingHandCursor)
         self.btn_b_erase.setStyleSheet(brush_toggle_qss)
@@ -313,7 +315,7 @@ class MaskDefinitionWidget(QGroupBox):
         row_b_mode.addWidget(self.btn_b_erase)
 
         self.btn_b_invert = QPushButton(" Invertir")
-        self.btn_b_invert.setIcon(get_icon("rotate_cw", color="#a1a1aa", size=13))
+        self.btn_b_invert.setIcon(get_icon("rotate_cw", color=TEXT_SECONDARY, size=13))
         self.btn_b_invert.setCursor(Qt.PointingHandCursor)
         self.btn_b_invert.setStyleSheet(STYLE_SECONDARY_BTN)
         self.btn_b_invert.setToolTip("Invierte la máscara actual [Ctrl+I]")
@@ -321,7 +323,7 @@ class MaskDefinitionWidget(QGroupBox):
         row_b_mode.addWidget(self.btn_b_invert)
 
         self.btn_b_clear = QPushButton(" Limpiar")
-        self.btn_b_clear.setIcon(get_icon("trash", color="#a1a1aa", size=13))
+        self.btn_b_clear.setIcon(get_icon("trash", color=TEXT_SECONDARY, size=13))
         self.btn_b_clear.setCursor(Qt.PointingHandCursor)
         self.btn_b_clear.setStyleSheet(STYLE_SECONDARY_BTN)
         self.btn_b_clear.clicked.connect(self._clear_brush_mask)
@@ -409,7 +411,7 @@ class MaskDefinitionWidget(QGroupBox):
 
         row_pick = QHBoxLayout()
         self.btn_pick_color = QPushButton(" Muestrear Color en Imagen")
-        self.btn_pick_color.setIcon(get_icon("pipette", color="#80d8ff", size=13))
+        self.btn_pick_color.setIcon(get_icon("pipette", color=STATUS_INFO, size=13))
         self.btn_pick_color.setCheckable(True)
         self.btn_pick_color.setCursor(Qt.PointingHandCursor)
         self.btn_pick_color.setToolTip("Activa la pipeta para hacer clic en el visor y definir automáticamente el matiz")
@@ -482,11 +484,11 @@ class MaskDefinitionWidget(QGroupBox):
 
         row_gnd_info = QHBoxLayout()
         self.lbl_gnd_desc = QLabel("Vinculada a la máscara de segmentación de suelo.")
-        self.lbl_gnd_desc.setStyleSheet("color: #a1a1aa; font-size: 11px; font-style: italic;")
+        self.lbl_gnd_desc.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px; font-style: italic;")
         row_gnd_info.addWidget(self.lbl_gnd_desc, stretch=1)
 
         self.btn_ai_gnd_mask = QPushButton(" Detección IA")
-        self.btn_ai_gnd_mask.setIcon(get_icon("sparkles", color="#2f81f7", size=13))
+        self.btn_ai_gnd_mask.setIcon(get_icon("sparkles", color=ACCENT_COBALT, size=13))
         self.btn_ai_gnd_mask.setCursor(Qt.PointingHandCursor)
         self.btn_ai_gnd_mask.setStyleSheet(STYLE_SPECIAL_ACTION_BTN)
         self.btn_ai_gnd_mask.setToolTip("Detecta automáticamente el horizonte con IA ligera U²-Net")
@@ -549,7 +551,7 @@ class MaskDefinitionWidget(QGroupBox):
 
         self.chk_lin_symmetric = QCheckBox("Banda Simétrica (Lado A = Lado B)")
         self.chk_lin_symmetric.setChecked(True)
-        self.chk_lin_symmetric.setStyleSheet("color: #80d8ff; font-size: 11px;")
+        self.chk_lin_symmetric.setStyleSheet(f"color: {STATUS_INFO}; font-size: 11px;")
         self.chk_lin_symmetric.toggled.connect(self._on_linear_symmetric_toggled)
         refl_vbox.addWidget(self.chk_lin_symmetric)
 
@@ -718,8 +720,8 @@ class MaskDefinitionWidget(QGroupBox):
         is_paint = (mode == "paint")
         self.btn_b_paint.setChecked(is_paint)
         self.btn_b_erase.setChecked(not is_paint)
-        self.btn_b_paint.setIcon(get_icon("brush", color="#2f81f7" if is_paint else "#a1a1aa", size=13))
-        self.btn_b_erase.setIcon(get_icon("x", color="#2f81f7" if not is_paint else "#a1a1aa", size=13))
+        self.btn_b_paint.setIcon(get_icon("brush", color=ACCENT_COBALT if is_paint else "#a1a1aa", size=13))
+        self.btn_b_erase.setIcon(get_icon("x", color=ACCENT_COBALT if not is_paint else "#a1a1aa", size=13))
 
     def _set_brush_mode(self, mode: str) -> None:
         if self._updating_ui: return
