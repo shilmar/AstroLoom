@@ -885,14 +885,29 @@ class StackerTab(QWidget):
         scroll_area.setWidget(panel_content)
         left_panel_layout.addWidget(scroll_area, stretch=1)
 
-        # SECCIÓN INFERIOR FIJA: Botón de Ejecución (progreso integrado en CanvasFooterBar)
-        self.btn_run = QPushButton("INICIAR APILADO DUAL")
+        # SECCIÓN INFERIOR FIJA: Botones de Ejecución y Transferencia (progreso integrado en CanvasFooterBar)
+        run_row = QHBoxLayout()
+        run_row.setSpacing(8)
+
+        self.btn_run = QPushButton("INICIAR APILADO")
         self.btn_run.setIcon(get_icon("play", size=16, color="#ffffff"))
         self.btn_run.setFixedHeight(44)
         self.btn_run.setCursor(Qt.PointingHandCursor)
         self.btn_run.setStyleSheet(STYLE_RUN_IDLE)
         self.btn_run.clicked.connect(self._on_btn_run_clicked)
-        left_panel_layout.addWidget(self.btn_run)
+        run_row.addWidget(self.btn_run, 1)
+
+        self.btn_send_to_dev = QPushButton("Enviar al Revelador")
+        self.btn_send_to_dev.setIcon(get_icon("sliders", size=14, color="#ffffff"))
+        self.btn_send_to_dev.setFixedHeight(44)
+        self.btn_send_to_dev.setCursor(Qt.PointingHandCursor)
+        self.btn_send_to_dev.setStyleSheet(STYLE_RUN_IDLE)
+        self.btn_send_to_dev.setToolTip("Transfiere la imagen apilada y su máscara directamente al Revelador / Editor.")
+        self.btn_send_to_dev.setEnabled(False)
+        self.btn_send_to_dev.clicked.connect(self._on_send_to_developer_clicked)
+        run_row.addWidget(self.btn_send_to_dev, 1)
+
+        left_panel_layout.addLayout(run_row)
 
         splitter.addWidget(left_panel)
 
@@ -1123,7 +1138,7 @@ class StackerTab(QWidget):
             self.btn_run.setIcon(get_icon("video", size=16, color="#ffffff"))
             self.log_message("[MODO] Activado Apilado de Ventana Deslizante (Vídeo Time-Lapse).")
         else:
-            self.btn_run.setText("INICIAR APILADO DUAL")
+            self.btn_run.setText("INICIAR APILADO")
             self.btn_run.setIcon(get_icon("play", size=16, color="#ffffff"))
             self.log_message("[MODO] Activado Apilado Estático (1 Imagen Compuesta).")
 
@@ -2059,7 +2074,8 @@ class StackerTab(QWidget):
         self.lbl_session.setText(f"Sesión: {name}")
         self.session_title_changed.emit(name)
         self.log_message(f"[PROYECTO] Sesión guardada en: {name}")
-        QMessageBox.information(self, "Sesión Guardada", f"Guardada en:\n{filepath}")
+        if hasattr(self, 'canvas_footer'):
+            self.canvas_footer.set_progress(100, f"Sesión guardada: {name}")
 
     def reset_session(self):
         self.table_widget_lights.clear_files()
@@ -2071,6 +2087,8 @@ class StackerTab(QWidget):
         self._update_culling_summary_label()
         self.current_ref_path = None
         self.last_stacked_output_path = None
+        if hasattr(self, "btn_send_to_dev"):
+            self.btn_send_to_dev.setEnabled(False)
 
         self.project_mgr = ProjectManager()
         self.lbl_session.setText("Sesión: Sin guardar")
@@ -2221,9 +2239,11 @@ class StackerTab(QWidget):
 
     def on_stack_success(self, path):
         self._reset_run_button()
+        self.last_stacked_output_path = path
+        if hasattr(self, "btn_send_to_dev"):
+            self.btn_send_to_dev.setEnabled(bool(path and os.path.exists(path)))
         if hasattr(self, 'canvas_footer'):
             self.canvas_footer.set_progress(100, "Apilado completado")
-            self.canvas_footer.hide_progress()
 
         if hasattr(self, '_stack_start_time') and self._stack_start_time is not None:
             elapsed = time.perf_counter() - self._stack_start_time
@@ -2234,10 +2254,15 @@ class StackerTab(QWidget):
             self._stack_start_time = None
 
         self.log_message(f"[COMPLETADO] Imagen guardada en: {path}")
-        QMessageBox.information(
-            self, "Éxito", 
-            f"Apilado completado con éxito.\nGuardado en:\n{path}\n\nTransfiriendo al Revelador..."
-        )
+
+    def _on_send_to_developer_clicked(self):
+        """Transfiere manualmente el último resultado apilado y su máscara al Revelador."""
+        path = self.last_stacked_output_path
+        if not path or not os.path.exists(path):
+            if hasattr(self, "btn_send_to_dev"):
+                self.btn_send_to_dev.setEnabled(False)
+            return
+        self.log_message(f"[TRANSFERENCIA] Enviando apilado al Revelador: {os.path.basename(path)}")
         self.stacking_finished.emit(path, self.computed_mask)
 
     def on_stack_error(self, err_msg):
@@ -2309,6 +2334,9 @@ class StackerTab(QWidget):
         self.grp_settings.setEnabled(not busy)        
         self.grp_stack_lp.setEnabled(not busy)
         self.grp_mask.setEnabled(not busy)
+        if hasattr(self, "btn_send_to_dev"):
+            has_output = bool(self.last_stacked_output_path and os.path.exists(self.last_stacked_output_path))
+            self.btn_send_to_dev.setEnabled((not busy) and has_output)
 
     def _on_btn_run_clicked(self):
         """Alterna entre iniciar el apilado/time-lapse o cancelarlo según el estado del worker."""
@@ -2481,7 +2509,7 @@ class StackerTab(QWidget):
             self.btn_run.setText("GENERAR VÍDEO TIME-LAPSE (SUB-STACKING)")
             self.btn_run.setIcon(get_icon("video", size=16, color="#ffffff"))
         else:
-            self.btn_run.setText("INICIAR APILADO DUAL")
+            self.btn_run.setText("INICIAR APILADO")
             self.btn_run.setIcon(get_icon("play", size=16, color="#ffffff"))
         self.btn_run.setStyleSheet(STYLE_RUN_IDLE)
         self._set_ui_busy(False)

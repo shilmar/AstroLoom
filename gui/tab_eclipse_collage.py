@@ -781,11 +781,8 @@ class EclipseCollageTab(QWidget):
         ok = save_eclipse_collage_session(filepath, self.frames_meta, settings, mode=self.eclipse_mode)
         if ok:
             self.log_message(f"✓ Sesión de collage guardada: {os.path.basename(filepath)}")
-            QMessageBox.information(
-                self,
-                "Sesión Guardada",
-                f"Sesión guardada exitosamente con {len(self.frames_meta)} fotogramas analizados:\n{filepath}"
-            )
+            if hasattr(self, "canvas_footer"):
+                self.canvas_footer.set_progress(100, f"Sesión guardada: {os.path.basename(filepath)}")
         else:
             self.log_message(f"[ERROR] No se pudo guardar la sesión en: {filepath}")
             QMessageBox.critical(self, "Error", "No se pudo guardar el archivo de sesión.")
@@ -1481,20 +1478,16 @@ class EclipseCollageTab(QWidget):
 
             ok = export_layered_psd(filepath, cw, ch, placements, bg_color=self.canvas_bg_color, depth=16, include_captions=draw_caps)
             if ok:
-                msg = f"Collage exportado en PSD por capas de 16-bit:\n{filepath}\n\nLienzo: {cw} × {ch} px ({len(placements)} fases + capa marcas horarias)."
                 self.log_message(f"✓ PSD exportado: {os.path.basename(filepath)} ({len(placements)} capas)")
-                self.progress_bar.setRange(0, 100)
-                self.progress_bar.setValue(100)
-                self.progress_bar.setFormat(f"✓ PSD exportado ({len(placements)} capas)")
-                QMessageBox.information(self, "PSD Generado", msg)
+                self.canvas_footer.set_progress(100, f"PSD exportado ({len(placements)} capas)")
             else:
+                self.progress_bar.setVisible(False)
                 self.log_message(f"[ERROR] No se pudo generar el archivo PSD en: {filepath}")
                 QMessageBox.critical(self, "Error", "No se pudo generar el archivo PSD.")
         except Exception as e:
+            self.progress_bar.setVisible(False)
             self.log_message(f"[ERROR] Al exportar PSD: {e}")
             QMessageBox.critical(self, "Error", f"No se pudo generar el archivo PSD:\n{e}")
-        finally:
-            self.progress_bar.setVisible(False)
 
     def _do_export_flat(self, filepath: str, selected: List[EclipseFrameMetadata], ext: str, is_32bit: bool = False):
         layout_mode = self._get_current_layout_mode()
@@ -1542,18 +1535,11 @@ class EclipseCollageTab(QWidget):
 
             self.log_message(f"✓ Imagen de collage guardada: {os.path.basename(filepath)} ({cw}x{ch} px)")
             self.progress_bar.setRange(0, 100)
-            self.progress_bar.setValue(100)
-            self.progress_bar.setFormat(f"✓ Guardado: {os.path.basename(filepath)}")
-            QMessageBox.information(
-                self,
-                "Collage Guardado",
-                f"Imagen de collage guardada correctamente:\n{filepath}\n\nDimensiones: {cw} × {ch} px"
-            )
+            self.canvas_footer.set_progress(100, f"Collage guardado: {os.path.basename(filepath)}")
         except Exception as e:
+            self.progress_bar.setVisible(False)
             self.log_message(f"[ERROR] Al guardar imagen: {e}")
             QMessageBox.critical(self, "Error de Exportación", f"No se pudo guardar la imagen:\n{e}")
-        finally:
-            self.progress_bar.setVisible(False)
 
     def _export_to_developer_clicked(self):
         """Exporta el collage como imagen plana y la abre inmediatamente en el Revelador."""

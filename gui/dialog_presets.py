@@ -838,6 +838,9 @@ class PresetManagerDialog(QDialog):
 
         # Barra inferior de cierre
         close_layout = QHBoxLayout()
+        self.lbl_status = QLabel("")
+        self.lbl_status.setStyleSheet("color: #34d399; font-size: 11px; font-weight: 600;")
+        close_layout.addWidget(self.lbl_status)
         close_layout.addStretch()
         self.btn_close = QPushButton("Cerrar / Cancelar")
         self.btn_close.setCursor(Qt.PointingHandCursor)
@@ -1050,7 +1053,11 @@ class PresetManagerDialog(QDialog):
         if filename:
             try:
                 export_preset_file(self.selected_preset, filename)
-                QMessageBox.information(self, "Exportación Exitosa", f"El preset fue exportado correctamente en:\n{filename}")
+                msg = f"Preset exportado: {os.path.basename(filename)}"
+                self.lbl_status.setText(msg)
+                parent = self.parent()
+                if parent is not None and hasattr(parent, "canvas_footer"):
+                    parent.canvas_footer.set_progress(100, msg)
             except Exception as e:
                 QMessageBox.critical(self, "Error al Exportar", f"No se pudo exportar el preset:\n{e}")
 
@@ -1064,7 +1071,11 @@ class PresetManagerDialog(QDialog):
         if filename:
             try:
                 imported = import_preset_file(filename)
-                QMessageBox.information(self, "Preset Importado", f"Se importó con éxito el preset '{imported.name}'.")
+                msg = f"Preset importado: {imported.name}"
+                self.lbl_status.setText(msg)
+                parent = self.parent()
+                if parent is not None and hasattr(parent, "canvas_footer"):
+                    parent.canvas_footer.set_progress(100, msg)
                 self._refresh_presets()
             except Exception as e:
                 QMessageBox.critical(self, "Error al Importar", f"No se pudo importar el archivo:\n{e}")

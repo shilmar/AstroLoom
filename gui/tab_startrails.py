@@ -1699,10 +1699,8 @@ class StartrailsTab(QWidget):
         try:
             desc = save_flat_image(path, img, fmt)
             self.log(f"Imagen guardada exitosamente ({desc}): {path}")
-            QMessageBox.information(
-                self, "Exportación Completada",
-                f"Imagen de trazas guardada con éxito en:\n{path}\n\nFormato: {desc} ({img.shape[1]}x{img.shape[0]} px)"
-            )
+            if hasattr(self, "canvas_footer"):
+                self.canvas_footer.set_progress(100, f"Imagen guardada: {os.path.basename(path)}")
         except Exception as e:
             self.log(f"ERROR al guardar imagen: {e}")
             QMessageBox.critical(self, "Error de Exportación", f"No se pudo guardar la imagen:\n{e}")
@@ -1713,10 +1711,8 @@ class StartrailsTab(QWidget):
             ok, desc, _ = export_developer_psd(path, composite_image=img, base_image=img, depth=16)
             if ok:
                 self.log(f"Imagen guardada exitosamente (PSD 16-bit): {path}")
-                QMessageBox.information(
-                    self, "Exportación Completada",
-                    f"Imagen de trazas guardada con éxito en:\n{path}\n\nFormato: PSD 16-bit ({img.shape[1]}x{img.shape[0]} px)"
-                )
+                if hasattr(self, "canvas_footer"):
+                    self.canvas_footer.set_progress(100, f"PSD guardado: {os.path.basename(path)}")
             else:
                 raise RuntimeError(desc)
         except Exception as e:

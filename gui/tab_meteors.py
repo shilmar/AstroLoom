@@ -1661,7 +1661,8 @@ class MeteorTab(QWidget):
         try:
             desc = save_flat_image(path, img, fmt)
             self.log(f"Compuesto de meteoros guardado ({desc}): {path}")
-            QMessageBox.information(self, "Guardado Exitoso", f"Archivo {desc} guardado:\n{path}")
+            if hasattr(self, "canvas_footer"):
+                self.canvas_footer.set_progress(100, f"Imagen guardada: {os.path.basename(path)}")
         except Exception as e:
             QMessageBox.critical(self, "Error", f"No se pudo guardar la imagen: {e}")
 
@@ -1682,7 +1683,8 @@ class MeteorTab(QWidget):
 
         if ok:
             self.log(f"Composición PSD multicapa exportada con éxito en: {path}")
-            QMessageBox.information(self, "PSD Exportado", f"Archivo PSD multicapa generado con éxito:\n{path}")
+            if hasattr(self, "canvas_footer"):
+                self.canvas_footer.set_progress(100, f"PSD guardado: {os.path.basename(path)}")
         else:
             QMessageBox.warning(self, "Aviso", "La librería pytoshop no está disponible o falló la exportación.")
 

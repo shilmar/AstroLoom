@@ -522,13 +522,9 @@ class WebExportDialog(QDialog):
             data = self._encode_to_bytes()
             Path(filepath).write_bytes(data)
             self.accept()
-            QMessageBox.information(
-                self,
-                "Exportación Completada",
-                f"Imagen web guardada con éxito en:\n{filepath}\n\n"
-                f"Resolución: {self.spin_width.value()} × {self.spin_height.value()} px\n"
-                f"Peso: {len(data) / 1024.0:.1f} KB"
-            )
+            parent = self.parent()
+            if parent is not None and hasattr(parent, "canvas_footer"):
+                parent.canvas_footer.set_progress(100, f"Imagen web guardada: {os.path.basename(filepath)}")
         except Exception as e:
             QMessageBox.critical(self, "Error al Exportar", f"No se pudo guardar la imagen:\n{e}")
 

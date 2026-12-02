@@ -586,6 +586,7 @@ class ProjectIOMixin:
         self.setCursor(Qt.WaitCursor)
         QCoreApplication.processEvents()
 
+        export_ok = False
         try:
             self.set_canvas_progress(10, "Componiendo base...")
             full_base, _ = self._compose_active_base(for_export=True)
@@ -763,19 +764,8 @@ class ProjectIOMixin:
                 if not ok:
                     raise RuntimeError(desc)
                 self.log_message(f"Imagen PSD guardada en: {os.path.basename(p)} ({desc})")
-                QMessageBox.information(
-                    self, "Exportación a Photoshop (PSD)",
-                    f"Archivo PSD multicapa guardado con éxito:\n{p}\n\n"
-                    f"Capas generadas: {n_layers} (16-bit con Máscaras de Capa nativas)\n"
-                    f"Resolución: {w_full}x{h_full} px\n\n"
-                    f"Estructura del proyecto en Photoshop:\n"
-                    f"• 00 - Revelado Final (Referencia oculta para comparar)\n"
-                    f"• 04 - Suelo / Paisaje (con Máscara de Capa nativa de suelo)\n"
-                    f"• 03 - Estrellas (con Máscara de Capa nativa de cielo, modo Trama)\n"
-                    f"• 02 - Fondo Starless (con Máscara de Capa nativa de cielo)\n"
-                    f"• 01 - Imagen Base Revelada\n"
-                    f"• Perfil de color ICC incrustado ({target_cs.upper()})"
-                )
+                self.set_canvas_progress(100, f"PSD guardado: {os.path.basename(p)}")
+                export_ok = True
                 return
             elif ext in ['.jpg', '.jpeg']:
                 self.set_canvas_progress(75, "Guardando JPEG...")
@@ -814,15 +804,14 @@ class ProjectIOMixin:
             icc_desc_str = icc_labels.get(target_cs, "sRGB")
 
             self.log_message(f"Imagen guardada en: {os.path.basename(p)} ({desc} [{icc_desc_str}])")
-            QMessageBox.information(
-                self, "Exportación",
-                f"Guardada con éxito en resolución completa:\n{p}\n\nFormato: {desc} ({w_full}x{h_full} px)\nPerfil ICC: {icc_desc_str}"
-            )
+            self.set_canvas_progress(100, f"Imagen guardada: {os.path.basename(p)}")
+            export_ok = True
         except Exception as e:
             self.log_message(f"[ERROR EXPORT] Fallo al escribir el archivo: {e}")
             QMessageBox.critical(self, "Error de Exportación", f"Fallo al escribir el archivo:\n{e}")
         finally:
-            self.hide_canvas_progress()
+            if not export_ok:
+                self.hide_canvas_progress()
             self.unsetCursor()
 
     def export_web_image(self) -> None:
@@ -912,6 +901,7 @@ class ProjectIOMixin:
 
     def _do_save_project(self, filepath: str) -> bool:
         """Ejecuta la serialización y compresión del proyecto .devloom con barra de progreso en el pie del lienzo."""
+        save_ok = False
         try:
             self.setCursor(Qt.WaitCursor)
             self.log_message(f"--- Guardando proyecto: {os.path.basename(filepath)} ---")
@@ -977,6 +967,7 @@ class ProjectIOMixin:
                 self._update_project_ui_status()
                 self.log_message(f"✓ Proyecto guardado correctamente: {os.path.basename(filepath)}")
                 self.set_canvas_progress(100, "Proyecto guardado")
+                save_ok = True
                 return True
             else:
                 self.log_message("[ERROR] No se pudo guardar el archivo de proyecto.")
@@ -986,7 +977,8 @@ class ProjectIOMixin:
             QMessageBox.critical(self, "Error al guardar", f"Fallo al guardar el proyecto:\n{e}")
             return False
         finally:
-            self.hide_canvas_progress()
+            if not save_ok:
+                self.hide_canvas_progress()
             self.unsetCursor()
 
     def open_project_dialog(self):

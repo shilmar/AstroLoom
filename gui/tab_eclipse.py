@@ -2765,11 +2765,8 @@ class EclipseTab(QWidget):
         elif task_type == "export_coronal_psd":
             filepath, desc = result
             self.log(f"✓ {desc}")
-            QMessageBox.information(
-                self,
-                "Exportación PSD Exitosa",
-                f"Archivo PSD multicapa guardado con éxito:\n{filepath}\n\n{desc}"
-            )
+            if hasattr(self, 'canvas_footer'):
+                self.canvas_footer.set_progress(100, f"PSD guardado: {os.path.basename(filepath)}")
 
         elif task_type == "compute_coronal_stack":
             base_path, computed_layers = result
@@ -2856,10 +2853,8 @@ class EclipseTab(QWidget):
         try:
             desc = save_flat_image(path, img, fmt)
             self.log(f"Imagen guardada exitosamente ({desc}): {path}")
-            QMessageBox.information(
-                self, "Exportación Completada",
-                f"Imagen guardada con éxito en:\n{path}\n\nFormato: {desc} ({img.shape[1]}x{img.shape[0]} px)"
-            )
+            if hasattr(self, 'canvas_footer'):
+                self.canvas_footer.set_progress(100, f"Imagen guardada: {os.path.basename(path)}")
         except Exception as e:
             self.log(f"ERROR al guardar imagen: {e}")
             QMessageBox.critical(self, "Error de Exportación", f"No se pudo guardar la imagen:\n{e}")

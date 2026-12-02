@@ -1525,7 +1525,8 @@ class PanoramaTab(QWidget):
             h, w = img_to_save.shape[:2]
             mode_crop = "recortada" if is_cropped else "completa"
             self.log(f"Panorámica guardada exitosamente ({desc}, {mode_crop}, {w}x{h} px): {path}")
-            QMessageBox.information(self, "Panorámica Guardada", f"Panorámica guardada exitosamente en:\n{path}\n\nFormato: {desc} ({w}x{h} px)")
+            if hasattr(self, "canvas_footer"):
+                self.canvas_footer.set_progress(100, f"Panorámica guardada: {os.path.basename(path)}")
         except Exception as e:
             self.log(f"❌ [ERROR GUARDADO] No se pudo guardar la imagen: {e}")
             QMessageBox.critical(self, "Error al Guardar", f"No se pudo guardar la imagen:\n{e}")
@@ -1708,7 +1709,8 @@ class PanoramaTab(QWidget):
 
         if save_panorama_session(path, session_data):
             self.log(f"Sesión de panorámica guardada ({len(self.panels_metadata)} paneles): {path}")
-            QMessageBox.information(self, "Sesión Guardada", f"Sesión guardada en:\n{path}")
+            if hasattr(self, "canvas_footer"):
+                self.canvas_footer.set_progress(100, f"Sesión guardada: {os.path.basename(path)}")
         else:
             self.log(f"❌ [ERROR SESIÓN] No se pudo guardar la sesión en: {path}")
             QMessageBox.critical(self, "Error", "No se pudo guardar el archivo de sesión.")
