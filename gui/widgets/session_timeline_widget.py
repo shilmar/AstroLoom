@@ -1240,7 +1240,7 @@ class SessionTimelineWidget(QWidget):
                 border: 1px solid #334155;
                 border-radius: 4px;
                 padding: 4px;
-                font-size: 11px;
+                font-size: 12px;
             }
             QMenu::item:selected {
                 background-color: #3b82f6;

@@ -95,7 +95,7 @@ class EffectsPanel(QWidget):
         self.btn_orton_expand.setChecked(False)
         self.btn_orton_expand.setToolTip("Despliega los controles avanzados de radio, umbral de polvo, tinte cromático y modo de fusión.")
         self.btn_orton_expand.setStyleSheet(
-            "QPushButton { font-size: 11px; padding: 2px 6px; font-weight: bold; border-radius: 4px; background: #2c2c32; color: #a1a1aa; border: 1px solid #2e2e35; }"
+            "QPushButton { font-size: 12px; padding: 2px 6px; font-weight: bold; border-radius: 4px; background: #2c2c32; color: #a1a1aa; border: 1px solid #2e2e35; }"
             "QPushButton:hover { background: #3f3f46; color: #ffffff; }"
             "QPushButton:checked { background: rgba(47, 129, 247, 0.15); color: #2f81f7; border: 1px solid #2f81f7; }"
         )
@@ -220,7 +220,7 @@ class EffectsPanel(QWidget):
         self.btn_star_diff_expand.setChecked(False)
         self.btn_star_diff_expand.setToolTip("Despliega controles avanzados de radio de halo, umbral de magnitud, saturación espectral y modo de fusión.")
         self.btn_star_diff_expand.setStyleSheet(
-            "QPushButton { font-size: 11px; padding: 2px 6px; font-weight: bold; border-radius: 4px; background: #2c2c32; color: #a1a1aa; border: 1px solid #2e2e35; }"
+            "QPushButton { font-size: 12px; padding: 2px 6px; font-weight: bold; border-radius: 4px; background: #2c2c32; color: #a1a1aa; border: 1px solid #2e2e35; }"
             "QPushButton:hover { background: #3f3f46; color: #ffffff; }"
             "QPushButton:checked { background: rgba(47, 129, 247, 0.15); color: #2f81f7; border: 1px solid #2f81f7; }"
         )

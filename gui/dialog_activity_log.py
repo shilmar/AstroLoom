@@ -131,14 +131,14 @@ class ActivityLogDialog(QDialog):
         bottom_bar.setContentsMargins(4, 0, 4, 0)
 
         self.lbl_stats = QLabel("0 eventos")
-        self.lbl_stats.setStyleSheet("color: #78909c; font-size: 11px;")
+        self.lbl_stats.setStyleSheet("color: #78909c; font-size: 12px;")
         bottom_bar.addWidget(self.lbl_stats)
 
         bottom_bar.addStretch()
 
         self.chk_autoscroll = QCheckBox(tr("dialog.activity_log.autoscroll", "Autodesplazamiento"))
         self.chk_autoscroll.setChecked(True)
-        self.chk_autoscroll.setStyleSheet("color: #90a4ae; font-size: 11px;")
+        self.chk_autoscroll.setStyleSheet("color: #90a4ae; font-size: 12px;")
         bottom_bar.addWidget(self.chk_autoscroll)
 
         layout.addLayout(bottom_bar)

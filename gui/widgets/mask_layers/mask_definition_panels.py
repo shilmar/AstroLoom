@@ -151,7 +151,7 @@ class MaskDefinitionWidget(QGroupBox):
                 border: 1px solid #2f81f7;
                 border-radius: 4px;
                 padding: 5px;
-                font-size: 11px;
+                font-size: 12px;
                 font-weight: bold;
             }
             QPushButton:hover {
@@ -275,7 +275,7 @@ class MaskDefinitionWidget(QGroupBox):
 
         brush_toggle_qss = """
             QPushButton {
-                font-size: 11px;
+                font-size: 12px;
                 padding: 4px 8px;
                 font-weight: bold;
                 border-radius: 4px;
@@ -423,7 +423,7 @@ class MaskDefinitionWidget(QGroupBox):
                 border-radius: 4px;
                 padding: 4px 8px;
                 font-weight: bold;
-                font-size: 11px;
+                font-size: 12px;
             }
             QPushButton:hover { background-color: #3b4252; border-color: #ffd54f; color: #ffffff; }
             QPushButton:checked { background-color: #d97706; color: #ffffff; border: 1px solid #f59e0b; font-weight: bold; }
@@ -484,7 +484,7 @@ class MaskDefinitionWidget(QGroupBox):
 
         row_gnd_info = QHBoxLayout()
         self.lbl_gnd_desc = QLabel("Vinculada a la máscara de segmentación de suelo.")
-        self.lbl_gnd_desc.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px; font-style: italic;")
+        self.lbl_gnd_desc.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px; font-style: italic;")
         row_gnd_info.addWidget(self.lbl_gnd_desc, stretch=1)
 
         self.btn_ai_gnd_mask = QPushButton(" Detección IA")
@@ -551,7 +551,7 @@ class MaskDefinitionWidget(QGroupBox):
 
         self.chk_lin_symmetric = QCheckBox("Banda Simétrica (Lado A = Lado B)")
         self.chk_lin_symmetric.setChecked(True)
-        self.chk_lin_symmetric.setStyleSheet(f"color: {STATUS_INFO}; font-size: 11px;")
+        self.chk_lin_symmetric.setStyleSheet(f"color: {STATUS_INFO}; font-size: 12px;")
         self.chk_lin_symmetric.toggled.connect(self._on_linear_symmetric_toggled)
         refl_vbox.addWidget(self.chk_lin_symmetric)
 
@@ -881,7 +881,7 @@ class MaskDefinitionWidget(QGroupBox):
             menu = QMenu(self)
             menu.setStyleSheet("""
                 QMenu { background-color: #1a1e29; color: #e2e8f0; border: 1px solid #33384c; padding: 4px; }
-                QMenu::item { padding: 6px 20px; font-size: 11px; }
+                QMenu::item { padding: 6px 20px; font-size: 12px; }
                 QMenu::item:selected { background-color: #2b3245; color: #80d8ff; }
             """)
             act_master = None

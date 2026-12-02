@@ -71,7 +71,7 @@ class StretchingPanel(QWidget):
         self.btn_mode_mtf.setCheckable(True)
         self.btn_mode_mtf.setChecked(True)
         self.btn_mode_mtf.setStyleSheet(
-            "QPushButton { font-size: 11px; padding: 4px; font-weight: bold; border-radius: 4px; background: #262933; color: #cfd8dc; }"
+            "QPushButton { font-size: 12px; padding: 4px; font-weight: bold; border-radius: 4px; background: #262933; color: #cfd8dc; }"
             "QPushButton:checked { background: #3b4252; color: #80d8ff; border: 1px solid #80d8ff; }"
         )
         self.btn_mode_mtf.setToolTip("Estirado logarítmico rápido mediante Función de Transferencia de Medios Tonos (MTF)")
@@ -81,7 +81,7 @@ class StretchingPanel(QWidget):
         self.btn_mode_ghs.setIcon(get_icon("chart", color="#ffb74d", size=12))
         self.btn_mode_ghs.setCheckable(True)
         self.btn_mode_ghs.setStyleSheet(
-            "QPushButton { font-size: 11px; padding: 4px; font-weight: bold; border-radius: 4px; background: #262933; color: #cfd8dc; }"
+            "QPushButton { font-size: 12px; padding: 4px; font-weight: bold; border-radius: 4px; background: #262933; color: #cfd8dc; }"
             "QPushButton:checked { background: #3b4252; color: #ffb74d; border: 1px solid #ffb74d; }"
         )
         self.btn_mode_ghs.setToolTip("Estirado hiperbólico avanzado (GHS): máximo contraste en nebulosas protegiendo estrellas")
@@ -186,7 +186,7 @@ class StretchingPanel(QWidget):
         self.btn_ghs_luma.setCheckable(True)
         self.btn_ghs_luma.setChecked(True)
         self.btn_ghs_luma.setStyleSheet(
-            "QPushButton { font-size: 10px; padding: 3px; font-weight: bold; border-radius: 3px; background: #262933; color: #cfd8dc; }"
+            "QPushButton { font-size: 12px; padding: 3px; font-weight: bold; border-radius: 3px; background: #262933; color: #cfd8dc; }"
             "QPushButton:checked { background: #3b4252; color: #80d8ff; border: 1px solid #80d8ff; }"
         )
         self.btn_ghs_luma.setToolTip("Preserva la saturación natural y matices estirando solo la luminancia Rec.709")
@@ -196,7 +196,7 @@ class StretchingPanel(QWidget):
         self.btn_ghs_rgb.setIcon(get_icon("palette", color="#00e676", size=11))
         self.btn_ghs_rgb.setCheckable(True)
         self.btn_ghs_rgb.setStyleSheet(
-            "QPushButton { font-size: 10px; padding: 3px; font-weight: bold; border-radius: 3px; background: #262933; color: #cfd8dc; }"
+            "QPushButton { font-size: 12px; padding: 3px; font-weight: bold; border-radius: 3px; background: #262933; color: #cfd8dc; }"
             "QPushButton:checked { background: #3b4252; color: #00e676; border: 1px solid #00e676; }"
         )
         self.btn_ghs_rgb.setToolTip("Aplica la curva GHS uniformemente sobre los canales R, G y B")

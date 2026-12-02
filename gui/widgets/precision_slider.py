@@ -53,7 +53,7 @@ class PrecisionSpinBox(QDoubleSpinBox):
                     border: 1px solid {ACCENT_COBALT};
                     border-radius: 4px;
                     color: {STATUS_INFO};
-                    font-size: 11px;
+                    font-size: 12px;
                     font-weight: 600;
                     padding: 0px 4px;
                 }}
@@ -75,7 +75,7 @@ class PrecisionSpinBox(QDoubleSpinBox):
                     border: 1px solid {BORDER_BASE};
                     border-radius: 4px;
                     color: {TEXT_SECONDARY};
-                    font-size: 11px;
+                    font-size: 12px;
                     font-weight: 500;
                     padding: 0px 4px;
                 }}
@@ -257,11 +257,11 @@ class PrecisionSliderRow(QWidget):
         modified = (self.slider.value() != self.raw_default)
         if modified:
             self.lbl_dot.setStyleSheet("color: #3b82f6; font-size: 8px;")
-            self.lbl_title.setStyleSheet("color: #e4e4e7; font-weight: 600; font-size: 11px;")
+            self.lbl_title.setStyleSheet("color: #e4e4e7; font-weight: 600; font-size: 12px;")
             self.spin.set_modified(True)
         else:
             self.lbl_dot.setStyleSheet("color: transparent; font-size: 8px;")
-            self.lbl_title.setStyleSheet("color: #a1a1aa; font-weight: normal; font-size: 11px;")
+            self.lbl_title.setStyleSheet("color: #a1a1aa; font-weight: normal; font-size: 12px;")
             self.spin.set_modified(False)
 
     def set_track_gradient(self, gradient_css: str, add_page_css: Optional[str] = None) -> None:

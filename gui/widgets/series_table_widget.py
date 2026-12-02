@@ -331,7 +331,7 @@ class SeriesFilesTableWidget(QWidget):
         status_l.setSpacing(6)
 
         self.lbl_scan_status = QLabel("Extrayendo metadatos...")
-        self.lbl_scan_status.setStyleSheet("color: #90a4ae; font-size: 10px;")
+        self.lbl_scan_status.setStyleSheet("color: #90a4ae; font-size: 12px;")
         status_l.addWidget(self.lbl_scan_status)
 
         self.progress_bar = QProgressBar()

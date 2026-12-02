@@ -647,7 +647,7 @@ class CanvasToolsMixin:
                 border: 1px solid #2e7d32;
                 border-radius: 4px;
                 padding: 3px 8px;
-                font-size: 11px;
+                font-size: 12px;
                 font-weight: bold;
             }
             QPushButton:checked {
@@ -669,7 +669,7 @@ class CanvasToolsMixin:
                 border: 1px solid #c62828;
                 border-radius: 4px;
                 padding: 3px 8px;
-                font-size: 11px;
+                font-size: 12px;
                 font-weight: bold;
             }
             QPushButton:checked {
@@ -771,7 +771,7 @@ class CanvasToolsMixin:
                 border: 1px solid #ba68c8;
                 border-radius: 4px;
                 padding: 3px 12px;
-                font-size: 11px;
+                font-size: 12px;
             }
             QPushButton:hover {
                 background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #7b1fa2, stop:1 #9c27b0);
@@ -797,7 +797,7 @@ class CanvasToolsMixin:
                 border: 1px solid #26a69a;
                 border-radius: 4px;
                 padding: 3px 8px;
-                font-size: 11px;
+                font-size: 12px;
             }
             QPushButton:hover {
                 background-color: #00897b;
@@ -823,7 +823,7 @@ class CanvasToolsMixin:
                 border: 1px solid #0288d1;
                 border-radius: 4px;
                 padding: 3px 8px;
-                font-size: 11px;
+                font-size: 12px;
             }
             QPushButton:hover {
                 background-color: #0288d1;
@@ -851,7 +851,7 @@ class CanvasToolsMixin:
                 border: 1px solid #3b4252;
                 border-radius: 4px;
                 padding: 3px 10px;
-                font-size: 11px;
+                font-size: 12px;
             }
             QPushButton:hover {
                 background-color: #3b4252;
@@ -898,7 +898,7 @@ class CanvasToolsMixin:
                 border: 1px solid #4caf50;
                 border-radius: 4px;
                 padding: 3px 12px;
-                font-size: 11px;
+                font-size: 12px;
             }
             QPushButton:hover {
                 background-color: #388e3c;
@@ -1089,7 +1089,7 @@ class CanvasToolsMixin:
                 border: 1px solid #81c784;
                 border-radius: 4px;
                 padding: 4px 10px;
-                font-size: 11px;
+                font-size: 12px;
             }
             QPushButton:hover {
                 background-color: #388e3c;
@@ -1104,7 +1104,7 @@ class CanvasToolsMixin:
                 font-weight: normal;
                 border-radius: 4px;
                 padding: 4px 10px;
-                font-size: 11px;
+                font-size: 12px;
             }
             QPushButton:hover {
                 background-color: #3b4252;
@@ -1354,14 +1354,14 @@ class CanvasToolsMixin:
         if is_mask_present:
             desc = f"Máscara de suelo activa ({self._mask_source_name})" if self._mask_source_name else "Máscara de suelo activa"
             self.lbl_gnd_mask_status.setText(desc)
-            self.lbl_gnd_mask_status.setStyleSheet(f"color: {DOMAIN_GROUND}; font-size: 11px; font-weight: bold;")
+            self.lbl_gnd_mask_status.setStyleSheet(f"color: {DOMAIN_GROUND}; font-size: 12px; font-weight: bold;")
             if hasattr(self, 'btn_edit_ground_mask'):
                 self.btn_edit_ground_mask.setText("Editar Máscara...")
             if hasattr(self, 'btn_delete_mask'):
                 self.btn_delete_mask.setEnabled(True)
         else:
             self.lbl_gnd_mask_status.setText("Sin máscara de suelo activa")
-            self.lbl_gnd_mask_status.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px;")
+            self.lbl_gnd_mask_status.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
             if hasattr(self, 'btn_edit_ground_mask'):
                 self.btn_edit_ground_mask.setText("Crear Máscara Suelo...")
             if hasattr(self, 'btn_delete_mask'):
@@ -2238,26 +2238,26 @@ class CanvasToolsMixin:
         if hasattr(self, 'lbl_tool_badge'):
             if getattr(self.canvas, 'crop_mode', False):
                 self.lbl_tool_badge.setText("● Modo: Recortar y Nivelar (C)")
-                self.lbl_tool_badge.setStyleSheet("color: #f59e0b; font-size: 11px; font-weight: 600;")
+                self.lbl_tool_badge.setStyleSheet("color: #f59e0b; font-size: 12px; font-weight: 600;")
             elif getattr(self.canvas, 'enable_masking', False):
                 self.lbl_tool_badge.setText("● Modo: Máscara Suelo (M)")
-                self.lbl_tool_badge.setStyleSheet(f"color: {STATUS_SUCCESS}; font-size: 11px; font-weight: 600;")
+                self.lbl_tool_badge.setStyleSheet(f"color: {STATUS_SUCCESS}; font-size: 12px; font-weight: 600;")
             elif getattr(self.canvas, 'layer_brush_active', False):
                 self.lbl_tool_badge.setText("● Modo: Pincel de Máscara")
-                self.lbl_tool_badge.setStyleSheet("color: #a855f7; font-size: 11px; font-weight: 600;")
+                self.lbl_tool_badge.setStyleSheet("color: #a855f7; font-size: 12px; font-weight: 600;")
             elif getattr(self.canvas, 'eyedropper_active', False):
                 self.lbl_tool_badge.setText("● Modo: Pipeta de Muestreo (W)")
-                self.lbl_tool_badge.setStyleSheet("color: #ffd54f; font-size: 11px; font-weight: 600;")
+                self.lbl_tool_badge.setStyleSheet("color: #ffd54f; font-size: 12px; font-weight: 600;")
             elif getattr(self.canvas, 'magnifier_active', False):
                 self.lbl_tool_badge.setText("● Modo: Lupa de Inspección (Z)")
-                self.lbl_tool_badge.setStyleSheet(f"color: {STATUS_INFO}; font-size: 11px; font-weight: 600;")
+                self.lbl_tool_badge.setStyleSheet(f"color: {STATUS_INFO}; font-size: 12px; font-weight: 600;")
             elif getattr(self.canvas, 'split_view_enabled', False):
                 ori_txt = "Vertical" if self.canvas.split_orientation == "vertical" else "Horizontal"
                 self.lbl_tool_badge.setText(f"● Modo: Comparación Split ({ori_txt})")
-                self.lbl_tool_badge.setStyleSheet(f"color: {STATUS_INFO}; font-size: 11px; font-weight: 600;")
+                self.lbl_tool_badge.setStyleSheet(f"color: {STATUS_INFO}; font-size: 12px; font-weight: 600;")
             else:
                 self.lbl_tool_badge.setText("● Modo: Vista General")
-                self.lbl_tool_badge.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px; font-weight: 500;")
+                self.lbl_tool_badge.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px; font-weight: 500;")
 
         if hasattr(self, 'lbl_canvas_zoom'):
             zoom_txt = "Zoom 100% (1:1)" if self.is_zoomed_100 else "Ajustar (Fit)"

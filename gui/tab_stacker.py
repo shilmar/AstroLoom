@@ -178,7 +178,7 @@ class StackerTab(QWidget):
         proj_layout.setSpacing(8)
         
         self.lbl_session = QLabel("Sesión: Sin guardar")
-        self.lbl_session.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px; font-weight: bold;")
+        self.lbl_session.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px; font-weight: bold;")
         proj_layout.addWidget(self.lbl_session)
 
         btn_proj_row = QHBoxLayout()
@@ -251,7 +251,7 @@ class StackerTab(QWidget):
                 border: 1px solid {BORDER_BASE};
                 border-bottom: 2px solid transparent;
                 font-weight: 600;
-                font-size: 11px;
+                font-size: 12px;
                 margin-right: 2px;
                 border-top-left-radius: 4px;
                 border-top-right-radius: 4px;
@@ -387,7 +387,7 @@ class StackerTab(QWidget):
         row_cull_opts.addStretch(1)
 
         self.lbl_cull_summary = QLabel("")
-        self.lbl_cull_summary.setStyleSheet(f"font-size: 11px; color: {ACCENT_COBALT}; font-weight: bold;")
+        self.lbl_cull_summary.setStyleSheet(f"font-size: 12px; color: {ACCENT_COBALT}; font-weight: bold;")
         self.lbl_cull_summary.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         row_cull_opts.addWidget(self.lbl_cull_summary)
 
@@ -499,7 +499,7 @@ class StackerTab(QWidget):
             label_width=slider_lbl_w
         )
         self.lbl_sub_w_val = QLabel("5 tomas (+2.2x SNR, +1.2 EV)")
-        self.lbl_sub_w_val.setStyleSheet("color: #ffd54f; font-weight: bold; font-size: 11px; margin-left: 4px;")
+        self.lbl_sub_w_val.setStyleSheet("color: #ffd54f; font-weight: bold; font-size: 12px; margin-left: 4px;")
         self.slider_sub_w.valueChanged.connect(self._on_sub_w_slider_changed)
         sub_layout.addWidget(self.slider_sub_w)
         sub_layout.addWidget(self.lbl_sub_w_val)
@@ -508,7 +508,7 @@ class StackerTab(QWidget):
         row_sp = QHBoxLayout()
         row_sp.setSpacing(6)
         lbl_stride = QLabel("Paso:")
-        lbl_stride.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px;")
+        lbl_stride.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
         lbl_stride.setFixedWidth(lbl_w)
         self.combo_sub_stride = QComboBox()
         self.combo_sub_stride.addItem("1 toma (Vídeo fluido 24/30 fps)", 1)
@@ -521,7 +521,7 @@ class StackerTab(QWidget):
         row_wmode = QHBoxLayout()
         row_wmode.setSpacing(6)
         lbl_wmode = QLabel("Ponderación:")
-        lbl_wmode.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px;")
+        lbl_wmode.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
         lbl_wmode.setFixedWidth(lbl_w)
         self.combo_sub_weight = QComboBox()
         self.combo_sub_weight.addItem("Gaussiana (Máxima Nitidez Temporal)", "gaussian")
@@ -536,7 +536,7 @@ class StackerTab(QWidget):
         row_s_gnd = QHBoxLayout()
         row_s_gnd.setSpacing(6)
         lbl_s_gnd = QLabel("Suelo en Vídeo:")
-        lbl_s_gnd.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px;")
+        lbl_s_gnd.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
         lbl_s_gnd.setFixedWidth(lbl_w)
         self.combo_sub_ground = QComboBox()
         self.combo_sub_ground.addItem("Suelo Limpio Apilado (Trípode fijo)", "temporal_average")
@@ -550,7 +550,7 @@ class StackerTab(QWidget):
         row_vid = QHBoxLayout()
         row_vid.setSpacing(6)
         lbl_res = QLabel("Resolución:")
-        lbl_res.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px;")
+        lbl_res.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
         lbl_res.setFixedWidth(lbl_w)
         self.combo_sub_res = QComboBox()
         self.combo_sub_res.addItem("1080p Full HD", "1080p")
@@ -558,7 +558,7 @@ class StackerTab(QWidget):
         self.combo_sub_res.addItem("Original", "original")
 
         lbl_fps = QLabel("FPS:")
-        lbl_fps.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px;")
+        lbl_fps.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
         self.combo_sub_fps = QComboBox()
         self.combo_sub_fps.addItems(["24", "25", "30", "60"])
         self.combo_sub_fps.setCurrentText("24")
@@ -571,7 +571,7 @@ class StackerTab(QWidget):
 
         # 5. Casilla de exportación de cuadros
         self.chk_sub_save_frames = QCheckBox("Guardar también secuencia de imágenes (JPEG)")
-        self.chk_sub_save_frames.setStyleSheet("color: #b0bec5; font-size: 11px;")
+        self.chk_sub_save_frames.setStyleSheet("color: #b0bec5; font-size: 12px;")
         self.chk_sub_save_frames.setChecked(False)
         sub_layout.addWidget(self.chk_sub_save_frames)
 
@@ -604,7 +604,7 @@ class StackerTab(QWidget):
         row_col1.setSpacing(4)
 
         lbl_ag_rad = QLabel("Radio Frontera:")
-        lbl_ag_rad.setStyleSheet(f"font-size: 11px; color: {TEXT_SECONDARY};")
+        lbl_ag_rad.setStyleSheet(f"font-size: 12px; color: {TEXT_SECONDARY};")
         self.spin_ag_radius = QSpinBox()
         self.spin_ag_radius.setRange(5, 60)
         self.spin_ag_radius.setValue(25)
@@ -617,7 +617,7 @@ class StackerTab(QWidget):
 
         # Columna 2: Follaje (alineado con los dropdowns superiores)
         lbl_ag_sens = QLabel("Follaje:")
-        lbl_ag_sens.setStyleSheet(f"font-size: 11px; color: {TEXT_SECONDARY};")
+        lbl_ag_sens.setStyleSheet(f"font-size: 12px; color: {TEXT_SECONDARY};")
         self.combo_ag_sens = QComboBox()
         self.combo_ag_sens.addItem("Equilibrada (Recomendada)", 0.5)
         self.combo_ag_sens.addItem("Fino / Con Viento (Alta opacidad)", 0.8)
@@ -652,7 +652,7 @@ class StackerTab(QWidget):
 
         self.chk_linear_fit = QCheckBox("Normalización Fotométrica Lineal (Linear Fit)")
         self.chk_linear_fit.setChecked(True)
-        self.chk_linear_fit.setStyleSheet(f"color: {TEXT_PRIMARY}; font-weight: 600; font-size: 11px;")
+        self.chk_linear_fit.setStyleSheet(f"color: {TEXT_PRIMARY}; font-weight: 600; font-size: 12px;")
         self.chk_linear_fit.setToolTip(
             "Normaliza linealmente la mediana y dispersión del cielo de cada toma (I' = a·I + b) "
             "con respecto a la referencia antes del apilado Kappa-Sigma.\n"
@@ -662,7 +662,7 @@ class StackerTab(QWidget):
 
         self.chk_weighted_stack = QCheckBox("Ponderación por Calidad Estelar (Weighted Stacking)")
         self.chk_weighted_stack.setChecked(True)
-        self.chk_weighted_stack.setStyleSheet(f"color: {TEXT_PRIMARY}; font-weight: 600; font-size: 11px;")
+        self.chk_weighted_stack.setStyleSheet(f"color: {TEXT_PRIMARY}; font-weight: 600; font-size: 12px;")
         self.chk_weighted_stack.setToolTip(
             "Pondera cada fotograma en el apilado Kappa-Sigma según su nitidez (FWHM) y puntuación de calidad estelar.\n"
             "Las tomas más nítidas aportan mayor peso estadístico; las tomas con viento o peor foco aportan menos sin degradar el detalle."
@@ -746,7 +746,7 @@ class StackerTab(QWidget):
                 border: 1px solid #2e2e35; border-right: none;
                 border-top-left-radius: 4px; border-bottom-left-radius: 4px;
                 border-top-right-radius: 0px; border-bottom-right-radius: 0px;
-                font-size: 11px; font-weight: 600; padding: 2px 8px;
+                font-size: 12px; font-weight: 600; padding: 2px 8px;
             }
             QPushButton:hover { background-color: #26262D; color: #e4e4e7; }
             QPushButton:checked {
@@ -764,7 +764,7 @@ class StackerTab(QWidget):
                 border: 1px solid #2e2e35;
                 border-top-left-radius: 0px; border-bottom-left-radius: 0px;
                 border-top-right-radius: 4px; border-bottom-right-radius: 4px;
-                font-size: 11px; font-weight: 600; padding: 2px 8px;
+                font-size: 12px; font-weight: 600; padding: 2px 8px;
             }
             QPushButton:hover { background-color: #26262D; color: #e4e4e7; }
             QPushButton:checked {

@@ -191,14 +191,14 @@ class LensProfileWidget(QWidget):
 
         self.lbl_status = QLabel("Perfil: Sin tomas cargadas")
         self.lbl_status.setWordWrap(True)
-        self.lbl_status.setStyleSheet("color: #9aa5b4; font-size: 11px;")
+        self.lbl_status.setStyleSheet("color: #9aa5b4; font-size: 12px;")
         layout.addWidget(self.lbl_status)
 
         # Filtro por fabricante + botón importar .lcp
         filter_row = QHBoxLayout()
         filter_row.setSpacing(6)
         lbl_make = QLabel("Fabricante:")
-        lbl_make.setStyleSheet("font-size: 11px;")
+        lbl_make.setStyleSheet("font-size: 12px;")
         filter_row.addWidget(lbl_make)
 
         self.combo_make = QComboBox()

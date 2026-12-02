@@ -418,7 +418,7 @@ class MaskLayersWidget(QWidget):
         self.btn_sky_annot_menu = QPushButton(" Anotar")
         self.btn_sky_annot_menu.setIcon(get_icon("sparkles", size=13))
         self.btn_sky_annot_menu.setFixedHeight(26)
-        self.btn_sky_annot_menu.setStyleSheet("QPushButton { padding: 2px 8px; font-size: 11px; }")
+        self.btn_sky_annot_menu.setStyleSheet("QPushButton { padding: 2px 8px; font-size: 12px; }")
         self.btn_sky_annot_menu.setCursor(Qt.PointingHandCursor)
         self.btn_sky_annot_menu.setToolTip(
             "Resuelve el campo estelar (Plate Solving) y genera una capa con las constelaciones, estrellas y objetos Messier/NGC"
@@ -466,7 +466,7 @@ class MaskLayersWidget(QWidget):
         row_header.addStretch(1)
 
         lbl_vista = QLabel("Miniaturas:")
-        lbl_vista.setStyleSheet(f"font-size: 11px; color: {TEXT_MUTED};")
+        lbl_vista.setStyleSheet(f"font-size: 12px; color: {TEXT_MUTED};")
         row_header.addWidget(lbl_vista)
 
         self.btn_group_size = QButtonGroup(self)
@@ -480,7 +480,7 @@ class MaskLayersWidget(QWidget):
             btn.setStyleSheet("""
                 QPushButton {
                     background-color: #2c2c32; color: #a1a1aa; border: 1px solid #2e2e35;
-                    border-radius: 3px; font-size: 10px; font-weight: 600; padding: 0px;
+                    border-radius: 3px; font-size: 12px; font-weight: 600; padding: 0px;
                 }
                 QPushButton:hover { background-color: #383840; color: #ffffff; }
                 QPushButton:checked { background-color: #2f81f7; color: #ffffff; border-color: #2f81f7; font-weight: bold; }
@@ -580,7 +580,7 @@ class MaskLayersWidget(QWidget):
         row_blend.setSpacing(6)
 
         lbl_blend = QLabel("Modo de Fusión:")
-        lbl_blend.setStyleSheet("color: #b0bec5; font-size: 11px; font-weight: 600;")
+        lbl_blend.setStyleSheet("color: #b0bec5; font-size: 12px; font-weight: 600;")
         row_blend.addWidget(lbl_blend)
 
         self.combo_blend_mode = QComboBox()

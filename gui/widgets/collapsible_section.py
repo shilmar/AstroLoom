@@ -195,7 +195,7 @@ class CollapsibleSection(QWidget):
         self.lbl_badge.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Preferred)
         self.lbl_badge.setStyleSheet(
             f"background-color: {BG_CARD_HEADER}; border: 1px solid {BORDER_BASE}; border-radius: 4px; "
-            f"padding: 2px 6px; font-size: 11px; font-weight: bold; color: {self._domain_color}; margin-right: 4px;"
+            f"padding: 2px 6px; font-size: 12px; font-weight: bold; color: {self._domain_color}; margin-right: 4px;"
         )
         self.lbl_badge.setVisible(False)
         header_layout.addWidget(self.lbl_badge)
@@ -239,7 +239,7 @@ class CollapsibleSection(QWidget):
                 border: 1px solid #2f81f7;
                 border-radius: 8px;
                 color: #ffffff;
-                font-size: 10px;
+                font-size: 12px;
                 text-align: right;
                 padding-right: 3px;
                 padding-bottom: 1px;
@@ -386,7 +386,7 @@ class CollapsibleSection(QWidget):
             self.lbl_badge.setToolTip(text)
             self.lbl_badge.setStyleSheet(
                 f"background-color: {BG_CARD_HEADER}; border: 1px solid {BORDER_BASE}; border-radius: 4px; "
-                f"padding: 2px 6px; font-size: 11px; font-weight: bold; color: {badge_color}; margin-right: 4px;"
+                f"padding: 2px 6px; font-size: 12px; font-weight: bold; color: {badge_color}; margin-right: 4px;"
             )
             self.lbl_badge.setVisible(True)
         else:

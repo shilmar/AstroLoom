@@ -434,7 +434,7 @@ class MeteorTab(QWidget):
         mask_l.addLayout(row_mask_opts)
 
         self.lbl_mask_status = QLabel("Máscara: Ninguna (suelo no protegido)")
-        self.lbl_mask_status.setStyleSheet("color: #888888; font-size: 11px;")
+        self.lbl_mask_status.setStyleSheet("color: #888888; font-size: 12px;")
         mask_l.addWidget(self.lbl_mask_status)
 
         panel_layout.addWidget(sec_mask)
@@ -479,7 +479,7 @@ class MeteorTab(QWidget):
         det_l.addWidget(self.chk_filter_sat)
 
         self.lbl_scan_mask_info = QLabel("Máscara: Ninguna (escaneo en todo el encuadre)")
-        self.lbl_scan_mask_info.setStyleSheet("color: #888888; font-size: 11px;")
+        self.lbl_scan_mask_info.setStyleSheet("color: #888888; font-size: 12px;")
         det_l.addWidget(self.lbl_scan_mask_info)
 
         self.btn_scan = QPushButton("ESCANEAR SERIE DE METEOROS")
@@ -514,7 +514,7 @@ class MeteorTab(QWidget):
         rad_l.addWidget(self.chk_include_sporadics)
 
         self.lbl_radiant_info = QLabel("Radiante: No calculado (ejecuta el escaneo)")
-        self.lbl_radiant_info.setStyleSheet(f"color: {ACCENT_COBALT}; font-size: 11px; font-weight: bold;")
+        self.lbl_radiant_info.setStyleSheet(f"color: {ACCENT_COBALT}; font-size: 12px; font-weight: bold;")
         rad_l.addWidget(self.lbl_radiant_info)
 
         panel_layout.addWidget(sec_radiant)
@@ -624,7 +624,7 @@ class MeteorTab(QWidget):
         self.btn_view_composite.toggled.connect(self._on_toggle_view_composite)
 
         self.lbl_view_status = QLabel("")
-        self.lbl_view_status.setStyleSheet("color: #b0bec5; font-size: 11px;")
+        self.lbl_view_status.setStyleSheet("color: #b0bec5; font-size: 12px;")
         self.toolbar.add_widget(self.lbl_view_status)
 
         right_layout.addWidget(self.toolbar)
@@ -1520,10 +1520,10 @@ class MeteorTab(QWidget):
 
         if hasattr(self, 'lbl_mask_status'):
             self.lbl_mask_status.setText(txt)
-            self.lbl_mask_status.setStyleSheet(f"color: {color}; font-size: 11px; font-weight: bold;")
+            self.lbl_mask_status.setStyleSheet(f"color: {color}; font-size: 12px; font-weight: bold;")
         if hasattr(self, 'lbl_scan_mask_info'):
             self.lbl_scan_mask_info.setText(info_txt)
-            self.lbl_scan_mask_info.setStyleSheet(f"color: {color}; font-size: 11px; font-weight: bold;")
+            self.lbl_scan_mask_info.setStyleSheet(f"color: {color}; font-size: 12px; font-weight: bold;")
 
         self._update_canvas_mask_overlay()
         if source_name:

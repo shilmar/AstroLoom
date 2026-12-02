@@ -201,7 +201,7 @@ class CoronalStackDialog(QDialog):
             info_col.setSpacing(2)
             info_col.addWidget(chk)
             lbl_desc = QLabel(item["desc"])
-            lbl_desc.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px; margin-left: 20px; border: none; background: transparent;")
+            lbl_desc.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px; margin-left: 20px; border: none; background: transparent;")
             lbl_desc.setWordWrap(True)
             info_col.addWidget(lbl_desc)
             r_lay.addLayout(info_col, stretch=1)

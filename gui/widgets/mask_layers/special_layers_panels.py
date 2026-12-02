@@ -68,7 +68,7 @@ class RasterTransformPanel(QGroupBox):
                 border: 1px solid #2f81f7;
                 border-radius: 4px;
                 padding: 5px;
-                font-size: 11px;
+                font-size: 12px;
                 font-weight: bold;
             }
             QPushButton:hover { background-color: rgba(47, 129, 247, 0.22); border-color: #388bfd; }
@@ -91,7 +91,7 @@ class RasterTransformPanel(QGroupBox):
 
         self.chk_link_scales = QCheckBox("Vincular relación de aspecto (Escala X = Y)")
         self.chk_link_scales.setChecked(True)
-        self.chk_link_scales.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px; margin-top: 2px; margin-bottom: 2px;")
+        self.chk_link_scales.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px; margin-top: 2px; margin-bottom: 2px;")
         trans_layout.addWidget(self.chk_link_scales)
 
         self.row_trans_scale_x = PrecisionSliderRow("Escala X:", 10, 400, 100, scale=1.0, unit=" %", decimals=0, label_width=115)
@@ -280,7 +280,7 @@ class GroundSpecialPanel(QGroupBox):
         gnd_spec_layout.setSpacing(4)
 
         lbl_gnd_notice = QLabel("Ajustes lineales pre-estirado (EV lineal, sombras, anti-halo y reducción de ruido).")
-        lbl_gnd_notice.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px; font-style: italic;")
+        lbl_gnd_notice.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px; font-style: italic;")
         gnd_spec_layout.addWidget(lbl_gnd_notice)
 
         self.row_gnd_special_ev = PrecisionSliderRow("Exposición Suelo:", -200, 300, 0, scale=100.0, decimals=2, unit=" EV", force_sign=True, label_width=120)
@@ -314,7 +314,7 @@ class GroundSpecialPanel(QGroupBox):
         self.btn_gnd_ai_denoise.setStyleSheet("""
             QPushButton {
                 background-color: rgba(139, 92, 246, 0.12); color: #8B5CF6; border: 1px solid #8B5CF6;
-                border-radius: 3px; padding: 1px 6px; font-weight: bold; font-size: 10px;
+                border-radius: 3px; padding: 1px 6px; font-weight: bold; font-size: 12px;
             }
             QPushButton:hover { background-color: rgba(139, 92, 246, 0.22); border-color: #A78BFA; color: #ffffff; }
         """)
@@ -415,13 +415,13 @@ class GroundSpecialPanel(QGroupBox):
             self.btn_gnd_ai_denoise.setText("IA")
             self.btn_gnd_ai_denoise.setIcon(get_icon("check", color="#ffffff", size=11))
             self.btn_gnd_ai_denoise.setStyleSheet("""
-                QPushButton { background-color: #8B5CF6; color: #ffffff; border: 1px solid #8B5CF6; border-radius: 3px; padding: 1px 6px; font-weight: bold; font-size: 10px; }
+                QPushButton { background-color: #8B5CF6; color: #ffffff; border: 1px solid #8B5CF6; border-radius: 3px; padding: 1px 6px; font-weight: bold; font-size: 12px; }
             """)
         else:
             self.btn_gnd_ai_denoise.setText("IA")
             self.btn_gnd_ai_denoise.setIcon(get_icon("sparkles", color=DOMAIN_AI, size=11))
             self.btn_gnd_ai_denoise.setStyleSheet("""
-                QPushButton { background-color: rgba(139, 92, 246, 0.12); color: #8B5CF6; border: 1px solid #8B5CF6; border-radius: 3px; padding: 1px 6px; font-weight: bold; font-size: 10px; }
+                QPushButton { background-color: rgba(139, 92, 246, 0.12); color: #8B5CF6; border: 1px solid #8B5CF6; border-radius: 3px; padding: 1px 6px; font-weight: bold; font-size: 12px; }
                 QPushButton:hover { background-color: rgba(139, 92, 246, 0.22); border-color: #A78BFA; color: #ffffff; }
             """)
 
@@ -457,7 +457,7 @@ class StarsSpecialPanel(QGroupBox):
         )
 
         lbl_stars_notice = QLabel("Ajuste de densidad y presencia estelar separada.")
-        lbl_stars_notice.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px; font-style: italic;")
+        lbl_stars_notice.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px; font-style: italic;")
         stars_spec_layout.addWidget(lbl_stars_notice)
 
         self.row_stars_special = PrecisionSliderRow("Intensidad Estrellas:", 0, 200, 100, unit="%", label_width=130)
@@ -478,7 +478,7 @@ class StarsSpecialPanel(QGroupBox):
             }
             QGroupBox#sl_star_diff_box::title {
                 subcontrol-origin: margin; subcontrol-position: top left; left: 10px; top: 1px; padding: 1px 6px;
-                color: #e4e4e7; font-weight: bold; font-size: 10px; background-color: #1a1a1e; border: 1px solid #2e2e35; border-radius: 4px; text-transform: uppercase;
+                color: #e4e4e7; font-weight: bold; font-size: 11px; background-color: #1a1a1e; border: 1px solid #2e2e35; border-radius: 4px; text-transform: uppercase;
             }
         """)
         sl_sd_layout = QVBoxLayout(self.box_sl_star_diff)
@@ -521,7 +521,7 @@ class StarsSpecialPanel(QGroupBox):
         row_sd_mode.setContentsMargins(14, 0, 0, 0)
         lbl_sd_mode = QLabel("Fusión:")
         lbl_sd_mode.setFixedWidth(120)
-        lbl_sd_mode.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px;")
+        lbl_sd_mode.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
         row_sd_mode.addWidget(lbl_sd_mode)
         self.combo_sl_star_diff_mode = QComboBox()
         self.combo_sl_star_diff_mode.addItem("Trama (Velo Etéreo)", "screen")
@@ -636,7 +636,7 @@ class StarlessSpecialPanel(QGroupBox):
         sl_layout.setSpacing(4)
 
         lbl_sl_notice = QLabel("Ajustes avanzados para resaltar estructuras nebulares y contraste galáctico.")
-        lbl_sl_notice.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px; font-style: italic;")
+        lbl_sl_notice.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px; font-style: italic;")
         sl_layout.addWidget(lbl_sl_notice)
 
         self.row_sl_clarity = PrecisionSliderRow("Claridad (Gauss):", -200, 200, 0, scale=100.0, decimals=2, force_sign=True, label_width=130)
@@ -703,7 +703,7 @@ class StarlessSpecialPanel(QGroupBox):
         self.btn_sl_ai_denoise.setStyleSheet("""
             QPushButton {
                 background-color: rgba(139, 92, 246, 0.12); color: #8B5CF6; border: 1px solid #8B5CF6;
-                border-radius: 3px; padding: 1px 6px; font-weight: bold; font-size: 10px;
+                border-radius: 3px; padding: 1px 6px; font-weight: bold; font-size: 12px;
             }
             QPushButton:hover { background-color: rgba(139, 92, 246, 0.22); border-color: #A78BFA; color: #ffffff; }
         """)
@@ -759,7 +759,7 @@ class StarlessSpecialPanel(QGroupBox):
             }
             QGroupBox#sl_orton_box::title {
                 subcontrol-origin: margin; subcontrol-position: top left; left: 10px; top: 1px; padding: 1px 6px;
-                color: #e4e4e7; font-weight: bold; font-size: 10px; background-color: #1a1a1e; border: 1px solid #2e2e35; border-radius: 4px; text-transform: uppercase;
+                color: #e4e4e7; font-weight: bold; font-size: 11px; background-color: #1a1a1e; border: 1px solid #2e2e35; border-radius: 4px; text-transform: uppercase;
             }
         """)
         orton_layout = QVBoxLayout(self.box_sl_orton)
@@ -826,7 +826,7 @@ class StarlessSpecialPanel(QGroupBox):
         self.btn_sl_autostretch.setStyleSheet("""
             QPushButton {
                 background-color: rgba(47, 129, 247, 0.12); color: #2f81f7; border: 1px solid #2f81f7;
-                border-radius: 4px; padding: 6px 12px; font-weight: bold; font-size: 11px;
+                border-radius: 4px; padding: 6px 12px; font-weight: bold; font-size: 12px;
             }
             QPushButton:hover { background-color: rgba(47, 129, 247, 0.22); border-color: #388bfd; color: #ffffff; }
         """)
@@ -839,7 +839,7 @@ class StarlessSpecialPanel(QGroupBox):
         self.btn_sl_autostretch_expand.setChecked(False)
         self.btn_sl_autostretch_expand.setFixedSize(28, 28)
         self.btn_sl_autostretch_expand.setStyleSheet("""
-            QPushButton { font-size: 11px; padding: 2px; border-radius: 4px; background: #2c2c32; color: #e4e4e7; border: 1px solid #2e2e35; }
+            QPushButton { font-size: 12px; padding: 2px; border-radius: 4px; background: #2c2c32; color: #e4e4e7; border: 1px solid #2e2e35; }
             QPushButton:hover { background: #383840; border-color: #3f3f46; }
             QPushButton:checked { background: #2f81f7; color: #ffffff; border: 1px solid #2f81f7; }
         """)
@@ -867,7 +867,7 @@ class StarlessSpecialPanel(QGroupBox):
 
         self.chk_sl_as_unlinked = QCheckBox("Canales RGB independientes (neutraliza dominante)")
         self.chk_sl_as_unlinked.setChecked(True)
-        self.chk_sl_as_unlinked.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px; margin-left: 12px; margin-top: 2px;")
+        self.chk_sl_as_unlinked.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px; margin-left: 12px; margin-top: 2px;")
         w_as_layout.addWidget(self.chk_sl_as_unlinked)
 
         self.btn_sl_autostretch_expand.toggled.connect(self.w_sl_autostretch_advanced.setVisible)
@@ -951,13 +951,13 @@ class StarlessSpecialPanel(QGroupBox):
             self.btn_sl_ai_denoise.setText("IA")
             self.btn_sl_ai_denoise.setIcon(get_icon("check", color="#ffffff", size=11))
             self.btn_sl_ai_denoise.setStyleSheet("""
-                QPushButton { background-color: #8B5CF6; color: #ffffff; border: 1px solid #8B5CF6; border-radius: 3px; padding: 1px 6px; font-weight: bold; font-size: 10px; }
+                QPushButton { background-color: #8B5CF6; color: #ffffff; border: 1px solid #8B5CF6; border-radius: 3px; padding: 1px 6px; font-weight: bold; font-size: 12px; }
             """)
         else:
             self.btn_sl_ai_denoise.setText("IA")
             self.btn_sl_ai_denoise.setIcon(get_icon("sparkles", color=DOMAIN_AI, size=11))
             self.btn_sl_ai_denoise.setStyleSheet("""
-                QPushButton { background-color: rgba(139, 92, 246, 0.12); color: #8B5CF6; border: 1px solid #8B5CF6; border-radius: 3px; padding: 1px 6px; font-weight: bold; font-size: 10px; }
+                QPushButton { background-color: rgba(139, 92, 246, 0.12); color: #8B5CF6; border: 1px solid #8B5CF6; border-radius: 3px; padding: 1px 6px; font-weight: bold; font-size: 12px; }
                 QPushButton:hover { background-color: rgba(139, 92, 246, 0.22); border-color: #A78BFA; color: #ffffff; }
             """)
 

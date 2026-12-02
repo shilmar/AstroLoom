@@ -134,7 +134,7 @@ class SettingsTab(QWidget):
         title_vbox.addWidget(lbl_title)
 
         lbl_subtitle = QLabel("Gestión de directorios del proyecto, aceleración AI y parámetros de hardware.")
-        lbl_subtitle.setStyleSheet(f"font-size: 11px; color: {TEXT_SECONDARY};")
+        lbl_subtitle.setStyleSheet(f"font-size: 12px; color: {TEXT_SECONDARY};")
         title_vbox.addWidget(lbl_subtitle)
         header_layout.addLayout(title_vbox)
         header_layout.addStretch()
@@ -153,7 +153,7 @@ class SettingsTab(QWidget):
             vbox = QVBoxLayout()
             vbox.setSpacing(3)
             lbl = QLabel(label_text)
-            lbl.setStyleSheet(f"color: {TEXT_PRIMARY}; font-size: 11px; font-weight: 500;")
+            lbl.setStyleSheet(f"color: {TEXT_PRIMARY}; font-size: 12px; font-weight: 500;")
             vbox.addWidget(lbl)
 
             row = QHBoxLayout()
@@ -225,19 +225,19 @@ class SettingsTab(QWidget):
         card_ai_layout.setSpacing(6)
 
         lbl_ai_title = QLabel("Diagnóstico y Modelos de Inteligencia Artificial (ONNX):")
-        lbl_ai_title.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px; font-weight: 600;")
+        lbl_ai_title.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px; font-weight: 600;")
         card_ai_layout.addWidget(lbl_ai_title)
 
         self.lbl_sn_status = QLabel("")
-        self.lbl_sn_status.setStyleSheet("font-size: 11px;")
+        self.lbl_sn_status.setStyleSheet("font-size: 12px;")
         card_ai_layout.addWidget(self.lbl_sn_status)
 
         self.lbl_nafnet_status = QLabel("")
-        self.lbl_nafnet_status.setStyleSheet("font-size: 11px;")
+        self.lbl_nafnet_status.setStyleSheet("font-size: 12px;")
         card_ai_layout.addWidget(self.lbl_nafnet_status)
 
         self.lbl_skyseg_status = QLabel("")
-        self.lbl_skyseg_status.setStyleSheet("font-size: 11px;")
+        self.lbl_skyseg_status.setStyleSheet("font-size: 12px;")
         card_ai_layout.addWidget(self.lbl_skyseg_status)
 
         row_ai_btns = QHBoxLayout()
@@ -316,7 +316,7 @@ class SettingsTab(QWidget):
         # Perfil de color ICC incrustado
         row_icc = QHBoxLayout()
         lbl_icc = QLabel("Perfil de color ICC en TIFF:")
-        lbl_icc.setStyleSheet("color: #94a3b8; font-size: 11px;")
+        lbl_icc.setStyleSheet("color: #94a3b8; font-size: 12px;")
         lbl_icc.setFixedWidth(170)
         row_icc.addWidget(lbl_icc)
 
@@ -343,7 +343,7 @@ class SettingsTab(QWidget):
         # Idioma de la interfaz / Language
         row_lang = QHBoxLayout()
         lbl_lang = QLabel(tr("settings.language", "Idioma de la Interfaz:"))
-        lbl_lang.setStyleSheet("color: #94a3b8; font-size: 11px;")
+        lbl_lang.setStyleSheet("color: #94a3b8; font-size: 12px;")
         lbl_lang.setFixedWidth(170)
         row_lang.addWidget(lbl_lang)
 
@@ -395,7 +395,7 @@ class SettingsTab(QWidget):
         # Estrategia de almacenamiento intermedio
         row_storage = QHBoxLayout()
         lbl_strg = QLabel("Búfer intermedio:")
-        lbl_strg.setStyleSheet("color: #94a3b8; font-size: 11px;")
+        lbl_strg.setStyleSheet("color: #94a3b8; font-size: 12px;")
         lbl_strg.setFixedWidth(170)
         row_storage.addWidget(lbl_strg)
 
@@ -421,7 +421,7 @@ class SettingsTab(QWidget):
         # Estado de Aceleración Nativa Rust / Rayon
         row_rust = QHBoxLayout()
         lbl_rust_title = QLabel("Aceleración Nativa (Rust Rayon):")
-        lbl_rust_title.setStyleSheet("color: #94a3b8; font-size: 11px;")
+        lbl_rust_title.setStyleSheet("color: #94a3b8; font-size: 12px;")
         lbl_rust_title.setFixedWidth(180)
         row_rust.addWidget(lbl_rust_title)
 
@@ -434,7 +434,7 @@ class SettingsTab(QWidget):
         status_txt = "● Activa (Kernels nativos multihilo Rayon SIMD)" if HAS_RUST else "● Inactiva (Fallback a NumPy estándar)"
         status_color = "#4ade80" if HAS_RUST else "#94a3b8"
         lbl_rust_status = QLabel(status_txt)
-        lbl_rust_status.setStyleSheet(f"color: {status_color}; font-weight: 600; font-size: 11px;")
+        lbl_rust_status.setStyleSheet(f"color: {status_color}; font-weight: 600; font-size: 12px;")
         row_rust.addWidget(lbl_rust_status)
         row_rust.addStretch()
         perf_layout.addLayout(row_rust)
@@ -553,7 +553,7 @@ class SettingsTab(QWidget):
         row_author_title.addStretch()
 
         self.lbl_engine_badge = QLabel(f"AstroLoom v{APP_VERSION}")
-        self.lbl_engine_badge.setStyleSheet("color: #80d8ff; font-size: 11px; font-weight: bold;")
+        self.lbl_engine_badge.setStyleSheet("color: #80d8ff; font-size: 12px; font-weight: bold;")
         row_author_title.addWidget(self.lbl_engine_badge)
 
         author_layout.addLayout(row_author_title)
@@ -589,7 +589,7 @@ class SettingsTab(QWidget):
                     border: 1px solid {border_col};
                     border-radius: 4px;
                     padding: 2px 6px;
-                    font-size: 10px;
+                    font-size: 12px;
                     font-weight: bold;
                 }}
             """)
@@ -649,11 +649,11 @@ class SettingsTab(QWidget):
             sn_path = get_starnet_model_path()
             sz_mb = (os.path.getsize(sn_path) / (1024 * 1024)) if sn_path and os.path.exists(sn_path) else 0.0
             self.lbl_sn_status.setText(f"● StarNet v2 ONNX: Listo ({sz_mb:.1f} MB, GPU DirectML)")
-            self.lbl_sn_status.setStyleSheet("color: #4ade80; font-size: 11px; font-weight: 600;")
+            self.lbl_sn_status.setStyleSheet("color: #4ade80; font-size: 12px; font-weight: 600;")
             report.append(f"✓ StarNet v2 ONNX: {os.path.basename(sn_path)} ({sz_mb:.1f} MB) - Listo")
         else:
             self.lbl_sn_status.setText("○ StarNet v2: No instalado (descarga automática bajo demanda)")
-            self.lbl_sn_status.setStyleSheet("color: #94a3b8; font-size: 11px;")
+            self.lbl_sn_status.setStyleSheet("color: #94a3b8; font-size: 12px;")
             report.append("○ StarNet v2: No instalado (se descargará al usar en Revelador)")
 
         # 2. NAFNet Denoise
@@ -661,11 +661,11 @@ class SettingsTab(QWidget):
             naf_path = get_nafnet_model_path()
             sz_mb = (os.path.getsize(naf_path) / (1024 * 1024)) if naf_path and os.path.exists(naf_path) else 0.0
             self.lbl_nafnet_status.setText(f"● NAFNet Denoise AI: Listo ({sz_mb:.1f} MB, GPU DirectML)")
-            self.lbl_nafnet_status.setStyleSheet("color: #4ade80; font-size: 11px; font-weight: 600;")
+            self.lbl_nafnet_status.setStyleSheet("color: #4ade80; font-size: 12px; font-weight: 600;")
             report.append(f"✓ NAFNet Denoise: {os.path.basename(naf_path)} ({sz_mb:.1f} MB) - Listo")
         else:
             self.lbl_nafnet_status.setText("○ NAFNet Denoise AI: No instalado (descarga automática bajo demanda)")
-            self.lbl_nafnet_status.setStyleSheet("color: #94a3b8; font-size: 11px;")
+            self.lbl_nafnet_status.setStyleSheet("color: #94a3b8; font-size: 12px;")
             report.append("○ NAFNet Denoise: No instalado (se descargará al usar en Revelador)")
 
         # 3. SkySeg / AI Horizon
@@ -673,11 +673,11 @@ class SettingsTab(QWidget):
             sky_path = get_model_path()
             sz_mb = (os.path.getsize(sky_path) / (1024 * 1024)) if sky_path and os.path.exists(sky_path) else 0.0
             self.lbl_skyseg_status.setText(f"● SkySeg Horizon AI: Listo ({sz_mb:.1f} MB, GPU DirectML)")
-            self.lbl_skyseg_status.setStyleSheet("color: #4ade80; font-size: 11px; font-weight: 600;")
+            self.lbl_skyseg_status.setStyleSheet("color: #4ade80; font-size: 12px; font-weight: 600;")
             report.append(f"✓ SkySeg Horizon: {os.path.basename(sky_path)} ({sz_mb:.1f} MB) - Listo")
         else:
             self.lbl_skyseg_status.setText("○ SkySeg Horizon AI: No instalado (descarga automática bajo demanda)")
-            self.lbl_skyseg_status.setStyleSheet("color: #94a3b8; font-size: 11px;")
+            self.lbl_skyseg_status.setStyleSheet("color: #94a3b8; font-size: 12px;")
             report.append("○ SkySeg Horizon: No instalado (se descargará al usar en Revelador)")
 
         if show_dialog:

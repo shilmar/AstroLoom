@@ -588,13 +588,13 @@ class BlinkDialog(QDialog):
 
         # Parámetros clave de disparo (Velocidad · ISO)
         self.lbl_exif_badge = QLabel("")
-        self.lbl_exif_badge.setStyleSheet("color: #38bdf8; font-weight: 600; font-size: 11px; background-color: #0c1929; border: 1px solid #1e3a5f; border-radius: 4px; padding: 2px 8px;")
+        self.lbl_exif_badge.setStyleSheet("color: #38bdf8; font-weight: 600; font-size: 12px; background-color: #0c1929; border: 1px solid #1e3a5f; border-radius: 4px; padding: 2px 8px;")
         self.lbl_exif_badge.setVisible(False)
         h_layout.addWidget(self.lbl_exif_badge)
 
         # Badge de calidad óptica si ya fue analizada
         self.lbl_quality_badge = QLabel("")
-        self.lbl_quality_badge.setStyleSheet("color: #94a3b8; font-size: 11px; padding: 2px 6px;")
+        self.lbl_quality_badge.setStyleSheet("color: #94a3b8; font-size: 12px; padding: 2px 6px;")
         h_layout.addWidget(self.lbl_quality_badge)
 
         h_layout.addStretch()
@@ -648,7 +648,7 @@ class BlinkDialog(QDialog):
 
         side_hdr = QHBoxLayout()
         lbl_list_title = QLabel("Tomas del Eclipse" if is_eclipse else "Tomas de la Serie")
-        lbl_list_title.setStyleSheet("font-weight: bold; font-size: 11px; color: #cbd5e1;")
+        lbl_list_title.setStyleSheet("font-weight: bold; font-size: 12px; color: #cbd5e1;")
         side_hdr.addWidget(lbl_list_title)
         side_hdr.addStretch()
 
@@ -656,7 +656,7 @@ class BlinkDialog(QDialog):
         inc = total - len(self.excluded_files)
         term = "en collage" if is_eclipse else "activas"
         self.lbl_blink_summary = QLabel(f"{inc}/{total} {term}")
-        self.lbl_blink_summary.setStyleSheet("color: #94a3b8; font-size: 10px;")
+        self.lbl_blink_summary.setStyleSheet("color: #94a3b8; font-size: 12px;")
         side_hdr.addWidget(self.lbl_blink_summary)
         side_layout.addLayout(side_hdr)
 
@@ -732,7 +732,7 @@ class BlinkDialog(QDialog):
                 border: 1px solid {BORDER_BASE};
                 border-radius: 4px;
                 gridline-color: #1a1a1e;
-                font-size: 11px;
+                font-size: 12px;
             }}
             QTableWidget::item, QTableWidget::item:selected, QTableWidget::item:hover {{
                 background-color: transparent;
@@ -742,7 +742,7 @@ class BlinkDialog(QDialog):
                 background-color: {BG_PANEL};
                 color: #94a3b8;
                 padding: 2px 4px;
-                font-size: 10px;
+                font-size: 11px;
                 font-weight: 600;
                 border: 1px solid {BORDER_BASE};
             }}
@@ -808,7 +808,7 @@ class BlinkDialog(QDialog):
             legend_layout.setSpacing(10)
 
             lbl_leg_title = QLabel("Fases:")
-            lbl_leg_title.setStyleSheet("font-size: 10px; font-weight: bold; color: #94a3b8;")
+            lbl_leg_title.setStyleSheet("font-size: 12px; font-weight: bold; color: #94a3b8;")
             legend_layout.addWidget(lbl_leg_title)
 
             legend_items = [
@@ -820,7 +820,7 @@ class BlinkDialog(QDialog):
                 ("Disponible", "#64748b"),
             ]
             for label, col in legend_items:
-                dot = QLabel(f"<span style='color: {col}; font-size: 11px;'>■</span> <span style='color: #cbd5e1; font-size: 10px;'>{label}</span>")
+                dot = QLabel(f"<span style='color: {col}; font-size: 12px;'>■</span> <span style='color: #cbd5e1; font-size: 12px;'>{label}</span>")
                 legend_layout.addWidget(dot)
 
             legend_layout.addStretch()
@@ -1396,17 +1396,17 @@ class BlinkDialog(QDialog):
         if is_eclipse:
             if is_included:
                 self.btn_status_badge.setText("● EN COLLAGE [P]")
-                self.btn_status_badge.setStyleSheet(f"color: {STATUS_INFO}; background-color: rgba(47, 129, 247, 0.14); border: 1px solid {ACCENT_COBALT}; border-radius: 11px; padding: 2px 10px; font-weight: bold; font-size: 11px;")
+                self.btn_status_badge.setStyleSheet(f"color: {STATUS_INFO}; background-color: rgba(47, 129, 247, 0.14); border: 1px solid {ACCENT_COBALT}; border-radius: 11px; padding: 2px 10px; font-weight: bold; font-size: 12px;")
             else:
                 self.btn_status_badge.setText("○ DISPONIBLE [P]")
-                self.btn_status_badge.setStyleSheet(f"color: {TEXT_SECONDARY}; background-color: {BG_INPUT}; border: 1px solid {BORDER_BASE}; border-radius: 11px; padding: 2px 10px; font-weight: bold; font-size: 11px;")
+                self.btn_status_badge.setStyleSheet(f"color: {TEXT_SECONDARY}; background-color: {BG_INPUT}; border: 1px solid {BORDER_BASE}; border-radius: 11px; padding: 2px 10px; font-weight: bold; font-size: 12px;")
         else:
             if is_included:
                 self.btn_status_badge.setText("INCLUIDA [P]")
-                self.btn_status_badge.setStyleSheet(f"color: {STATUS_SUCCESS}; background-color: rgba(74, 222, 128, 0.12); border: 1px solid {STATUS_SUCCESS}; border-radius: 11px; padding: 2px 10px; font-weight: bold; font-size: 11px;")
+                self.btn_status_badge.setStyleSheet(f"color: {STATUS_SUCCESS}; background-color: rgba(74, 222, 128, 0.12); border: 1px solid {STATUS_SUCCESS}; border-radius: 11px; padding: 2px 10px; font-weight: bold; font-size: 12px;")
             else:
                 self.btn_status_badge.setText("DESCARTADA [X]")
-                self.btn_status_badge.setStyleSheet(f"color: {STATUS_ERROR}; background-color: rgba(248, 113, 113, 0.12); border: 1px solid {STATUS_ERROR}; border-radius: 11px; padding: 2px 10px; font-weight: bold; font-size: 11px;")
+                self.btn_status_badge.setStyleSheet(f"color: {STATUS_ERROR}; background-color: rgba(248, 113, 113, 0.12); border: 1px solid {STATUS_ERROR}; border-radius: 11px; padding: 2px 10px; font-weight: bold; font-size: 12px;")
 
         # Actualizar indicador en la tabla lateral
         if hasattr(self, 'table_blink') and self.table_blink.rowCount() > self.current_idx:

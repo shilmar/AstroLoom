@@ -358,7 +358,7 @@ class PresetCardWidget(QFrame):
                 border: 1px solid rgba(251, 191, 36, 0.35);
                 border-radius: 3px;
                 padding: 1px 5px;
-                font-size: 10px;
+                font-size: 12px;
                 font-weight: 700;
             """)
         elif getattr(self.preset, "requires_sky_mask", False):
@@ -369,7 +369,7 @@ class PresetCardWidget(QFrame):
                 border: 1px solid rgba(74, 222, 128, 0.35);
                 border-radius: 3px;
                 padding: 1px 5px;
-                font-size: 10px;
+                font-size: 12px;
                 font-weight: 700;
             """)
         else:
@@ -380,7 +380,7 @@ class PresetCardWidget(QFrame):
                 border: 1px solid rgba(47, 129, 247, 0.35);
                 border-radius: 3px;
                 padding: 1px 5px;
-                font-size: 10px;
+                font-size: 12px;
                 font-weight: 700;
             """)
         row_badges.addWidget(lbl_req)
@@ -394,7 +394,7 @@ class PresetCardWidget(QFrame):
                 border: 1px solid rgba(139, 92, 246, 0.35);
                 border-radius: 3px;
                 padding: 1px 5px;
-                font-size: 10px;
+                font-size: 12px;
                 font-weight: 700;
             """)
             row_badges.addWidget(lbl_layers_badge)
@@ -407,7 +407,7 @@ class PresetCardWidget(QFrame):
             border: 1px solid {BORDER_BASE};
             border-radius: 3px;
             padding: 1px 5px;
-            font-size: 10px;
+            font-size: 12px;
             font-weight: 600;
         """)
         row_badges.addWidget(lbl_orig)
@@ -423,7 +423,7 @@ class PresetCardWidget(QFrame):
 
         # 4. Categoría
         lbl_cat = QLabel(self.preset.category)
-        lbl_cat.setStyleSheet(f"font-size: 11px; color: {TEXT_SECONDARY};")
+        lbl_cat.setStyleSheet(f"font-size: 12px; color: {TEXT_SECONDARY};")
         layout.addWidget(lbl_cat)
         layout.addStretch()
 
@@ -696,7 +696,7 @@ class PresetManagerDialog(QDialog):
         detail_layout.setSpacing(8)
 
         lbl_sec_detail = QLabel("DETALLES DEL PRESET")
-        lbl_sec_detail.setStyleSheet(f"font-weight: 700; font-size: 11px; color: {TEXT_SECONDARY}; letter-spacing: 0.6px; border: none; background: transparent;")
+        lbl_sec_detail.setStyleSheet(f"font-weight: 700; font-size: 12px; color: {TEXT_SECONDARY}; letter-spacing: 0.6px; border: none; background: transparent;")
         detail_layout.addWidget(lbl_sec_detail)
 
         self.lbl_detail_name = QLabel("Selecciona un preset")
@@ -710,7 +710,7 @@ class PresetManagerDialog(QDialog):
             border: 1px solid {BORDER_BASE};
             border-radius: 4px;
             padding: 3px 8px;
-            font-size: 11px;
+            font-size: 12px;
             font-weight: 600;
             color: {STATUS_INFO};
         """)
@@ -729,7 +729,7 @@ class PresetManagerDialog(QDialog):
         reqs_layout.setSpacing(4)
 
         lbl_reqs_title = QLabel("REQUISITOS DE CAPAS")
-        lbl_reqs_title.setStyleSheet(f"font-size: 10px; font-weight: 700; color: {TEXT_MUTED}; letter-spacing: 0.5px; border: none; background: transparent;")
+        lbl_reqs_title.setStyleSheet(f"font-size: 12px; font-weight: 700; color: {TEXT_MUTED}; letter-spacing: 0.5px; border: none; background: transparent;")
         reqs_layout.addWidget(lbl_reqs_title)
 
         self.lbl_req_sky = QLabel("● Cielo/Suelo: No requerida")
@@ -756,7 +756,7 @@ class PresetManagerDialog(QDialog):
         int_layout.setSpacing(6)
 
         lbl_sec_int = QLabel("INTENSIDAD DEL PRESET")
-        lbl_sec_int.setStyleSheet(f"font-weight: 700; font-size: 11px; color: {TEXT_SECONDARY}; letter-spacing: 0.6px; border: none; background: transparent;")
+        lbl_sec_int.setStyleSheet(f"font-weight: 700; font-size: 12px; color: {TEXT_SECONDARY}; letter-spacing: 0.6px; border: none; background: transparent;")
         int_layout.addWidget(lbl_sec_int)
 
         row_int_hdr = QHBoxLayout()
@@ -792,7 +792,7 @@ class PresetManagerDialog(QDialog):
         scope_layout.setSpacing(5)
 
         lbl_sec_scope = QLabel("MODO DE APLICACIÓN")
-        lbl_sec_scope.setStyleSheet(f"font-weight: 700; font-size: 11px; color: {TEXT_SECONDARY}; letter-spacing: 0.6px; border: none; background: transparent;")
+        lbl_sec_scope.setStyleSheet(f"font-weight: 700; font-size: 12px; color: {TEXT_SECONDARY}; letter-spacing: 0.6px; border: none; background: transparent;")
         scope_layout.addWidget(lbl_sec_scope)
 
         self.scope_group = QButtonGroup(self)
@@ -839,7 +839,7 @@ class PresetManagerDialog(QDialog):
         # Barra inferior de cierre
         close_layout = QHBoxLayout()
         self.lbl_status = QLabel("")
-        self.lbl_status.setStyleSheet("color: #34d399; font-size: 11px; font-weight: 600;")
+        self.lbl_status.setStyleSheet("color: #34d399; font-size: 12px; font-weight: 600;")
         close_layout.addWidget(self.lbl_status)
         close_layout.addStretch()
         self.btn_close = QPushButton("Cerrar / Cancelar")

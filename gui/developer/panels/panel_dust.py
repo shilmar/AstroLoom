@@ -82,7 +82,7 @@ class DustPanel(QWidget):
         # 2. Selector de Modo de Curación
         row_mode = QHBoxLayout()
         lbl_m = QLabel("Modo:")
-        lbl_m.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px;")
+        lbl_m.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
         lbl_m.setFixedWidth(60)
         row_mode.addWidget(lbl_m)
 
@@ -120,7 +120,7 @@ class DustPanel(QWidget):
         # 4. Diagnóstico "Visualizar Manchas (A)"
         row_vis = QHBoxLayout()
         self.chk_visualize = QCheckBox("Visualizar Manchas (Paso Alto)")
-        self.chk_visualize.setStyleSheet(f"color: {TEXT_PRIMARY}; font-weight: bold; font-size: 11px;")
+        self.chk_visualize.setStyleSheet(f"color: {TEXT_PRIMARY}; font-weight: bold; font-size: 12px;")
         self.chk_visualize.setToolTip("Modo de inspección en blanco y negro de alto contraste para detectar motas invisibles a simple vista.")
         self.chk_visualize.toggled.connect(self._on_visualize_toggled)
         row_vis.addWidget(self.chk_visualize)
@@ -141,7 +141,7 @@ class DustPanel(QWidget):
 
         # 5. Estado y controles de manchas
         self.lbl_status = QLabel("0 manchas en la imagen")
-        self.lbl_status.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px; font-style: italic;")
+        self.lbl_status.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px; font-style: italic;")
         c_layout.addWidget(self.lbl_status)
 
         row_actions = QHBoxLayout()

@@ -103,7 +103,7 @@ class EclipseModeToggle(QWidget):
 
         tab_style = """
             QPushButton {
-                font-size: 11px;
+                font-size: 12px;
                 font-weight: bold;
                 padding: 7px 12px;
                 background-color: #1a1a1e;
@@ -741,7 +741,7 @@ class EclipseTab(QWidget):
         row_mask.addWidget(self.spin_mask_offset)
 
         self.lbl_mask_r_disp = QLabel("R_mask: 97.5 px")
-        self.lbl_mask_r_disp.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px; font-weight: bold;")
+        self.lbl_mask_r_disp.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px; font-weight: bold;")
         row_mask.addWidget(self.lbl_mask_r_disp)
         geom_layout.addLayout(row_mask)
 
@@ -857,7 +857,7 @@ class EclipseTab(QWidget):
             "Atenúa la caída abrupta de varianza distribuyendo el peso con la exposición más corta (AEL 1.4.0), "
             "eliminando discontinuidades y falsos anillos en las isófotas de transición."
         )
-        self.chk_gradual_handover.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px;")
+        self.chk_gradual_handover.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
         hdr_layout.addWidget(self.chk_gradual_handover)
 
         self.btn_fuse_hdr = QPushButton("FUSIONAR BRACKETING HDR")
@@ -874,7 +874,7 @@ class EclipseTab(QWidget):
         nrgf_layout = self.grp_nrgf.content_layout
 
         lbl_algo = QLabel("Algoritmo de Corona Solar:")
-        lbl_algo.setStyleSheet(f"font-weight: bold; color: {TEXT_PRIMARY}; font-size: 11px;")
+        lbl_algo.setStyleSheet(f"font-weight: bold; color: {TEXT_PRIMARY}; font-size: 12px;")
         nrgf_layout.addWidget(lbl_algo)
 
         self.combo_filter_algo = QComboBox()
@@ -896,7 +896,7 @@ class EclipseTab(QWidget):
             "Normaliza el detalle coronal anillo por anillo con mediana y MAD radiales continuas (AEL 1.3.4 / Issue #9), "
             "evitando la saturación a blanco/negro puro cerca del limbo solar."
         )
-        self.chk_detail_rings.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px;")
+        self.chk_detail_rings.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
         nrgf_layout.addWidget(self.chk_detail_rings)
 
         # 1. Contenedor Steerable G2
@@ -1019,7 +1019,7 @@ class EclipseTab(QWidget):
         self.chk_ls_prominences = QCheckBox("Proteger protuberancias H-alfa (anti-fantasmas)")
         self.chk_ls_prominences.setChecked(True)
         self.chk_ls_prominences.setToolTip("Enmascara el exceso cromático R/G en el limbo para evitar que protuberancias intensas creen réplicas oscuras (AEL 1.4.2).")
-        self.chk_ls_prominences.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px;")
+        self.chk_ls_prominences.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
         ls_box_layout.addWidget(self.chk_ls_prominences)
 
         self.slider_blend_ls = PrecisionSliderRow(
@@ -1293,13 +1293,13 @@ class EclipseTab(QWidget):
 
         self.chk_dark_protect_prom = QCheckBox("Proteger protuberancias en cavidades")
         self.chk_dark_protect_prom.setChecked(True)
-        self.chk_dark_protect_prom.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px;")
+        self.chk_dark_protect_prom.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
         self.chk_dark_protect_prom.setToolTip("Evita que las protuberancias de hidrógeno alfa sean atenuadas por el realce de estructuras oscuras.")
         nrgf_layout.addWidget(self.chk_dark_protect_prom)
 
         self.chk_proxy_preview = QCheckBox("Previsualización rápida Proxy 50% (4x más veloz)")
         self.chk_proxy_preview.setChecked(True)
-        self.chk_proxy_preview.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px;")
+        self.chk_proxy_preview.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
         self.chk_proxy_preview.setToolTip(
             "Ejecuta los filtros coronales sobre una matriz proxy al 50% para previsualizar y calibrar "
             "deslizadores con máxima fluidez. Pulsa 'RENDER FINAL 1:1' para procesar la resolución nativa completa."
@@ -1328,7 +1328,7 @@ class EclipseTab(QWidget):
             "✦ Algoritmos de corona inspirados en las investigaciones de M. Druckmüller y "
             "la librería Agentic-Eclipse-Library de Pere Guerra (PeterWar)."
         )
-        lbl_credits.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 10px; font-style: italic; padding: 4px 2px;")
+        lbl_credits.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px; font-style: italic; padding: 4px 2px;")
         lbl_credits.setWordWrap(True)
         lbl_credits.setToolTip(
             "Multi-scale Gaussian Normalization (MGN), balance de blancos coronal y "
@@ -1484,12 +1484,12 @@ class EclipseTab(QWidget):
         # Badge de modo y estado a la derecha
         self.lbl_mode_badge = QLabel("● Modo: Solar (HDR)")
         self.lbl_mode_badge.setStyleSheet(
-            "background-color: #222227; border: 1px solid #2e2e35; border-radius: 4px; padding: 2px 8px; color: #2f81f7; font-weight: bold; font-size: 11px;"
+            "background-color: #222227; border: 1px solid #2e2e35; border-radius: 4px; padding: 2px 8px; color: #2f81f7; font-weight: bold; font-size: 12px;"
         )
         self.toolbar.add_widget(self.lbl_mode_badge)
 
         self.lbl_canvas_status = QLabel("Listo.")
-        self.lbl_canvas_status.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px;")
+        self.lbl_canvas_status.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
         self.toolbar.add_widget(self.lbl_canvas_status)
 
         right_layout.addWidget(self.toolbar)
@@ -1762,7 +1762,7 @@ class EclipseTab(QWidget):
             if hasattr(self, "lbl_mode_badge"):
                 self.lbl_mode_badge.setText("● Modo: Solar (HDR)")
                 self.lbl_mode_badge.setStyleSheet(
-                    "background-color: #222227; border: 1px solid #2e2e35; border-radius: 4px; padding: 2px 8px; color: #2f81f7; font-weight: bold; font-size: 11px;"
+                    "background-color: #222227; border: 1px solid #2e2e35; border-radius: 4px; padding: 2px 8px; color: #2f81f7; font-weight: bold; font-size: 12px;"
                 )
         else:
             self.grp_hdr.set_title("3. Fusión HDR (Mertens Multiescala)")
@@ -1770,7 +1770,7 @@ class EclipseTab(QWidget):
             if hasattr(self, "lbl_mode_badge"):
                 self.lbl_mode_badge.setText("● Modo: Lunar (Mertens)")
                 self.lbl_mode_badge.setStyleSheet(
-                    "background-color: #222227; border: 1px solid #2e2e35; border-radius: 4px; padding: 2px 8px; color: #2f81f7; font-weight: bold; font-size: 11px;"
+                    "background-color: #222227; border: 1px solid #2e2e35; border-radius: 4px; padding: 2px 8px; color: #2f81f7; font-weight: bold; font-size: 12px;"
                 )
 
     def add_bracketing_paths(self, paths: list):

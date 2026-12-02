@@ -45,7 +45,7 @@ class CropToolbar(QWidget):
 
         # 2. Selector de Proporción (Aspect Ratio)
         lbl_prop = QLabel("Proporción:")
-        lbl_prop.setStyleSheet("color: #a1a1aa; font-size: 11px;")
+        lbl_prop.setStyleSheet("color: #a1a1aa; font-size: 12px;")
         tb_layout.addWidget(lbl_prop)
         self.combo_crop_ratio = QComboBox()
         self.combo_crop_ratio.setToolTip("Define la relación de aspecto del marco de recorte")
@@ -82,7 +82,7 @@ class CropToolbar(QWidget):
 
         # 4. Nivelación de Horizonte / Ángulo de rotación
         lbl_ang = self._make_resettable_label(QLabel("Ángulo:"), lambda: self.slider_crop_angle.setValue(0), "0.0°")
-        lbl_ang.setStyleSheet("color: #a1a1aa; font-size: 11px;")
+        lbl_ang.setStyleSheet("color: #a1a1aa; font-size: 12px;")
         tb_layout.addWidget(lbl_ang)
         self.slider_crop_angle = QSlider(Qt.Horizontal)
         self.slider_crop_angle.setRange(-450, 450)  # -45.0° a +45.0°
@@ -93,7 +93,7 @@ class CropToolbar(QWidget):
         tb_layout.addWidget(self.slider_crop_angle)
 
         self.lbl_crop_angle_val = QLabel("0.0°")
-        self.lbl_crop_angle_val.setStyleSheet("color: #2f81f7; font-weight: bold; min-width: 38px; font-size: 11px;")
+        self.lbl_crop_angle_val.setStyleSheet("color: #2f81f7; font-weight: bold; min-width: 38px; font-size: 12px;")
         tb_layout.addWidget(self.lbl_crop_angle_val)
 
         self.btn_crop_reset_angle = QPushButton("0°")
@@ -112,7 +112,7 @@ class CropToolbar(QWidget):
 
         # 5. Guías de composición
         lbl_gui = QLabel("Guías:")
-        lbl_gui.setStyleSheet("color: #a1a1aa; font-size: 11px;")
+        lbl_gui.setStyleSheet("color: #a1a1aa; font-size: 12px;")
         tb_layout.addWidget(lbl_gui)
         self.combo_crop_guides = QComboBox()
         self.combo_crop_guides.addItems([
@@ -125,7 +125,7 @@ class CropToolbar(QWidget):
 
         # 6. Etiqueta informativa de dimensiones
         self.lbl_crop_dimensions = QLabel("0 × 0 px")
-        self.lbl_crop_dimensions.setStyleSheet("color: #e4e4e7; font-weight: bold; font-size: 11px; margin-left: 4px;")
+        self.lbl_crop_dimensions.setStyleSheet("color: #e4e4e7; font-weight: bold; font-size: 12px; margin-left: 4px;")
         tb_layout.addWidget(self.lbl_crop_dimensions)
 
         tb_layout.addStretch()

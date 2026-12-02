@@ -89,7 +89,7 @@ def make_box_qss(obj_name: str, border_col: str, title_col: str, bg_col: str) ->
             border-radius: 4px;
             color: {title_col};
             font-weight: bold;
-            font-size: 10px;
+            font-size: 12px;
             text-transform: uppercase;
             letter-spacing: 0.5px;
         }}

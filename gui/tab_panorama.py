@@ -461,7 +461,7 @@ class PanoramaTab(QWidget):
         ingest_layout.addLayout(order_bar)
 
         self.lbl_ingest_summary = QLabel("0 paneles cargados.")
-        self.lbl_ingest_summary.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px;")
+        self.lbl_ingest_summary.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
         ingest_layout.addWidget(self.lbl_ingest_summary)
 
         # Controles de Modo Ráfaga / Apilar por tesela
@@ -718,7 +718,7 @@ class PanoramaTab(QWidget):
         self.chk_exposure_comp.setChecked(True)
         self.chk_vignette_auto = QCheckBox("Auto (Medir)")
         self.chk_vignette_auto.setChecked(True)
-        self.chk_vignette_auto.setStyleSheet(f"color: {TEXT_PRIMARY}; font-size: 11px;")
+        self.chk_vignette_auto.setStyleSheet(f"color: {TEXT_PRIMARY}; font-size: 12px;")
         self.chk_vignette_auto.setToolTip("Mide la caída real de luz del cielo a través de los paneles de la serie.")
         vig_header.addWidget(self.chk_exposure_comp)
         vig_header.addWidget(self.chk_vignette_auto)
@@ -816,7 +816,7 @@ class PanoramaTab(QWidget):
 
         self.lbl_status = QLabel("Listo para componer.")
         self.lbl_status.setWordWrap(True)
-        self.lbl_status.setStyleSheet("color: #b0bec5; font-size: 11px;")
+        self.lbl_status.setStyleSheet("color: #b0bec5; font-size: 12px;")
         proc_layout.addWidget(self.lbl_status)
 
         line = QFrame()
@@ -916,7 +916,7 @@ class PanoramaTab(QWidget):
 
         # Estadísticas y resolución a la derecha
         self.lbl_stats = QLabel("Sin panorámica generada")
-        self.lbl_stats.setStyleSheet("color: #2f81f7; font-size: 11px; font-weight: bold;")
+        self.lbl_stats.setStyleSheet("color: #2f81f7; font-size: 12px; font-weight: bold;")
         self.toolbar.add_widget(self.lbl_stats)
 
         right_layout.addWidget(self.toolbar)

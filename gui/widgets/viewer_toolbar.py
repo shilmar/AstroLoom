@@ -61,7 +61,8 @@ class ViewerToolbar(QWidget):
             self.btn_toggle_left_panel.setChecked(True)
             self.btn_toggle_left_panel.setCursor(Qt.PointingHandCursor)
             self.btn_toggle_left_panel.setToolTip("Ocultar / Mostrar panel lateral izquierdo (Atajo: F7 o [)")
-            self.btn_toggle_left_panel.setFixedSize(30, 26)
+            self.btn_toggle_left_panel.setAccessibleName("Alternar panel lateral izquierdo")
+            self.btn_toggle_left_panel.setFixedSize(30, 30)
             self.btn_toggle_left_panel.toggled.connect(self.left_panel_toggled.emit)
             self._layout.addWidget(self.btn_toggle_left_panel)
             self._add_separator()
@@ -69,7 +70,7 @@ class ViewerToolbar(QWidget):
         # 1. Selector de modo de visualización calibrada (Natural / Auto-MTF / Realce)
         if show_view_mode:
             lbl_v = QLabel("Visualización:")
-            lbl_v.setStyleSheet(f"font-weight: bold; color: {TEXT_CYAN}; font-size: 11px;")
+            lbl_v.setStyleSheet(f"font-weight: bold; color: {TEXT_CYAN}; font-size: 12px;")
             self._layout.addWidget(lbl_v)
 
             self.combo_view_mode = QComboBox()
@@ -154,7 +155,8 @@ class ViewerToolbar(QWidget):
             )
             self.btn_magnifier.setCheckable(True)
             self.btn_magnifier.setCursor(Qt.PointingHandCursor)
-            self.btn_magnifier.setFixedSize(30, 26)
+            self.btn_magnifier.setAccessibleName("Lupa de inspección")
+            self.btn_magnifier.setFixedSize(30, 30)
             self.btn_magnifier.setToolTip(
                 "Activa la lupa de inspección flotante sobre el cursor para examinar estrellas y ruido.\n"
                 "Regula el aumento con la rueda del ratón.\n"
@@ -179,7 +181,8 @@ class ViewerToolbar(QWidget):
             self.btn_toggle_right_panel.setChecked(True)
             self.btn_toggle_right_panel.setCursor(Qt.PointingHandCursor)
             self.btn_toggle_right_panel.setToolTip("Ocultar / Mostrar panel lateral derecho (Atajo: F8 o ])")
-            self.btn_toggle_right_panel.setFixedSize(30, 26)
+            self.btn_toggle_right_panel.setAccessibleName("Alternar panel lateral derecho")
+            self.btn_toggle_right_panel.setFixedSize(30, 30)
             self.btn_toggle_right_panel.toggled.connect(self.right_panel_toggled.emit)
             self._layout.addWidget(self.btn_toggle_right_panel)
 
@@ -281,7 +284,7 @@ class ViewerToolbar(QWidget):
                 border-radius: 4px;
                 padding: 3px 9px;
                 color: {TEXT_PRIMARY};
-                font-size: 11px;
+                font-size: 12px;
                 font-weight: bold;
             }}
             QPushButton:hover {{
@@ -304,7 +307,7 @@ class ViewerToolbar(QWidget):
                 border-radius: 4px;
                 padding: 2px 8px;
                 color: {TEXT_PRIMARY};
-                font-size: 11px;
+                font-size: 12px;
             }}
             QComboBox:hover {{
                 border-color: {TEXT_CYAN};
@@ -315,7 +318,7 @@ class ViewerToolbar(QWidget):
             }}
             QLabel {{
                 color: {TEXT_SECONDARY};
-                font-size: 11px;
+                font-size: 12px;
             }}
         """)
 
@@ -336,7 +339,7 @@ class CanvasFooterBar(QWidget):
 
         # 1. Indicador de Herramienta Activa (Pill badge)
         self.lbl_tool_badge = QLabel("● Modo: Vista General")
-        self.lbl_tool_badge.setStyleSheet("color: #38bdf8; font-size: 11px; font-weight: 600;")
+        self.lbl_tool_badge.setStyleSheet("color: #38bdf8; font-size: 12px; font-weight: 600;")
         layout.addWidget(self.lbl_tool_badge)
 
         # Separador vertical
@@ -347,7 +350,7 @@ class CanvasFooterBar(QWidget):
 
         # 2. Información de Zoom
         self.lbl_canvas_zoom = QLabel("Zoom: Ajustar (Fit)")
-        self.lbl_canvas_zoom.setStyleSheet("color: #94a3b8; font-size: 11px;")
+        self.lbl_canvas_zoom.setStyleSheet("color: #94a3b8; font-size: 12px;")
         layout.addWidget(self.lbl_canvas_zoom)
 
         # Espaciador elástico
@@ -366,7 +369,7 @@ class CanvasFooterBar(QWidget):
                 background-color: #0b0f19;
                 text-align: center;
                 color: #e2e8f0;
-                font-size: 10px;
+                font-size: 12px;
                 font-weight: 600;
             }
             QProgressBar::chunk {
@@ -378,7 +381,7 @@ class CanvasFooterBar(QWidget):
 
         # 4. Metadatos de la Imagen (Resolución, MP, Profundidad, Espacio de Color)
         self.lbl_canvas_info = QLabel("Sin imagen cargada")
-        self.lbl_canvas_info.setStyleSheet("color: #94a3b8; font-size: 11px;")
+        self.lbl_canvas_info.setStyleSheet("color: #94a3b8; font-size: 12px;")
         layout.addWidget(self.lbl_canvas_info)
 
     def set_zoom_text(self, text: str) -> None:

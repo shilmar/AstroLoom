@@ -56,7 +56,7 @@ class GroundSkyPanel(QWidget):
         # 1. Estado de la Máscara de Suelo
         row_mask_status = QHBoxLayout()
         self.lbl_gnd_mask_status = QLabel("Sin máscara de suelo activa")
-        self.lbl_gnd_mask_status.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px;")
+        self.lbl_gnd_mask_status.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
         row_mask_status.addWidget(self.lbl_gnd_mask_status, stretch=1)
         gnd_tone_layout.addLayout(row_mask_status)
 
@@ -73,7 +73,7 @@ class GroundSkyPanel(QWidget):
                 border: 1px solid #2f81f7;
                 border-radius: 4px;
                 padding: 4px 12px;
-                font-size: 11px;
+                font-size: 12px;
             }
             QPushButton:hover {
                 background-color: rgba(47, 129, 247, 0.22);
@@ -102,7 +102,7 @@ class GroundSkyPanel(QWidget):
                 border: 1px solid #2e2e35;
                 border-radius: 4px;
                 padding: 4px 8px;
-                font-size: 11px;
+                font-size: 12px;
                 font-weight: 500;
             }
             QPushButton:hover {
@@ -126,7 +126,7 @@ class GroundSkyPanel(QWidget):
                 border: 1px solid #2e2e35;
                 border-radius: 4px;
                 padding: 4px 8px;
-                font-size: 11px;
+                font-size: 12px;
             }
             QPushButton:checked {
                 background-color: #2f81f7;
@@ -153,7 +153,7 @@ class GroundSkyPanel(QWidget):
                 border: 1px solid #2e2e35;
                 border-radius: 4px;
                 padding: 4px 8px;
-                font-size: 11px;
+                font-size: 12px;
             }
             QPushButton:hover {
                 background-color: #383840;
@@ -178,7 +178,7 @@ class GroundSkyPanel(QWidget):
             "Si tu toma no contiene paisaje (solo cielo / cielo profundo), puedes ignorar este paso."
         )
         self.lbl_gnd_tip.setWordWrap(True)
-        self.lbl_gnd_tip.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 10px; line-height: 1.3;")
+        self.lbl_gnd_tip.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px; line-height: 1.3;")
         gnd_tone_layout.addWidget(self.lbl_gnd_tip)
 
         # 5. Tarjeta informativa de la Capa de Suelo en el gestor
@@ -200,7 +200,7 @@ class GroundSkyPanel(QWidget):
             "en la Capa de Suelo dentro del Gestor de Capas."
         )
         self.lbl_gnd_info.setWordWrap(True)
-        self.lbl_gnd_info.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 10px; line-height: 1.3;")
+        self.lbl_gnd_info.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px; line-height: 1.3;")
         layout_card_gnd.addWidget(self.lbl_gnd_info)
 
         gnd_tone_layout.addWidget(self.card_gnd_info)
@@ -264,13 +264,13 @@ class GroundSkyPanel(QWidget):
         if has_mask:
             desc = f"Máscara activa ({source_name})" if source_name else "Máscara de suelo activa"
             self.lbl_gnd_mask_status.setText(f"● {desc}")
-            self.lbl_gnd_mask_status.setStyleSheet(f"color: {DOMAIN_GROUND}; font-size: 11px; font-weight: bold;")
+            self.lbl_gnd_mask_status.setStyleSheet(f"color: {DOMAIN_GROUND}; font-size: 12px; font-weight: bold;")
             self.btn_edit_ground_mask.setText("Refinar Pincel (M)")
             self.btn_delete_mask.setEnabled(True)
             self.btn_overlay_mask.setEnabled(True)
         else:
             self.lbl_gnd_mask_status.setText("Sin máscara de suelo (Todo cielo)")
-            self.lbl_gnd_mask_status.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 11px;")
+            self.lbl_gnd_mask_status.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px;")
             self.btn_edit_ground_mask.setText("Pintar en Lienzo (M)")
             self.btn_delete_mask.setEnabled(False)
             self.btn_overlay_mask.setEnabled(False)

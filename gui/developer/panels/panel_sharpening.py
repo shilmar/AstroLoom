@@ -120,7 +120,7 @@ class SharpeningPanel(QWidget):
         row_scope.setSpacing(6)
         lbl_scope = QLabel("Ámbito:")
         lbl_scope.setFixedWidth(60)
-        lbl_scope.setStyleSheet("color: #94a3b8; font-size: 11px;")
+        lbl_scope.setStyleSheet("color: #94a3b8; font-size: 12px;")
         row_scope.addWidget(lbl_scope)
 
         self.combo_scope = QComboBox()
@@ -133,7 +133,7 @@ class SharpeningPanel(QWidget):
 
         # --- Subsección: Ondículas Multiescala (Wavelets B3-Spline) ---
         sep_wavelets = QLabel("Realce Multiescala por Ondículas (B3-Spline):")
-        sep_wavelets.setStyleSheet("color: #94a3b8; font-size: 11px; font-weight: 600; margin-top: 8px; margin-bottom: 2px;")
+        sep_wavelets.setStyleSheet("color: #94a3b8; font-size: 12px; font-weight: 600; margin-top: 8px; margin-bottom: 2px;")
         content_layout.addWidget(sep_wavelets)
 
         # 6. Estructura Ondículas (-100 a +100 -> -1.00 a +1.00)

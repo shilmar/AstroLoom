@@ -228,7 +228,7 @@ class StartrailsTab(QWidget):
                 border: 1px solid {BORDER_BASE};
                 border-bottom: 2px solid transparent;
                 font-weight: 600;
-                font-size: 11px;
+                font-size: 12px;
                 margin-right: 2px;
                 border-top-left-radius: 4px;
                 border-top-right-radius: 4px;
@@ -264,7 +264,7 @@ class StartrailsTab(QWidget):
         tab_lights_layout.addWidget(self.table_widget_lights)
 
         self.lbl_files_summary = QLabel("0 tomas cargadas")
-        self.lbl_files_summary.setStyleSheet("color: #2f81f7; font-weight: bold; font-size: 11px;")
+        self.lbl_files_summary.setStyleSheet("color: #2f81f7; font-weight: bold; font-size: 12px;")
         tab_lights_layout.addWidget(self.lbl_files_summary)
 
         self.tabs_files.addTab(tab_lights, get_icon("star", size=14, color="#a1a1aa"), "Lights")
@@ -285,7 +285,7 @@ class StartrailsTab(QWidget):
         tab_darks_layout.addWidget(self.table_widget_darks)
 
         self.lbl_darks_count = QLabel("0 darks cargados")
-        self.lbl_darks_count.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px;")
+        self.lbl_darks_count.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
         tab_darks_layout.addWidget(self.lbl_darks_count)
 
         self.tabs_files.addTab(tab_darks, get_icon("moon", size=14, color="#a1a1aa"), "Darks")
@@ -306,7 +306,7 @@ class StartrailsTab(QWidget):
         tab_flats_layout.addWidget(self.table_widget_flats)
 
         self.lbl_flats_count = QLabel("0 flats cargados")
-        self.lbl_flats_count.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px;")
+        self.lbl_flats_count.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
         tab_flats_layout.addWidget(self.lbl_flats_count)
 
         self.tabs_files.addTab(tab_flats, get_icon("sun", size=14, color="#a1a1aa"), "Flats")
@@ -468,7 +468,7 @@ class StartrailsTab(QWidget):
         gaps_layout.addWidget(self.slider_gap_radius)
 
         lbl_gap_hint = QLabel("Nota: 1–2 px cierra huecos sin engrosar trazas; valores mayores ensanchan las estrellas.")
-        lbl_gap_hint.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 10px; font-style: italic;")
+        lbl_gap_hint.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px; font-style: italic;")
         lbl_gap_hint.setWordWrap(True)
         gaps_layout.addWidget(lbl_gap_hint)
 
@@ -597,7 +597,7 @@ class StartrailsTab(QWidget):
         gnd_sub_layout.addLayout(row_mask_btns)
 
         self.lbl_mask_status = QLabel("Sin máscara de horizonte asignada")
-        self.lbl_mask_status.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px;")
+        self.lbl_mask_status.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
         gnd_sub_layout.addWidget(self.lbl_mask_status)
 
         # Suavizado de bordes (Feathering)
@@ -669,7 +669,7 @@ class StartrailsTab(QWidget):
 
         # Exportar fotogramas individuales
         self.chk_tl_save_frames = QCheckBox("Exportar fotogramas secuenciales (.jpg)")
-        self.chk_tl_save_frames.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px;")
+        self.chk_tl_save_frames.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
         self.chk_tl_save_frames.setToolTip(
             "Guarda cada paso de la acumulación como una imagen JPG numerada en una subcarpeta,\n"
             "útil para edición manual en Premiere, DaVinci Resolve o After Effects."
@@ -679,7 +679,7 @@ class StartrailsTab(QWidget):
         # Destino del vídeo
         row_dest = QHBoxLayout()
         self.lbl_tl_path = QLabel("Destino: Automático (junto a las tomas)")
-        self.lbl_tl_path.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 10px;")
+        self.lbl_tl_path.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
         self.lbl_tl_path.setWordWrap(True)
         self.btn_tl_dest = QPushButton("Cambiar Destino...")
         self.btn_tl_dest.setIcon(get_icon("folder", size=12, color="#a1a1aa"))
@@ -784,7 +784,7 @@ class StartrailsTab(QWidget):
         self.toolbar.view_mode_changed.connect(self._on_view_mode_changed)
 
         self.lbl_view_status = QLabel("")
-        self.lbl_view_status.setStyleSheet("color: #b0bec5; font-size: 11px;")
+        self.lbl_view_status.setStyleSheet("color: #b0bec5; font-size: 12px;")
         self.toolbar.add_widget(self.lbl_view_status)
 
         self.canvas = MaskCanvas(self, enable_masking=False)
@@ -989,7 +989,7 @@ class StartrailsTab(QWidget):
         self.btn_play_timelapse.setEnabled(False)
         self.btn_apply_color_live.setEnabled(False)
         self.lbl_tl_path.setText("Destino: Automático (junto a las tomas)")
-        self.lbl_tl_path.setStyleSheet("color: #90a4ae; font-size: 10px;")
+        self.lbl_tl_path.setStyleSheet("color: #90a4ae; font-size: 12px;")
         self.log("Lista de tomas vaciada y máscara reiniciada.")
 
     def _update_files_summary(self) -> None:
@@ -1009,12 +1009,12 @@ class StartrailsTab(QWidget):
     def _on_darks_files_changed(self, files: List[str]) -> None:
         count = len(files)
         self.lbl_darks_count.setText(f"{count} darks cargados")
-        self.lbl_darks_count.setStyleSheet("color: #a5d6a7; font-weight: bold; font-size: 11px;" if count > 0 else f"color: {TEXT_SECONDARY}; font-size: 11px;")
+        self.lbl_darks_count.setStyleSheet("color: #a5d6a7; font-weight: bold; font-size: 12px;" if count > 0 else f"color: {TEXT_SECONDARY}; font-size: 12px;")
 
     def _on_flats_files_changed(self, files: List[str]) -> None:
         count = len(files)
         self.lbl_flats_count.setText(f"{count} flats cargados")
-        self.lbl_flats_count.setStyleSheet("color: #a5d6a7; font-weight: bold; font-size: 11px;" if count > 0 else f"color: {TEXT_SECONDARY}; font-size: 11px;")
+        self.lbl_flats_count.setStyleSheet("color: #a5d6a7; font-weight: bold; font-size: 12px;" if count > 0 else f"color: {TEXT_SECONDARY}; font-size: 12px;")
         if hasattr(self, "lens_widget"):
             self.lens_widget.set_has_master_flat(count > 0)
 
@@ -1387,10 +1387,10 @@ class StartrailsTab(QWidget):
         if self.current_mask is not None:
             h, w = self.current_mask.shape[:2]
             self.lbl_mask_status.setText(f"Máscara activa ({w}x{h} px)")
-            self.lbl_mask_status.setStyleSheet("color: #2f81f7; font-weight: bold; font-size: 11px;")
+            self.lbl_mask_status.setStyleSheet("color: #2f81f7; font-weight: bold; font-size: 12px;")
         else:
             self.lbl_mask_status.setText("Sin máscara de horizonte asignada")
-            self.lbl_mask_status.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px;")
+            self.lbl_mask_status.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
 
     def _on_show_mask_toggled(self, checked: bool) -> None:
         """Muestra u oculta la máscara superpuesta en el visor."""
@@ -1647,7 +1647,7 @@ class StartrailsTab(QWidget):
         if path:
             self.timelapse_custom_path = path
             self.lbl_tl_path.setText(f"Destino: {os.path.basename(path)}")
-            self.lbl_tl_path.setStyleSheet("color: #81c784; font-size: 10px; font-weight: bold;")
+            self.lbl_tl_path.setStyleSheet("color: #81c784; font-size: 12px; font-weight: bold;")
             self.lbl_tl_path.setToolTip(path)
 
     def _on_play_timelapse_clicked(self) -> None:

@@ -97,7 +97,7 @@ class ColorWbPanel(QWidget):
                 border-radius: 4px;
                 padding: 4px 8px;
                 font-weight: 500;
-                font-size: 11px;
+                font-size: 12px;
             }
             QPushButton:hover {
                 background-color: #3f3f46;
@@ -139,7 +139,7 @@ class ColorWbPanel(QWidget):
         wb_layout.addLayout(row_pcc)
 
         self.lbl_pcc_status = QLabel("PCC: Inactivo (Ganancias 1.000)")
-        self.lbl_pcc_status.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px;")
+        self.lbl_pcc_status.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
         wb_layout.addWidget(self.lbl_pcc_status)
 
         self.sec_wb.set_content_widget(w_wb)
@@ -209,7 +209,7 @@ class ColorWbPanel(QWidget):
             "Elimina el exceso de verde del sensor (SCNR) y desatura halos magenta en estrellas causados por aberración cromática en objetivos luminosos."
         )
         lbl_chroma_hint.setWordWrap(True)
-        lbl_chroma_hint.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 10px; line-height: 1.3;")
+        lbl_chroma_hint.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px; line-height: 1.3;")
         chroma_layout.addWidget(lbl_chroma_hint)
 
         self.row_scnr_green = PrecisionSliderRow("Reducción Verde (SCNR):", 0, 100, 0, scale=1.0, decimals=0, unit="%", label_width=145)
@@ -266,7 +266,7 @@ class ColorWbPanel(QWidget):
             "Para fotografía de paisaje y Vía Láctea RGB estándar, mantener en 'Desactivado (RGB)'."
         )
         lbl_db_hint.setWordWrap(True)
-        lbl_db_hint.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 10px; line-height: 1.3;")
+        lbl_db_hint.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px; line-height: 1.3;")
         db_layout.addWidget(lbl_db_hint)
 
         self.row_oiii_boost = PrecisionSliderRow("Boost [OIII]:", 10, 300, 100, scale=100.0, decimals=2, unit="x", label_width=115)
@@ -359,10 +359,10 @@ class ColorWbPanel(QWidget):
         if hasattr(self, 'lbl_pcc_status'):
             if abs(self.pcc_kr - 1.0) > 1e-4 or abs(self.pcc_kb - 1.0) > 1e-4:
                 self.lbl_pcc_status.setText(f"PCC Activo: R={self.pcc_kr:.3f}, B={self.pcc_kb:.3f}")
-                self.lbl_pcc_status.setStyleSheet("color: #4ade80; font-size: 11px; font-weight: bold;")
+                self.lbl_pcc_status.setStyleSheet("color: #4ade80; font-size: 12px; font-weight: bold;")
             else:
                 self.lbl_pcc_status.setText("PCC: Inactivo (Ganancias 1.000)")
-                self.lbl_pcc_status.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px;")
+                self.lbl_pcc_status.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
         self.parameter_changed.emit()
 
     def reset_pcc(self) -> None:

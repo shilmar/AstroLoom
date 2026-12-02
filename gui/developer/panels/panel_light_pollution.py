@@ -89,7 +89,7 @@ class LightPollutionPanel(QWidget):
 
         tool_toggle_qss = """
             QPushButton {
-                font-size: 11px;
+                font-size: 12px;
                 padding: 4px 8px;
                 font-weight: bold;
                 border-radius: 4px;
@@ -146,7 +146,7 @@ class LightPollutionPanel(QWidget):
         # Fila 2: Contador de puntos y modo (Sustracción / División)
         row_rbf_mode = QHBoxLayout()
         self.lbl_points_count = QLabel("Puntos: 0")
-        self.lbl_points_count.setStyleSheet("font-size: 11px; font-weight: bold; color: #2f81f7;")
+        self.lbl_points_count.setStyleSheet("font-size: 12px; font-weight: bold; color: #2f81f7;")
         row_rbf_mode.addWidget(self.lbl_points_count)
 
         self.combo_rbf_mode = QComboBox()

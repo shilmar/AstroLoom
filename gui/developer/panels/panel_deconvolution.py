@@ -67,7 +67,7 @@ class DeconvolutionPanel(QWidget):
 
         self.lbl_psf_status = QLabel("PSF: Moffat 2D (FWHM: 3.0 px | Aspecto: 1.00)")
         self.lbl_psf_status.setWordWrap(True)
-        self.lbl_psf_status.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px; padding-left: 2px;")
+        self.lbl_psf_status.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px; padding-left: 2px;")
         deconv_layout.addWidget(self.lbl_psf_status)
 
         # 2. Control Principal: Iteraciones R-L
@@ -81,7 +81,7 @@ class DeconvolutionPanel(QWidget):
         self.btn_deconv_expand.setChecked(False)
         self.btn_deconv_expand.setToolTip("Despliega controles avanzados de FWHM, antianillos (deringing), amortiguación de ruido, elipticidad y ámbito.")
         self.btn_deconv_expand.setStyleSheet(
-            "QPushButton { font-size: 11px; padding: 2px 6px; font-weight: bold; border-radius: 4px; background: #2c2c32; color: #a1a1aa; border: 1px solid #2e2e35; }"
+            "QPushButton { font-size: 12px; padding: 2px 6px; font-weight: bold; border-radius: 4px; background: #2c2c32; color: #a1a1aa; border: 1px solid #2e2e35; }"
             "QPushButton:hover { background: #3f3f46; color: #ffffff; }"
             "QPushButton:checked { background: rgba(47, 129, 247, 0.15); color: #2f81f7; border: 1px solid #2f81f7; }"
         )
@@ -171,7 +171,7 @@ class DeconvolutionPanel(QWidget):
         self.chk_deconv_luma_only = QCheckBox("Solo Luminancia (Preservar color)")
         self.chk_deconv_luma_only.setChecked(True)
         self.chk_deconv_luma_only.toggled.connect(self._on_luma_only_toggled)
-        self.chk_deconv_luma_only.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px;")
+        self.chk_deconv_luma_only.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
         w_dadv_layout.addWidget(self.chk_deconv_luma_only)
 
         deconv_layout.addWidget(self.w_deconv_advanced)

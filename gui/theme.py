@@ -322,7 +322,7 @@ STYLE_STATUS_PILL = f"""
     padding: 2px 8px;
     color: {TEXT_SECONDARY};
     font-weight: bold;
-    font-size: 11px;
+    font-size: 12px;
 """
 
 

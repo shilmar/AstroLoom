@@ -411,7 +411,7 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
         proj_vbox.setSpacing(5)
 
         self.lbl_project_title = QLabel("Proyecto: Sin guardar")
-        self.lbl_project_title.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px; font-weight: bold; border: none; background: transparent;")
+        self.lbl_project_title.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px; font-weight: bold; border: none; background: transparent;")
         proj_vbox.addWidget(self.lbl_project_title)
 
         proj_btn_row = QHBoxLayout()
@@ -711,7 +711,7 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
         row_curve_mode.setSpacing(4)
 
         btn_curve_style = (
-            "QPushButton { font-size: 11px; padding: 4px; font-weight: bold; border-radius: 4px; background: #2c2c32; color: #a1a1aa; border: 1px solid #2e2e35; }"
+            "QPushButton { font-size: 12px; padding: 4px; font-weight: bold; border-radius: 4px; background: #2c2c32; color: #a1a1aa; border: 1px solid #2e2e35; }"
             "QPushButton:hover { background: #3f3f46; color: #ffffff; }"
             "QPushButton:checked { background: rgba(47, 129, 247, 0.15); color: #2f81f7; border: 1px solid #2f81f7; }"
         )
@@ -1321,7 +1321,7 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
                 border-radius: 4px;
                 padding: 4px 10px;
                 color: {TEXT_PRIMARY};
-                font-size: 11px;
+                font-size: 12px;
                 font-weight: bold;
             }}
             #canvas_toolbar QPushButton:hover {{
@@ -1344,7 +1344,7 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
             }}
             #crop_toolbar QLabel {{
                 color: {TEXT_SECONDARY};
-                font-size: 11px;
+                font-size: 12px;
             }}
             #crop_toolbar QComboBox {{
                 background-color: {BG_INPUT};
@@ -1352,7 +1352,7 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
                 border-radius: 4px;
                 padding: 2px 8px;
                 color: {TEXT_PRIMARY};
-                font-size: 11px;
+                font-size: 12px;
             }}
             #crop_toolbar QPushButton {{
                 background-color: {BG_INPUT};
@@ -1360,7 +1360,7 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
                 border-radius: 4px;
                 padding: 3px 8px;
                 color: {TEXT_PRIMARY};
-                font-size: 11px;
+                font-size: 12px;
                 font-weight: bold;
             }}
             #crop_toolbar QPushButton:hover {{
@@ -1373,7 +1373,7 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
             }}
             #mask_toolbar QLabel {{
                 color: {TEXT_SECONDARY};
-                font-size: 11px;
+                font-size: 12px;
             }}
             #mask_toolbar QSpinBox {{
                 background-color: {BG_INPUT};
@@ -1381,7 +1381,7 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
                 border-radius: 4px;
                 padding: 2px 4px;
                 color: {TEXT_PRIMARY};
-                font-size: 11px;
+                font-size: 12px;
             }}
             #mask_toolbar QPushButton {{
                 background-color: {BG_INPUT};
@@ -1389,7 +1389,7 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
                 border-radius: 4px;
                 padding: 3px 8px;
                 color: {TEXT_PRIMARY};
-                font-size: 11px;
+                font-size: 12px;
                 font-weight: bold;
             }}
             #mask_toolbar QPushButton:hover {{

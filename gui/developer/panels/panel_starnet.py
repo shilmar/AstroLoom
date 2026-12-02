@@ -76,7 +76,7 @@ class StarNetPanel(QWidget):
             "de 1-2 píxeles típicas de grandes angulares (14-35 mm).\n\n"
             "ADVERTENCIA: Multiplica por 4 el número de bloques y el tiempo de cálculo."
         )
-        self.chk_upsample.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px;")
+        self.chk_upsample.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
         row_opts.addWidget(self.chk_upsample)
         layout_starnet.addLayout(row_opts)
 
@@ -100,7 +100,7 @@ class StarNetPanel(QWidget):
             "donde podrás ajustar de forma contextual su presencia, claridad, contraste y reducción de ruido."
         )
         self.lbl_starnet_info.setWordWrap(True)
-        self.lbl_starnet_info.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px; line-height: 1.4;")
+        self.lbl_starnet_info.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px; line-height: 1.4;")
         layout_card_sn.addWidget(self.lbl_starnet_info)
 
         self.btn_go_to_masks_starnet = QPushButton("Gestionar Capas en Columna 3")
@@ -277,7 +277,7 @@ class StarNetPanel(QWidget):
                 border-radius: 3px;
                 padding: 1px 6px;
                 font-weight: bold;
-                font-size: 10px;
+                font-size: 12px;
             }
             QPushButton:hover {
                 background-color: rgba(47, 129, 247, 0.22);
@@ -319,10 +319,10 @@ class StarNetPanel(QWidget):
         # Fila 1: Ruido Cromático (Color)
         row_dnc = QHBoxLayout()
         row_dnc_lbl = self._make_resettable_label(QLabel("Ruido Color (Croma):"), lambda: self.slider_denoise_color.setValue(50), "50%")
-        row_dnc_lbl.setStyleSheet(f"font-size: 11px; color: {TEXT_SECONDARY};")
+        row_dnc_lbl.setStyleSheet(f"font-size: 12px; color: {TEXT_SECONDARY};")
         row_dnc.addWidget(row_dnc_lbl)
         self.lbl_denoise_color = QLabel("50%")
-        self.lbl_denoise_color.setStyleSheet(f"font-size: 11px; color: {ACCENT_COBALT}; font-weight: bold;")
+        self.lbl_denoise_color.setStyleSheet(f"font-size: 12px; color: {ACCENT_COBALT}; font-weight: bold;")
         row_dnc.addWidget(self.lbl_denoise_color)
         layout_dn_adv.addLayout(row_dnc)
 
@@ -335,10 +335,10 @@ class StarNetPanel(QWidget):
         # Fila 2: Máscara de Sombras / Protección de Bordes
         row_dnm = QHBoxLayout()
         row_dnm_lbl = self._make_resettable_label(QLabel("Máscara Bordes/Sombras:"), lambda: self.slider_denoise_mask.setValue(50), "50%")
-        row_dnm_lbl.setStyleSheet(f"font-size: 11px; color: {TEXT_SECONDARY};")
+        row_dnm_lbl.setStyleSheet(f"font-size: 12px; color: {TEXT_SECONDARY};")
         row_dnm.addWidget(row_dnm_lbl)
         self.lbl_denoise_mask = QLabel("50%")
-        self.lbl_denoise_mask.setStyleSheet(f"font-size: 11px; color: {ACCENT_COBALT}; font-weight: bold;")
+        self.lbl_denoise_mask.setStyleSheet(f"font-size: 12px; color: {ACCENT_COBALT}; font-weight: bold;")
         row_dnm.addWidget(self.lbl_denoise_mask)
         layout_dn_adv.addLayout(row_dnm)
 
@@ -351,17 +351,17 @@ class StarNetPanel(QWidget):
         # Fila 3: Banding CMOS de Sensor
         row_band = QHBoxLayout()
         row_band_lbl = self._make_resettable_label(QLabel("Banding CMOS:"), lambda: self.slider_banding.setValue(0), "0%")
-        row_band_lbl.setStyleSheet(f"font-size: 11px; color: {TEXT_SECONDARY};")
+        row_band_lbl.setStyleSheet(f"font-size: 12px; color: {TEXT_SECONDARY};")
         row_band.addWidget(row_band_lbl)
 
         self.combo_banding_dir = QComboBox()
         self.combo_banding_dir.addItems(["Horizontal", "Vertical", "Ambos"])
         self.combo_banding_dir.setFixedSize(84, 20)
-        self.combo_banding_dir.setStyleSheet(f"font-size: 10px; background-color: {BG_INPUT}; color: {TEXT_PRIMARY}; border: 1px solid {BORDER_BASE}; border-radius: 3px;")
+        self.combo_banding_dir.setStyleSheet(f"font-size: 12px; background-color: {BG_INPUT}; color: {TEXT_PRIMARY}; border: 1px solid {BORDER_BASE}; border-radius: 3px;")
         row_band.addWidget(self.combo_banding_dir)
 
         self.lbl_banding = QLabel("0%")
-        self.lbl_banding.setStyleSheet(f"font-size: 11px; color: {ACCENT_COBALT}; font-weight: bold;")
+        self.lbl_banding.setStyleSheet(f"font-size: 12px; color: {ACCENT_COBALT}; font-weight: bold;")
         row_band.addWidget(self.lbl_banding)
         layout_dn_adv.addLayout(row_band)
 
@@ -425,7 +425,7 @@ class StarNetPanel(QWidget):
                     border-radius: 3px;
                     padding: 1px 6px;
                     font-weight: bold;
-                    font-size: 10px;
+                    font-size: 12px;
                 }
                 QPushButton:hover {
                     background-color: rgba(47, 129, 247, 0.35);
@@ -444,7 +444,7 @@ class StarNetPanel(QWidget):
                     border-radius: 3px;
                     padding: 1px 6px;
                     font-weight: bold;
-                    font-size: 10px;
+                    font-size: 12px;
                 }
                 QPushButton:hover {
                     background-color: rgba(47, 129, 247, 0.22);

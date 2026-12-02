@@ -675,13 +675,13 @@ class EclipseCollageTab(QWidget):
         # Badge de Modo a la derecha (estilo idéntico a Eclipse HDR)
         self.lbl_mode_badge = QLabel("● Modo: Solar (Collage)")
         self.lbl_mode_badge.setStyleSheet(
-            "background-color: #222227; border: 1px solid #2e2e35; border-radius: 4px; padding: 2px 8px; color: #2f81f7; font-weight: bold; font-size: 11px;"
+            "background-color: #222227; border: 1px solid #2e2e35; border-radius: 4px; padding: 2px 8px; color: #2f81f7; font-weight: bold; font-size: 12px;"
         )
         self.toolbar.add_widget(self.lbl_mode_badge)
 
         # Etiqueta informativa de fases
         self.lbl_info = QLabel("0 fases seleccionadas")
-        self.lbl_info.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px;")
+        self.lbl_info.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
         self.toolbar.add_widget(self.lbl_info)
 
         right_layout.addWidget(self.toolbar)
@@ -718,12 +718,12 @@ class EclipseCollageTab(QWidget):
             if self.eclipse_mode == "solar":
                 self.lbl_mode_badge.setText("● Modo: Solar (Collage)")
                 self.lbl_mode_badge.setStyleSheet(
-                    "background-color: #222227; border: 1px solid #2e2e35; border-radius: 4px; padding: 2px 8px; color: #2f81f7; font-weight: bold; font-size: 11px;"
+                    "background-color: #222227; border: 1px solid #2e2e35; border-radius: 4px; padding: 2px 8px; color: #2f81f7; font-weight: bold; font-size: 12px;"
                 )
             else:
                 self.lbl_mode_badge.setText("● Modo: Lunar (Collage)")
                 self.lbl_mode_badge.setStyleSheet(
-                    "background-color: #222227; border: 1px solid #2e2e35; border-radius: 4px; padding: 2px 8px; color: #2f81f7; font-weight: bold; font-size: 11px;"
+                    "background-color: #222227; border: 1px solid #2e2e35; border-radius: 4px; padding: 2px 8px; color: #2f81f7; font-weight: bold; font-size: 12px;"
                 )
         self.log_message(f"Modalidad cambiada a: Eclipse {'Solar' if self.eclipse_mode == 'solar' else 'Lunar'}")
 

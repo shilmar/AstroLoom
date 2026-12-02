@@ -180,7 +180,7 @@ class WebExportDialog(QDialog):
         if self._is_rendering and render_fn is not None:
             self.btn_export.setEnabled(False)
             self.lbl_estimate.setText("Componiendo imagen a máxima resolución...")
-            self.lbl_estimate.setStyleSheet("font-weight: bold; color: #38BDF8; font-size: 11px;")
+            self.lbl_estimate.setStyleSheet("font-weight: bold; color: #38BDF8; font-size: 12px;")
             self.progress_bar.setVisible(True)
 
             self._worker = WebExportWorker(render_fn, self)
@@ -360,7 +360,7 @@ class WebExportDialog(QDialog):
         """Slot llamado en caso de error durante la composición asíncrona."""
         self.progress_bar.setVisible(False)
         self.lbl_estimate.setText(f"Error al generar imagen: {error_msg}")
-        self.lbl_estimate.setStyleSheet("font-weight: bold; color: #EF4444; font-size: 11px;")
+        self.lbl_estimate.setStyleSheet("font-weight: bold; color: #EF4444; font-size: 12px;")
         self.btn_export.setEnabled(False)
 
     def _on_preset_changed(self, index: int) -> None:
