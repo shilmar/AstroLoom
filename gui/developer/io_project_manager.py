@@ -10,7 +10,7 @@ from typing import Optional, Dict, Any, List
 import cv2
 import numpy as np
 import tifffile
-from PySide6.QtCore import Qt, QCoreApplication
+from PySide6.QtCore import Qt, QCoreApplication, QEventLoop
 from PySide6.QtGui import QPixmap, QImage, QColor
 from PySide6.QtWidgets import QFileDialog, QMessageBox, QProgressDialog
 
@@ -282,6 +282,8 @@ class ProjectIOMixin:
         geometry_corrected: bool = False,
         lens_profile_name: str = "",
     ):
+        if getattr(self, "_is_saving_project", False):
+            return
         # 1. Cancelar workers previos si seguían ejecutándose
         if getattr(self, 'ground_ai_denoise_worker', None) and self.ground_ai_denoise_worker.isRunning():
             self.ground_ai_denoise_worker.cancel()
@@ -759,7 +761,7 @@ class ProjectIOMixin:
                 self._update_project_ui_status()
 
     def export_image(self, force_format: Optional[str] = None):
-        if self.image_32bit is None:
+        if self.image_32bit is None or getattr(self, "_is_saving_project", False):
             return
 
         filtros = (
@@ -1008,23 +1010,28 @@ class ProjectIOMixin:
         return self._do_save_project(filepath)
 
     def _do_save_project(self, filepath: str) -> bool:
-        """Ejecuta la serialización y compresión del proyecto .devloom con barra de progreso en el pie del lienzo."""
+        """Ejecuta la serialización y compresión del proyecto .devloom en segundo plano sin bloquear la UI."""
+        if getattr(self, "_is_saving_project", False):
+            self.log_message("[AVISO] Ya hay un guardado de proyecto en curso.")
+            return False
+
+        self._is_saving_project = True
         save_ok = False
         try:
-            self.setCursor(Qt.WaitCursor)
+            if hasattr(self, "_set_ai_processing_state"):
+                self._set_ai_processing_state(True)
+            else:
+                self.setCursor(Qt.WaitCursor)
             self.log_message(f"--- Guardando proyecto: {os.path.basename(filepath)} ---")
             self.set_canvas_progress(5, "Iniciando guardado de proyecto...")
-            QCoreApplication.processEvents()
 
-            def on_progress(pct: int, msg: str):
-                self.set_canvas_progress(pct, msg)
-                self.log_message(f"[PROYECTO] {msg}")
-                QCoreApplication.processEvents()
-
-            # Recolectar datos (omitiendo capas en memoria ya que se serializan aparte)
+            # Instantánea segura en hilo UI antes de entrar en el worker
             state_dict = self._capture_state(include_mask_layers=False)
-            layers = self.mask_layers_widget.layers if hasattr(self, 'mask_layers_widget') else []
+            raw_layers = self.mask_layers_widget.layers if hasattr(self, 'mask_layers_widget') else []
+            layers = [l.shallow_snapshot() if hasattr(l, "shallow_snapshot") else l for l in raw_layers]
             master_mask = self.current_mask
+            active_filepath = self.active_filepath
+            img_32 = self.image_32bit
 
             starnet_data = None
             if getattr(self, 'image_starless', None) is not None or getattr(self, 'image_stars', None) is not None:
@@ -1033,17 +1040,6 @@ class ProjectIOMixin:
                     "image_stars": getattr(self, 'image_stars', None),
                     "raw_linear_starless": getattr(self, 'raw_linear_starless', None),
                 }
-
-            cropped_base = None
-            if self.active_filepath and os.path.exists(self.active_filepath) and self.image_32bit is not None and starnet_data is None:
-                try:
-                    import tifffile
-                    with tifffile.TiffFile(self.active_filepath) as tf:
-                        orig_shape = tf.pages[0].shape[:2]
-                    if self.image_32bit.shape[:2] != orig_shape:
-                        cropped_base = self.image_32bit
-                except Exception:
-                    pass
 
             ai_denoise_data = None
             sl_ai_cache = getattr(self, '_cache_starless_ai', None)
@@ -1056,20 +1052,69 @@ class ProjectIOMixin:
                     "ground_ai_enabled": bool(getattr(self, 'gnd_ai_denoise_enabled', False)),
                 }
 
-            from core.project_io import save_devloom_project
-            ok = save_devloom_project(
-                file_path=filepath,
-                developer_state=state_dict,
-                mask_layers=layers,
-                master_sky_mask=master_mask,
-                source_image_path=self.active_filepath,
-                starnet_data=starnet_data,
-                cropped_base_image=cropped_base,
-                ai_denoise_data=ai_denoise_data,
-                progress_callback=on_progress,
-            )
+            def _save_job(emit_progress) -> bool:
+                cropped_base = None
+                if active_filepath and os.path.exists(active_filepath) and img_32 is not None and starnet_data is None:
+                    try:
+                        import tifffile
+                        with tifffile.TiffFile(active_filepath) as tf:
+                            orig_shape = tf.pages[0].shape[:2]
+                        if img_32.shape[:2] != orig_shape:
+                            cropped_base = img_32
+                    except Exception:
+                        pass
 
-            if ok:
+                from core.project_io import save_devloom_project
+                return bool(save_devloom_project(
+                    file_path=filepath,
+                    developer_state=state_dict,
+                    mask_layers=layers,
+                    master_sky_mask=master_mask,
+                    source_image_path=active_filepath,
+                    starnet_data=starnet_data,
+                    cropped_base_image=cropped_base,
+                    ai_denoise_data=ai_denoise_data,
+                    progress_callback=emit_progress,
+                ))
+
+            loop = QEventLoop(self)
+            done_box = {"done": False, "ok": False, "err": None}
+            worker = CallableTaskWorker(_save_job, pass_progress=True, parent=self)
+            self._save_worker = worker
+
+            def _on_prog(pct: int, msg: str):
+                self.set_canvas_progress(pct, msg)
+                self.log_message(f"[PROYECTO] {msg}")
+
+            def _on_ok(res):
+                done_box["ok"] = bool(res)
+                done_box["done"] = True
+                loop.quit()
+
+            def _on_err(err_msg: str):
+                done_box["err"] = err_msg
+                done_box["done"] = True
+                loop.quit()
+
+            def _on_thread_end():
+                done_box["done"] = True
+                loop.quit()
+
+            worker.progress_changed.connect(_on_prog)
+            worker.finished_success.connect(_on_ok)
+            worker.error_occurred.connect(_on_err)
+            worker.finished.connect(_on_thread_end)
+            worker.start()
+
+            if not done_box["done"]:
+                loop.exec()
+            worker.wait(2000)
+            self._save_worker = None
+
+            if done_box["err"] is not None:
+                raise RuntimeError(done_box["err"])
+
+            if done_box["ok"]:
                 self.current_project_path = os.path.abspath(filepath)
                 self._is_dirty = False
                 self._update_project_ui_status()
@@ -1085,12 +1130,19 @@ class ProjectIOMixin:
             QMessageBox.critical(self, "Error al guardar", f"Fallo al guardar el proyecto:\n{e}")
             return False
         finally:
+            self._is_saving_project = False
+            self._save_worker = None
             if not save_ok:
                 self.hide_canvas_progress()
-            self.unsetCursor()
+            if hasattr(self, "_set_ai_processing_state"):
+                self._set_ai_processing_state(False)
+            else:
+                self.unsetCursor()
 
     def open_project_dialog(self):
         """Abre un diálogo para seleccionar y cargar un proyecto .devloom (Ctrl+O)."""
+        if getattr(self, "_is_saving_project", False):
+            return
         if not self._check_unsaved_changes():
             return
 
@@ -1108,6 +1160,8 @@ class ProjectIOMixin:
 
     def load_project(self, filepath: str) -> bool:
         """Carga una sesión completa de desarrollo desde un archivo .devloom con barra de progreso."""
+        if getattr(self, "_is_saving_project", False):
+            return False
         from core.project_io import load_devloom_project, resolve_source_image_path
         self._is_loading_project = True
         progress = None

@@ -133,8 +133,8 @@ Mediciones realizadas sin modificar el código de producción mediante script di
 | **1A** | Mover `_process_starless_base` / composición base fuera del hilo UI dentro del worker asíncrono (`_do_update_stretch_preview(synchronous=False)` y scrub zoom) con clave estable y bypass en modo `Estrellas` | `gui/developer/pipeline_stages.py`, `gui/developer/async_worker.py`, `gui/developer/render_engine.py` | **Completado** |
 | **1B** | Sustituir renders síncronos (`immediate=True`) tras soltar sliders / confirmar controles / gradientes / timeout de refinamiento por refinamiento asíncrono sin retardo de throttle (`immediate=True, synchronous=False`) | `gui/developer/render_engine.py`, `gui/developer/history_presets.py`, `gui/developer/canvas_tools.py` | **Completado** |
 | **1C** | Desacoplar histograma activo de capa (`local_adjustments_panel` / `_get_layer_image_for_histogram`) usando muestra reducida (`256x256`) + debounce (`80 ms`), y evaluar miniaturas de máscaras algorítmicas sobre proxies reducidos | `gui/widgets/mask_layers/local_adjustments_panel.py`, `gui/widgets/mask_layers/layer_thumbnails.py`, `gui/developer/canvas_tools.py` | **Completado** |
-| **1D (Núcleo)** | Mover a `CallableTaskWorker(QThread)` acciones pesadas sin retorno síncrono bloqueante: ABE/RBF/Polinomial, Auto-PSF, Trazos de máscara, Horizonte IA y `export_image` (TIFF/PNG/JPEG/PSD) + render incremental de miniaturas en `PresetManagerDialog` | `gui/developer/async_worker.py`, `gui/developer/ai_workers_controller.py`, `gui/developer/canvas_tools.py`, `gui/developer/io_project_manager.py`, `gui/dialog_presets.py` | **Completado** |
-| **1D (Restante)** | Desacoplar operaciones con contratos síncronos usados hoy por callers/tests (`load_project`, `_do_save_project`, `start_astro_reveal`, `_apply_crop`, `on_auto_stretch_starless_requested`, `_detect_horizon_from_image`) | `gui/developer/io_project_manager.py`, `gui/developer/ai_workers_controller.py`, `gui/developer/canvas_tools.py`, `gui/widgets/mask_layers/mask_definition_panels.py` | **Pendiente (requiere decisión UI/contrato)** |
+| **1D (Núcleo + Guardado/Horizonte Ráster)** | Mover a `CallableTaskWorker(QThread)` acciones pesadas: ABE/RBF/Polinomial, Auto-PSF, Trazos de máscara, Horizonte IA, `export_image` (TIFF/PNG/JPEG/PSD), `_do_save_project` y `_detect_horizon_from_image` (con `QEventLoop` + bloqueo reentrante), además de miniaturas incrementales en `PresetManagerDialog` | `gui/developer/async_worker.py`, `gui/developer/ai_workers_controller.py`, `gui/developer/canvas_tools.py`, `gui/developer/io_project_manager.py`, `gui/widgets/mask_layers/mask_definition_panels.py`, `gui/dialog_presets.py` | **Completado** |
+| **1D (Restante)** | Desacoplar otras operaciones bloqueantes (`load_project`, `start_astro_reveal`, `_apply_crop`). *(`on_auto_stretch_starless_requested` omitido por petición del usuario)* | `gui/developer/io_project_manager.py`, `gui/developer/ai_workers_controller.py`, `gui/developer/canvas_tools.py` | **Pendiente (requiere decisión UI/contrato)** |
 
 ---
 
@@ -152,16 +152,18 @@ Mediciones realizadas sin modificar el código de producción mediante script di
    - `LocalAdjustmentsPanel` aplica debounce (`80 ms`) al histograma de capa durante el arrastre y solicita `target_size=(256, 256)`.  
    - `_get_layer_image_for_histogram` respeta `target_size` en todas las ramas de capa antes de aplicar estirados/ajustes/máscaras.  
    - `get_layer_thumbnail_pixmap` evalúa máscaras algorítmicas sobre proxies reducidos (`max(tw*2, 96)`) en lugar de `1600 px`.
-4. **`gui/developer/ai_workers_controller.py`, `canvas_tools.py`, `io_project_manager.py`, `dialog_presets.py`:**  
+4. **`gui/developer/ai_workers_controller.py`, `canvas_tools.py`, `io_project_manager.py`, `mask_definition_panels.py`, `dialog_presets.py`:**  
    - `on_extract_background_clicked`, `on_auto_abe_clicked`, `on_auto_detect_psf_clicked`, `_compute_mask_from_scribbles` y `_run_horizon_developer` ejecutan su cálculo en `CallableTaskWorker` con barra de progreso y bloqueo seguro de botones.  
    - `export_image` captura el snapshot de Qt en el hilo principal y ejecuta `_execute_export_job` (compuesto + pipeline + TIFF/PNG/JPEG/PSD) en `CallableTaskWorker`.  
+   - `_do_save_project` captura instantáneas seguras en hilo UI (incluyendo `shallow_snapshot()` de capas) y ejecuta la detección de recorte + `save_devloom_project` en `CallableTaskWorker` bombeado por `QEventLoop`, con guarda `_is_saving_project` ante acciones concurrentes (`load_image_direct`, `export_image`, `open_project_dialog`, `load_project`).
+   - `_detect_horizon_from_image` (usado desde `_apply_raster_horizon_mask`) ejecuta `auto_detect_sky_mask` y su fallback algorítmico en `CallableTaskWorker` con `QEventLoop`, deshabilitando botones ráster y evitando reentradas durante la espera.
    - `PresetManagerDialog._refresh_presets` muestra las tarjetas de inmediato y genera miniaturas incrementalmente vía `QTimer.singleShot(0, ...)`.
 
 ### Cobertura de tests
-- Nuevo archivo de pruebas: `tests/test_developer_ui_unblock.py` (subtareas 1A, 1B, 1C y 1D).
+- Nuevo archivo de pruebas: `tests/test_developer_ui_unblock.py` (subtareas 1A, 1B, 1C y 1D, incluyendo `_do_save_project` y `_detect_horizon_from_image` en capa ráster).
 
 ### Pruebas manuales de UI recomendadas al usuario
 1. Abrir una toma de **24+ MP con capas StarNet activas**, activar **Claridad / Dehaze / Ondículas / Orton** y arrastrar sliders y soltarlos repetidamente (tanto en vista Fit como en Zoom 1:1): validar suavidad sin micro-tirones al soltar ni al disparar el refinamiento a 350 ms.
 2. En **Sección 9 (Capas)** con la **curva tonal desplegada**, arrastrar rápido Exposición/Contraste/Claridad locales y comprobar que los sliders no se traban y el histograma se actualiza al instante tras detenerse.
-3. Probar **ABE 1-clic / Extracción RBF**, **Auto-PSF**, **Detección de horizonte / Trazos** y **Exportar TIFF/PSD** observando que la ventana sigue respondiendo (sin "No responde"), actualiza la barra de progreso y al finalizar los resultados/undo son correctos.
+3. Probar **ABE 1-clic / Extracción RBF**, **Auto-PSF**, **Detección de horizonte / Trazos**, **Detección de horizonte en capa Ráster**, **Guardar proyecto (`Ctrl+S`)** y **Exportar TIFF/PSD** observando que la ventana sigue respondiendo (sin "No responde"), actualiza la barra de progreso y al finalizar los resultados/undo son correctos.
 4. Abrir **Galería de Presets** y comprobar apertura instantánea e hidratación progresiva de miniaturas.

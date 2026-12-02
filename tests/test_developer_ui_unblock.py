@@ -252,3 +252,88 @@ def test_subtask_1d_background_actions_and_export_and_presets(qapp, tmp_path):
         assert mock_thumb.call_count == 0
         dlg._thumb_gen_token += 1
         dlg.close()
+
+
+def test_subtask_1d_save_project_and_raster_horizon_off_ui_thread(qapp, tmp_path):
+    from gui.tab_developer import DeveloperTab
+    from gui.widgets.mask_layers_widget import MaskLayersWidget
+    import core.project_io as project_io
+
+    # 1. _do_save_project ejecuta save_devloom_project fuera del hilo UI manteniendo contrato bool
+    tab = DeveloperTab()
+    h, w = 64, 80
+    tab.image_32bit = np.full((h, w, 3), 0.3, dtype=np.float32)
+    tab.current_mask = np.ones((h, w), dtype=np.float32)
+    tab._is_dirty = True
+    tab._generate_preview_proxy()
+
+    main_tid = threading.get_ident()
+    save_tids = []
+    orig_save = project_io.save_devloom_project
+
+    def _spy_save(*args, **kwargs):
+        save_tids.append(threading.get_ident())
+        cb = kwargs.get("progress_callback")
+        if cb:
+            cb(60, "Escribiendo archivo...")
+        return orig_save(*args, **kwargs)
+
+    proj_path = str(tmp_path / "async_test.devloom")
+    with patch("core.project_io.save_devloom_project", side_effect=_spy_save):
+        ok = tab._do_save_project(proj_path)
+
+    assert ok is True
+    assert len(save_tids) == 1 and save_tids[0] != main_tid
+    assert os.path.isfile(proj_path)
+    assert tab.current_project_path == os.path.abspath(proj_path)
+    assert tab._is_dirty is False
+    assert tab._is_saving_project is False
+
+    # 2. _detect_horizon_from_image (capa ráster) ejecuta auto_detect_sky_mask fuera del hilo UI y mantiene fallback
+    widget = MaskLayersWidget()
+    raster_img = np.zeros((64, 64, 3), dtype=np.float32)
+    raster_img[:32, :, 2] = 0.8
+    widget.set_getters(img_getter=lambda: raster_img, mask_getter=lambda: None)
+    layer = widget.add_raster_layer(name="Ráster Async", image_data=raster_img)
+    widget.select_layer_by_id(layer.id)
+
+    hor_tids = []
+
+    def _fake_raster_horizon(img, **kwargs):
+        hor_tids.append(threading.get_ident())
+        m = np.zeros(img.shape[:2], dtype=np.float32)
+        m[:32, :] = 1.0
+        return m, "MockRasterIA"
+
+    received = []
+    widget.master_mask_updated.connect(lambda m: received.append(m))
+
+    with patch("core.ai_horizon.auto_detect_sky_mask", side_effect=_fake_raster_horizon):
+        widget._add_raster_layer_mask_ground(source_choice="raster")
+
+    assert len(hor_tids) == 1 and hor_tids[0] != main_tid
+    assert layer.brush_mask is not None and layer.brush_mask.shape == (64, 64)
+    assert np.all(layer.brush_mask[:32, :] == 0.0) and np.all(layer.brush_mask[32:, :] == 1.0)
+    assert len(received) == 1
+    assert getattr(widget.grp_mask_def, "_horizon_busy", False) is False
+
+    # Fallback algorítmico en worker thread si auto_detect_sky_mask lanza excepción
+    fallback_tids = []
+
+    def _fake_fallback(img):
+        fallback_tids.append(threading.get_ident())
+        return np.full(img.shape[:2], 0.25, dtype=np.float32)
+
+    with patch("core.ai_horizon.auto_detect_sky_mask", side_effect=RuntimeError("AI fail")), \
+         patch("core.ai_horizon.detect_sky_mask_algorithmic", side_effect=_fake_fallback):
+        mask_fb, method_fb = widget.grp_mask_def._detect_horizon_from_image(raster_img)
+
+    assert len(fallback_tids) == 1 and fallback_tids[0] != main_tid
+    assert method_fb == "Algorítmico (Fallback)"
+    assert mask_fb is not None and np.allclose(mask_fb, 0.25)
+
+    widget.close()
+    widget.deleteLater()
+    tab.close()
+    tab.deleteLater()
+    qapp.processEvents()

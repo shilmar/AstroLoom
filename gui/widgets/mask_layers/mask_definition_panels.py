@@ -6,7 +6,7 @@ Encapsula la creación visual y la interacción de grp_mask_def.
 from typing import Optional, Callable, Any, Tuple
 import cv2
 import numpy as np
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, Signal, QEventLoop
 from PySide6.QtGui import QColor, QCursor
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLabel,
@@ -833,23 +833,81 @@ class MaskDefinitionWidget(QGroupBox):
         self.action_committed.emit()
 
     def _detect_horizon_from_image(self, img: np.ndarray) -> Tuple[Optional[np.ndarray], str]:
-        if QApplication.instance():
+        if getattr(self, "_horizon_busy", False):
+            return None, ""
+
+        self._horizon_busy = True
+        btns = [
+            b for b in (
+                getattr(self, "btn_raster_add_ground", None),
+                getattr(self, "btn_raster_add_sky", None),
+            )
+            if b is not None
+        ]
+        prev_enabled = [b.isEnabled() for b in btns]
+        for b in btns:
+            b.setEnabled(False)
+
+        has_app = bool(QApplication.instance())
+        if has_app:
             QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
-            from core.ai_horizon import auto_detect_sky_mask
-            mask, method = auto_detect_sky_mask(img, force_algorithmic=False)
-            return mask, method
-        except Exception:
-            try:
-                from core.ai_horizon import detect_sky_mask_algorithmic
-                mask = detect_sky_mask_algorithmic(img)
-                return mask, "Algorítmico (Fallback)"
-            except Exception as e2:
-                if QApplication.instance():
-                    QMessageBox.warning(self, "Detección de Horizonte", f"No se pudo detectar el horizonte automáticamente:\n{e2}")
+            from gui.developer.async_worker import CallableTaskWorker
+
+            img_copy = np.ascontiguousarray(img)
+
+            def _horizon_job() -> Tuple[Optional[np.ndarray], str]:
+                from core.ai_horizon import auto_detect_sky_mask, detect_sky_mask_algorithmic
+                try:
+                    return auto_detect_sky_mask(img_copy, force_algorithmic=False)
+                except Exception:
+                    mask = detect_sky_mask_algorithmic(img_copy)
+                    return mask, "Algorítmico (Fallback)"
+
+            loop = QEventLoop(self)
+            result_box: dict = {"done": False, "res": (None, ""), "err": None}
+            worker = CallableTaskWorker(_horizon_job, pass_progress=False, parent=self)
+            self._horizon_worker = worker
+
+            def _on_ok(res):
+                result_box["res"] = res
+                result_box["done"] = True
+                loop.quit()
+
+            def _on_err(err_msg: str):
+                result_box["err"] = err_msg
+                result_box["done"] = True
+                loop.quit()
+
+            def _on_end():
+                result_box["done"] = True
+                loop.quit()
+
+            worker.finished_success.connect(_on_ok)
+            worker.error_occurred.connect(_on_err)
+            worker.finished.connect(_on_end)
+            worker.start()
+
+            if not result_box["done"]:
+                loop.exec()
+            worker.wait(2000)
+            self._horizon_worker = None
+
+            if result_box["err"] is not None:
+                if has_app:
+                    QMessageBox.warning(
+                        self,
+                        "Detección de Horizonte",
+                        f"No se pudo detectar el horizonte automáticamente:\n{result_box['err']}",
+                    )
                 return None, ""
+            return result_box["res"]
         finally:
-            if QApplication.instance():
+            self._horizon_busy = False
+            self._horizon_worker = None
+            for b, was_en in zip(btns, prev_enabled):
+                b.setEnabled(was_en)
+            if has_app:
                 QApplication.restoreOverrideCursor()
 
     def _apply_raster_horizon_mask(self, is_ground: bool = True, source_choice: Optional[str] = None) -> None:
