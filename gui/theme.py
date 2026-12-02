@@ -163,7 +163,7 @@ STYLE_SPLIT_RUN_BTN = f"""
 STYLE_SPLIT_SECONDARY_BTN = f"""
     QToolButton {{
         font-weight: 500;
-        font-size: 11px;
+        font-size: 12px;
         background-color: {BG_INPUT};
         color: {TEXT_PRIMARY};
         border: 1px solid {BORDER_BASE};
@@ -249,7 +249,7 @@ STYLE_CANCEL_ACTIVE = STYLE_RUN_ACTIVE
 STYLE_SPECIAL_ACTION_BTN = f"""
     QPushButton {{
         font-weight: 600;
-        font-size: 11px;
+        font-size: 12px;
         background-color: {ACCENT_GHOST_BG};
         color: {ACCENT_COBALT};
         border: 1px solid {ACCENT_COBALT};
@@ -281,7 +281,7 @@ STYLE_TRANSFER_BTN = STYLE_SPECIAL_ACTION_BTN
 STYLE_SECONDARY_BTN = f"""
     QPushButton {{
         font-weight: 500;
-        font-size: 11px;
+        font-size: 12px;
         background-color: {BG_INPUT};
         color: {TEXT_PRIMARY};
         border: 1px solid {BORDER_BASE};
@@ -311,7 +311,7 @@ STYLE_STATUS_PILL = f"""
     padding: 2px 8px;
     color: {TEXT_SECONDARY};
     font-weight: bold;
-    font-size: 10px;
+    font-size: 11px;
 """
 
 
@@ -353,7 +353,7 @@ def get_application_stylesheet() -> str:
         
         QWidget {{
             font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, "Inter", "Roboto", sans-serif;
-            font-size: 11px;
+            font-size: 12px;
             color: {TEXT_PRIMARY};
         }}
 
@@ -371,7 +371,7 @@ def get_application_stylesheet() -> str:
             border: 1px solid {BORDER_BASE};
             border-bottom: 2px solid transparent;
             font-weight: bold;
-            font-size: 11px;
+            font-size: 12px;
             margin-right: 2px;
             border-top-left-radius: 4px;
             border-top-right-radius: 4px;
@@ -409,7 +409,7 @@ def get_application_stylesheet() -> str:
             border-radius: 4px;
             color: {TEXT_PRIMARY};
             font-weight: bold;
-            font-size: 10px;
+            font-size: 11px;
             text-transform: uppercase;
             letter-spacing: 0.5px;
         }}
@@ -444,7 +444,7 @@ def get_application_stylesheet() -> str:
             border-radius: 4px;
             padding: 4px 6px;
             color: {TEXT_PRIMARY};
-            font-size: 11px;
+            font-size: 12px;
             selection-background-color: {ACCENT_COBALT};
             selection-color: #ffffff;
         }}
@@ -510,7 +510,7 @@ def get_application_stylesheet() -> str:
             border-radius: 4px;
             padding: 4px 24px 4px 8px;
             color: {TEXT_PRIMARY};
-            font-size: 11px;
+            font-size: 12px;
         }}
         QComboBox:hover {{
             border-color: {BORDER_HOVER};
@@ -630,7 +630,7 @@ def get_application_stylesheet() -> str:
         /* --- CASILLAS DE VERIFICACIÓN (QCheckBox) --- */
         QCheckBox {{
             color: {TEXT_SECONDARY};
-            font-size: 11px;
+            font-size: 12px;
             spacing: 7px;
         }}
         QCheckBox:checked {{
@@ -672,7 +672,7 @@ def get_application_stylesheet() -> str:
         /* --- SELECTORES DE OPCIÓN ÚNICA (QRadioButton) --- */
         QRadioButton {{
             color: {TEXT_SECONDARY};
-            font-size: 11px;
+            font-size: 12px;
             spacing: 7px;
         }}
         QRadioButton:checked {{
@@ -731,7 +731,7 @@ def get_application_stylesheet() -> str:
             border-radius: 4px;
             color: {TEXT_PRIMARY};
             gridline-color: {BG_CARD};
-            font-size: 11px;
+            font-size: 12px;
             outline: none;
         }}
         QTableWidget::item, QTableView::item, QListWidget::item {{
@@ -752,7 +752,7 @@ def get_application_stylesheet() -> str:
             padding: 5px 6px;
             border: 1px solid {BORDER_BASE};
             font-weight: bold;
-            font-size: 10px;
+            font-size: 11px;
             text-transform: uppercase;
         }}
 
@@ -764,7 +764,7 @@ def get_application_stylesheet() -> str:
             text-align: center;
             color: #ffffff;
             font-weight: bold;
-            font-size: 11px;
+            font-size: 12px;
             height: 18px;
         }}
         QProgressBar::chunk {{
@@ -815,7 +815,7 @@ def get_application_stylesheet() -> str:
             border: 1px solid {BORDER_BASE};
             border-radius: 4px;
             font-family: "Consolas", "Cascadia Code", "Courier New", monospace;
-            font-size: 11px;
+            font-size: 12px;
             selection-background-color: rgba(47, 129, 247, 0.35);
         }}
 
@@ -845,7 +845,7 @@ def get_application_stylesheet() -> str:
             color: {TEXT_PRIMARY};
             padding: 5px 8px;
             border-radius: 4px;
-            font-size: 11px;
+            font-size: 12px;
         }}
 
         /* --- BARRA DE ESTADO (QStatusBar) --- */
@@ -853,7 +853,7 @@ def get_application_stylesheet() -> str:
             background-color: {BG_WINDOW};
             border-top: 1px solid {BORDER_BASE};
             color: {TEXT_SECONDARY};
-            font-size: 11px;
+            font-size: 12px;
             padding: 2px 8px;
         }}
 
@@ -868,7 +868,7 @@ def get_application_stylesheet() -> str:
         QMenu::item {{
             padding: 6px 20px 6px 10px;
             border-radius: 4px;
-            font-size: 11px;
+            font-size: 12px;
             color: {TEXT_PRIMARY};
         }}
         QMenu::item:selected {{
@@ -897,7 +897,7 @@ def get_application_stylesheet() -> str:
             border-radius: 4px;
             padding: 3px 9px;
             color: {TEXT_SECONDARY};
-            font-size: 11px;
+            font-size: 12px;
             font-weight: 500;
         }}
         QWidget#canvas_toolbar QPushButton:hover {{
@@ -936,7 +936,7 @@ def get_application_stylesheet() -> str:
         }}
         QWidget#canvas_footer_bar QLabel {{
             color: {TEXT_SECONDARY};
-            font-size: 11px;
+            font-size: 12px;
         }}
         QWidget#canvas_footer_bar QFrame {{
             color: {BORDER_BASE};
@@ -1001,7 +1001,7 @@ STYLE_COMPACT_TABLE = f"""
         border: 1px solid {BORDER_BASE};
         border-radius: 4px;
         gridline-color: #1a1a1e;
-        font-size: 11px;
+        font-size: 12px;
     }}
     QTableWidget::item {{
         padding: 1px 4px;
@@ -1015,7 +1015,7 @@ STYLE_COMPACT_TABLE = f"""
         background-color: {BG_PANEL};
         color: {TEXT_SECONDARY};
         padding: 2px 4px;
-        font-size: 10px;
+        font-size: 11px;
         font-weight: 600;
         border: 1px solid {BORDER_BASE};
     }}

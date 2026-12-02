@@ -140,7 +140,7 @@ class StackerTab(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
 
         splitter = QSplitter(Qt.Horizontal)
-        splitter.setChildrenCollapsible(False)
+        splitter.setChildrenCollapsible(True)
 
         # 1. Lienzo Interactivo con soporte de arrastrar y soltar
         self.canvas = MaskCanvas(self, enable_masking=True)
@@ -149,7 +149,7 @@ class StackerTab(QWidget):
 
         # 2. Panel lateral (Scrollable con Log y Ejecución Fijos Abajo)
         left_panel = QWidget()
-        left_panel.setMinimumWidth(420)
+        left_panel.setMinimumWidth(340)
         left_panel_layout = QVBoxLayout(left_panel)
         left_panel_layout.setContentsMargins(4, 4, 4, 4)
         left_panel_layout.setSpacing(6)

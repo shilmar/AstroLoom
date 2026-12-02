@@ -411,3 +411,40 @@ class CanvasFooterBar(QWidget):
         self.progress_bar.setVisible(False)
         QCoreApplication.processEvents()
 
+
+def bind_collapsible_left_panel(splitter, panel, toolbar=None) -> None:
+    """Permite ocultar completamente el panel lateral al arrastrar por debajo de su ancho mínimo."""
+    splitter.setChildrenCollapsible(True)
+    if toolbar is not None:
+        splitter.splitterMoved.connect(
+            lambda *_: toolbar.set_left_panel_checked(
+                panel.isVisible() and len(splitter.sizes()) >= 2 and splitter.sizes()[0] > 0
+            )
+        )
+
+
+def toggle_collapsible_left_panel(
+    owner,
+    panel,
+    splitter=None,
+    toolbar=None,
+    visible: Optional[bool] = None,
+    default_width: int = 450,
+) -> None:
+    """Muestra u oculta el panel lateral recordando su último ancho útil."""
+    sizes = splitter.sizes() if splitter is not None else []
+    currently_open = panel.isVisible() and (len(sizes) < 2 or sizes[0] > 0)
+    if visible is None:
+        visible = not currently_open
+    if not visible and currently_open and len(sizes) >= 2 and sizes[0] > 50:
+        owner._last_left_panel_width = sizes[0]
+    panel.setVisible(visible)
+    if toolbar is not None:
+        toolbar.set_left_panel_checked(visible)
+    if visible and splitter is not None:
+        sizes = splitter.sizes()
+        if len(sizes) >= 2 and sizes[0] < 50:
+            sizes[0] = getattr(owner, '_last_left_panel_width', default_width)
+            splitter.setSizes(sizes)
+
+

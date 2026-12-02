@@ -322,13 +322,13 @@ class MeteorTab(QWidget):
         main_layout.setSpacing(6)
 
         splitter_h = QSplitter(Qt.Horizontal)
-        splitter_h.setChildrenCollapsible(False)
+        splitter_h.setChildrenCollapsible(True)
 
         # -------------------------------------------------------------
         # PANEL IZQUIERDO: Acordeón de Configuración y Control
         # -------------------------------------------------------------
         left_container = QWidget()
-        left_container.setMinimumWidth(410)
+        left_container.setMinimumWidth(340)
         left_layout = QVBoxLayout(left_container)
         left_layout.setContentsMargins(2, 2, 2, 2)
         left_layout.setSpacing(6)
@@ -752,6 +752,8 @@ class MeteorTab(QWidget):
         right_layout.addWidget(splitter_v)
 
         self.splitter_h = splitter_h
+        from gui.widgets.viewer_toolbar import bind_collapsible_left_panel
+        bind_collapsible_left_panel(self.splitter_h, self.left_container, self.toolbar)
         splitter_h.addWidget(left_container)
         splitter_h.addWidget(right_container)
         splitter_h.setStretchFactor(0, 0)
@@ -777,20 +779,10 @@ class MeteorTab(QWidget):
         """Muestra u oculta el panel lateral izquierdo de controles de meteoros (Atajo: F7 o [)."""
         if not hasattr(self, 'left_container'):
             return
-        if visible is None:
-            visible = not self.left_container.isVisible()
-        if not visible and self.left_container.isVisible() and hasattr(self, 'splitter_h'):
-            sizes = self.splitter_h.sizes()
-            if len(sizes) >= 2 and sizes[0] > 50:
-                self._last_left_panel_width = sizes[0]
-        self.left_container.setVisible(visible)
-        if hasattr(self, 'toolbar'):
-            self.toolbar.set_left_panel_checked(visible)
-        if visible and hasattr(self, 'splitter_h'):
-            sizes = self.splitter_h.sizes()
-            if len(sizes) >= 2 and sizes[0] < 50:
-                sizes[0] = getattr(self, '_last_left_panel_width', 450)
-                self.splitter_h.setSizes(sizes)
+        from gui.widgets.viewer_toolbar import toggle_collapsible_left_panel
+        toggle_collapsible_left_panel(
+            self, self.left_container, getattr(self, 'splitter_h', None), getattr(self, 'toolbar', None), visible, 450
+        )
 
     def toggle_cull_panel(self, visible: Optional[bool] = None) -> None:
         """Pliega o despliega la tabla de candidatos de la galería inferior de culling (Atajo: F9)."""

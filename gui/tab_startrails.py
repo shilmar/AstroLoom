@@ -140,13 +140,13 @@ class StartrailsTab(QWidget):
         main_layout.setSpacing(6)
 
         splitter = QSplitter(Qt.Horizontal)
-        splitter.setChildrenCollapsible(False)
+        splitter.setChildrenCollapsible(True)
 
         # -------------------------------------------------------------
         # PANEL IZQUIERDO: Controles en ScrollArea
         # -------------------------------------------------------------
         left_container = QWidget()
-        left_container.setMinimumWidth(380)
+        left_container.setMinimumWidth(340)
         left_container_layout = QVBoxLayout(left_container)
         left_container_layout.setContentsMargins(4, 4, 4, 4)
         left_container_layout.setSpacing(6)
@@ -779,6 +779,8 @@ class StartrailsTab(QWidget):
             show_magnifier=True,
         )
         self.toolbar.left_panel_toggled.connect(self.toggle_left_panel)
+        from gui.widgets.viewer_toolbar import bind_collapsible_left_panel
+        bind_collapsible_left_panel(self.splitter, self.left_container, self.toolbar)
         self.toolbar.view_mode_changed.connect(self._on_view_mode_changed)
 
         self.lbl_view_status = QLabel("")
@@ -821,20 +823,10 @@ class StartrailsTab(QWidget):
         """Muestra u oculta el panel lateral izquierdo de controles de circumpolares (Atajo: F7 o [)."""
         if not hasattr(self, 'left_container'):
             return
-        if visible is None:
-            visible = not self.left_container.isVisible()
-        if not visible and self.left_container.isVisible() and hasattr(self, 'splitter'):
-            sizes = self.splitter.sizes()
-            if len(sizes) >= 2 and sizes[0] > 50:
-                self._last_left_panel_width = sizes[0]
-        self.left_container.setVisible(visible)
-        if hasattr(self, 'toolbar'):
-            self.toolbar.set_left_panel_checked(visible)
-        if visible and hasattr(self, 'splitter'):
-            sizes = self.splitter.sizes()
-            if len(sizes) >= 2 and sizes[0] < 50:
-                sizes[0] = getattr(self, '_last_left_panel_width', 520)
-                self.splitter.setSizes(sizes)
+        from gui.widgets.viewer_toolbar import toggle_collapsible_left_panel
+        toggle_collapsible_left_panel(
+            self, self.left_container, getattr(self, 'splitter', None), getattr(self, 'toolbar', None), visible, 520
+        )
 
     def _compute_display_image(self, img: np.ndarray) -> np.ndarray:
         """Calcula la representación en pantalla en uint8 según el modo de visualización elegido."""

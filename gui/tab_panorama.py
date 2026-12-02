@@ -373,13 +373,14 @@ class PanoramaTab(QWidget):
         main_layout.setSpacing(6)
 
         splitter = QSplitter(Qt.Horizontal)
+        splitter.setChildrenCollapsible(True)
 
         # =========================================================
         # PANEL IZQUIERDO: CONTROLES EN ÁREA DE DESPLAZAMIENTO
         # =========================================================
         scroll_area = QScrollArea()
         scroll_area.setWidgetResizable(True)
-        scroll_area.setMinimumWidth(430)
+        scroll_area.setMinimumWidth(340)
         scroll_area.setFrameShape(QFrame.NoFrame)
 
         left_container = QWidget()
@@ -885,6 +886,8 @@ class PanoramaTab(QWidget):
             show_magnifier=False,
         )
         self.toolbar.left_panel_toggled.connect(self.toggle_left_panel)
+        from gui.widgets.viewer_toolbar import bind_collapsible_left_panel
+        bind_collapsible_left_panel(self.splitter, self.scroll_area, self.toolbar)
         self.btn_zoom_100 = self.toolbar.btn_zoom_100
         self.btn_zoom_fit = self.toolbar.btn_zoom_fit
 
@@ -966,20 +969,10 @@ class PanoramaTab(QWidget):
         """Muestra u oculta el panel lateral izquierdo de controles de panorámica (Atajo: F7 o [)."""
         if not hasattr(self, 'scroll_area'):
             return
-        if visible is None:
-            visible = not self.scroll_area.isVisible()
-        if not visible and self.scroll_area.isVisible() and hasattr(self, 'splitter'):
-            sizes = self.splitter.sizes()
-            if len(sizes) >= 2 and sizes[0] > 50:
-                self._last_left_panel_width = sizes[0]
-        self.scroll_area.setVisible(visible)
-        if hasattr(self, 'toolbar'):
-            self.toolbar.set_left_panel_checked(visible)
-        if visible and hasattr(self, 'splitter'):
-            sizes = self.splitter.sizes()
-            if len(sizes) >= 2 and sizes[0] < 50:
-                sizes[0] = getattr(self, '_last_left_panel_width', 450)
-                self.splitter.setSizes(sizes)
+        from gui.widgets.viewer_toolbar import toggle_collapsible_left_panel
+        toggle_collapsible_left_panel(
+            self, self.scroll_area, getattr(self, 'splitter', None), getattr(self, 'toolbar', None), visible, 450
+        )
 
     def keyPressEvent(self, event):
         focused = QApplication.focusWidget()

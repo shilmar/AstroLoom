@@ -74,7 +74,7 @@ class MainWindow(QMainWindow):
         self.lbl_gpu_fallback.setIcon(get_icon("alert", color="#fbbf24", size=12))
         self.lbl_gpu_fallback.setStyleSheet(
             f"QPushButton {{ background-color: {BG_INPUT}; border: 1px solid #d97706; border-radius: 4px;"
-            " padding: 2px 8px; color: #fbbf24; font-weight: bold; font-size: 10px; }"
+            " padding: 2px 8px; color: #fbbf24; font-weight: bold; font-size: 11px; }"
             f"QPushButton:hover {{ background-color: {BG_CARD}; border-color: #fbbf24; }}"
         )
         self.lbl_gpu_fallback.setToolTip("La GPU se quedó sin memoria (VRAM). Se continuó en CPU de forma segura.")
@@ -94,7 +94,7 @@ class MainWindow(QMainWindow):
         self.btn_activity_log.setStyleSheet(
             f"QPushButton {{"
             f"  background-color: {BG_INPUT}; border: 1px solid {BORDER_BASE}; border-radius: 4px;"
-            f"  padding: 2px 8px; color: {TEXT_PRIMARY}; font-weight: bold; font-size: 10px;"
+            f"  padding: 2px 8px; color: {TEXT_PRIMARY}; font-weight: bold; font-size: 11px;"
             f"}}"
             f"QPushButton:hover {{"
             f"  background-color: {BG_CARD}; border-color: {ACCENT_COBALT}; color: #ffffff;"
@@ -135,14 +135,14 @@ class MainWindow(QMainWindow):
             self.btn_activity_log.setToolTip(tr("app.log_btn_tooltip", "Abrir Registro de Actividad y Telemetría"))
 
         if hasattr(self, 'tab_widget'):
-            self.tab_widget.setTabText(0, tr("app.tabs.stacker", "1. Apilador (Stacker)"))
-            self.tab_widget.setTabText(1, tr("app.tabs.developer", "2. Revelador / Editor"))
+            self.tab_widget.setTabText(0, tr("app.tabs.stacker", "1. Apilador"))
+            self.tab_widget.setTabText(1, tr("app.tabs.developer", "2. Revelador"))
             self.tab_widget.setTabText(2, tr("app.tabs.eclipse_hdr", "3. Eclipses (HDR)"))
             self.tab_widget.setTabText(3, tr("app.tabs.eclipse_collage", "4. Eclipses (Collage)"))
-            self.tab_widget.setTabText(4, tr("app.tabs.startrails", "5. Trazas de Estrellas (Startrails)"))
+            self.tab_widget.setTabText(4, tr("app.tabs.startrails", "5. Startrails"))
             self.tab_widget.setTabText(5, tr("app.tabs.meteors", "6. Lluvias de Meteoros"))
-            self.tab_widget.setTabText(6, tr("app.tabs.panorama", "7. Panorámicas (Mosaicos)"))
-            self.tab_widget.setTabText(7, tr("app.tabs.settings", "8. Configuración / Ajustes"))
+            self.tab_widget.setTabText(6, tr("app.tabs.panorama", "7. Panorámicas "))
+            self.tab_widget.setTabText(7, tr("app.tabs.settings", "8. Configuración"))
 
         if 1 in getattr(self, '_loaded_tabs', {}) and hasattr(self._loaded_tabs[1], "retranslate_ui"):
             self._loaded_tabs[1].retranslate_ui()
@@ -158,7 +158,7 @@ class MainWindow(QMainWindow):
             self.lbl_ram_monitor.setText(f"RAM: {pct:.0f}% ({used_gb:.1f} / {total_gb:.1f} GB)")
             if pct > 85:
                 self.lbl_ram_monitor.setStyleSheet(
-                    f"background-color: rgba(218, 54, 51, 0.22); border: 1px solid {ACCENT_RED}; border-radius: 4px; padding: 2px 8px; color: #fca5a5; font-weight: bold; font-size: 10px;"
+                    f"background-color: rgba(218, 54, 51, 0.22); border: 1px solid {ACCENT_RED}; border-radius: 4px; padding: 2px 8px; color: #fca5a5; font-weight: bold; font-size: 11px;"
                 )
             else:
                 self.lbl_ram_monitor.setStyleSheet(STYLE_STATUS_PILL)

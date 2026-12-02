@@ -341,13 +341,13 @@ class EclipseCollageTab(QWidget):
         main_layout.setSpacing(6)
 
         splitter = QSplitter(Qt.Horizontal)
-        splitter.setChildrenCollapsible(False)
+        splitter.setChildrenCollapsible(True)
 
         # -----------------------------------------------------------------
         # Panel Izquierdo: Redimensionable con Splitter Vertical
         # -----------------------------------------------------------------
         left_panel = QWidget()
-        left_panel.setMinimumWidth(420)
+        left_panel.setMinimumWidth(340)
         left_panel_layout = QVBoxLayout(left_panel)
         left_panel_layout.setContentsMargins(0, 0, 0, 0)
         left_panel_layout.setSpacing(0)
@@ -637,6 +637,8 @@ class EclipseCollageTab(QWidget):
             show_magnifier=False,
         )
         self.toolbar.left_panel_toggled.connect(self.toggle_left_panel)
+        from gui.widgets.viewer_toolbar import bind_collapsible_left_panel
+        bind_collapsible_left_panel(self.splitter, self.left_panel, self.toolbar)
         self.btn_zoom_100 = self.toolbar.btn_zoom_100
         self.btn_zoom_fit = self.toolbar.btn_zoom_fit
 
@@ -728,20 +730,10 @@ class EclipseCollageTab(QWidget):
         """Muestra u oculta el panel lateral izquierdo de controles de collage de eclipses (Atajo: F7 o [)."""
         if not hasattr(self, 'left_panel'):
             return
-        if visible is None:
-            visible = not self.left_panel.isVisible()
-        if not visible and self.left_panel.isVisible() and hasattr(self, 'splitter'):
-            sizes = self.splitter.sizes()
-            if len(sizes) >= 2 and sizes[0] > 50:
-                self._last_left_panel_width = sizes[0]
-        self.left_panel.setVisible(visible)
-        if hasattr(self, 'toolbar'):
-            self.toolbar.set_left_panel_checked(visible)
-        if visible and hasattr(self, 'splitter'):
-            sizes = self.splitter.sizes()
-            if len(sizes) >= 2 and sizes[0] < 50:
-                sizes[0] = getattr(self, '_last_left_panel_width', 450)
-                self.splitter.setSizes(sizes)
+        from gui.widgets.viewer_toolbar import toggle_collapsible_left_panel
+        toggle_collapsible_left_panel(
+            self, self.left_panel, getattr(self, 'splitter', None), getattr(self, 'toolbar', None), visible, 450
+        )
 
     def keyPressEvent(self, event):
         focused = QApplication.focusWidget()
