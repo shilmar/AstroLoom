@@ -22,9 +22,7 @@ from PySide6.QtGui import (
 )
 
 from gui.theme import (
-    BG_CANVAS, BG_PANEL, BG_CARD, BORDER_BASE, TEXT_PRIMARY,
-    TEXT_SECONDARY, TEXT_MUTED, ACCENT_COBALT, ACCENT_RED,
-    DOMAIN_AI, DOMAIN_GROUND, STATUS_INFO, STATUS_SUCCESS, STATUS_WARNING
+    ACCENT_COBALT, ACCENT_COBALT_PRESSED, ACCENT_RED, BG_CANVAS, BG_CARD, BG_CARD_ALT, BG_CARD_HEADER, BG_HOVER, BG_PANEL, BORDER_BASE, BORDER_HOVER, DOMAIN_AI, DOMAIN_GROUND, ON_PRIMARY, OVERLAY_ACTIVE, STATUS_INFO, STATUS_SUCCESS, STATUS_WARNING, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY
 )
 
 
@@ -578,9 +576,9 @@ class SessionTimelineWidget(QWidget):
         # Franja 1 (Cabecera de Fases / Cobertura): Y = 0..18, alto 18px, fondo #14171D
         # Franja 2 (Pista Principal de Tomas / Gaps): Y = 18..90, alto 72px, fondo #0F1115
         # Franja 3 (Regla Temporal): Y = 90..108, alto 18px, fondo #181B22
-        painter.fillRect(QRectF(margin, 0.0, usable_w, 18.0), QColor("#14171d"))
-        painter.fillRect(QRectF(margin, 18.0, usable_w, 72.0), QColor("#0f1115"))
-        painter.fillRect(QRectF(margin, 90.0, usable_w, 18.0), QColor("#181b22"))
+        painter.fillRect(QRectF(margin, 0.0, usable_w, 18.0), QColor(BG_CARD_HEADER))
+        painter.fillRect(QRectF(margin, 18.0, usable_w, 72.0), QColor(BG_CANVAS))
+        painter.fillRect(QRectF(margin, 90.0, usable_w, 18.0), QColor(BG_CARD_HEADER))
 
         # Líneas divisorias horizontales finas (#2A2F3A)
         painter.setPen(QPen(QColor("#2a2f3a"), 1.0))
@@ -657,7 +655,7 @@ class SessionTimelineWidget(QWidget):
                     painter.drawText(rect_in, Qt.AlignCenter, "C1-C2")
 
                 # Contacto C2 (Diamante / Perlas C2) en Franja 1
-                painter.fillRect(QRectF(x_c2 - 1.0, y, 2.0, h), QColor("#facc15"))
+                painter.fillRect(QRectF(x_c2 - 1.0, y, 2.0, h), QColor(STATUS_WARNING))
 
                 # 2. Totalidad C2 a C3 (Corona Solar) - Borde inferior violeta (#8B5CF6) y sutil tinte
                 w_tot = max(2.0, x_c3 - x_c2)
@@ -668,14 +666,14 @@ class SessionTimelineWidget(QWidget):
                 tot_m, tot_sec = tot_s // 60, tot_s % 60
                 dur_tot_str = f" ({tot_m}m {tot_sec}s)" if tot_m > 0 else f" ({tot_sec}s)"
                 if w_tot > 65:
-                    painter.setPen(QColor("#c084fc"))
+                    painter.setPen(QColor(DOMAIN_AI))
                     painter.drawText(rect_tot, Qt.AlignCenter, f"TOTALIDAD{dur_tot_str}")
                 elif w_tot > 36:
-                    painter.setPen(QColor("#c084fc"))
+                    painter.setPen(QColor(DOMAIN_AI))
                     painter.drawText(rect_tot, Qt.AlignCenter, "TOTALIDAD")
 
                 # Contacto C3 (Perlas / Diamante C3) en Franja 1
-                painter.fillRect(QRectF(x_c3 - 1.0, y, 2.0, h), QColor("#facc15"))
+                painter.fillRect(QRectF(x_c3 - 1.0, y, 2.0, h), QColor(STATUS_WARNING))
 
                 # 3. Fase Parcial C3 a C4 (Salida) - Borde inferior terracota/naranja (#EA580C)
                 w_out = max(1.0, x_c4 - x_c3)
@@ -703,7 +701,7 @@ class SessionTimelineWidget(QWidget):
                     painter.setPen(QColor(TEXT_SECONDARY))
                     painter.drawText(QRectF(x_c1, y, w_in, h - 2.0), Qt.AlignCenter, "C1-MAX")
 
-                painter.fillRect(QRectF(x_mid - 1.0, y, 2.0, h), QColor("#facc15"))
+                painter.fillRect(QRectF(x_mid - 1.0, y, 2.0, h), QColor(STATUS_WARNING))
 
                 w_out = max(1.0, x_c4 - x_mid)
                 painter.fillRect(QRectF(x_mid, y + h - 2.0, w_out, 2.0), QColor("#ea580c"))
@@ -793,13 +791,13 @@ class SessionTimelineWidget(QWidget):
 
                 if is_exc:
                     # Toma descartada: Ámbar (#f59e0b) avisando de discontinuidad en trazos
-                    painter.setBrush(QColor("#f59e0b"))
+                    painter.setBrush(QColor(STATUS_WARNING))
                     painter.setPen(QPen(QColor(DOMAIN_GROUND), 1))
                     painter.drawRect(bar_rect)
                 elif is_ref:
                     # Toma de referencia: Dorado
                     painter.setBrush(QColor(STATUS_WARNING))
-                    painter.setPen(QPen(QColor("#f59e0b"), 1))
+                    painter.setPen(QPen(QColor(STATUS_WARNING), 1))
                     painter.drawRect(bar_rect)
                 else:
                     # Toma normal incluida: Cian / Cobalt
@@ -808,7 +806,7 @@ class SessionTimelineWidget(QWidget):
                     painter.drawRect(bar_rect)
 
                 if is_cur:
-                    painter.setPen(QPen(QColor("#ffffff"), 1.5))
+                    painter.setPen(QPen(QColor(ON_PRIMARY), 1.5))
                     painter.setBrush(Qt.NoBrush)
                     painter.drawRect(QRectF(x1 - 1, y - 4.5, block_w + 2, 9.0))
 
@@ -834,8 +832,8 @@ class SessionTimelineWidget(QWidget):
                     painter.drawEllipse(QPointF(x, y), 1.5, 1.5)
                 else:
                     # INCLUIDA / CONSERVAR (Meteoro detectado): Rombo / Pin prominente Verde Esmeralda (#10B981)
-                    col_fill = QColor("#10b981") if not is_cur else QColor("#34d399")
-                    painter.setPen(QPen(QColor("#ffffff") if is_cur else QColor("#059669"), 1))
+                    col_fill = QColor(STATUS_SUCCESS) if not is_cur else QColor(STATUS_SUCCESS)
+                    painter.setPen(QPen(QColor(ON_PRIMARY) if is_cur else QColor("#059669"), 1))
                     painter.setBrush(col_fill)
                     # Diamante que sobresale 4px por encima y debajo (alto 12px, ancho 8px)
                     poly = QPolygonF([
@@ -847,15 +845,15 @@ class SessionTimelineWidget(QWidget):
                     painter.drawPolygon(poly)
 
                 if is_cur and is_exc:
-                    painter.setPen(QColor("#ffffff"))
-                    painter.setBrush(QColor("#ffffff"))
+                    painter.setPen(QColor(ON_PRIMARY))
+                    painter.setBrush(QColor(ON_PRIMARY))
                     painter.drawEllipse(QPointF(x, y), 2.5, 2.5)
 
         elif self.mode == "eclipse":
             y_base = 88.0
             # Línea base continua sutil (Antialiasing desactivado para nitidez de 1px)
             painter.setRenderHint(QPainter.Antialiasing, False)
-            painter.setPen(QPen(QColor("#27272a"), 1.0))
+            painter.setPen(QPen(QColor(BG_CARD_ALT), 1.0))
             painter.drawLine(QPointF(margin, y_base), QPointF(w - margin, y_base))
 
             # Conectores de ráfagas HDR (subrayado de 2px en #6366F1 en la base del grupo)
@@ -949,16 +947,16 @@ class SessionTimelineWidget(QWidget):
             for it, x, y_top in col_items:
                 p_label = it.get("phase_label", "").upper()
                 if "TOTALIDAD" in p_label:
-                    painter.setPen(QPen(QColor("#9333ea"), 1.0))
-                    painter.setBrush(QColor("#c084fc"))
+                    painter.setPen(QPen(QColor(DOMAIN_AI), 1.0))
+                    painter.setBrush(QColor(DOMAIN_AI))
                 elif "DIAMANTE" in p_label or "BAILY" in p_label:
-                    painter.setPen(QPen(QColor("#f59e0b"), 1.0))
+                    painter.setPen(QPen(QColor(STATUS_WARNING), 1.0))
                     painter.setBrush(QColor("#fde047"))
                 elif it.get("is_ref", False):
-                    painter.setPen(QPen(QColor("#f59e0b"), 1.0))
+                    painter.setPen(QPen(QColor(STATUS_WARNING), 1.0))
                     painter.setBrush(QColor(STATUS_WARNING))
                 else:
-                    painter.setPen(QPen(QColor("#0284c7"), 1.0))
+                    painter.setPen(QPen(QColor(ACCENT_COBALT_PRESSED), 1.0))
                     painter.setBrush(QColor(ACCENT_COBALT))
                 painter.drawEllipse(QPointF(x, y_top), 3.2, 3.2)
 
@@ -980,14 +978,14 @@ class SessionTimelineWidget(QWidget):
                 painter.drawEllipse(QPointF(x, y_top), 7.0, 7.0)
 
                 painter.setPen(QPen(QColor(ACCENT_COBALT), 1.5))
-                painter.setBrush(QColor("#ffffff"))
+                painter.setBrush(QColor(ON_PRIMARY))
                 painter.drawEllipse(QPointF(x, y_top), 4.0, 4.0)
 
             # Restaurar Antialiasing a True para el resto de elementos
             painter.setRenderHint(QPainter.Antialiasing, True)
         else:
             # Modo general (Stacker, Panorama)
-            painter.setPen(QPen(QColor("#27272a"), 1.0, Qt.DashLine))
+            painter.setPen(QPen(QColor(BG_CARD_ALT), 1.0, Qt.DashLine))
             painter.drawLine(QPointF(margin, y), QPointF(w - margin, y))
 
             for it in self._items:
@@ -1001,12 +999,12 @@ class SessionTimelineWidget(QWidget):
 
                 if is_exc:
                     # Toma descartada: Gris pizarra sobrio (#475569) en vez de rojo chillón
-                    color = QColor("#475569") if not is_cur else QColor("#ffffff")
+                    color = QColor(BORDER_HOVER) if not is_cur else QColor(ON_PRIMARY)
                     painter.setPen(color)
                     painter.setBrush(color)
                     painter.drawEllipse(QPointF(x, y), 2.0, 2.0)
                 elif is_ref:
-                    painter.setPen(QColor("#f59e0b"))
+                    painter.setPen(QColor(STATUS_WARNING))
                     painter.setBrush(QColor(STATUS_WARNING))
                     poly = QPolygonF([
                         QPointF(x, y - 4.5),
@@ -1016,7 +1014,7 @@ class SessionTimelineWidget(QWidget):
                     ])
                     painter.drawPolygon(poly)
                 else:
-                    color = QColor(ACCENT_COBALT) if not is_cur else QColor("#ffffff")
+                    color = QColor(ACCENT_COBALT) if not is_cur else QColor(ON_PRIMARY)
                     painter.setPen(color)
                     painter.setBrush(color)
                     painter.drawEllipse(QPointF(x, y), 2.5, 2.5)
@@ -1083,13 +1081,13 @@ class SessionTimelineWidget(QWidget):
 
             # Contacto MAX: línea dorada vertical fina (#FACC15) desde Franja 1 hasta Franja 3
             if max_x is not None:
-                painter.setPen(QPen(QColor("#facc15"), 1.0, Qt.DashLine))
+                painter.setPen(QPen(QColor(STATUS_WARNING), 1.0, Qt.DashLine))
                 painter.drawLine(QPointF(max_x, 0.0), QPointF(max_x, y))
 
                 # Regla anti-colisión: mostrar texto MAX en Franja 1 SÓLO si C2 y C3 distan >= 32px
                 tot_dist = (c3_x - c2_x) if (c2_x is not None and c3_x is not None) else 100.0
                 if tot_dist >= 32.0:
-                    painter.setPen(QColor("#facc15"))
+                    painter.setPen(QColor(STATUS_WARNING))
                     painter.drawText(QRectF(max_x - 16.0, 1.0, 32.0, 13.0), Qt.AlignCenter, "MAX")
 
     def _draw_playhead(self, painter: QPainter, h: float, w: float, margin: float) -> None:
@@ -1117,14 +1115,14 @@ class SessionTimelineWidget(QWidget):
         if self.mode == "eclipse":
             # Círculo base brillante sobre la línea de base (Y: 88.0) como ancla de la toma activa
             y_base = 88.0
-            painter.setPen(QPen(QColor("#ffffff"), 1.5))
-            painter.setBrush(QColor("#22d3ee"))
+            painter.setPen(QPen(QColor(ON_PRIMARY), 1.5))
+            painter.setBrush(QColor(OVERLAY_ACTIVE))
             painter.drawEllipse(QPointF(x, y_base), 4.5, 4.5)
         else:
             # Halo en el punto de la toma activa sobre la pista (centro Franja 2: Y = 54.0)
             y_track = 54.0
-            painter.setPen(QPen(QColor("#ffffff"), 1.5))
-            painter.setBrush(QColor("#0284c7"))
+            painter.setPen(QPen(QColor(ON_PRIMARY), 1.5))
+            painter.setBrush(QColor(ACCENT_COBALT_PRESSED))
             painter.drawEllipse(QPointF(x, y_track), 4.5, 4.5)
 
     def _draw_minimap(self, painter: QPainter, h: float, w: float, margin: float) -> None:
@@ -1139,7 +1137,7 @@ class SessionTimelineWidget(QWidget):
         z_start, z_end = self._zoom_range
 
         # Fondo del canal
-        painter.fillRect(QRectF(margin, y_bar, usable_w, h_bar), QColor("#1e293b"))
+        painter.fillRect(QRectF(margin, y_bar, usable_w, h_bar), QColor(BG_PANEL))
 
         # Pulgar (thumb) visible
         r1 = max(0.0, min(1.0, (z_start - self._min_time) / full_span))
@@ -1233,18 +1231,18 @@ class SessionTimelineWidget(QWidget):
 
     def _show_context_menu(self, global_pos) -> None:
         menu = QMenu(self)
-        menu.setStyleSheet("""
-            QMenu {
-                background-color: #1e293b;
-                color: #f1f5f9;
-                border: 1px solid #334155;
+        menu.setStyleSheet(f"""
+            QMenu {{
+                background-color: {BG_PANEL};
+                color: {TEXT_PRIMARY};
+                border: 1px solid {BG_HOVER};
                 border-radius: 4px;
                 padding: 4px;
                 font-size: 12px;
-            }
-            QMenu::item:selected {
-                background-color: #3b82f6;
-            }
+            }}
+            QMenu::item:selected {{
+                background-color: {ACCENT_COBALT};
+            }}
         """)
 
         if self.mode == "eclipse":

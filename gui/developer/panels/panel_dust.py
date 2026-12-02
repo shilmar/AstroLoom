@@ -11,8 +11,7 @@ from gui.widgets.collapsible_section import CollapsibleSection
 from gui.widgets.precision_slider import PrecisionSliderRow
 from gui.icons import get_icon
 from gui.theme import (
-    STYLE_RUN_IDLE, STYLE_TRANSFER_BTN, STYLE_SPECIAL_ACTION_BTN,
-    BORDER_BASE, TEXT_PRIMARY, TEXT_SECONDARY
+    ACCENT_COBALT, BORDER_BASE, STYLE_RUN_IDLE, STYLE_SPECIAL_ACTION_BTN, STYLE_TRANSFER_BTN, TEXT_PRIMARY, TEXT_SECONDARY
 )
 
 
@@ -103,7 +102,7 @@ class DustPanel(QWidget):
 
         # 3. Botón de Búsqueda Automática
         self.btn_auto_detect = QPushButton("Buscar Manchas de Polvo")
-        self.btn_auto_detect.setIcon(get_icon("search", color="#2f81f7", size=13))
+        self.btn_auto_detect.setIcon(get_icon("search", color=ACCENT_COBALT, size=13))
         self.btn_auto_detect.setStyleSheet(STYLE_SPECIAL_ACTION_BTN)
         self.btn_auto_detect.setCursor(Qt.PointingHandCursor)
         self.btn_auto_detect.setToolTip("Escanea áreas homogéneas y añade parches de curación automáticos.")

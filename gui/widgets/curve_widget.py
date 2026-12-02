@@ -14,6 +14,9 @@ from PySide6.QtGui import QBrush, QColor, QCursor, QPainter, QPainterPath, QPen,
 from PySide6.QtWidgets import QWidget
 
 from core.mask_layers import pchip_interpolate
+from gui.theme import (
+    BG_HOVER, BG_INPUT, BG_PANEL, BORDER_HOVER, CHART_GREEN, ON_PRIMARY, OVERLAY_GUIDE, OVERLAY_WARN, TEXT_MUTED, TEXT_PRIMARY
+)
 
 LUT_RESOLUTION = 256
 
@@ -341,10 +344,10 @@ class CurveWidget(QWidget):
         inner_h = h - 2 * margin
 
         # Fondo del recuadro
-        painter.fillRect(margin, margin, inner_w, inner_h, QColor("#1e1e24"))
+        painter.fillRect(margin, margin, inner_w, inner_h, QColor(BG_PANEL))
 
         # Cuadrícula en cuartos
-        grid_pen = QPen(QColor("#2f343f"), 1, Qt.DashLine)
+        grid_pen = QPen(QColor(BG_INPUT), 1, Qt.DashLine)
         painter.setPen(grid_pen)
         for i in range(1, 4):
             x = margin + inner_w * (i / 4.0)
@@ -355,19 +358,19 @@ class CurveWidget(QWidget):
         # Líneas de referencia según modo
         if self._mode == MODE_RGB:
             # Diagonal neutra f(x) = x
-            painter.setPen(QPen(QColor("#3a3f4b"), 1, Qt.DotLine))
+            painter.setPen(QPen(QColor(BG_HOVER), 1, Qt.DotLine))
             painter.drawLine(margin, margin + inner_h, margin + inner_w, margin)
         else:
             # Línea horizontal neutra (Y = 0.5 -> Factor 1.0x)
             y_neutral = margin + int(inner_h * 0.5)
-            painter.setPen(QPen(QColor("#455a64"), 1, Qt.DashLine))
+            painter.setPen(QPen(QColor(BORDER_HOVER), 1, Qt.DashLine))
             painter.drawLine(margin, y_neutral, margin + inner_w, y_neutral)
 
             # Guías numéricas discretas
             font = painter.font()
             font.setPixelSize(9)
             painter.setFont(font)
-            painter.setPen(QColor("#607d8b"))
+            painter.setPen(QColor(TEXT_MUTED))
             painter.drawText(margin + 4, y_neutral - 3, "1.0×")
             painter.drawText(margin + 4, margin + 11, "+2.0×")
             painter.drawText(margin + 4, margin + inner_h - 10, "0.0×")
@@ -413,11 +416,11 @@ class CurveWidget(QWidget):
 
         # Curva interpolada
         if self._mode == MODE_RGB:
-            curve_color = QColor("#88c0d0")
+            curve_color = QColor(OVERLAY_GUIDE)
         elif self._mode == MODE_HUE_SAT:
-            curve_color = QColor("#ffb74d")
+            curve_color = QColor(OVERLAY_WARN)
         else:
-            curve_color = QColor("#00e676")
+            curve_color = QColor(CHART_GREEN)
 
         curve_pen = QPen(curve_color, 2)
         painter.setPen(curve_pen)
@@ -441,16 +444,16 @@ class CurveWidget(QWidget):
             cy = margin + inner_h - py * inner_h
             if i == self.selected_idx:
                 painter.setBrush(QBrush(QColor("#ebcb8b")))
-                painter.setPen(QPen(QColor("#ffffff"), 2))
+                painter.setPen(QPen(QColor(ON_PRIMARY), 2))
                 painter.drawEllipse(QPointF(cx, cy), 5.0, 5.0)
             else:
-                painter.setBrush(QBrush(QColor("#eceff4")))
-                painter.setPen(QPen(QColor("#2e3440"), 1))
+                painter.setBrush(QBrush(QColor(TEXT_PRIMARY)))
+                painter.setPen(QPen(QColor(BG_INPUT), 1))
                 painter.drawEllipse(QPointF(cx, cy), 4.0, 4.0)
 
         # Marco exterior
         painter.setBrush(Qt.NoBrush)
-        painter.setPen(QPen(QColor("#4c566a"), 1.5))
+        painter.setPen(QPen(QColor(BORDER_HOVER), 1.5))
         painter.drawRect(margin, margin, inner_w, inner_h)
 
         # Indicadores o etiquetas superiores
@@ -521,7 +524,7 @@ class CurveWidget(QWidget):
         else:
             # Badge discreto con el nombre del modo selectivo
             badge_text = "● Tono vs Sat" if self._mode == MODE_HUE_SAT else "● Luma vs Sat"
-            badge_color = QColor("#ffb74d") if self._mode == MODE_HUE_SAT else QColor("#00e676")
+            badge_color = QColor(OVERLAY_WARN) if self._mode == MODE_HUE_SAT else QColor(CHART_GREEN)
             badge_rect = QRectF(margin + inner_w - 94, margin + 4, 90, 16)
             painter.setBrush(QBrush(QColor(22, 24, 30, 220)))
             painter.setPen(QPen(badge_color, 1))

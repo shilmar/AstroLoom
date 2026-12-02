@@ -12,7 +12,9 @@ from PySide6.QtCore import Qt, Signal
 from gui.widgets.collapsible_section import CollapsibleSection
 from gui.widgets.precision_slider import PrecisionSliderRow
 from gui.icons import get_icon
-from gui.theme import STYLE_SPECIAL_ACTION_BTN, TEXT_SECONDARY
+from gui.theme import (
+    ACCENT_COBALT, BG_INPUT, BORDER_BASE, BORDER_HOVER, ON_PRIMARY, STYLE_SPECIAL_ACTION_BTN, TEXT_SECONDARY
+)
 
 
 class DeconvolutionPanel(QWidget):
@@ -58,7 +60,7 @@ class DeconvolutionPanel(QWidget):
 
         # 1. Botón de Estimación Automática de PSF y Estado
         self.btn_auto_psf = QPushButton("Auto-Estimar PSF de Estrellas")
-        self.btn_auto_psf.setIcon(get_icon("crosshair", color="#2f81f7", size=14))
+        self.btn_auto_psf.setIcon(get_icon("crosshair", color=ACCENT_COBALT, size=14))
         self.btn_auto_psf.setToolTip("Analiza estrellas aisladas no saturadas de la imagen para determinar el diámetro FWHM y relación de aspecto de la PSF.")
         self.btn_auto_psf.setStyleSheet(STYLE_SPECIAL_ACTION_BTN)
         self.btn_auto_psf.setCursor(Qt.PointingHandCursor)
@@ -76,14 +78,14 @@ class DeconvolutionPanel(QWidget):
         self.lbl_deconv_iter = self.row_deconv_iter.lbl_value
 
         self.btn_deconv_expand = QPushButton("")
-        self.btn_deconv_expand.setIcon(get_icon("settings", color="#a1a1aa", active_color="#2f81f7", size=13))
+        self.btn_deconv_expand.setIcon(get_icon("settings", color=TEXT_SECONDARY, active_color=ACCENT_COBALT, size=13))
         self.btn_deconv_expand.setCheckable(True)
         self.btn_deconv_expand.setChecked(False)
         self.btn_deconv_expand.setToolTip("Despliega controles avanzados de FWHM, antianillos (deringing), amortiguación de ruido, elipticidad y ámbito.")
         self.btn_deconv_expand.setStyleSheet(
-            "QPushButton { font-size: 12px; padding: 2px 6px; font-weight: bold; border-radius: 4px; background: #2c2c32; color: #a1a1aa; border: 1px solid #2e2e35; }"
-            "QPushButton:hover { background: #3f3f46; color: #ffffff; }"
-            "QPushButton:checked { background: rgba(47, 129, 247, 0.15); color: #2f81f7; border: 1px solid #2f81f7; }"
+            f"QPushButton {{ font-size: 12px; padding: 2px 6px; font-weight: bold; border-radius: 4px; background: {BG_INPUT}; color: {TEXT_SECONDARY}; border: 1px solid {BORDER_BASE}; }}"
+            f"QPushButton:hover {{ background: {BORDER_HOVER}; color: {ON_PRIMARY}; }}"
+            f"QPushButton:checked {{ background: rgba(47, 129, 247, 0.15); color: {ACCENT_COBALT}; border: 1px solid {ACCENT_COBALT}; }}"
         )
         self.btn_deconv_expand.toggled.connect(self._on_toggle_deconv_expand)
         self.row_deconv_iter.layout().addWidget(self.btn_deconv_expand)

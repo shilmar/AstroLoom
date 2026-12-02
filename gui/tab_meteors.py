@@ -58,10 +58,7 @@ from gui.worker import AIHorizonWorker
 from gui.widgets.drop_widgets import DropTableWidget
 from gui.widgets.series_table_widget import SeriesFilesTableWidget
 from gui.theme import (
-    STYLE_RUN_IDLE, STYLE_RUN_ACTIVE, STYLE_RUN_CANCELLING, STYLE_TRANSFER_BTN,
-    STYLE_SPECIAL_ACTION_BTN, STYLE_SECONDARY_BTN, BG_CARD, BORDER_BASE,
-    TEXT_PRIMARY, TEXT_SECONDARY, apply_compact_table_style,
-    ACCENT_COBALT, STATUS_INFO
+    ACCENT_COBALT, BG_CARD, BORDER_BASE, CHART_GREEN, ON_PRIMARY, OVERLAY_ACTIVE, OVERLAY_WARN, STATUS_ERROR, STATUS_INFO, STATUS_SUCCESS, STYLE_RUN_ACTIVE, STYLE_RUN_CANCELLING, STYLE_RUN_IDLE, STYLE_SECONDARY_BTN, STYLE_SPECIAL_ACTION_BTN, STYLE_TRANSFER_BTN, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY, apply_compact_table_style
 )
 from gui.icons import get_icon
 from gui.widgets.collapsible_section import CollapsibleSection
@@ -434,7 +431,7 @@ class MeteorTab(QWidget):
         mask_l.addLayout(row_mask_opts)
 
         self.lbl_mask_status = QLabel("Máscara: Ninguna (suelo no protegido)")
-        self.lbl_mask_status.setStyleSheet("color: #888888; font-size: 12px;")
+        self.lbl_mask_status.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px;")
         mask_l.addWidget(self.lbl_mask_status)
 
         panel_layout.addWidget(sec_mask)
@@ -479,11 +476,11 @@ class MeteorTab(QWidget):
         det_l.addWidget(self.chk_filter_sat)
 
         self.lbl_scan_mask_info = QLabel("Máscara: Ninguna (escaneo en todo el encuadre)")
-        self.lbl_scan_mask_info.setStyleSheet("color: #888888; font-size: 12px;")
+        self.lbl_scan_mask_info.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px;")
         det_l.addWidget(self.lbl_scan_mask_info)
 
         self.btn_scan = QPushButton("ESCANEAR SERIE DE METEOROS")
-        self.btn_scan.setIcon(get_icon("search", color="#ffffff"))
+        self.btn_scan.setIcon(get_icon("search", color=ON_PRIMARY))
         self.btn_scan.setFixedHeight(36)
         self.btn_scan.setCursor(Qt.PointingHandCursor)
         self.btn_scan.setStyleSheet(STYLE_RUN_IDLE)
@@ -545,7 +542,7 @@ class MeteorTab(QWidget):
         fuse_l.addWidget(self.slider_boost)
 
         self.btn_fuse = QPushButton("FUSIONAR LLUVIA DE METEOROS")
-        self.btn_fuse.setIcon(get_icon("sparkles", color="#ffffff"))
+        self.btn_fuse.setIcon(get_icon("sparkles", color=ON_PRIMARY))
         self.btn_fuse.setFixedHeight(40)
         self.btn_fuse.setCursor(Qt.PointingHandCursor)
         self.btn_fuse.setStyleSheet(STYLE_RUN_IDLE)
@@ -624,7 +621,7 @@ class MeteorTab(QWidget):
         self.btn_view_composite.toggled.connect(self._on_toggle_view_composite)
 
         self.lbl_view_status = QLabel("")
-        self.lbl_view_status.setStyleSheet("color: #b0bec5; font-size: 12px;")
+        self.lbl_view_status.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
         self.toolbar.add_widget(self.lbl_view_status)
 
         right_layout.addWidget(self.toolbar)
@@ -712,13 +709,13 @@ class MeteorTab(QWidget):
 
         bar_cull.addStretch()
         self.lbl_cand_summary = QLabel("0 trazas detectadas")
-        self.lbl_cand_summary.setStyleSheet("color: #ffd54f; font-weight: bold;")
+        self.lbl_cand_summary.setStyleSheet(f"color: {OVERLAY_WARN}; font-weight: bold;")
         bar_cull.addWidget(self.lbl_cand_summary)
 
         # Botón plegar/desplegar galería inferior (detrás de la etiqueta de meteoros seleccionados)
         self.btn_toggle_cull_panel = QPushButton()
         self.btn_toggle_cull_panel.setIcon(
-            get_icon("chevron_down", color=TEXT_SECONDARY, hover_color="#ffffff", active_color=STATUS_INFO, size=13)
+            get_icon("chevron_down", color=TEXT_SECONDARY, hover_color=ON_PRIMARY, active_color=STATUS_INFO, size=13)
         )
         self.btn_toggle_cull_panel.setCheckable(True)
         self.btn_toggle_cull_panel.setChecked(True)
@@ -806,7 +803,7 @@ class MeteorTab(QWidget):
             self.btn_toggle_cull_panel.setChecked(visible)
             icon_name = "chevron_down" if visible else "chevron_up"
             self.btn_toggle_cull_panel.setIcon(
-                get_icon(icon_name, color=TEXT_SECONDARY, hover_color="#ffffff", active_color=STATUS_INFO, size=13)
+                get_icon(icon_name, color=TEXT_SECONDARY, hover_color=ON_PRIMARY, active_color=STATUS_INFO, size=13)
             )
             self.btn_toggle_cull_panel.blockSignals(False)
         if visible:
@@ -1227,16 +1224,16 @@ class MeteorTab(QWidget):
 
             if c.is_airplane:
                 status_str = "Avión / Baliza"
-                color = "#ef5350"
+                color = STATUS_ERROR
             elif c.is_satellite:
                 status_str = "Satélite"
-                color = "#42a5f5"
+                color = ACCENT_COBALT
             elif c.is_sporadic:
                 status_str = "Meteoro Esporádico"
-                color = "#ffd54f"
+                color = OVERLAY_WARN
             else:
                 status_str = "Meteoro (Radiante)"
-                color = "#66bb6a"
+                color = STATUS_SUCCESS
 
             status_item = QTableWidgetItem(status_str)
             status_item.setForeground(QColor(color))
@@ -1323,7 +1320,7 @@ class MeteorTab(QWidget):
             self.canvas.clear_highlight_reticle()
             return
         # Color: amarillo eléctrico si está incluido como meteoro, rojo brillante si es avión o descartado
-        color = "#ffea00" if (c.is_meteor and not c.is_airplane) else "#ff5252"
+        color = "#ffea00" if (c.is_meteor and not c.is_airplane) else STATUS_ERROR
         label = f"#{c.id:02d} ({c.length_px:.0f}px)"
 
         is_global = (
@@ -1406,7 +1403,7 @@ class MeteorTab(QWidget):
             start = c.reprojected_start if c.reprojected_start is not None else c.start_pt
             end = c.reprojected_end if c.reprojected_end is not None else c.end_pt
 
-            color = "#00e5ff" if not c.is_sporadic else "#ffd54f"
+            color = OVERLAY_ACTIVE if not c.is_sporadic else OVERLAY_WARN
             label = f"#{c.id:02d}"
 
             active_reticles.append({
@@ -1464,7 +1461,7 @@ class MeteorTab(QWidget):
                 rays.append({
                     "radiant_pt": (mx - ux * ext, my - uy * ext),
                     "target_pt": (mx + ux * ext, my + uy * ext),
-                    "color": "#64b5f6" if not c.is_sporadic else "#d49b72",
+                    "color": STATUS_INFO if not c.is_sporadic else "#d49b72",
                 })
 
         if pt is None and not rays:
@@ -1511,11 +1508,11 @@ class MeteorTab(QWidget):
         self.current_mask = mask
         if mask is not None:
             txt = f"Máscara activa: {source_name} (Suelo protegido ✓)"
-            color = "#00e676"
+            color = CHART_GREEN
             info_txt = "Máscara: Suelo protegido ✓"
         else:
             txt = "Máscara: Ninguna (suelo no protegido)"
-            color = "#888888"
+            color = TEXT_MUTED
             info_txt = "Máscara: Ninguna (escaneo en todo el encuadre)"
 
         if hasattr(self, 'lbl_mask_status'):
@@ -1557,7 +1554,7 @@ class MeteorTab(QWidget):
 
         self.btn_detect_ai_mask.setEnabled(False)
         self.btn_detect_ai_mask.setText("Detectando IA...")
-        self.btn_detect_ai_mask.setIcon(get_icon("refresh", color="#ffffff"))
+        self.btn_detect_ai_mask.setIcon(get_icon("refresh", color=ON_PRIMARY))
         if hasattr(self, 'canvas_footer'):
             self.canvas_footer.set_progress(0, "Detectando IA...")
         self.progress_bar.setVisible(True)

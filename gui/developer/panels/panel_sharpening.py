@@ -16,6 +16,9 @@ from PySide6.QtCore import Qt, Signal
 from gui.widgets.collapsible_section import CollapsibleSection
 from gui.widgets.precision_slider import PrecisionSliderRow
 from gui.icons import get_icon
+from gui.theme import (
+    ACCENT_COBALT_PRESSED, BG_CARD, BG_HOVER, BG_PANEL, STATUS_INFO, TEXT_SECONDARY
+)
 
 
 class SharpeningPanel(QWidget):
@@ -82,26 +85,26 @@ class SharpeningPanel(QWidget):
 
         # 4. Máscara (Masking) + Botón Ver Máscara
         self.btn_mask_preview = QPushButton()
-        self.btn_mask_preview.setIcon(get_icon("eye", color="#94a3b8", active_color="#38bdf8", size=13))
+        self.btn_mask_preview.setIcon(get_icon("eye", color=TEXT_SECONDARY, active_color=STATUS_INFO, size=13))
         self.btn_mask_preview.setCheckable(True)
         self.btn_mask_preview.setFixedSize(22, 22)
         self.btn_mask_preview.setCursor(Qt.PointingHandCursor)
         self.btn_mask_preview.setToolTip("Ver máscara de bordes en blanco y negro (o mantén pulsado Alt mientras arrastras el deslizador)")
-        self.btn_mask_preview.setStyleSheet("""
-            QPushButton {
-                background-color: #1e2430;
-                border: 1px solid #334155;
+        self.btn_mask_preview.setStyleSheet(f"""
+            QPushButton {{
+                background-color: {BG_PANEL};
+                border: 1px solid {BG_HOVER};
                 border-radius: 3px;
                 padding: 1px;
-            }
-            QPushButton:hover {
-                border-color: #38bdf8;
-                background-color: #242c3d;
-            }
-            QPushButton:checked {
-                background-color: #0284c7;
-                border-color: #38bdf8;
-            }
+            }}
+            QPushButton:hover {{
+                border-color: {STATUS_INFO};
+                background-color: {BG_CARD};
+            }}
+            QPushButton:checked {{
+                background-color: {ACCENT_COBALT_PRESSED};
+                border-color: {STATUS_INFO};
+            }}
         """)
         self.btn_mask_preview.toggled.connect(self._on_mask_preview_toggled)
 
@@ -120,7 +123,7 @@ class SharpeningPanel(QWidget):
         row_scope.setSpacing(6)
         lbl_scope = QLabel("Ámbito:")
         lbl_scope.setFixedWidth(60)
-        lbl_scope.setStyleSheet("color: #94a3b8; font-size: 12px;")
+        lbl_scope.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
         row_scope.addWidget(lbl_scope)
 
         self.combo_scope = QComboBox()
@@ -133,7 +136,7 @@ class SharpeningPanel(QWidget):
 
         # --- Subsección: Ondículas Multiescala (Wavelets B3-Spline) ---
         sep_wavelets = QLabel("Realce Multiescala por Ondículas (B3-Spline):")
-        sep_wavelets.setStyleSheet("color: #94a3b8; font-size: 12px; font-weight: 600; margin-top: 8px; margin-bottom: 2px;")
+        sep_wavelets.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px; font-weight: 600; margin-top: 8px; margin-bottom: 2px;")
         content_layout.addWidget(sep_wavelets)
 
         # 6. Estructura Ondículas (-100 a +100 -> -1.00 a +1.00)

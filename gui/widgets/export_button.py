@@ -15,7 +15,7 @@ from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QMenu, QToolButton, QWidget
 
 from gui.icons import get_icon
-from gui.theme import STYLE_SPLIT_RUN_BTN, STYLE_SPLIT_SECONDARY_BTN
+from gui.theme import ON_PRIMARY, STYLE_SPLIT_RUN_BTN, STYLE_SPLIT_SECONDARY_BTN
 
 
 class ExportSplitButton(QToolButton):
@@ -37,7 +37,7 @@ class ExportSplitButton(QToolButton):
         self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.setText(text)
         self.setCursor(Qt.PointingHandCursor)
-        self.setIcon(get_icon("save", color="#ffffff", size=16))
+        self.setIcon(get_icon("save", color=ON_PRIMARY, size=16))
         self.set_button_style(style)
 
         # Conectar acción primaria (clic en la zona del botón principal)
@@ -51,7 +51,7 @@ class ExportSplitButton(QToolButton):
         self.action_web: Optional[QAction] = None
         if on_web_export:
             self.action_web = QAction("Exportar para Web / Redes...", self)
-            self.action_web.setIcon(get_icon("globe", color="#ffffff", size=14))
+            self.action_web.setIcon(get_icon("globe", color=ON_PRIMARY, size=14))
             self.action_web.setShortcut("Ctrl+Alt+W")
             self.action_web.setShortcutContext(Qt.ShortcutContext.WindowShortcut)
             self.action_web.triggered.connect(on_web_export)
@@ -77,7 +77,7 @@ class ExportSplitButton(QToolButton):
         """Configura o actualiza la acción del menú de exportación web."""
         if self.action_web is None:
             self.action_web = QAction("Exportar para Web / Redes...", self)
-            self.action_web.setIcon(get_icon("globe", color="#ffffff", size=14))
+            self.action_web.setIcon(get_icon("globe", color=ON_PRIMARY, size=14))
             self.action_web.setShortcut("Ctrl+Alt+W")
             self.action_web.setShortcutContext(Qt.ShortcutContext.WindowShortcut)
             self._export_menu.addAction(self.action_web)
@@ -124,7 +124,7 @@ class ExportSplitButton(QToolButton):
         """Permite añadir opciones suplementarias al menú desplegable del módulo."""
         act = QAction(text, self)
         if icon_name:
-            act.setIcon(get_icon(icon_name, color="#ffffff", size=14))
+            act.setIcon(get_icon(icon_name, color=ON_PRIMARY, size=14))
         if shortcut:
             act.setShortcut(shortcut)
             act.setShortcutContext(Qt.ShortcutContext.WindowShortcut)

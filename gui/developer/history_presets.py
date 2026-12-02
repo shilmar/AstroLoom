@@ -15,6 +15,9 @@ from core.developer_presets import (
 from gui.dialog_presets import SavePresetDialog, PresetManagerDialog
 from gui.icons import get_icon
 from core.mask_layers import MASK_TYPE_IMAGE_RASTER
+from gui.theme import (
+    DOMAIN_AI, OVERLAY_GUIDE, STATUS_INFO, STATUS_WARNING, TEXT_SECONDARY
+)
 
 
 class HistoryPresetsMixin:
@@ -276,7 +279,7 @@ class HistoryPresetsMixin:
         """Habilita o deshabilita individualmente todos los controles que dependen de StarNet."""
         if hasattr(self, "sec_starnet"):
             if enabled:
-                self.sec_starnet.set_status_badge("● Separadas", "#8B5CF6")
+                self.sec_starnet.set_status_badge("● Separadas", DOMAIN_AI)
             else:
                 self.sec_starnet.set_status_badge("")
 
@@ -331,14 +334,14 @@ class HistoryPresetsMixin:
                 self.panel_color_wb.sec_wb.content_area.setEnabled(not enabled)
                 self.panel_color_wb.sec_wb.btn_reset.setEnabled(not enabled)
                 if enabled:
-                    self.panel_color_wb.sec_wb.set_status_badge("Integrado", "#a1a1aa", icon_name="lock")
+                    self.panel_color_wb.sec_wb.set_status_badge("Integrado", TEXT_SECONDARY, icon_name="lock")
                 else:
                     self.panel_color_wb.sec_wb.set_status_badge("")
             if hasattr(self.panel_color_wb, "sec_color"):
                 self.panel_color_wb.sec_color.content_area.setEnabled(not enabled)
                 self.panel_color_wb.sec_color.btn_reset.setEnabled(not enabled)
                 if enabled:
-                    self.panel_color_wb.sec_color.set_status_badge("En capas", "#a1a1aa", icon_name="lock")
+                    self.panel_color_wb.sec_color.set_status_badge("En capas", TEXT_SECONDARY, icon_name="lock")
                 else:
                     self.panel_color_wb.sec_color.set_status_badge("")
 
@@ -347,7 +350,7 @@ class HistoryPresetsMixin:
                 self.panel_stretch.sec_stretch.content_area.setEnabled(not enabled)
                 self.panel_stretch.sec_stretch.btn_reset.setEnabled(not enabled)
                 if enabled:
-                    self.panel_stretch.sec_stretch.set_status_badge("Base fijada", "#a1a1aa", icon_name="lock")
+                    self.panel_stretch.sec_stretch.set_status_badge("Base fijada", TEXT_SECONDARY, icon_name="lock")
                 else:
                     self.panel_stretch.sec_stretch.set_status_badge("")
 
@@ -772,7 +775,7 @@ class HistoryPresetsMixin:
 
                 if hasattr(self, 'sec_presets'):
                     badge = target.get("badge_text", "")
-                    self.sec_presets.set_status_badge(badge, "#80d8ff" if badge else "")
+                    self.sec_presets.set_status_badge(badge, OVERLAY_GUIDE if badge else "")
 
                 self._restore_state(target.get("params", {}))
                 self._last_committed_state = self._capture_state()
@@ -1036,14 +1039,14 @@ class HistoryPresetsMixin:
                 hdr_item = model.item(hdr_idx)
                 if hdr_item:
                     hdr_item.setEnabled(False)
-                    hdr_item.setForeground(QColor("#80d8ff"))
+                    hdr_item.setForeground(QColor(OVERLAY_GUIDE))
                     font = hdr_item.font()
                     font.setBold(True)
                     hdr_item.setFont(font)
 
             for p in categories_dict[cat]:
                 self.combo_presets.addItem(f"  {p.name}", p)
-                self.combo_presets.setItemIcon(self.combo_presets.count() - 1, get_icon("sliders" if p.is_builtin else "file", color="#38bdf8" if p.is_builtin else "#fbbf24", size=13))
+                self.combo_presets.setItemIcon(self.combo_presets.count() - 1, get_icon("sliders" if p.is_builtin else "file", color=STATUS_INFO if p.is_builtin else STATUS_WARNING, size=13))
                 if select_preset_id and p.id == select_preset_id:
                     target_index = self.combo_presets.count() - 1
 
@@ -1257,7 +1260,7 @@ class HistoryPresetsMixin:
                     for em in ("⭐", "🌌", "✨", "🏞️", "🔭", "🏙️", "🌫️", "👤"):
                         badge_title = badge_title.replace(em, "")
                     badge_title = badge_title.strip()
-                    self.sec_presets.set_status_badge(f"● {badge_title}{intensity_str}", "#80d8ff")
+                    self.sec_presets.set_status_badge(f"● {badge_title}{intensity_str}", OVERLAY_GUIDE)
                 else:
                     self.sec_presets.set_status_badge("")
         finally:
@@ -1380,7 +1383,7 @@ class HistoryPresetsMixin:
                     self._update_mask_status_ui()
                 if hasattr(self, 'sec_presets') and getattr(self, '_badge_before_preset_dialog', None) is not None:
                     badge_text = self._badge_before_preset_dialog
-                    self.sec_presets.set_status_badge(badge_text, "#80d8ff" if badge_text else "")
+                    self.sec_presets.set_status_badge(badge_text, OVERLAY_GUIDE if badge_text else "")
                 self._last_committed_state = self._capture_state()
             finally:
                 if hasattr(self, '_undo_debounce_timer'):

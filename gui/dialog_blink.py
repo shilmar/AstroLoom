@@ -27,9 +27,7 @@ from PySide6.QtCore import Qt, Signal, QTimer, QSize, QPointF, QRectF, QRect, QM
 from PySide6.QtGui import QImage, QPixmap, QKeyEvent, QColor, QPainter, QPen, QWheelEvent, QMouseEvent, QFont, QPalette, QBrush
 
 from gui.theme import (
-    BG_CARD, BG_INPUT, BORDER_BASE, TEXT_PRIMARY, TEXT_SECONDARY, TEXT_MUTED,
-    BG_CANVAS, BG_PANEL, ACCENT_COBALT,
-    STATUS_SUCCESS, STATUS_WARNING, STATUS_ERROR, STATUS_INFO, DOMAIN_AI
+    ACCENT_COBALT, ACCENT_COBALT_PRESSED, BG_CANVAS, BG_CARD, BG_CARD_HEADER, BG_HOVER, BG_INPUT, BG_PANEL, BORDER_BASE, BORDER_HOVER, DOMAIN_AI, ON_PRIMARY, STATUS_ERROR, STATUS_INFO, STATUS_SUCCESS, STATUS_WARNING, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY
 )
 from gui.icons import get_icon
 
@@ -147,7 +145,7 @@ class BlinkCanvas(QWidget):
         super().__init__(parent)
         self.setMinimumSize(400, 300)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        self.setStyleSheet("background-color: #07090e; border: 1px solid #1a2233; border-radius: 6px;")
+        self.setStyleSheet(f"background-color: {BG_CANVAS}; border: 1px solid #1a2233; border-radius: 6px;")
         self.setMouseTracking(True)
 
         self._pixmap: Optional[QPixmap] = None
@@ -286,7 +284,7 @@ class BlinkCanvas(QWidget):
 
     def paintEvent(self, event):
         painter = QPainter(self)
-        painter.fillRect(self.rect(), QColor("#07090e"))
+        painter.fillRect(self.rect(), QColor(BG_CANVAS))
         if self._pixmap and not self._pixmap.isNull():
             w, h = float(self.width()), float(self.height())
             pw, ph = float(self._pixmap.width()), float(self._pixmap.height())
@@ -314,7 +312,7 @@ class BlinkCanvas(QWidget):
                 painter.fillRect(badge_rect, QColor(15, 23, 42, 200))
                 painter.setPen(QPen(QColor(BORDER_BASE), 1))
                 painter.drawRoundedRect(badge_rect, 4, 4)
-                painter.setPen(QColor("#38bdf8"))
+                painter.setPen(QColor(STATUS_INFO))
                 painter.drawText(badge_rect, Qt.AlignCenter, tag_str)
 
             if self._show_limb_guide and self._limb_guide is not None:
@@ -324,11 +322,11 @@ class BlinkCanvas(QWidget):
                 grx = rx_n * target_rect.width()
                 gry = ry_n * target_rect.height()
                 painter.setRenderHint(QPainter.Antialiasing, True)
-                pen = QPen(QColor("#38bdf8"), 1.5, Qt.DashLine)
+                pen = QPen(QColor(STATUS_INFO), 1.5, Qt.DashLine)
                 painter.setPen(pen)
                 painter.setBrush(Qt.NoBrush)
                 painter.drawEllipse(QPointF(gcx, gcy), grx, gry)
-                painter.setPen(QPen(QColor("#38bdf8"), 1.2))
+                painter.setPen(QPen(QColor(STATUS_INFO), 1.2))
                 painter.drawLine(QPointF(gcx - 8, gcy), QPointF(gcx + 8, gcy))
                 painter.drawLine(QPointF(gcx, gcy - 8), QPointF(gcx, gcy + 8))
         else:
@@ -346,10 +344,10 @@ def _format_schematic_phase(phase_label: Optional[str]) -> Tuple[str, QColor, bo
     - C3-C4
     """
     if not phase_label or phase_label in ("—", "Pendiente"):
-        return ("—", QColor("#64748b"), False)
+        return ("—", QColor(TEXT_MUTED), False)
     pl_upper = phase_label.upper()
     if "TOTALIDAD" in pl_upper:
-        return ("Totalidad", QColor("#c084fc"), True)
+        return ("Totalidad", QColor(DOMAIN_AI), True)
     elif "ANILLO" in pl_upper or "DIAMANTE" in pl_upper:
         if "C3" in pl_upper or "SALIDA" in pl_upper or "EGRESO" in pl_upper:
             txt = "Anillo C3"
@@ -357,7 +355,7 @@ def _format_schematic_phase(phase_label: Optional[str]) -> Tuple[str, QColor, bo
             txt = "Anillo C2"
         else:
             txt = "Anillo"
-        return (txt, QColor("#fbbf24"), True)
+        return (txt, QColor(STATUS_WARNING), True)
     elif "BAILY" in pl_upper or "PERLAS" in pl_upper:
         if "C3" in pl_upper or "SALIDA" in pl_upper or "EGRESO" in pl_upper:
             txt = "Baily C3"
@@ -365,13 +363,13 @@ def _format_schematic_phase(phase_label: Optional[str]) -> Tuple[str, QColor, bo
             txt = "Baily C2"
         else:
             txt = "Baily"
-        return (txt, QColor("#f59e0b"), True)
+        return (txt, QColor(STATUS_WARNING), True)
     elif "C1-C2" in pl_upper or "ENTRADA" in pl_upper:
-        return ("C1-C2", QColor("#38bdf8"), False)
+        return ("C1-C2", QColor(STATUS_INFO), False)
     elif "C3-C4" in pl_upper or "SALIDA" in pl_upper:
-        return ("C3-C4", QColor("#fb923c"), False)
+        return ("C3-C4", QColor(STATUS_WARNING), False)
     clean = phase_label.split("(")[0].strip()
-    return (clean[:12], QColor("#94a3b8"), False)
+    return (clean[:12], QColor(TEXT_SECONDARY), False)
 
 
 def _format_obscuration(obsc: Optional[float]) -> str:
@@ -382,15 +380,15 @@ def _format_obscuration(obsc: Optional[float]) -> str:
 
 def _format_sharpness(score: Optional[float], is_trepidated: bool = False) -> Tuple[str, QColor]:
     if score is None or score <= 0:
-        return ("—", QColor("#64748b"))
+        return ("—", QColor(TEXT_MUTED))
     if is_trepidated:
-        return (f"● {score:.0f} (Mov)", QColor("#ef4444"))
+        return (f"● {score:.0f} (Mov)", QColor(STATUS_ERROR))
     elif score >= 80:
-        return (f"● {score:.0f}", QColor("#38bdf8"))
+        return (f"● {score:.0f}", QColor(STATUS_INFO))
     elif score >= 50:
-        return (f"● {score:.0f}", QColor("#94a3b8"))
+        return (f"● {score:.0f}", QColor(TEXT_SECONDARY))
     else:
-        return (f"● {score:.0f}", QColor("#cbd5e1"))
+        return (f"● {score:.0f}", QColor(TEXT_SECONDARY))
 
 
 class BlinkTableDelegate(QStyledItemDelegate):
@@ -430,16 +428,16 @@ class BlinkTableDelegate(QStyledItemDelegate):
                 bg_color = QColor("#122336") if is_eclipse else QColor("#0F291E")
         else:
             if is_current:
-                bg_color = QColor("#1C222C")
+                bg_color = QColor(BG_PANEL)
             else:
-                bg_color = QColor("#14171D")
+                bg_color = QColor(BG_CARD_HEADER)
 
         painter.save()
         painter.fillRect(opt.rect, bg_color)
 
         # 2. Barra lateral de acento (3px) en la primera columna (#)
         if col == 0 and is_included:
-            accent_color = QColor("#38BDF8") if is_eclipse else QColor("#10B981")
+            accent_color = QColor(STATUS_INFO) if is_eclipse else QColor(STATUS_SUCCESS)
             accent_rect = QRect(opt.rect.left(), opt.rect.top(), 3, opt.rect.height())
             painter.fillRect(accent_rect, accent_color)
 
@@ -449,16 +447,16 @@ class BlinkTableDelegate(QStyledItemDelegate):
 
         if not is_included:
             # Fila no seleccionada: atenuada
-            opt.palette.setColor(QPalette.Text, QColor("#7C8798"))
-            opt.palette.setColor(QPalette.WindowText, QColor("#7C8798"))
-            opt.palette.setColor(QPalette.HighlightedText, QColor("#7C8798"))
+            opt.palette.setColor(QPalette.Text, QColor(TEXT_MUTED))
+            opt.palette.setColor(QPalette.WindowText, QColor(TEXT_MUTED))
+            opt.palette.setColor(QPalette.HighlightedText, QColor(TEXT_MUTED))
             if col == 1:
                 # Silencio visual en columna de estado: punto central minimalista
                 opt.text = "·"
                 opt.displayAlignment = Qt.AlignCenter
-                opt.palette.setColor(QPalette.Text, QColor("#334155"))
-                opt.palette.setColor(QPalette.WindowText, QColor("#334155"))
-                opt.palette.setColor(QPalette.HighlightedText, QColor("#334155"))
+                opt.palette.setColor(QPalette.Text, QColor(BG_HOVER))
+                opt.palette.setColor(QPalette.WindowText, QColor(BG_HOVER))
+                opt.palette.setColor(QPalette.HighlightedText, QColor(BG_HOVER))
                 f = opt.font
                 f.setBold(True)
                 opt.font = f
@@ -467,7 +465,7 @@ class BlinkTableDelegate(QStyledItemDelegate):
             if col == 1:
                 # Etiqueta compacta en negrita
                 col_text = "COL" if is_eclipse else "INCL"
-                color = QColor("#38BDF8") if is_eclipse else QColor("#10B981")
+                color = QColor(STATUS_INFO) if is_eclipse else QColor(STATUS_SUCCESS)
                 opt.text = col_text
                 opt.displayAlignment = Qt.AlignCenter
                 opt.palette.setColor(QPalette.Text, color)
@@ -478,9 +476,9 @@ class BlinkTableDelegate(QStyledItemDelegate):
                 opt.font = f
             elif col == 2:
                 # Nombre de archivo en blanco puro y negrita
-                opt.palette.setColor(QPalette.Text, QColor("#F8FAFC"))
-                opt.palette.setColor(QPalette.WindowText, QColor("#F8FAFC"))
-                opt.palette.setColor(QPalette.HighlightedText, QColor("#F8FAFC"))
+                opt.palette.setColor(QPalette.Text, QColor(TEXT_PRIMARY))
+                opt.palette.setColor(QPalette.WindowText, QColor(TEXT_PRIMARY))
+                opt.palette.setColor(QPalette.HighlightedText, QColor(TEXT_PRIMARY))
                 f = opt.font
                 f.setBold(True)
                 opt.font = f
@@ -494,9 +492,9 @@ class BlinkTableDelegate(QStyledItemDelegate):
                     opt.palette.setColor(QPalette.WindowText, c)
                     opt.palette.setColor(QPalette.HighlightedText, c)
                 else:
-                    opt.palette.setColor(QPalette.Text, QColor("#E2E8F0"))
-                    opt.palette.setColor(QPalette.WindowText, QColor("#E2E8F0"))
-                    opt.palette.setColor(QPalette.HighlightedText, QColor("#E2E8F0"))
+                    opt.palette.setColor(QPalette.Text, QColor(TEXT_PRIMARY))
+                    opt.palette.setColor(QPalette.WindowText, QColor(TEXT_PRIMARY))
+                    opt.palette.setColor(QPalette.HighlightedText, QColor(TEXT_PRIMARY))
 
         widget = opt.widget
         style = widget.style() if widget else QApplication.style()
@@ -575,7 +573,7 @@ class BlinkDialog(QDialog):
         h_layout.setSpacing(10)
 
         self.lbl_title = QLabel("Fotograma 0 / 0")
-        self.lbl_title.setStyleSheet("font-weight: bold; font-size: 13px; color: #f1f5f9;")
+        self.lbl_title.setStyleSheet(f"font-weight: bold; font-size: 13px; color: {TEXT_PRIMARY};")
         h_layout.addWidget(self.lbl_title)
 
         # Botón píldora interactivo para alternar estado de inclusión
@@ -588,13 +586,13 @@ class BlinkDialog(QDialog):
 
         # Parámetros clave de disparo (Velocidad · ISO)
         self.lbl_exif_badge = QLabel("")
-        self.lbl_exif_badge.setStyleSheet("color: #38bdf8; font-weight: 600; font-size: 12px; background-color: #0c1929; border: 1px solid #1e3a5f; border-radius: 4px; padding: 2px 8px;")
+        self.lbl_exif_badge.setStyleSheet(f"color: {STATUS_INFO}; font-weight: 600; font-size: 12px; background-color: #0c1929; border: 1px solid #1e3a5f; border-radius: 4px; padding: 2px 8px;")
         self.lbl_exif_badge.setVisible(False)
         h_layout.addWidget(self.lbl_exif_badge)
 
         # Badge de calidad óptica si ya fue analizada
         self.lbl_quality_badge = QLabel("")
-        self.lbl_quality_badge.setStyleSheet("color: #94a3b8; font-size: 12px; padding: 2px 6px;")
+        self.lbl_quality_badge.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px; padding: 2px 6px;")
         h_layout.addWidget(self.lbl_quality_badge)
 
         h_layout.addStretch()
@@ -648,7 +646,7 @@ class BlinkDialog(QDialog):
 
         side_hdr = QHBoxLayout()
         lbl_list_title = QLabel("Tomas del Eclipse" if is_eclipse else "Tomas de la Serie")
-        lbl_list_title.setStyleSheet("font-weight: bold; font-size: 12px; color: #cbd5e1;")
+        lbl_list_title.setStyleSheet(f"font-weight: bold; font-size: 12px; color: {TEXT_SECONDARY};")
         side_hdr.addWidget(lbl_list_title)
         side_hdr.addStretch()
 
@@ -656,7 +654,7 @@ class BlinkDialog(QDialog):
         inc = total - len(self.excluded_files)
         term = "en collage" if is_eclipse else "activas"
         self.lbl_blink_summary = QLabel(f"{inc}/{total} {term}")
-        self.lbl_blink_summary.setStyleSheet("color: #94a3b8; font-size: 12px;")
+        self.lbl_blink_summary.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
         side_hdr.addWidget(self.lbl_blink_summary)
         side_layout.addLayout(side_hdr)
 
@@ -731,7 +729,7 @@ class BlinkDialog(QDialog):
                 background-color: {BG_CANVAS};
                 border: 1px solid {BORDER_BASE};
                 border-radius: 4px;
-                gridline-color: #1a1a1e;
+                gridline-color: {BG_PANEL};
                 font-size: 12px;
             }}
             QTableWidget::item, QTableWidget::item:selected, QTableWidget::item:hover {{
@@ -740,7 +738,7 @@ class BlinkDialog(QDialog):
             }}
             QHeaderView::section {{
                 background-color: {BG_PANEL};
-                color: #94a3b8;
+                color: {TEXT_SECONDARY};
                 padding: 2px 4px;
                 font-size: 11px;
                 font-weight: 600;
@@ -808,19 +806,19 @@ class BlinkDialog(QDialog):
             legend_layout.setSpacing(10)
 
             lbl_leg_title = QLabel("Fases:")
-            lbl_leg_title.setStyleSheet("font-size: 12px; font-weight: bold; color: #94a3b8;")
+            lbl_leg_title.setStyleSheet(f"font-size: 12px; font-weight: bold; color: {TEXT_SECONDARY};")
             legend_layout.addWidget(lbl_leg_title)
 
             legend_items = [
-                ("C1-C2 Entrada", "#0284c7"),
-                ("C2/C3 Contacto", "#fbbf24"),
-                ("Totalidad", "#9333ea"),
+                ("C1-C2 Entrada", ACCENT_COBALT_PRESSED),
+                ("C2/C3 Contacto", STATUS_WARNING),
+                ("Totalidad", DOMAIN_AI),
                 ("C3-C4 Salida", "#ea580c"),
-                ("En Collage", "#38bdf8"),
-                ("Disponible", "#64748b"),
+                ("En Collage", STATUS_INFO),
+                ("Disponible", TEXT_MUTED),
             ]
             for label, col in legend_items:
-                dot = QLabel(f"<span style='color: {col}; font-size: 12px;'>■</span> <span style='color: #cbd5e1; font-size: 12px;'>{label}</span>")
+                dot = QLabel(f"<span style='color: {col}; font-size: 12px;'>■</span> <span style='color: {TEXT_SECONDARY}; font-size: 12px;'>{label}</span>")
                 legend_layout.addWidget(dot)
 
             legend_layout.addStretch()
@@ -937,16 +935,16 @@ class BlinkDialog(QDialog):
         if self.mode == "eclipse":
             self.btn_keep = QPushButton("Al Collage (P)")
             self.btn_keep.setIcon(get_icon("check", color=STATUS_INFO, size=13))
-            self.btn_keep.setStyleSheet("""
-                QPushButton {
+            self.btn_keep.setStyleSheet(f"""
+                QPushButton {{
                     background-color: #082f49;
-                    color: #38bdf8;
+                    color: {STATUS_INFO};
                     font-weight: bold;
-                    border: 1px solid #0284c7;
+                    border: 1px solid {ACCENT_COBALT_PRESSED};
                     border-radius: 4px;
                     padding: 5px 12px;
-                }
-                QPushButton:hover { background-color: #0284c7; color: #ffffff; }
+                }}
+                QPushButton:hover {{ background-color: {ACCENT_COBALT_PRESSED}; color: {ON_PRIMARY}; }}
             """)
             self.btn_keep.setToolTip("Incluye la toma actual en el collage (Atajo: P)")
             self.btn_keep.clicked.connect(self.keep_current_frame)
@@ -954,16 +952,16 @@ class BlinkDialog(QDialog):
 
             self.btn_discard = QPushButton("Quitar (X)")
             self.btn_discard.setIcon(get_icon("x", color=TEXT_SECONDARY, size=13))
-            self.btn_discard.setStyleSheet("""
-                QPushButton {
-                    background-color: #1e293b;
-                    color: #94a3b8;
+            self.btn_discard.setStyleSheet(f"""
+                QPushButton {{
+                    background-color: {BG_PANEL};
+                    color: {TEXT_SECONDARY};
                     font-weight: bold;
-                    border: 1px solid #475569;
+                    border: 1px solid {BORDER_HOVER};
                     border-radius: 4px;
                     padding: 5px 12px;
-                }
-                QPushButton:hover { background-color: #334155; color: #f1f5f9; }
+                }}
+                QPushButton:hover {{ background-color: {BG_HOVER}; color: {TEXT_PRIMARY}; }}
             """)
             self.btn_discard.setToolTip("Quita la toma actual del collage manteniéndola en la sesión (Atajo: X)")
             self.btn_discard.clicked.connect(self.discard_current_frame)
@@ -971,16 +969,16 @@ class BlinkDialog(QDialog):
         else:
             self.btn_keep = QPushButton("Conservar (P)")
             self.btn_keep.setIcon(get_icon("check", color=STATUS_SUCCESS, size=13))
-            self.btn_keep.setStyleSheet("""
-                QPushButton {
+            self.btn_keep.setStyleSheet(f"""
+                QPushButton {{
                     background-color: #132b1e;
-                    color: #4ade80;
+                    color: {STATUS_SUCCESS};
                     font-weight: bold;
-                    border: 1px solid #22c55e;
+                    border: 1px solid {STATUS_SUCCESS};
                     border-radius: 4px;
                     padding: 5px 12px;
-                }
-                QPushButton:hover { background-color: #22c55e; color: #ffffff; }
+                }}
+                QPushButton:hover {{ background-color: {STATUS_SUCCESS}; color: {ON_PRIMARY}; }}
             """)
             self.btn_keep.setToolTip("Incluye la toma actual en el apilado y avanza al siguiente fotograma (Atajo: P)")
             self.btn_keep.clicked.connect(self.keep_current_frame)
@@ -988,16 +986,16 @@ class BlinkDialog(QDialog):
 
             self.btn_discard = QPushButton("Descartar (X)")
             self.btn_discard.setIcon(get_icon("x", color=STATUS_ERROR, size=13))
-            self.btn_discard.setStyleSheet("""
-                QPushButton {
+            self.btn_discard.setStyleSheet(f"""
+                QPushButton {{
                     background-color: #2a1520;
-                    color: #f87171;
+                    color: {STATUS_ERROR};
                     font-weight: bold;
-                    border: 1px solid #ef4444;
+                    border: 1px solid {STATUS_ERROR};
                     border-radius: 4px;
                     padding: 5px 12px;
-                }
-                QPushButton:hover { background-color: #ef4444; color: #ffffff; }
+                }}
+                QPushButton:hover {{ background-color: {STATUS_ERROR}; color: {ON_PRIMARY}; }}
             """)
             self.btn_discard.setToolTip("Excluye la toma actual del apilado y avanza al siguiente fotograma (Atajo: X)")
             self.btn_discard.clicked.connect(self.discard_current_frame)
@@ -1022,14 +1020,14 @@ class BlinkDialog(QDialog):
             self._timer.stop()
             self.btn_play.setText("▶ Reproducir (Espacio)")
             self.btn_play.setIcon(get_icon("play", size=13))
-            self.btn_play.setStyleSheet("font-weight: bold; color: #38bdf8;")
+            self.btn_play.setStyleSheet(f"font-weight: bold; color: {STATUS_INFO};")
         else:
             fps_map = {0: 1, 1: 2, 2: 3, 3: 4, 4: 5}
             fps = fps_map.get(self.combo_fps.currentIndex(), 1)
             self._timer.start(int(1000.0 / fps))
             self.btn_play.setText("⏸ Pausar (Espacio)")
             self.btn_play.setIcon(get_icon("pause", size=13))
-            self.btn_play.setStyleSheet("font-weight: bold; color: #fbbf24;")
+            self.btn_play.setStyleSheet(f"font-weight: bold; color: {STATUS_WARNING};")
 
     def _on_jump_next_gap(self):
         if hasattr(self, 'timeline'):
@@ -1316,11 +1314,11 @@ class BlinkDialog(QDialog):
         if status_item:
             if is_now_included:
                 status_item.setText("COL" if is_eclipse else "INCL")
-                status_item.setForeground(QColor("#38bdf8") if is_eclipse else QColor("#10b981"))
+                status_item.setForeground(QColor(STATUS_INFO) if is_eclipse else QColor(STATUS_SUCCESS))
                 status_item.setToolTip("En Collage (Clic para alternar)" if is_eclipse else "Incluida (Clic para alternar)")
             else:
                 status_item.setText("·")
-                status_item.setForeground(QColor("#334155"))
+                status_item.setForeground(QColor(BG_HOVER))
                 status_item.setToolTip("Disponible (Clic para alternar)" if is_eclipse else "Descartada (Clic para alternar)")
 
         if hasattr(self, 'lbl_blink_summary'):
@@ -1351,7 +1349,7 @@ class BlinkDialog(QDialog):
             if status_item:
                 is_eclipse = (self.mode == "eclipse")
                 status_item.setText("COL" if is_eclipse else "INCL")
-                status_item.setForeground(QColor("#38bdf8") if is_eclipse else QColor("#10b981"))
+                status_item.setForeground(QColor(STATUS_INFO) if is_eclipse else QColor(STATUS_SUCCESS))
                 status_item.setToolTip("En Collage (Clic para alternar)" if is_eclipse else "Incluida (Clic para alternar)")
             self.table_blink.viewport().update()
         self._update_badges()
@@ -1369,7 +1367,7 @@ class BlinkDialog(QDialog):
             status_item = self.table_blink.item(self.current_idx, 1)
             if status_item:
                 status_item.setText("·")
-                status_item.setForeground(QColor("#334155"))
+                status_item.setForeground(QColor(BG_HOVER))
                 is_eclipse = (self.mode == "eclipse")
                 status_item.setToolTip("Disponible (Clic para alternar)" if is_eclipse else "Descartada (Clic para alternar)")
             self.table_blink.viewport().update()
@@ -1536,15 +1534,15 @@ class BlinkDialog(QDialog):
 
             idx_item = QTableWidgetItem(f"{row + 1}")
             idx_item.setTextAlignment(Qt.AlignCenter)
-            idx_item.setForeground(QColor("#94a3b8"))
+            idx_item.setForeground(QColor(TEXT_SECONDARY))
 
             if is_eclipse:
                 status_text = "COL" if is_inc else "·"
-                status_color = QColor("#38bdf8") if is_inc else QColor("#334155")
+                status_color = QColor(STATUS_INFO) if is_inc else QColor(BG_HOVER)
                 status_tip = "En Collage (Clic para alternar)" if is_inc else "Disponible (Clic para alternar)"
             else:
                 status_text = "INCL" if is_inc else "·"
-                status_color = QColor("#10b981") if is_inc else QColor("#334155")
+                status_color = QColor(STATUS_SUCCESS) if is_inc else QColor(BG_HOVER)
                 status_tip = "Incluida (Clic para alternar)" if is_inc else "Descartada (Clic para alternar)"
 
             status_item = QTableWidgetItem(status_text)
@@ -1585,7 +1583,7 @@ class BlinkDialog(QDialog):
                 obsc_txt = _format_obscuration(obsc_val)
                 obsc_item = QTableWidgetItem(obsc_txt)
                 obsc_item.setTextAlignment(Qt.AlignCenter)
-                obsc_item.setForeground(QColor("#e2e8f0"))
+                obsc_item.setForeground(QColor(TEXT_PRIMARY))
 
                 sharp_val = meta.get("sharpness_score")
                 is_trep = meta.get("is_trepidated", False)

@@ -26,6 +26,9 @@ from gui.widgets.precision_slider import PrecisionSliderRow
 from gui.widgets.curve_widget import CurveWidget
 from gui.widgets.collapsible_section import CollapsibleSection
 from gui.widgets.mask_layers.common import make_box_qss, attach_groupbox_reset_button
+from gui.theme import (
+    ACCENT_COBALT_PRESSED, BG_CARD, BG_HOVER, BG_INPUT, BG_PANEL, STATUS_INFO, TEXT_SECONDARY
+)
 
 
 class LocalAdjustmentsPanel(QGroupBox):
@@ -143,7 +146,7 @@ class LocalAdjustmentsPanel(QGroupBox):
 
         # Temperatura WB
         self.row_adj_temp = PrecisionSliderRow("Temp WB:", -10000, 10000, 0, scale=10000.0, decimals=4, force_sign=True, label_width=115)
-        self.row_adj_temp.set_track_gradient("qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #4B739B, stop:0.5 #2C2C32, stop:1 #9B794B)")
+        self.row_adj_temp.set_track_gradient(f"qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #4B739B, stop:0.5 {BG_INPUT}, stop:1 #9B794B)")
         self.slider_adj_temp = self.row_adj_temp.slider
         self.spin_adj_temp = self.row_adj_temp.spin
         self.lbl_adj_temp = self.row_adj_temp.lbl_value
@@ -153,7 +156,7 @@ class LocalAdjustmentsPanel(QGroupBox):
 
         # Tinte WB
         self.row_adj_tint = PrecisionSliderRow("Tinte WB:", -10000, 10000, 0, scale=10000.0, decimals=4, force_sign=True, label_width=115)
-        self.row_adj_tint.set_track_gradient("qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #4B9B65, stop:0.5 #2C2C32, stop:1 #9B4B8E)")
+        self.row_adj_tint.set_track_gradient(f"qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #4B9B65, stop:0.5 {BG_INPUT}, stop:1 #9B4B8E)")
         self.slider_adj_tint = self.row_adj_tint.slider
         self.spin_adj_tint = self.row_adj_tint.spin
         self.lbl_adj_tint = self.row_adj_tint.lbl_value
@@ -219,15 +222,15 @@ class LocalAdjustmentsPanel(QGroupBox):
         sharp_layout.addWidget(self.row_sharp_detail)
 
         self.btn_sharp_mask_preview = QPushButton()
-        self.btn_sharp_mask_preview.setIcon(get_icon("eye", color="#94a3b8", active_color="#38bdf8", size=13))
+        self.btn_sharp_mask_preview.setIcon(get_icon("eye", color=TEXT_SECONDARY, active_color=STATUS_INFO, size=13))
         self.btn_sharp_mask_preview.setCheckable(True)
         self.btn_sharp_mask_preview.setFixedSize(20, 20)
         self.btn_sharp_mask_preview.setCursor(Qt.PointingHandCursor)
         self.btn_sharp_mask_preview.setToolTip("Ver máscara de bordes en blanco y negro (o mantén pulsado Alt mientras arrastras el deslizador)")
-        self.btn_sharp_mask_preview.setStyleSheet("""
-            QPushButton { background-color: #1e2430; border: 1px solid #334155; border-radius: 3px; padding: 1px; }
-            QPushButton:hover { border-color: #38bdf8; background-color: #242c3d; }
-            QPushButton:checked { background-color: #0284c7; border-color: #38bdf8; }
+        self.btn_sharp_mask_preview.setStyleSheet(f"""
+            QPushButton {{ background-color: {BG_PANEL}; border: 1px solid {BG_HOVER}; border-radius: 3px; padding: 1px; }}
+            QPushButton:hover {{ border-color: {STATUS_INFO}; background-color: {BG_CARD}; }}
+            QPushButton:checked {{ background-color: {ACCENT_COBALT_PRESSED}; border-color: {STATUS_INFO}; }}
         """)
         self.btn_sharp_mask_preview.toggled.connect(self._on_sharp_mask_preview_toggled)
 

@@ -10,6 +10,9 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt, Signal
 
 from gui.icons import get_icon
+from gui.theme import (
+    ACCENT_COBALT, ACCENT_COBALT_HOVER, ACCENT_COBALT_PRESSED, BORDER_BASE, ON_PRIMARY, TEXT_PRIMARY, TEXT_SECONDARY
+)
 
 
 class CropToolbar(QWidget):
@@ -40,12 +43,12 @@ class CropToolbar(QWidget):
         tb_layout.addWidget(lbl_icon)
 
         lbl_title = QLabel("RECORTE:")
-        lbl_title.setStyleSheet("color: #e4e4e7; font-weight: bold; font-size: 11px; text-transform: uppercase;")
+        lbl_title.setStyleSheet(f"color: {TEXT_PRIMARY}; font-weight: bold; font-size: 11px; text-transform: uppercase;")
         tb_layout.addWidget(lbl_title)
 
         # 2. Selector de Proporción (Aspect Ratio)
         lbl_prop = QLabel("Proporción:")
-        lbl_prop.setStyleSheet("color: #a1a1aa; font-size: 12px;")
+        lbl_prop.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
         tb_layout.addWidget(lbl_prop)
         self.combo_crop_ratio = QComboBox()
         self.combo_crop_ratio.setToolTip("Define la relación de aspecto del marco de recorte")
@@ -77,12 +80,12 @@ class CropToolbar(QWidget):
         sep1 = QFrame()
         sep1.setFrameShape(QFrame.VLine)
         sep1.setFrameShadow(QFrame.Sunken)
-        sep1.setStyleSheet("color: #2e2e35; margin: 4px 2px;")
+        sep1.setStyleSheet(f"color: {BORDER_BASE}; margin: 4px 2px;")
         tb_layout.addWidget(sep1)
 
         # 4. Nivelación de Horizonte / Ángulo de rotación
         lbl_ang = self._make_resettable_label(QLabel("Ángulo:"), lambda: self.slider_crop_angle.setValue(0), "0.0°")
-        lbl_ang.setStyleSheet("color: #a1a1aa; font-size: 12px;")
+        lbl_ang.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
         tb_layout.addWidget(lbl_ang)
         self.slider_crop_angle = QSlider(Qt.Horizontal)
         self.slider_crop_angle.setRange(-450, 450)  # -45.0° a +45.0°
@@ -93,7 +96,7 @@ class CropToolbar(QWidget):
         tb_layout.addWidget(self.slider_crop_angle)
 
         self.lbl_crop_angle_val = QLabel("0.0°")
-        self.lbl_crop_angle_val.setStyleSheet("color: #2f81f7; font-weight: bold; min-width: 38px; font-size: 12px;")
+        self.lbl_crop_angle_val.setStyleSheet(f"color: {ACCENT_COBALT}; font-weight: bold; min-width: 38px; font-size: 12px;")
         tb_layout.addWidget(self.lbl_crop_angle_val)
 
         self.btn_crop_reset_angle = QPushButton("0°")
@@ -107,12 +110,12 @@ class CropToolbar(QWidget):
         sep2 = QFrame()
         sep2.setFrameShape(QFrame.VLine)
         sep2.setFrameShadow(QFrame.Sunken)
-        sep2.setStyleSheet("color: #2e2e35; margin: 4px 2px;")
+        sep2.setStyleSheet(f"color: {BORDER_BASE}; margin: 4px 2px;")
         tb_layout.addWidget(sep2)
 
         # 5. Guías de composición
         lbl_gui = QLabel("Guías:")
-        lbl_gui.setStyleSheet("color: #a1a1aa; font-size: 12px;")
+        lbl_gui.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
         tb_layout.addWidget(lbl_gui)
         self.combo_crop_guides = QComboBox()
         self.combo_crop_guides.addItems([
@@ -125,7 +128,7 @@ class CropToolbar(QWidget):
 
         # 6. Etiqueta informativa de dimensiones
         self.lbl_crop_dimensions = QLabel("0 × 0 px")
-        self.lbl_crop_dimensions.setStyleSheet("color: #e4e4e7; font-weight: bold; font-size: 12px; margin-left: 4px;")
+        self.lbl_crop_dimensions.setStyleSheet(f"color: {TEXT_PRIMARY}; font-weight: bold; font-size: 12px; margin-left: 4px;")
         tb_layout.addWidget(self.lbl_crop_dimensions)
 
         tb_layout.addStretch()
@@ -146,25 +149,25 @@ class CropToolbar(QWidget):
         tb_layout.addWidget(self.btn_crop_cancel)
 
         self.btn_crop_apply = QPushButton("Aplicar Recorte (Intro)")
-        self.btn_crop_apply.setIcon(get_icon("check", color="#ffffff", size=13))
+        self.btn_crop_apply.setIcon(get_icon("check", color=ON_PRIMARY, size=13))
         self.btn_crop_apply.setToolTip("Aplica permanentemente el recorte y la rotación seleccionados (Intro)")
         self.btn_crop_apply.setCursor(Qt.PointingHandCursor)
-        self.btn_crop_apply.setStyleSheet("""
-            QPushButton {
-                background-color: #2f81f7;
-                color: #ffffff;
+        self.btn_crop_apply.setStyleSheet(f"""
+            QPushButton {{
+                background-color: {ACCENT_COBALT};
+                color: {ON_PRIMARY};
                 font-weight: bold;
-                border: 1px solid #2f81f7;
+                border: 1px solid {ACCENT_COBALT};
                 border-radius: 4px;
                 padding: 4px 12px;
-            }
-            QPushButton:hover {
-                background-color: #388bfd;
-                border-color: #388bfd;
-            }
-            QPushButton:pressed {
-                background-color: #1f6feb;
-            }
+            }}
+            QPushButton:hover {{
+                background-color: {ACCENT_COBALT_HOVER};
+                border-color: {ACCENT_COBALT_HOVER};
+            }}
+            QPushButton:pressed {{
+                background-color: {ACCENT_COBALT_PRESSED};
+            }}
         """)
         self.btn_crop_apply.clicked.connect(self.apply_clicked.emit)
         tb_layout.addWidget(self.btn_crop_apply)

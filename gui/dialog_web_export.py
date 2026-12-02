@@ -47,6 +47,9 @@ from gui.theme import (
     BG_CARD,
     BG_PANEL,
     BORDER_BASE,
+    ON_PRIMARY,
+    STATUS_ERROR,
+    STATUS_INFO,
     STYLE_RUN_IDLE,
     STYLE_SECONDARY_BTN,
     TEXT_MUTED,
@@ -180,7 +183,7 @@ class WebExportDialog(QDialog):
         if self._is_rendering and render_fn is not None:
             self.btn_export.setEnabled(False)
             self.lbl_estimate.setText("Componiendo imagen a máxima resolución...")
-            self.lbl_estimate.setStyleSheet("font-weight: bold; color: #38BDF8; font-size: 12px;")
+            self.lbl_estimate.setStyleSheet(f"font-weight: bold; color: {STATUS_INFO}; font-size: 12px;")
             self.progress_bar.setVisible(True)
 
             self._worker = WebExportWorker(render_fn, self)
@@ -301,13 +304,13 @@ class WebExportDialog(QDialog):
         # --- Pie de Diálogo: Estimación de peso y Botones de acción ---
         footer_layout = QHBoxLayout()
         self.lbl_estimate = QLabel("Calculando peso...")
-        self.lbl_estimate.setStyleSheet(f"font-weight: bold; color: #60A5FA; font-size: 12px;")
+        self.lbl_estimate.setStyleSheet(f"font-weight: bold; color: {STATUS_INFO}; font-size: 12px;")
 
         self.btn_cancel = QPushButton("Cancelar")
         self.btn_cancel.setStyleSheet(STYLE_SECONDARY_BTN)
 
         self.btn_export = QPushButton("Exportar...")
-        self.btn_export.setIcon(get_icon("globe", color="#ffffff", size=14))
+        self.btn_export.setIcon(get_icon("globe", color=ON_PRIMARY, size=14))
         self.btn_export.setStyleSheet(STYLE_RUN_IDLE)
         self.btn_export.setDefault(True)
 
@@ -352,7 +355,7 @@ class WebExportDialog(QDialog):
             self.spin_height.setRange(64, max(self._orig_h, 16384))
             self._on_preset_changed(self.combo_preset.currentIndex())
 
-        self.lbl_estimate.setStyleSheet("font-weight: bold; color: #60A5FA; font-size: 12px;")
+        self.lbl_estimate.setStyleSheet(f"font-weight: bold; color: {STATUS_INFO}; font-size: 12px;")
         self.btn_export.setEnabled(True)
         self._schedule_estimate()
 
@@ -360,7 +363,7 @@ class WebExportDialog(QDialog):
         """Slot llamado en caso de error durante la composición asíncrona."""
         self.progress_bar.setVisible(False)
         self.lbl_estimate.setText(f"Error al generar imagen: {error_msg}")
-        self.lbl_estimate.setStyleSheet("font-weight: bold; color: #EF4444; font-size: 12px;")
+        self.lbl_estimate.setStyleSheet(f"font-weight: bold; color: {STATUS_ERROR}; font-size: 12px;")
         self.btn_export.setEnabled(False)
 
     def _on_preset_changed(self, index: int) -> None:

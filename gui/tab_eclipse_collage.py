@@ -66,9 +66,7 @@ from core.eclipse_collage import (
 from core.config_manager import get_config_val
 from core.log_hub import log_hub
 from gui.theme import (
-    STYLE_RUN_IDLE, STYLE_TRANSFER_BTN, STYLE_SECONDARY_BTN, STYLE_SPECIAL_ACTION_BTN,
-    apply_compact_table_style,
-    ACCENT_COBALT, BORDER_BASE, STATUS_ERROR, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY
+    ACCENT_COBALT, BG_CANVAS, BG_CARD, BORDER_BASE, ON_PRIMARY, STATUS_ERROR, STYLE_RUN_IDLE, STYLE_SECONDARY_BTN, STYLE_SPECIAL_ACTION_BTN, STYLE_TRANSFER_BTN, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY, apply_compact_table_style
 )
 from core.icc_manager import save_tiff_with_icc
 from gui.widgets.drop_widgets import DropTableWidget
@@ -93,7 +91,7 @@ class CollageInteractiveCanvas(QWidget):
         super().__init__(parent)
         self.setMouseTracking(True)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        self.setStyleSheet(f"background: #0a0a0b; border: 1px solid {BORDER_BASE}; border-radius: 4px;")
+        self.setStyleSheet(f"background: {BG_CANVAS}; border: 1px solid {BORDER_BASE}; border-radius: 4px;")
 
         self._pixmap: Optional[QPixmap] = None
         self._zoom: float = 1.0
@@ -533,7 +531,7 @@ class EclipseCollageTab(QWidget):
         self.combo_bg_color.addItem("Negro Espacio", "#000000")
         self.combo_bg_color.addItem("Rojo Realce", "#8F2828")
         self.combo_bg_color.addItem("Gris Carbón", "#1E1E1E")
-        self.combo_bg_color.addItem("Blanco Editorial", "#FFFFFF")
+        self.combo_bg_color.addItem("Blanco Editorial", ON_PRIMARY)
         self.combo_bg_color.addItem("Personalizado...", "custom")
         self.combo_bg_color.currentIndexChanged.connect(self._on_bg_color_changed)
         row_bg.addWidget(self.combo_bg_color, stretch=1)
@@ -551,7 +549,7 @@ class EclipseCollageTab(QWidget):
         box_layout.addWidget(self.chk_captions)
 
         self.btn_apply_layout = QPushButton("Actualizar Composición / Collage")
-        self.btn_apply_layout.setIcon(get_icon("refresh", color="#ffffff"))
+        self.btn_apply_layout.setIcon(get_icon("refresh", color=ON_PRIMARY))
         self.btn_apply_layout.setFixedHeight(36)
         self.btn_apply_layout.setStyleSheet(STYLE_RUN_IDLE)
         self.btn_apply_layout.setToolTip("Aplica los cambios de modalidad, espaciado, escala y margen generando la vista previa")
@@ -654,7 +652,7 @@ class EclipseCollageTab(QWidget):
 
         # Botones de navegación interactiva y zoom gradual (+ / - / %)
         self.btn_zoom_out = QPushButton()
-        self.btn_zoom_out.setIcon(get_icon("zoom_out", color=TEXT_SECONDARY, hover_color="#ffffff", size=13))
+        self.btn_zoom_out.setIcon(get_icon("zoom_out", color=TEXT_SECONDARY, hover_color=ON_PRIMARY, size=13))
         self.btn_zoom_out.setToolTip("Alejar zoom (-)")
         self.btn_zoom_out.setFixedSize(28, 26)
         self.btn_zoom_out.clicked.connect(lambda: self.canvas_preview.zoom_by(1.0 / 1.25))
@@ -666,7 +664,7 @@ class EclipseCollageTab(QWidget):
         self.toolbar.insert_custom_widget_before_stretch(self.lbl_zoom_val)
 
         self.btn_zoom_in = QPushButton()
-        self.btn_zoom_in.setIcon(get_icon("zoom_in", color=TEXT_SECONDARY, hover_color="#ffffff", size=13))
+        self.btn_zoom_in.setIcon(get_icon("zoom_in", color=TEXT_SECONDARY, hover_color=ON_PRIMARY, size=13))
         self.btn_zoom_in.setToolTip("Acercar zoom (+)")
         self.btn_zoom_in.setFixedSize(28, 26)
         self.btn_zoom_in.clicked.connect(lambda: self.canvas_preview.zoom_by(1.25))
@@ -675,7 +673,7 @@ class EclipseCollageTab(QWidget):
         # Badge de Modo a la derecha (estilo idéntico a Eclipse HDR)
         self.lbl_mode_badge = QLabel("● Modo: Solar (Collage)")
         self.lbl_mode_badge.setStyleSheet(
-            "background-color: #222227; border: 1px solid #2e2e35; border-radius: 4px; padding: 2px 8px; color: #2f81f7; font-weight: bold; font-size: 12px;"
+            f"background-color: {BG_CARD}; border: 1px solid {BORDER_BASE}; border-radius: 4px; padding: 2px 8px; color: {ACCENT_COBALT}; font-weight: bold; font-size: 12px;"
         )
         self.toolbar.add_widget(self.lbl_mode_badge)
 
@@ -718,12 +716,12 @@ class EclipseCollageTab(QWidget):
             if self.eclipse_mode == "solar":
                 self.lbl_mode_badge.setText("● Modo: Solar (Collage)")
                 self.lbl_mode_badge.setStyleSheet(
-                    "background-color: #222227; border: 1px solid #2e2e35; border-radius: 4px; padding: 2px 8px; color: #2f81f7; font-weight: bold; font-size: 12px;"
+                    f"background-color: {BG_CARD}; border: 1px solid {BORDER_BASE}; border-radius: 4px; padding: 2px 8px; color: {ACCENT_COBALT}; font-weight: bold; font-size: 12px;"
                 )
             else:
                 self.lbl_mode_badge.setText("● Modo: Lunar (Collage)")
                 self.lbl_mode_badge.setStyleSheet(
-                    "background-color: #222227; border: 1px solid #2e2e35; border-radius: 4px; padding: 2px 8px; color: #2f81f7; font-weight: bold; font-size: 12px;"
+                    f"background-color: {BG_CARD}; border: 1px solid {BORDER_BASE}; border-radius: 4px; padding: 2px 8px; color: {ACCENT_COBALT}; font-weight: bold; font-size: 12px;"
                 )
         self.log_message(f"Modalidad cambiada a: Eclipse {'Solar' if self.eclipse_mode == 'solar' else 'Lunar'}")
 
@@ -992,7 +990,7 @@ class EclipseCollageTab(QWidget):
             if f.sharpness_score > 0:
                 if f.is_trepidated:
                     status_text = f"● {f.sharpness_score:.0f} (Movida)"
-                    color = QColor("#ef4444")
+                    color = QColor(STATUS_ERROR)
                 elif f.sharpness_score >= 80:
                     status_text = f"● {f.sharpness_score:.0f} (Nítida)"
                     color = QColor(ACCENT_COBALT)

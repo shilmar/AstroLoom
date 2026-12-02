@@ -12,16 +12,20 @@ from PySide6.QtGui import QIcon, QPixmap, QPainter, QColor
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtCore import QByteArray, Qt
 from PySide6.QtWidgets import QApplication
+from gui.theme import (
+    TEXT_MUTED, TEXT_SECONDARY, TEXT_PRIMARY,
+    ACCENT_COBALT, ACCENT_RED, DOMAIN_GROUND
+)
 
 # Color tokens por defecto para iconos (Neutral Studio Pro - 60-30-10)
-ICON_COLOR_MUTED    = "#71717a"  # Deshabilitado
-ICON_COLOR_DEFAULT  = "#a1a1aa"  # En reposo (Gris neutro de menor contraste)
-ICON_COLOR_HOVER    = "#e4e4e7"  # Hover (Gris claro de alta legibilidad)
-ICON_COLOR_ACTIVE   = "#2f81f7"  # Activo / Destacado (Azul Cobalto de enfoque)
-ICON_COLOR_ACCENT   = "#2f81f7"  # Azul Cobalto de acento
-ICON_COLOR_SUCCESS  = "#a1a1aa"  # Estado normal neutro
-ICON_COLOR_DANGER   = "#da3633"  # Descarte / Error
-ICON_COLOR_WARNING  = "#d97706"  # Advertencia
+ICON_COLOR_MUTED    = TEXT_MUTED      # Deshabilitado
+ICON_COLOR_DEFAULT  = TEXT_SECONDARY  # En reposo (Gris neutro de menor contraste)
+ICON_COLOR_HOVER    = TEXT_PRIMARY    # Hover (Gris claro de alta legibilidad)
+ICON_COLOR_ACTIVE   = ACCENT_COBALT   # Activo / Destacado (Azul Cobalto de enfoque)
+ICON_COLOR_ACCENT   = ACCENT_COBALT   # Azul Cobalto de acento
+ICON_COLOR_SUCCESS  = TEXT_SECONDARY  # Estado normal neutro
+ICON_COLOR_DANGER   = ACCENT_RED      # Descarte / Error
+ICON_COLOR_WARNING  = DOMAIN_GROUND   # Advertencia
 
 # =============================================================================
 # DEFINICIONES SVG VECTORIALES (ViewBox 0 0 24 24, stroke=currentColor)

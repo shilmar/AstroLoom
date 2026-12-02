@@ -24,6 +24,9 @@ from core.mask_layers import (
     MASK_TYPE_BRUSH,
 )
 from gui.icons import get_svg_pixmap
+from gui.theme import (
+    BG_CANVAS, BG_CARD, BG_HOVER, BG_PANEL, BORDER_HOVER, OVERLAY_ACTIVE, TEXT_MUTED
+)
 
 # Calibración de dimensiones para los 3 modos de miniaturas de capa (con soporte para horizontal y vertical)
 THUMB_SPECS = {
@@ -61,11 +64,11 @@ class LayerListResizeHandle(QFrame):
         bar_x = (w - bar_w) // 2
         bar_y = (h - bar_h) // 2
 
-        color = QColor("#00e5ff") if (self._hover or self._dragging) else QColor("#475569")
+        color = QColor(OVERLAY_ACTIVE) if (self._hover or self._dragging) else QColor(BORDER_HOVER)
         painter.fillRect(bar_x, bar_y, bar_w, bar_h, color)
 
         if self._hover:
-            pen = QPen(QColor("#1e293b"), 1)
+            pen = QPen(QColor(BG_PANEL), 1)
             painter.setPen(pen)
             painter.drawLine(0, 0, w, 0)
         painter.end()
@@ -296,18 +299,18 @@ def get_layer_thumbnail_pixmap(
                 pix = None
         else:
             pix = QPixmap(tw, th)
-            pix.fill(QColor("#0d1017"))
+            pix.fill(QColor(BG_CANVAS))
             painter = QPainter(pix)
-            painter.setPen(QColor("#222a3d"))
+            painter.setPen(QColor(BG_CARD))
             painter.drawRect(0, 0, tw - 1, th - 1)
-            b_ico = get_svg_pixmap("brush", color="#3b4866", size=max(10, min(tw, th) - 8))
+            b_ico = get_svg_pixmap("brush", color=BG_HOVER, size=max(10, min(tw, th) - 8))
             if not b_ico.isNull():
                 painter.drawPixmap((tw - b_ico.width()) // 2, (th - b_ico.height()) // 2, b_ico)
             painter.end()
 
     if pix is None or pix.isNull():
         pix = QPixmap(tw, th)
-        pix.fill(QColor("#0a0c10"))
+        pix.fill(QColor(BG_CANVAS))
 
     if not layer.enabled:
         dimmed = QPixmap(pix.size())
@@ -356,12 +359,12 @@ def get_raster_mask_thumbnail_pixmap(
             pix = None
     else:
         pix = QPixmap(tw, th)
-        pix.fill(QColor("#080b11"))
+        pix.fill(QColor(BG_CANVAS))
         painter = QPainter(pix)
-        pen = QPen(QColor("#334155"), 1, Qt.DashLine)
+        pen = QPen(QColor(BG_HOVER), 1, Qt.DashLine)
         painter.setPen(pen)
         painter.drawRect(0, 0, tw - 1, th - 1)
-        painter.setPen(QColor("#64748b"))
+        painter.setPen(QColor(TEXT_MUTED))
         f = painter.font()
         f.setPointSize(max(7, min(tw, th) // 4))
         f.setBold(True)
@@ -371,7 +374,7 @@ def get_raster_mask_thumbnail_pixmap(
 
     if pix is None or pix.isNull():
         pix = QPixmap(tw, th)
-        pix.fill(QColor("#080b11"))
+        pix.fill(QColor(BG_CANVAS))
 
     if not layer.enabled:
         dimmed = QPixmap(pix.size())

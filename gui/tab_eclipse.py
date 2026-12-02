@@ -68,9 +68,7 @@ from core.config_manager import get_config_val
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from gui.widgets.drop_widgets import DropTableWidget, collect_image_files_from_mime
 from gui.theme import (
-    STYLE_RUN_IDLE, STYLE_TRANSFER_BTN, STYLE_SECONDARY_BTN, STYLE_SPECIAL_ACTION_BTN,
-    apply_compact_table_style,
-    ACCENT_COBALT, STATUS_INFO, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY
+    ACCENT_COBALT, BG_CARD, BG_HOVER, BG_INPUT, BG_PANEL, BORDER_BASE, BORDER_HOVER, ON_PRIMARY, OVERLAY_WARN, STATUS_INFO, STYLE_RUN_IDLE, STYLE_SECONDARY_BTN, STYLE_SPECIAL_ACTION_BTN, STYLE_TRANSFER_BTN, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY, apply_compact_table_style
 )
 from gui.icons import get_icon, get_svg_pixmap, ICON_COLOR_DEFAULT, ICON_COLOR_ACTIVE, ICON_COLOR_ACCENT
 from gui.widgets.collapsible_section import CollapsibleSection
@@ -101,30 +99,30 @@ class EclipseModeToggle(QWidget):
         self.btn_lunar.setCheckable(True)
         self.btn_lunar.setCursor(Qt.PointingHandCursor)
 
-        tab_style = """
-            QPushButton {
+        tab_style = f"""
+            QPushButton {{
                 font-size: 12px;
                 font-weight: bold;
                 padding: 7px 12px;
-                background-color: #1a1a1e;
-                color: #a1a1aa;
-                border: 1px solid #2e2e35;
+                background-color: {BG_PANEL};
+                color: {TEXT_SECONDARY};
+                border: 1px solid {BORDER_BASE};
                 border-bottom: 2px solid transparent;
                 border-top-left-radius: 5px;
                 border-top-right-radius: 5px;
                 border-bottom-left-radius: 0px;
                 border-bottom-right-radius: 0px;
-            }
-            QPushButton:hover:!checked {
-                background-color: #222227;
-                color: #e4e4e7;
-            }
-            QPushButton:checked {
-                background-color: #222227;
-                color: #ffffff;
-                border-color: #2e2e35;
-                border-bottom: 2px solid #2f81f7;
-            }
+            }}
+            QPushButton:hover:!checked {{
+                background-color: {BG_CARD};
+                color: {TEXT_PRIMARY};
+            }}
+            QPushButton:checked {{
+                background-color: {BG_CARD};
+                color: {ON_PRIMARY};
+                border-color: {BORDER_BASE};
+                border-bottom: 2px solid {ACCENT_COBALT};
+            }}
         """
         self.btn_solar.setStyleSheet(tab_style)
         self.btn_lunar.setStyleSheet(tab_style)
@@ -478,7 +476,7 @@ class EclipseCanvas(QWidget):
         painter.setPen(QPen(QColor(ACCENT_COBALT), 1.5))
         painter.setBrush(QBrush(QColor(26, 26, 30, 240)))
         painter.drawRoundedRect(pill_rect, 6.0, 6.0)
-        painter.setPen(QColor("#ffffff"))
+        painter.setPen(QColor(ON_PRIMARY))
         f = painter.font()
         f.setBold(True)
         f.setPointSize(10)
@@ -666,24 +664,24 @@ class EclipseTab(QWidget):
         self.btn_pick_center = QPushButton("Clic Canvas")
         self.btn_pick_center.setIcon(get_icon("crosshair"))
         self.btn_pick_center.setCheckable(True)
-        self.btn_pick_center.setStyleSheet("""
-            QPushButton {
-                background-color: #2c2c32;
-                color: #e4e4e7;
-                border: 1px solid #2e2e35;
+        self.btn_pick_center.setStyleSheet(f"""
+            QPushButton {{
+                background-color: {BG_INPUT};
+                color: {TEXT_PRIMARY};
+                border: 1px solid {BORDER_BASE};
                 border-radius: 4px;
                 padding: 4px 10px;
                 font-weight: bold;
-            }
-            QPushButton:hover {
-                background-color: #35353d;
-                border-color: #3f3f46;
-            }
-            QPushButton:checked {
+            }}
+            QPushButton:hover {{
+                background-color: {BG_HOVER};
+                border-color: {BORDER_HOVER};
+            }}
+            QPushButton:checked {{
                 background-color: rgba(47, 129, 247, 0.15);
-                border-color: #2f81f7;
-                color: #2f81f7;
-            }
+                border-color: {ACCENT_COBALT};
+                color: {ACCENT_COBALT};
+            }}
         """)
         self.btn_pick_center.setToolTip("Haz clic en el canvas para situar el centro")
         self.btn_pick_center.toggled.connect(self._on_pick_center_toggled)
@@ -861,7 +859,7 @@ class EclipseTab(QWidget):
         hdr_layout.addWidget(self.chk_gradual_handover)
 
         self.btn_fuse_hdr = QPushButton("FUSIONAR BRACKETING HDR")
-        self.btn_fuse_hdr.setIcon(get_icon("zap", color="#ffffff"))
+        self.btn_fuse_hdr.setIcon(get_icon("zap", color=ON_PRIMARY))
         self.btn_fuse_hdr.setFixedHeight(40)
         self.btn_fuse_hdr.setCursor(Qt.PointingHandCursor)
         self.btn_fuse_hdr.setStyleSheet(STYLE_RUN_IDLE)
@@ -1422,7 +1420,7 @@ class EclipseTab(QWidget):
 
         # Botón Centrar Eclipse (Clic Canvas) en la barra
         self.btn_pick_center_tb = QPushButton("Clic Canvas")
-        self.btn_pick_center_tb.setIcon(get_icon("crosshair", color="#ffd54f"))
+        self.btn_pick_center_tb.setIcon(get_icon("crosshair", color=OVERLAY_WARN))
         self.btn_pick_center_tb.setCheckable(True)
         self.btn_pick_center_tb.setCursor(Qt.PointingHandCursor)
         self.btn_pick_center_tb.setToolTip("Haz clic en el canvas para situar el centro geométrico del eclipse")
@@ -1431,7 +1429,7 @@ class EclipseTab(QWidget):
 
         # Botón Guía Disco en la barra
         self.btn_toggle_guide_tb = QPushButton("Guía Disco")
-        self.btn_toggle_guide_tb.setIcon(get_icon("target", color=TEXT_SECONDARY, hover_color="#ffffff", active_color=STATUS_INFO, size=13))
+        self.btn_toggle_guide_tb.setIcon(get_icon("target", color=TEXT_SECONDARY, hover_color=ON_PRIMARY, active_color=STATUS_INFO, size=13))
         self.btn_toggle_guide_tb.setCheckable(True)
         self.btn_toggle_guide_tb.setChecked(True)
         self.btn_toggle_guide_tb.setCursor(Qt.PointingHandCursor)
@@ -1441,7 +1439,7 @@ class EclipseTab(QWidget):
 
         # Botón Comparar A/B (Bypass Filtros Coronales)
         self.btn_bypass_tb = QPushButton("Comparar A/B")
-        self.btn_bypass_tb.setIcon(get_icon("eye", color=TEXT_SECONDARY, hover_color="#ffffff", active_color=STATUS_INFO, size=13))
+        self.btn_bypass_tb.setIcon(get_icon("eye", color=TEXT_SECONDARY, hover_color=ON_PRIMARY, active_color=STATUS_INFO, size=13))
         self.btn_bypass_tb.setCheckable(True)
         self.btn_bypass_tb.setChecked(False)
         self.btn_bypass_tb.setEnabled(False)
@@ -1452,7 +1450,7 @@ class EclipseTab(QWidget):
 
         # Botón Cortina Divisoria (Split-View Antes/Después)
         self.btn_split_view = QPushButton("Cortina")
-        self.btn_split_view.setIcon(get_icon("split", color=TEXT_SECONDARY, hover_color="#ffffff", active_color=STATUS_INFO, size=13))
+        self.btn_split_view.setIcon(get_icon("split", color=TEXT_SECONDARY, hover_color=ON_PRIMARY, active_color=STATUS_INFO, size=13))
         self.btn_split_view.setCheckable(True)
         self.btn_split_view.setChecked(False)
         self.btn_split_view.setEnabled(False)
@@ -1467,7 +1465,7 @@ class EclipseTab(QWidget):
 
         # Botón Orientación Cortina (Vertical / Horizontal)
         self.btn_split_orientation = QPushButton("Vertical")
-        self.btn_split_orientation.setIcon(get_icon("sliders", color=TEXT_SECONDARY, hover_color="#ffffff", active_color=STATUS_INFO, size=13))
+        self.btn_split_orientation.setIcon(get_icon("sliders", color=TEXT_SECONDARY, hover_color=ON_PRIMARY, active_color=STATUS_INFO, size=13))
         self.btn_split_orientation.setCursor(Qt.PointingHandCursor)
         self.btn_split_orientation.setEnabled(False)
         self.btn_split_orientation.setToolTip(
@@ -1484,7 +1482,7 @@ class EclipseTab(QWidget):
         # Badge de modo y estado a la derecha
         self.lbl_mode_badge = QLabel("● Modo: Solar (HDR)")
         self.lbl_mode_badge.setStyleSheet(
-            "background-color: #222227; border: 1px solid #2e2e35; border-radius: 4px; padding: 2px 8px; color: #2f81f7; font-weight: bold; font-size: 12px;"
+            f"background-color: {BG_CARD}; border: 1px solid {BORDER_BASE}; border-radius: 4px; padding: 2px 8px; color: {ACCENT_COBALT}; font-weight: bold; font-size: 12px;"
         )
         self.toolbar.add_widget(self.lbl_mode_badge)
 
@@ -1762,7 +1760,7 @@ class EclipseTab(QWidget):
             if hasattr(self, "lbl_mode_badge"):
                 self.lbl_mode_badge.setText("● Modo: Solar (HDR)")
                 self.lbl_mode_badge.setStyleSheet(
-                    "background-color: #222227; border: 1px solid #2e2e35; border-radius: 4px; padding: 2px 8px; color: #2f81f7; font-weight: bold; font-size: 12px;"
+                    f"background-color: {BG_CARD}; border: 1px solid {BORDER_BASE}; border-radius: 4px; padding: 2px 8px; color: {ACCENT_COBALT}; font-weight: bold; font-size: 12px;"
                 )
         else:
             self.grp_hdr.set_title("3. Fusión HDR (Mertens Multiescala)")
@@ -1770,7 +1768,7 @@ class EclipseTab(QWidget):
             if hasattr(self, "lbl_mode_badge"):
                 self.lbl_mode_badge.setText("● Modo: Lunar (Mertens)")
                 self.lbl_mode_badge.setStyleSheet(
-                    "background-color: #222227; border: 1px solid #2e2e35; border-radius: 4px; padding: 2px 8px; color: #2f81f7; font-weight: bold; font-size: 12px;"
+                    f"background-color: {BG_CARD}; border: 1px solid {BORDER_BASE}; border-radius: 4px; padding: 2px 8px; color: {ACCENT_COBALT}; font-weight: bold; font-size: 12px;"
                 )
 
     def add_bracketing_paths(self, paths: list):

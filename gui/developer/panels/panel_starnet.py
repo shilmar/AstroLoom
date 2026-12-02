@@ -15,9 +15,7 @@ from gui.widgets.collapsible_section import CollapsibleSection
 from gui.icons import get_icon
 from gui.developer.panels.panel_effects import EffectsPanel
 from gui.theme import (
-    STYLE_SPECIAL_ACTION_BTN, STYLE_SECONDARY_BTN,
-    BG_CARD, BORDER_BASE, TEXT_PRIMARY, TEXT_SECONDARY,
-    ACCENT_COBALT, BG_CARD_ALT, BG_INPUT, DOMAIN_AI, STATUS_SUCCESS
+    ACCENT_COBALT, BG_CARD, BG_CARD_ALT, BG_INPUT, BORDER_BASE, BORDER_HOVER, DOMAIN_AI, ON_PRIMARY, STATUS_SUCCESS, STYLE_SECONDARY_BTN, STYLE_SPECIAL_ACTION_BTN, TEXT_PRIMARY, TEXT_SECONDARY
 )
 
 
@@ -269,20 +267,20 @@ class StarNetPanel(QWidget):
         self.btn_ai_denoise.setCursor(Qt.PointingHandCursor)
         self.btn_ai_denoise.setFixedHeight(18)
         self.btn_ai_denoise.setToolTip("Ejecutar Reducción de Ruido Profunda con IA (NAFNet)")
-        self.btn_ai_denoise.setStyleSheet("""
-            QPushButton {
+        self.btn_ai_denoise.setStyleSheet(f"""
+            QPushButton {{
                 background-color: rgba(47, 129, 247, 0.12);
-                color: #e4e4e7;
-                border: 1px solid #2f81f7;
+                color: {TEXT_PRIMARY};
+                border: 1px solid {ACCENT_COBALT};
                 border-radius: 3px;
                 padding: 1px 6px;
                 font-weight: bold;
                 font-size: 12px;
-            }
-            QPushButton:hover {
+            }}
+            QPushButton:hover {{
                 background-color: rgba(47, 129, 247, 0.22);
-                color: #ffffff;
-            }
+                color: {ON_PRIMARY};
+            }}
         """)
         self.btn_ai_denoise.clicked.connect(self.run_ai_denoise_requested.emit)
         row_dn_lbl.addWidget(self.btn_ai_denoise)
@@ -292,10 +290,10 @@ class StarNetPanel(QWidget):
         self.btn_denoise_expand.setCheckable(True)
         self.btn_denoise_expand.setChecked(False)
         self.btn_denoise_expand.setFixedSize(18, 18)
-        self.btn_denoise_expand.setStyleSheet("""
-            QPushButton { border: 1px solid #2e2e35; background: #2c2c32; padding: 0px; border-radius: 3px; }
-            QPushButton:hover { background: #3f3f46; }
-            QPushButton:checked { background: rgba(47, 129, 247, 0.15); border: 1px solid #2f81f7; }
+        self.btn_denoise_expand.setStyleSheet(f"""
+            QPushButton {{ border: 1px solid {BORDER_BASE}; background: {BG_INPUT}; padding: 0px; border-radius: 3px; }}
+            QPushButton:hover {{ background: {BORDER_HOVER}; }}
+            QPushButton:checked {{ background: rgba(47, 129, 247, 0.15); border: 1px solid {ACCENT_COBALT}; }}
         """)
         self.btn_denoise_expand.setToolTip("Ajustes avanzados: Ruido de Color (Croma) y Máscara de Enfoque en Sombras / Protección de Bordes")
         row_dn_lbl.addWidget(self.btn_denoise_expand)
@@ -417,39 +415,39 @@ class StarNetPanel(QWidget):
         if active:
             self.btn_ai_denoise.setText("IA")
             self.btn_ai_denoise.setIcon(get_icon("check", color=STATUS_SUCCESS, size=11))
-            self.btn_ai_denoise.setStyleSheet("""
-                QPushButton {
+            self.btn_ai_denoise.setStyleSheet(f"""
+                QPushButton {{
                     background-color: rgba(47, 129, 247, 0.25);
-                    color: #ffffff;
-                    border: 1px solid #2f81f7;
+                    color: {ON_PRIMARY};
+                    border: 1px solid {ACCENT_COBALT};
                     border-radius: 3px;
                     padding: 1px 6px;
                     font-weight: bold;
                     font-size: 12px;
-                }
-                QPushButton:hover {
+                }}
+                QPushButton:hover {{
                     background-color: rgba(47, 129, 247, 0.35);
-                    color: #ffffff;
-                }
+                    color: {ON_PRIMARY};
+                }}
             """)
             self.btn_ai_denoise.setToolTip("Reducción de ruido por IA calculada y activa. Desliza para graduar fuerza.")
         else:
             self.btn_ai_denoise.setText("IA")
             self.btn_ai_denoise.setIcon(get_icon("sparkles", color=ACCENT_COBALT, size=11))
-            self.btn_ai_denoise.setStyleSheet("""
-                QPushButton {
+            self.btn_ai_denoise.setStyleSheet(f"""
+                QPushButton {{
                     background-color: rgba(47, 129, 247, 0.12);
-                    color: #e4e4e7;
-                    border: 1px solid #2f81f7;
+                    color: {TEXT_PRIMARY};
+                    border: 1px solid {ACCENT_COBALT};
                     border-radius: 3px;
                     padding: 1px 6px;
                     font-weight: bold;
                     font-size: 12px;
-                }
-                QPushButton:hover {
+                }}
+                QPushButton:hover {{
                     background-color: rgba(47, 129, 247, 0.22);
-                    color: #ffffff;
-                }
+                    color: {ON_PRIMARY};
+                }}
             """)
             self.btn_ai_denoise.setToolTip("Ejecutar Reducción de Ruido Profunda con IA (NAFNet)")
 

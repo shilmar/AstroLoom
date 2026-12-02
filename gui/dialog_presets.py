@@ -34,7 +34,7 @@ from gui.theme import (
     BG_CANVAS, BG_WINDOW, BG_PANEL, BG_CARD, BG_INPUT, BG_HOVER,
     BORDER_BASE, BORDER_HOVER, BORDER_FOCUS,
     TEXT_PRIMARY, TEXT_SECONDARY, TEXT_MUTED, TEXT_CYAN,
-    ACCENT_COBALT, ACCENT_COBALT_HOVER, ACCENT_GREEN, ACCENT_RED,
+    ACCENT_COBALT, ACCENT_COBALT_HOVER, ACCENT_GREEN, ACCENT_RED, ON_PRIMARY,
     STATUS_SUCCESS, STATUS_WARNING, STATUS_ERROR, STATUS_INFO,
     DOMAIN_AI, DOMAIN_GROUND, DOMAIN_SKY
 )
@@ -221,7 +221,7 @@ class SavePresetDialog(QDialog):
         btn_layout.addWidget(self.btn_cancel)
 
         self.btn_save = QPushButton("Guardar Preset")
-        self.btn_save.setIcon(get_icon("save", color="#ffffff", size=14))
+        self.btn_save.setIcon(get_icon("save", color=ON_PRIMARY, size=14))
         self.btn_save.setCursor(Qt.PointingHandCursor)
         self.btn_save.setStyleSheet(STYLE_RUN_IDLE)
         self.btn_save.clicked.connect(self._on_save_clicked)
@@ -278,7 +278,7 @@ def numpy_to_qpixmap(arr: Optional[np.ndarray], width: int = 216, height: int = 
     """Convierte un array float32 [0..1] RGB a QPixmap con escalado nítido."""
     if arr is None:
         pix = QPixmap(width, height)
-        pix.fill(QColor("#101420"))
+        pix.fill(QColor(BG_CANVAS))
         return pix
 
     arr_u8 = np.clip(arr * 255.0, 0, 255).astype(np.uint8)
@@ -298,7 +298,7 @@ def numpy_to_qpixmap(arr: Optional[np.ndarray], width: int = 216, height: int = 
 def create_fallback_thumbnail(width: int = 216, height: int = 115, title: str = "") -> QPixmap:
     """Genera una miniatura gráfica decorativa cuando no hay imagen activa en el revelador."""
     pix = QPixmap(width, height)
-    pix.fill(QColor("#0e121d"))
+    pix.fill(QColor(BG_CANVAS))
     p = QPainter(pix)
     p.setRenderHint(QPainter.Antialiasing)
     rng = np.random.RandomState(abs(hash(title)) % 10000)
@@ -824,7 +824,7 @@ class PresetManagerDialog(QDialog):
 
         # Botón Aplicar Preset Pro
         self.btn_apply = QPushButton("Aplicar Preset a la Imagen")
-        self.btn_apply.setIcon(get_icon("sparkles", color="#ffffff", size=15))
+        self.btn_apply.setIcon(get_icon("sparkles", color=ON_PRIMARY, size=15))
         self.btn_apply.setEnabled(False)
         self.btn_apply.setFixedHeight(38)
         self.btn_apply.setCursor(Qt.PointingHandCursor)
@@ -839,7 +839,7 @@ class PresetManagerDialog(QDialog):
         # Barra inferior de cierre
         close_layout = QHBoxLayout()
         self.lbl_status = QLabel("")
-        self.lbl_status.setStyleSheet("color: #34d399; font-size: 12px; font-weight: 600;")
+        self.lbl_status.setStyleSheet(f"color: {STATUS_SUCCESS}; font-size: 12px; font-weight: 600;")
         close_layout.addWidget(self.lbl_status)
         close_layout.addStretch()
         self.btn_close = QPushButton("Cerrar / Cancelar")

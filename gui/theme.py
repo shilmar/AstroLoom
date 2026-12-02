@@ -54,6 +54,7 @@ TEXT_CYAN       = "#e4e4e7"  # Reemplazo limpio y neutro de antiguos textos cian
 ACCENT_COBALT        = "#2f81f7"  # ÚNICO color de enfoque activo
 ACCENT_COBALT_HOVER  = "#388bfd"  # Hover acento
 ACCENT_COBALT_PRESSED= "#1f6feb"  # Pressed acento
+ON_PRIMARY           = "#ffffff"  # Texto e iconos sobre botones primarios/acento
 ACCENT_GHOST_BG      = "rgba(47, 129, 247, 0.12)"  # Fondo translúcido para acciones especiales/IA
 ACCENT_GHOST_HOVER   = "rgba(47, 129, 247, 0.22)"
 ACCENT_GHOST_PRESSED = "rgba(47, 129, 247, 0.32)"
@@ -72,6 +73,15 @@ STATUS_INFO         = "#60a5fa"  # Valor modificado / Información (contraste >=
 DOMAIN_SKY          = "#3b82f6"  # Cielo / Estrellas
 DOMAIN_GROUND       = "#d97706"  # Suelo / Paisaje / Corona
 DOMAIN_AI           = "#8b5cf6"  # Funciones IA (StarNet, NAFNet, Astro-Reveal)
+
+# Colores de alto contraste para overlays científicos, retículas y gráficas
+GRID_LINE           = BG_PANEL
+OVERLAY_GUIDE       = "#80d8ff"
+OVERLAY_ACTIVE      = "#00e5ff"
+OVERLAY_WARN        = "#ffd54f"
+OVERLAY_MAGENTA     = "#ff4081"
+OVERLAY_PURPLE      = "#e040fb"
+CHART_GREEN         = "#00e676"
 
 # Alias de compatibilidad retroactiva orientados a la nueva paleta neutra
 ACCENT_CYAN         = "#2f81f7"
@@ -1011,7 +1021,7 @@ STYLE_COMPACT_TABLE = f"""
         background-color: {BG_CANVAS};
         border: 1px solid {BORDER_BASE};
         border-radius: 4px;
-        gridline-color: #1a1a1e;
+        gridline-color: {GRID_LINE};
         font-size: 12px;
     }}
     QTableWidget::item {{

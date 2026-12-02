@@ -18,10 +18,7 @@ from PySide6.QtWidgets import (
 
 from gui.icons import get_icon, get_svg_pixmap
 from gui.theme import (
-    STYLE_RUN_IDLE, STYLE_TRANSFER_BTN, BG_PANEL, BORDER_BASE,
-    TEXT_PRIMARY, TEXT_SECONDARY, TEXT_MUTED, TEXT_CYAN, ACCENT_CYAN,
-    ACCENT_COBALT, STATUS_INFO,
-    DOMAIN_GROUND, STATUS_ERROR, STATUS_SUCCESS
+    ACCENT_COBALT, ACCENT_COBALT_PRESSED, ACCENT_CYAN, ACCENT_RED, BG_CARD_ALT, BG_HOVER, BG_INPUT, BG_PANEL, BORDER_BASE, BORDER_HOVER, DOMAIN_AI, DOMAIN_GROUND, ON_PRIMARY, OVERLAY_GUIDE, OVERLAY_WARN, STATUS_ERROR, STATUS_INFO, STATUS_SUCCESS, STATUS_WARNING, STYLE_RUN_IDLE, STYLE_TRANSFER_BTN, TEXT_CYAN, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY
 )
 from gui.widgets.viewer_toolbar import CanvasFooterBar
 from gui.widgets.precision_slider import PrecisionSliderRow
@@ -57,7 +54,7 @@ class CanvasToolsMixin:
 
         # 0. Botón Ocultar/Mostrar Panel Izquierdo ( F7 / [)
         self.btn_toggle_left_panel = QPushButton()
-        self.btn_toggle_left_panel.setIcon(get_icon("panel_left", color=TEXT_SECONDARY, hover_color="#ffffff", active_color=ACCENT_COBALT, size=14))
+        self.btn_toggle_left_panel.setIcon(get_icon("panel_left", color=TEXT_SECONDARY, hover_color=ON_PRIMARY, active_color=ACCENT_COBALT, size=14))
         self.btn_toggle_left_panel.setCheckable(True)
         self.btn_toggle_left_panel.setChecked(True)
         self.btn_toggle_left_panel.setCursor(Qt.PointingHandCursor)
@@ -74,7 +71,7 @@ class CanvasToolsMixin:
 
         # 0a. Botón Deshacer (Undo)
         self.btn_undo = QPushButton()
-        self.btn_undo.setIcon(get_icon("undo", color=TEXT_SECONDARY, hover_color="#ffffff", active_color=ACCENT_COBALT, size=13))
+        self.btn_undo.setIcon(get_icon("undo", color=TEXT_SECONDARY, hover_color=ON_PRIMARY, active_color=ACCENT_COBALT, size=13))
         self.btn_undo.setCursor(Qt.PointingHandCursor)
         self.btn_undo.setEnabled(False)
         self.btn_undo.setToolTip("Deshace el último ajuste de revelado (Atajo: Ctrl+Z)")
@@ -83,7 +80,7 @@ class CanvasToolsMixin:
 
         # 0b. Botón Rehacer (Redo)
         self.btn_redo = QPushButton()
-        self.btn_redo.setIcon(get_icon("redo", color=TEXT_SECONDARY, hover_color="#ffffff", active_color=ACCENT_COBALT, size=13))
+        self.btn_redo.setIcon(get_icon("redo", color=TEXT_SECONDARY, hover_color=ON_PRIMARY, active_color=ACCENT_COBALT, size=13))
         self.btn_redo.setCursor(Qt.PointingHandCursor)
         self.btn_redo.setEnabled(False)
         self.btn_redo.setToolTip("Rehace el ajuste deshecho (Atajo: Ctrl+Y o Ctrl+Shift+Z)")
@@ -99,7 +96,7 @@ class CanvasToolsMixin:
 
         # 1. Botón Comparador Antes / Después
         self.btn_split_view = QPushButton("Comparar")
-        self.btn_split_view.setIcon(get_icon("split", color=TEXT_SECONDARY, hover_color="#ffffff", active_color=ACCENT_COBALT, size=13))
+        self.btn_split_view.setIcon(get_icon("split", color=TEXT_SECONDARY, hover_color=ON_PRIMARY, active_color=ACCENT_COBALT, size=13))
         self.btn_split_view.setCheckable(True)
         self.btn_split_view.setCursor(Qt.PointingHandCursor)
         self.btn_split_view.setToolTip(
@@ -112,7 +109,7 @@ class CanvasToolsMixin:
 
         # 1b. Botón Orientación Cortina (Vertical / Horizontal)
         self.btn_split_orientation = QPushButton("Vertical")
-        self.btn_split_orientation.setIcon(get_icon("sliders", color=TEXT_SECONDARY, hover_color="#ffffff", active_color=ACCENT_COBALT, size=13))
+        self.btn_split_orientation.setIcon(get_icon("sliders", color=TEXT_SECONDARY, hover_color=ON_PRIMARY, active_color=ACCENT_COBALT, size=13))
         self.btn_split_orientation.setCursor(Qt.PointingHandCursor)
         self.btn_split_orientation.setEnabled(False)
         self.btn_split_orientation.setToolTip(
@@ -126,7 +123,7 @@ class CanvasToolsMixin:
 
         # 2. Botón Fijar como Antes (Snapshot)
         self.btn_set_before = QPushButton("Fijar ref.")
-        self.btn_set_before.setIcon(get_icon("camera", color=TEXT_SECONDARY, hover_color="#ffffff", active_color=ACCENT_COBALT, size=13))
+        self.btn_set_before.setIcon(get_icon("camera", color=TEXT_SECONDARY, hover_color=ON_PRIMARY, active_color=ACCENT_COBALT, size=13))
         self.btn_set_before.setCursor(Qt.PointingHandCursor)
         self.btn_set_before.setToolTip(
             "Congela el procesado actual como la nueva referencia de 'Antes'\n"
@@ -144,7 +141,7 @@ class CanvasToolsMixin:
 
         # 3. Botón Indicador de Recorte (Clipping)
         self.btn_toggle_clipping = QPushButton("Aviso recorte")
-        self.btn_toggle_clipping.setIcon(get_icon("alert", color=TEXT_SECONDARY, hover_color="#ffffff", active_color=STATUS_ERROR, size=13))
+        self.btn_toggle_clipping.setIcon(get_icon("alert", color=TEXT_SECONDARY, hover_color=ON_PRIMARY, active_color=STATUS_ERROR, size=13))
         self.btn_toggle_clipping.setCheckable(True)
         self.btn_toggle_clipping.setCursor(Qt.PointingHandCursor)
         self.btn_toggle_clipping.setToolTip(
@@ -164,7 +161,7 @@ class CanvasToolsMixin:
 
         # 4. Botón Zoom 1:1
         self.btn_toggle_zoom = QPushButton("1:1")
-        self.btn_toggle_zoom.setIcon(get_icon("zoom_in", color=TEXT_SECONDARY, hover_color="#ffffff", active_color=ACCENT_COBALT, size=13))
+        self.btn_toggle_zoom.setIcon(get_icon("zoom_in", color=TEXT_SECONDARY, hover_color=ON_PRIMARY, active_color=ACCENT_COBALT, size=13))
         self.btn_toggle_zoom.setCheckable(True)
         self.btn_toggle_zoom.setCursor(Qt.PointingHandCursor)
         self.btn_toggle_zoom.setToolTip(
@@ -184,7 +181,7 @@ class CanvasToolsMixin:
 
         # 5. Lupa de Inspección Flotante
         self.btn_magnifier = QPushButton()
-        self.btn_magnifier.setIcon(get_icon("search", color=TEXT_SECONDARY, hover_color="#ffffff", active_color=ACCENT_COBALT, size=13))
+        self.btn_magnifier.setIcon(get_icon("search", color=TEXT_SECONDARY, hover_color=ON_PRIMARY, active_color=ACCENT_COBALT, size=13))
         self.btn_magnifier.setCheckable(True)
         self.btn_magnifier.setCursor(Qt.PointingHandCursor)
         self.btn_magnifier.setToolTip(
@@ -204,7 +201,7 @@ class CanvasToolsMixin:
 
         # 7. Botón Recorte Interactivo (Crop)
         self.btn_crop = QPushButton()
-        self.btn_crop.setIcon(get_icon("crop", color=TEXT_SECONDARY, hover_color="#ffffff", active_color=ACCENT_COBALT, size=13))
+        self.btn_crop.setIcon(get_icon("crop", color=TEXT_SECONDARY, hover_color=ON_PRIMARY, active_color=ACCENT_COBALT, size=13))
         self.btn_crop.setCheckable(True)
         self.btn_crop.setCursor(Qt.PointingHandCursor)
         self.btn_crop.setToolTip(
@@ -224,7 +221,7 @@ class CanvasToolsMixin:
 
         # 8. Botón Máscara Suelo Interactivo
         self.btn_mask_tool = QPushButton("Máscara")
-        self.btn_mask_tool.setIcon(get_icon("brush", color=TEXT_SECONDARY, hover_color="#ffffff", active_color=ACCENT_COBALT, size=13))
+        self.btn_mask_tool.setIcon(get_icon("brush", color=TEXT_SECONDARY, hover_color=ON_PRIMARY, active_color=ACCENT_COBALT, size=13))
         self.btn_mask_tool.setCheckable(True)
         self.btn_mask_tool.setCursor(Qt.PointingHandCursor)
         self.btn_mask_tool.setToolTip(
@@ -247,7 +244,7 @@ class CanvasToolsMixin:
 
         # Botón Ocultar/Mostrar Panel Derecho ( F8 / ])
         self.btn_toggle_right_panel = QPushButton()
-        self.btn_toggle_right_panel.setIcon(get_icon("panel_right", color=TEXT_SECONDARY, hover_color="#ffffff", active_color=ACCENT_COBALT, size=14))
+        self.btn_toggle_right_panel.setIcon(get_icon("panel_right", color=TEXT_SECONDARY, hover_color=ON_PRIMARY, active_color=ACCENT_COBALT, size=14))
         self.btn_toggle_right_panel.setCheckable(True)
         self.btn_toggle_right_panel.setChecked(True)
         self.btn_toggle_right_panel.setCursor(Qt.PointingHandCursor)
@@ -640,21 +637,21 @@ class CanvasToolsMixin:
         self.btn_brush_sky.setCheckable(True)
         self.btn_brush_sky.setChecked(True)
         self.btn_brush_sky.setCursor(Qt.PointingHandCursor)
-        self.btn_brush_sky.setStyleSheet("""
-            QPushButton {
+        self.btn_brush_sky.setStyleSheet(f"""
+            QPushButton {{
                 background-color: #1a2e22;
-                color: #a5d6a7;
+                color: {STATUS_SUCCESS};
                 border: 1px solid #2e7d32;
                 border-radius: 4px;
                 padding: 3px 8px;
                 font-size: 12px;
                 font-weight: bold;
-            }
-            QPushButton:checked {
+            }}
+            QPushButton:checked {{
                 background-color: #2e7d32;
-                color: #ffffff;
-                border-color: #66bb6a;
-            }
+                color: {ON_PRIMARY};
+                border-color: {STATUS_SUCCESS};
+            }}
         """)
         self.btn_brush_sky.setToolTip("Pinta semillas de CIELO (trazo verde)")
         tb_layout.addWidget(self.btn_brush_sky)
@@ -662,21 +659,21 @@ class CanvasToolsMixin:
         self.btn_brush_gnd = QPushButton("● Suelo")
         self.btn_brush_gnd.setCheckable(True)
         self.btn_brush_gnd.setCursor(Qt.PointingHandCursor)
-        self.btn_brush_gnd.setStyleSheet("""
-            QPushButton {
+        self.btn_brush_gnd.setStyleSheet(f"""
+            QPushButton {{
                 background-color: #2e1a1a;
                 color: #ef9a9a;
-                border: 1px solid #c62828;
+                border: 1px solid {ACCENT_RED};
                 border-radius: 4px;
                 padding: 3px 8px;
                 font-size: 12px;
                 font-weight: bold;
-            }
-            QPushButton:checked {
-                background-color: #c62828;
-                color: #ffffff;
-                border-color: #ef5350;
-            }
+            }}
+            QPushButton:checked {{
+                background-color: {ACCENT_RED};
+                color: {ON_PRIMARY};
+                border-color: {STATUS_ERROR};
+            }}
         """)
         self.btn_brush_gnd.setToolTip("Pinta semillas de SUELO (trazo rojo)")
         tb_layout.addWidget(self.btn_brush_gnd)
@@ -761,25 +758,25 @@ class CanvasToolsMixin:
         sep3.setStyleSheet(f"color: {BORDER_BASE}; margin: 4px 2px;")
         # 5a. Detección Automática con IA Ligera
         self.btn_ai_mask = QPushButton("Máscara IA")
-        self.btn_ai_mask.setIcon(get_icon("sparkles", color="#ffffff", size=13))
+        self.btn_ai_mask.setIcon(get_icon("sparkles", color=ON_PRIMARY, size=13))
         self.btn_ai_mask.setCursor(Qt.PointingHandCursor)
-        self.btn_ai_mask.setStyleSheet("""
-            QPushButton {
+        self.btn_ai_mask.setStyleSheet(f"""
+            QPushButton {{
                 background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #6a1b9a, stop:1 #8e24aa);
-                color: #ffffff;
+                color: {ON_PRIMARY};
                 font-weight: bold;
                 border: 1px solid #ba68c8;
                 border-radius: 4px;
                 padding: 3px 12px;
                 font-size: 12px;
-            }
-            QPushButton:hover {
+            }}
+            QPushButton:hover {{
                 background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #7b1fa2, stop:1 #9c27b0);
                 border-color: #ce93d8;
-            }
-            QPushButton:pressed {
+            }}
+            QPushButton:pressed {{
                 background-color: #4a148c;
-            }
+            }}
         """)
         self.btn_ai_mask.setToolTip("Detecta automáticamente el horizonte y suelo mediante IA ligera U²-Net con 1 solo clic")
         self.btn_ai_mask.clicked.connect(self._detect_mask_ai_from_toolbar)
@@ -787,25 +784,25 @@ class CanvasToolsMixin:
 
         # 5b. Generar Máscara desde trazos
         self.btn_generate_mask = QPushButton("Generar")
-        self.btn_generate_mask.setIcon(get_icon("check", color="#ffffff", size=13))
+        self.btn_generate_mask.setIcon(get_icon("check", color=ON_PRIMARY, size=13))
         self.btn_generate_mask.setCursor(Qt.PointingHandCursor)
-        self.btn_generate_mask.setStyleSheet("""
-            QPushButton {
+        self.btn_generate_mask.setStyleSheet(f"""
+            QPushButton {{
                 background-color: #00796b;
-                color: #ffffff;
+                color: {ON_PRIMARY};
                 font-weight: bold;
                 border: 1px solid #26a69a;
                 border-radius: 4px;
                 padding: 3px 8px;
                 font-size: 12px;
-            }
-            QPushButton:hover {
+            }}
+            QPushButton:hover {{
                 background-color: #00897b;
                 border-color: #4db6ac;
-            }
-            QPushButton:pressed {
+            }}
+            QPushButton:pressed {{
                 background-color: #004d40;
-            }
+            }}
         """)
         self.btn_generate_mask.setToolTip("Calcula la máscara optimizada con GrabCut asistido por luminancia y preservación de siluetas finas (Intro)")
         self.btn_generate_mask.clicked.connect(self._compute_mask_from_scribbles)
@@ -815,23 +812,23 @@ class CanvasToolsMixin:
         self.btn_load_mask = QPushButton("Cargar...")
         self.btn_load_mask.setIcon(get_icon("folder", color=STATUS_INFO, size=13))
         self.btn_load_mask.setCursor(Qt.PointingHandCursor)
-        self.btn_load_mask.setStyleSheet("""
-            QPushButton {
+        self.btn_load_mask.setStyleSheet(f"""
+            QPushButton {{
                 background-color: #1a2736;
-                color: #80d8ff;
+                color: {OVERLAY_GUIDE};
                 font-weight: bold;
-                border: 1px solid #0288d1;
+                border: 1px solid {ACCENT_COBALT_PRESSED};
                 border-radius: 4px;
                 padding: 3px 8px;
                 font-size: 12px;
-            }
-            QPushButton:hover {
-                background-color: #0288d1;
-                color: #ffffff;
-            }
-            QPushButton:pressed {
-                background-color: #01579b;
-            }
+            }}
+            QPushButton:hover {{
+                background-color: {ACCENT_COBALT_PRESSED};
+                color: {ON_PRIMARY};
+            }}
+            QPushButton:pressed {{
+                background-color: {ACCENT_COBALT_PRESSED};
+            }}
         """)
         self.btn_load_mask.setToolTip("Carga una máscara generada previamente durante el apilado o desde un archivo (.png, .tif, .fits)")
         self.btn_load_mask.clicked.connect(self._load_mask_from_toolbar)
@@ -844,25 +841,25 @@ class CanvasToolsMixin:
         self.btn_mask_overlay_toggle.setChecked(False)
         self.btn_mask_overlay_toggle.setEnabled(False)
         self.btn_mask_overlay_toggle.setCursor(Qt.PointingHandCursor)
-        self.btn_mask_overlay_toggle.setStyleSheet("""
-            QPushButton {
-                background-color: #262933;
-                color: #a0a0a0;
-                border: 1px solid #3b4252;
+        self.btn_mask_overlay_toggle.setStyleSheet(f"""
+            QPushButton {{
+                background-color: {BG_CARD_ALT};
+                color: {TEXT_SECONDARY};
+                border: 1px solid {BG_HOVER};
                 border-radius: 4px;
                 padding: 3px 10px;
                 font-size: 12px;
-            }
-            QPushButton:hover {
-                background-color: #3b4252;
-                border-color: #88c0d0;
-                color: #eceff4;
-            }
-            QPushButton:disabled {
-                color: #4c566a;
-                background-color: #1a1c23;
-                border: 1px solid #2a2e39;
-            }
+            }}
+            QPushButton:hover {{
+                background-color: {BG_HOVER};
+                border-color: {OVERLAY_GUIDE};
+                color: {TEXT_PRIMARY};
+            }}
+            QPushButton:disabled {{
+                color: {BORDER_HOVER};
+                background-color: {BG_PANEL};
+                border: 1px solid {BG_INPUT};
+            }}
         """)
         self.btn_mask_overlay_toggle.setToolTip("Muestra u oculta la superposición semitransparente (Verde=Cielo, Rojo=Suelo)")
         self.btn_mask_overlay_toggle.toggled.connect(self._on_top_mask_overlay_toggled)
@@ -888,22 +885,22 @@ class CanvasToolsMixin:
 
         # 9. Botón Finalizar / Cerrar
         self.btn_mask_done = QPushButton("Listo")
-        self.btn_mask_done.setIcon(get_icon("check", color="#ffffff", size=13))
+        self.btn_mask_done.setIcon(get_icon("check", color=ON_PRIMARY, size=13))
         self.btn_mask_done.setCursor(Qt.PointingHandCursor)
-        self.btn_mask_done.setStyleSheet("""
-            QPushButton {
+        self.btn_mask_done.setStyleSheet(f"""
+            QPushButton {{
                 background-color: #2e7d32;
-                color: #ffffff;
+                color: {ON_PRIMARY};
                 font-weight: bold;
                 border: 1px solid #4caf50;
                 border-radius: 4px;
                 padding: 3px 12px;
                 font-size: 12px;
-            }
-            QPushButton:hover {
+            }}
+            QPushButton:hover {{
                 background-color: #388e3c;
-                border-color: #81c784;
-            }
+                border-color: {STATUS_SUCCESS};
+            }}
         """)
         self.btn_mask_done.setToolTip("Cierra el modo de trazado de máscara y vuelve al visor estándar (Esc)")
         self.btn_mask_done.clicked.connect(lambda: self.btn_mask_tool.setChecked(False))
@@ -1081,41 +1078,41 @@ class CanvasToolsMixin:
         has_mask = (self.current_mask is not None)
         is_active = has_mask and visible
 
-        qss_active = """
-            QPushButton {
+        qss_active = f"""
+            QPushButton {{
                 background-color: #2e7d32;
-                color: #ffffff;
+                color: {ON_PRIMARY};
                 font-weight: bold;
-                border: 1px solid #81c784;
+                border: 1px solid {STATUS_SUCCESS};
                 border-radius: 4px;
                 padding: 4px 10px;
                 font-size: 12px;
-            }
-            QPushButton:hover {
+            }}
+            QPushButton:hover {{
                 background-color: #388e3c;
-                border-color: #a5d6a7;
-            }
+                border-color: {STATUS_SUCCESS};
+            }}
         """
-        qss_inactive = """
-            QPushButton {
-                background-color: #262933;
-                color: #a0a0a0;
-                border: 1px solid #3b4252;
+        qss_inactive = f"""
+            QPushButton {{
+                background-color: {BG_CARD_ALT};
+                color: {TEXT_SECONDARY};
+                border: 1px solid {BG_HOVER};
                 font-weight: normal;
                 border-radius: 4px;
                 padding: 4px 10px;
                 font-size: 12px;
-            }
-            QPushButton:hover {
-                background-color: #3b4252;
-                border-color: #88c0d0;
-                color: #eceff4;
-            }
-            QPushButton:disabled {
-                color: #4c566a;
-                background-color: #1a1c23;
-                border: 1px solid #2a2e39;
-            }
+            }}
+            QPushButton:hover {{
+                background-color: {BG_HOVER};
+                border-color: {OVERLAY_GUIDE};
+                color: {TEXT_PRIMARY};
+            }}
+            QPushButton:disabled {{
+                color: {BORDER_HOVER};
+                background-color: {BG_PANEL};
+                border: 1px solid {BG_INPUT};
+            }}
         """
 
         if hasattr(self, 'btn_mask_overlay_toggle'):
@@ -1160,24 +1157,24 @@ class CanvasToolsMixin:
                 stacker_mask = win.tab_startrails.current_mask
 
         menu = QMenu(self)
-        menu.setStyleSheet("""
-            QMenu {
-                background-color: #1a1e2d;
-                color: #e0e0e0;
-                border: 1px solid #33384c;
+        menu.setStyleSheet(f"""
+            QMenu {{
+                background-color: {BG_PANEL};
+                color: {TEXT_PRIMARY};
+                border: 1px solid {BG_HOVER};
                 padding: 4px;
-            }
-            QMenu::item {
+            }}
+            QMenu::item {{
                 padding: 6px 20px 6px 10px;
                 border-radius: 4px;
-            }
-            QMenu::item:selected {
-                background-color: #0288d1;
-                color: #ffffff;
-            }
+            }}
+            QMenu::item:selected {{
+                background-color: {ACCENT_COBALT_PRESSED};
+                color: {ON_PRIMARY};
+            }}
         """)
         act_ai = menu.addAction("Auto-Detectar Suelo con IA (1-Click)")
-        act_ai.setIcon(get_icon("sparkles", color="#ffffff", size=14))
+        act_ai.setIcon(get_icon("sparkles", color=ON_PRIMARY, size=14))
         act_stacker = None
         if stacker_mask is not None:
             act_stacker = menu.addAction("Usar Máscara generada en el Apilado")
@@ -1335,7 +1332,7 @@ class CanvasToolsMixin:
         if hasattr(self, 'sec_gnd_tone'):
             if self.current_mask is not None:
                 source_label = f"● Suelo ({self._mask_source_name})" if self._mask_source_name else "● Suelo Activo"
-                self.sec_gnd_tone.set_status_badge(source_label, "#D97706")
+                self.sec_gnd_tone.set_status_badge(source_label, DOMAIN_GROUND)
             else:
                 self.sec_gnd_tone.set_status_badge("")
 
@@ -2238,16 +2235,16 @@ class CanvasToolsMixin:
         if hasattr(self, 'lbl_tool_badge'):
             if getattr(self.canvas, 'crop_mode', False):
                 self.lbl_tool_badge.setText("● Modo: Recortar y Nivelar (C)")
-                self.lbl_tool_badge.setStyleSheet("color: #f59e0b; font-size: 12px; font-weight: 600;")
+                self.lbl_tool_badge.setStyleSheet(f"color: {STATUS_WARNING}; font-size: 12px; font-weight: 600;")
             elif getattr(self.canvas, 'enable_masking', False):
                 self.lbl_tool_badge.setText("● Modo: Máscara Suelo (M)")
                 self.lbl_tool_badge.setStyleSheet(f"color: {STATUS_SUCCESS}; font-size: 12px; font-weight: 600;")
             elif getattr(self.canvas, 'layer_brush_active', False):
                 self.lbl_tool_badge.setText("● Modo: Pincel de Máscara")
-                self.lbl_tool_badge.setStyleSheet("color: #a855f7; font-size: 12px; font-weight: 600;")
+                self.lbl_tool_badge.setStyleSheet(f"color: {DOMAIN_AI}; font-size: 12px; font-weight: 600;")
             elif getattr(self.canvas, 'eyedropper_active', False):
                 self.lbl_tool_badge.setText("● Modo: Pipeta de Muestreo (W)")
-                self.lbl_tool_badge.setStyleSheet("color: #ffd54f; font-size: 12px; font-weight: 600;")
+                self.lbl_tool_badge.setStyleSheet(f"color: {OVERLAY_WARN}; font-size: 12px; font-weight: 600;")
             elif getattr(self.canvas, 'magnifier_active', False):
                 self.lbl_tool_badge.setText("● Modo: Lupa de Inspección (Z)")
                 self.lbl_tool_badge.setStyleSheet(f"color: {STATUS_INFO}; font-size: 12px; font-weight: 600;")

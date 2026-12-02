@@ -19,7 +19,10 @@ from PySide6.QtGui import QTextCursor
 from core.i18n import tr
 from core.log_hub import log_hub
 from gui.icons import get_icon
-from gui.theme import BORDER_BASE, BG_CARD
+from gui.theme import (
+    BORDER_BASE, BG_CARD, TEXT_PRIMARY, TEXT_SECONDARY, TEXT_MUTED,
+    STATUS_SUCCESS, STATUS_WARNING, STATUS_ERROR, STATUS_INFO
+)
 
 
 class ActivityLogDialog(QDialog):
@@ -131,14 +134,14 @@ class ActivityLogDialog(QDialog):
         bottom_bar.setContentsMargins(4, 0, 4, 0)
 
         self.lbl_stats = QLabel("0 eventos")
-        self.lbl_stats.setStyleSheet("color: #78909c; font-size: 12px;")
+        self.lbl_stats.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px;")
         bottom_bar.addWidget(self.lbl_stats)
 
         bottom_bar.addStretch()
 
         self.chk_autoscroll = QCheckBox(tr("dialog.activity_log.autoscroll", "Autodesplazamiento"))
         self.chk_autoscroll.setChecked(True)
-        self.chk_autoscroll.setStyleSheet("color: #90a4ae; font-size: 12px;")
+        self.chk_autoscroll.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
         bottom_bar.addWidget(self.chk_autoscroll)
 
         layout.addLayout(bottom_bar)
@@ -177,19 +180,19 @@ class ActivityLogDialog(QDialog):
         """Formatea una entrada con HTML enriquecido y paleta ergonómica calibrada."""
         msg_upper = message.upper()
         if any(k in msg_upper for k in ("ERROR", "FALLO", "FAIL", "CRÍTICO", "CRITICO")):
-            body_color = "#F87171"  # Coral suave
+            body_color = STATUS_ERROR
         elif any(k in msg_upper for k in ("AVISO", "WARN", "ADVERTENCIA", "FALLBACK")):
-            body_color = "#FBBF24"  # Ámbar suave
+            body_color = STATUS_WARNING
         elif any(k in message for k in ("✓", "exitosamente", "éxito", "exito", "FINALIZAD", "COMPLETADO", "activa")):
-            body_color = "#34D399"  # Verde esmeralda desaturado
+            body_color = STATUS_SUCCESS
         else:
-            body_color = "#D4D4D8"  # Gris claro neutro base
+            body_color = TEXT_PRIMARY
 
         safe_msg = html.escape(message)
         safe_mod = html.escape(f"{module:<11}")
         return (
-            f'<span style="color:#71717A;">[{ts}]</span> '
-            f'<span style="color:#38BDF8; font-weight:bold;">[{safe_mod}]</span> '
+            f'<span style="color:{TEXT_MUTED};">[{ts}]</span> '
+            f'<span style="color:{STATUS_INFO}; font-weight:bold;">[{safe_mod}]</span> '
             f'<span style="color:{body_color};">{safe_msg}</span>'
         )
 

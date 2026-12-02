@@ -6,6 +6,9 @@ from typing import Callable, Optional
 from PySide6.QtCore import Qt, QObject, QEvent
 from PySide6.QtWidgets import QLabel, QPushButton, QGroupBox
 from gui.icons import get_icon
+from gui.theme import (
+    BG_CARD, BG_CARD_HEADER, BG_HOVER, BG_INPUT, BORDER_BASE, BORDER_HOVER, TEXT_PRIMARY, TEXT_SECONDARY
+)
 
 
 class _GroupBoxResetPositioner(QObject):
@@ -29,24 +32,24 @@ def attach_groupbox_reset_button(
 ) -> QPushButton:
     """Crea un botón circular de reinicio junto al título del QGroupBox sin ocupar fila inferior."""
     btn = QPushButton("", box)
-    btn.setIcon(get_icon("rotate_ccw", color="#a1a1aa", hover_color="#e4e4e7", size=12))
+    btn.setIcon(get_icon("rotate_ccw", color=TEXT_SECONDARY, hover_color=TEXT_PRIMARY, size=12))
     btn.setFixedSize(20, 20)
     btn.setCursor(Qt.PointingHandCursor)
     btn.setToolTip(tooltip)
-    btn.setStyleSheet("""
-        QPushButton {
-            background-color: #18181b;
-            border: 1px solid #2e2e35;
+    btn.setStyleSheet(f"""
+        QPushButton {{
+            background-color: {BG_CARD_HEADER};
+            border: 1px solid {BORDER_BASE};
             border-radius: 10px;
             padding: 0px;
-        }
-        QPushButton:hover {
-            background-color: #2c2c32;
-            border-color: #3f3f46;
-        }
-        QPushButton:pressed {
-            background-color: #383840;
-        }
+        }}
+        QPushButton:hover {{
+            background-color: {BG_INPUT};
+            border-color: {BORDER_HOVER};
+        }}
+        QPushButton:pressed {{
+            background-color: {BG_HOVER};
+        }}
     """)
     for slot in slots:
         btn.clicked.connect(slot)
@@ -71,12 +74,12 @@ def make_box_qss(obj_name: str, border_col: str, title_col: str, bg_col: str) ->
     return f"""
         QGroupBox#{obj_name} {{
             font-weight: bold;
-            border: 1px solid #2e2e35;
+            border: 1px solid {BORDER_BASE};
             border-radius: 6px;
             margin-top: 8px;
             padding-top: 8px;
-            background-color: #222226;
-            color: #e4e4e7;
+            background-color: {BG_CARD};
+            color: {TEXT_PRIMARY};
         }}
         QGroupBox#{obj_name}::title {{
             subcontrol-origin: margin;
@@ -84,8 +87,8 @@ def make_box_qss(obj_name: str, border_col: str, title_col: str, bg_col: str) ->
             left: 10px;
             top: 1px;
             padding: 1px 6px;
-            background-color: #18181b;
-            border: 1px solid #2e2e35;
+            background-color: {BG_CARD_HEADER};
+            border: 1px solid {BORDER_BASE};
             border-radius: 4px;
             color: {title_col};
             font-weight: bold;

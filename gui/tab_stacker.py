@@ -30,12 +30,7 @@ from gui.worker import StackingWorker, SubstackingWorker, QualityCullingWorker, 
 from core.gpu_backend import is_gpu_enabled
 from core.config_manager import load_config
 from gui.theme import (
-    STYLE_RUN_IDLE, STYLE_RUN_ACTIVE, STYLE_RUN_CANCELLING,
-    STYLE_SPECIAL_ACTION_BTN, STYLE_SECONDARY_BTN,
-    BG_CANVAS, BG_PANEL, BG_CARD, BG_INPUT,
-    BORDER_BASE, BORDER_HOVER, ACCENT_COBALT,
-    TEXT_PRIMARY, TEXT_SECONDARY,
-    STATUS_ERROR, STATUS_SUCCESS
+    ACCENT_COBALT, ACCENT_RED, BG_CANVAS, BG_CARD, BG_CARD_ALT, BG_INPUT, BG_PANEL, BORDER_BASE, BORDER_HOVER, ON_PRIMARY, OVERLAY_WARN, STATUS_ERROR, STATUS_SUCCESS, STYLE_RUN_ACTIVE, STYLE_RUN_CANCELLING, STYLE_RUN_IDLE, STYLE_SECONDARY_BTN, STYLE_SPECIAL_ACTION_BTN, TEXT_PRIMARY, TEXT_SECONDARY
 )
 from gui.icons import get_icon, ICON_COLOR_DEFAULT, ICON_COLOR_ACTIVE, ICON_COLOR_MUTED
 from gui.widgets.collapsible_section import CollapsibleSection
@@ -499,7 +494,7 @@ class StackerTab(QWidget):
             label_width=slider_lbl_w
         )
         self.lbl_sub_w_val = QLabel("5 tomas (+2.2x SNR, +1.2 EV)")
-        self.lbl_sub_w_val.setStyleSheet("color: #ffd54f; font-weight: bold; font-size: 12px; margin-left: 4px;")
+        self.lbl_sub_w_val.setStyleSheet(f"color: {OVERLAY_WARN}; font-weight: bold; font-size: 12px; margin-left: 4px;")
         self.slider_sub_w.valueChanged.connect(self._on_sub_w_slider_changed)
         sub_layout.addWidget(self.slider_sub_w)
         sub_layout.addWidget(self.lbl_sub_w_val)
@@ -571,7 +566,7 @@ class StackerTab(QWidget):
 
         # 5. Casilla de exportación de cuadros
         self.chk_sub_save_frames = QCheckBox("Guardar también secuencia de imágenes (JPEG)")
-        self.chk_sub_save_frames.setStyleSheet("color: #b0bec5; font-size: 12px;")
+        self.chk_sub_save_frames.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
         self.chk_sub_save_frames.setChecked(False)
         sub_layout.addWidget(self.chk_sub_save_frames)
 
@@ -740,36 +735,36 @@ class StackerTab(QWidget):
         self.rb_sky.setChecked(True)
         self.rb_sky.setFixedHeight(26)
         self.rb_sky.setCursor(Qt.PointingHandCursor)
-        self.rb_sky.setStyleSheet("""
-            QPushButton {
-                background-color: #1E1E24; color: #a1a1aa;
-                border: 1px solid #2e2e35; border-right: none;
+        self.rb_sky.setStyleSheet(f"""
+            QPushButton {{
+                background-color: {BG_PANEL}; color: {TEXT_SECONDARY};
+                border: 1px solid {BORDER_BASE}; border-right: none;
                 border-top-left-radius: 4px; border-bottom-left-radius: 4px;
                 border-top-right-radius: 0px; border-bottom-right-radius: 0px;
                 font-size: 12px; font-weight: 600; padding: 2px 8px;
-            }
-            QPushButton:hover { background-color: #26262D; color: #e4e4e7; }
-            QPushButton:checked {
-                background-color: #1B3B28; color: #a5d6a7; border: 1px solid #4CAF50;
-            }
+            }}
+            QPushButton:hover {{ background-color: {BG_CARD_ALT}; color: {TEXT_PRIMARY}; }}
+            QPushButton:checked {{
+                background-color: #1B3B28; color: {STATUS_SUCCESS}; border: 1px solid #4CAF50;
+            }}
         """)
 
         self.rb_ground = QPushButton("Suelo (Rojo)")
         self.rb_ground.setCheckable(True)
         self.rb_ground.setFixedHeight(26)
         self.rb_ground.setCursor(Qt.PointingHandCursor)
-        self.rb_ground.setStyleSheet("""
-            QPushButton {
-                background-color: #1E1E24; color: #a1a1aa;
-                border: 1px solid #2e2e35;
+        self.rb_ground.setStyleSheet(f"""
+            QPushButton {{
+                background-color: {BG_PANEL}; color: {TEXT_SECONDARY};
+                border: 1px solid {BORDER_BASE};
                 border-top-left-radius: 0px; border-bottom-left-radius: 0px;
                 border-top-right-radius: 4px; border-bottom-right-radius: 4px;
                 font-size: 12px; font-weight: 600; padding: 2px 8px;
-            }
-            QPushButton:hover { background-color: #26262D; color: #e4e4e7; }
-            QPushButton:checked {
+            }}
+            QPushButton:hover {{ background-color: {BG_CARD_ALT}; color: {TEXT_PRIMARY}; }}
+            QPushButton:checked {{
                 background-color: #3D1E22; color: #ef9a9a; border: 1px solid #E57373;
-            }
+            }}
         """)
 
         self.bg_brush_target.addButton(self.rb_sky)
@@ -890,7 +885,7 @@ class StackerTab(QWidget):
         run_row.setSpacing(8)
 
         self.btn_run = QPushButton("INICIAR APILADO")
-        self.btn_run.setIcon(get_icon("play", size=16, color="#ffffff"))
+        self.btn_run.setIcon(get_icon("play", size=16, color=ON_PRIMARY))
         self.btn_run.setFixedHeight(44)
         self.btn_run.setCursor(Qt.PointingHandCursor)
         self.btn_run.setStyleSheet(STYLE_RUN_IDLE)
@@ -898,7 +893,7 @@ class StackerTab(QWidget):
         run_row.addWidget(self.btn_run, 1)
 
         self.btn_send_to_dev = QPushButton("Enviar al Revelador")
-        self.btn_send_to_dev.setIcon(get_icon("sliders", size=14, color="#ffffff"))
+        self.btn_send_to_dev.setIcon(get_icon("sliders", size=14, color=ON_PRIMARY))
         self.btn_send_to_dev.setFixedHeight(44)
         self.btn_send_to_dev.setCursor(Qt.PointingHandCursor)
         self.btn_send_to_dev.setStyleSheet(STYLE_RUN_IDLE)
@@ -963,9 +958,9 @@ class StackerTab(QWidget):
         self.btn_tb_brush_sky.setCheckable(True)
         self.btn_tb_brush_sky.setChecked(True)
         self.btn_tb_brush_sky.setCursor(Qt.PointingHandCursor)
-        self.btn_tb_brush_sky.setStyleSheet("""
-            QPushButton { background-color: #1a2e22; color: #a5d6a7; border: 1px solid #2e7d32; border-radius: 4px; padding: 3px 8px; font-weight: bold; }
-            QPushButton:checked { background-color: #2e7d32; color: #ffffff; border-color: #66bb6a; }
+        self.btn_tb_brush_sky.setStyleSheet(f"""
+            QPushButton {{ background-color: #1a2e22; color: {STATUS_SUCCESS}; border: 1px solid #2e7d32; border-radius: 4px; padding: 3px 8px; font-weight: bold; }}
+            QPushButton:checked {{ background-color: #2e7d32; color: {ON_PRIMARY}; border-color: {STATUS_SUCCESS}; }}
         """)
         self.btn_tb_brush_sky.setToolTip("Pinta semillas de CIELO (trazo verde)")
         self.toolbar.insert_custom_widget_before_stretch(self.btn_tb_brush_sky)
@@ -973,9 +968,9 @@ class StackerTab(QWidget):
         self.btn_tb_brush_gnd = QPushButton("● Suelo")
         self.btn_tb_brush_gnd.setCheckable(True)
         self.btn_tb_brush_gnd.setCursor(Qt.PointingHandCursor)
-        self.btn_tb_brush_gnd.setStyleSheet("""
-            QPushButton { background-color: #2e1a1a; color: #ef9a9a; border: 1px solid #c62828; border-radius: 4px; padding: 3px 8px; font-weight: bold; }
-            QPushButton:checked { background-color: #c62828; color: #ffffff; border-color: #ef5350; }
+        self.btn_tb_brush_gnd.setStyleSheet(f"""
+            QPushButton {{ background-color: #2e1a1a; color: #ef9a9a; border: 1px solid {ACCENT_RED}; border-radius: 4px; padding: 3px 8px; font-weight: bold; }}
+            QPushButton:checked {{ background-color: {ACCENT_RED}; color: {ON_PRIMARY}; border-color: {STATUS_ERROR}; }}
         """)
         self.btn_tb_brush_gnd.setToolTip("Pinta semillas de SUELO (trazo rojo)")
         self.toolbar.insert_custom_widget_before_stretch(self.btn_tb_brush_gnd)
@@ -1040,7 +1035,7 @@ class StackerTab(QWidget):
         self.toolbar.add_separator_before_stretch()
 
         self.btn_tb_ai_mask = QPushButton("Máscara IA")
-        self.btn_tb_ai_mask.setIcon(get_icon("sparkles", color=ACCENT_COBALT, hover_color="#ffffff", size=13))
+        self.btn_tb_ai_mask.setIcon(get_icon("sparkles", color=ACCENT_COBALT, hover_color=ON_PRIMARY, size=13))
         self.btn_tb_ai_mask.setCursor(Qt.PointingHandCursor)
         self.btn_tb_ai_mask.setStyleSheet(STYLE_SPECIAL_ACTION_BTN)
         self.btn_tb_ai_mask.setToolTip("Detecta automáticamente el horizonte y suelo mediante IA con 1 solo clic")
@@ -1048,21 +1043,21 @@ class StackerTab(QWidget):
         self.toolbar.insert_custom_widget_before_stretch(self.btn_tb_ai_mask)
 
         self.btn_tb_generate_mask = QPushButton("Generar")
-        self.btn_tb_generate_mask.setIcon(get_icon("check", color="#ffffff", size=13))
+        self.btn_tb_generate_mask.setIcon(get_icon("check", color=ON_PRIMARY, size=13))
         self.btn_tb_generate_mask.setCursor(Qt.PointingHandCursor)
         self.btn_tb_generate_mask.setToolTip("Refina la máscara usando GrabCut y los trazos dibujados")
         self.btn_tb_generate_mask.clicked.connect(self.refine_mask)
         self.toolbar.insert_custom_widget_before_stretch(self.btn_tb_generate_mask)
 
         self.btn_tb_load_mask = QPushButton("Cargar...")
-        self.btn_tb_load_mask.setIcon(get_icon("folder", color=TEXT_SECONDARY, hover_color="#ffffff", size=13))
+        self.btn_tb_load_mask.setIcon(get_icon("folder", color=TEXT_SECONDARY, hover_color=ON_PRIMARY, size=13))
         self.btn_tb_load_mask.setCursor(Qt.PointingHandCursor)
         self.btn_tb_load_mask.setToolTip("Carga una máscara desde archivo PNG")
         self.btn_tb_load_mask.clicked.connect(self.load_mask)
         self.toolbar.insert_custom_widget_before_stretch(self.btn_tb_load_mask)
 
         self.btn_tb_mask_overlay = QPushButton("Ver")
-        self.btn_tb_mask_overlay.setIcon(get_icon("eye", color=TEXT_SECONDARY, hover_color="#ffffff", active_color=STATUS_SUCCESS, size=13))
+        self.btn_tb_mask_overlay.setIcon(get_icon("eye", color=TEXT_SECONDARY, hover_color=ON_PRIMARY, active_color=STATUS_SUCCESS, size=13))
         self.btn_tb_mask_overlay.setCheckable(True)
         self.btn_tb_mask_overlay.setChecked(self.chk_show_mask.isChecked())
         self.btn_tb_mask_overlay.setCursor(Qt.PointingHandCursor)
@@ -1072,7 +1067,7 @@ class StackerTab(QWidget):
         self.toolbar.insert_custom_widget_before_stretch(self.btn_tb_mask_overlay)
 
         self.btn_tb_clear_scribbles = QPushButton("Trazos")
-        self.btn_tb_clear_scribbles.setIcon(get_icon("trash", color=TEXT_SECONDARY, hover_color="#ffffff", size=13))
+        self.btn_tb_clear_scribbles.setIcon(get_icon("trash", color=TEXT_SECONDARY, hover_color=ON_PRIMARY, size=13))
         self.btn_tb_clear_scribbles.setCursor(Qt.PointingHandCursor)
         self.btn_tb_clear_scribbles.setToolTip("Borra los trazos dibujados sin eliminar la máscara calculada")
         self.btn_tb_clear_scribbles.clicked.connect(self.canvas.clear_scribbles)
@@ -1135,11 +1130,11 @@ class StackerTab(QWidget):
 
         if is_video:
             self.btn_run.setText("GENERAR VÍDEO TIME-LAPSE (SUB-STACKING)")
-            self.btn_run.setIcon(get_icon("video", size=16, color="#ffffff"))
+            self.btn_run.setIcon(get_icon("video", size=16, color=ON_PRIMARY))
             self.log_message("[MODO] Activado Apilado de Ventana Deslizante (Vídeo Time-Lapse).")
         else:
             self.btn_run.setText("INICIAR APILADO")
-            self.btn_run.setIcon(get_icon("play", size=16, color="#ffffff"))
+            self.btn_run.setIcon(get_icon("play", size=16, color=ON_PRIMARY))
             self.log_message("[MODO] Activado Apilado Estático (1 Imagen Compuesta).")
 
     def _on_files_tab_changed(self, idx: int):
@@ -2155,7 +2150,7 @@ class StackerTab(QWidget):
         self._set_ui_busy(True)
         self.btn_run.setEnabled(True)
         self.btn_run.setText("CANCELAR APILADO")
-        self.btn_run.setIcon(get_icon("stop", size=16, color="#ffffff"))
+        self.btn_run.setIcon(get_icon("stop", size=16, color=ON_PRIMARY))
         self.btn_run.setStyleSheet(STYLE_RUN_ACTIVE)
 
         if hasattr(self, 'canvas_footer'):
@@ -2382,7 +2377,7 @@ class StackerTab(QWidget):
         self._set_ui_busy(True)
         self.btn_run.setEnabled(True)
         self.btn_run.setText("CANCELAR TIME-LAPSE")
-        self.btn_run.setIcon(get_icon("stop", size=16, color="#ffffff"))
+        self.btn_run.setIcon(get_icon("stop", size=16, color=ON_PRIMARY))
         self.btn_run.setStyleSheet(STYLE_RUN_ACTIVE)
 
         if hasattr(self, 'canvas_footer'):
@@ -2495,7 +2490,7 @@ class StackerTab(QWidget):
         if self.worker is not None and self.worker.isRunning():
             self.btn_run.setEnabled(False)
             self.btn_run.setText("CANCELANDO PROCESOS...")
-            self.btn_run.setIcon(get_icon("stop", size=16, color="#ffffff"))
+            self.btn_run.setIcon(get_icon("stop", size=16, color=ON_PRIMARY))
             self.btn_run.setStyleSheet(STYLE_RUN_CANCELLING)
             if hasattr(self, 'canvas_footer'):
                 self.canvas_footer.set_progress(self.canvas_footer.progress_bar.value(), "Deteniendo...")
@@ -2507,10 +2502,10 @@ class StackerTab(QWidget):
         self.btn_run.setEnabled(True)
         if hasattr(self, 'rb_out_video') and self.rb_out_video.isChecked():
             self.btn_run.setText("GENERAR VÍDEO TIME-LAPSE (SUB-STACKING)")
-            self.btn_run.setIcon(get_icon("video", size=16, color="#ffffff"))
+            self.btn_run.setIcon(get_icon("video", size=16, color=ON_PRIMARY))
         else:
             self.btn_run.setText("INICIAR APILADO")
-            self.btn_run.setIcon(get_icon("play", size=16, color="#ffffff"))
+            self.btn_run.setIcon(get_icon("play", size=16, color=ON_PRIMARY))
         self.btn_run.setStyleSheet(STYLE_RUN_IDLE)
         self._set_ui_busy(False)
         

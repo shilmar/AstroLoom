@@ -49,9 +49,7 @@ from gui.widgets.viewer_toolbar import ViewerToolbar, CanvasFooterBar
 from gui.widgets.lens_profile_widget import LensProfileWidget
 from gui.widgets.drop_widgets import DropTableWidget, collect_image_files_from_mime, SUPPORTED_IMAGE_EXTENSIONS
 from gui.theme import (
-    STYLE_RUN_IDLE, STYLE_CANCEL_ACTIVE, STYLE_TRANSFER_BTN, STYLE_SECONDARY_BTN,
-    STYLE_SPECIAL_ACTION_BTN, BG_CANVAS, BG_CARD, BORDER_BASE, TEXT_PRIMARY, TEXT_SECONDARY,
-    apply_compact_table_style,
+    ACCENT_COBALT, BG_CANVAS, BG_CARD, BG_HOVER, BORDER_BASE, CHART_GREEN, ON_PRIMARY, OVERLAY_GUIDE, STATUS_INFO, STYLE_CANCEL_ACTIVE, STYLE_RUN_IDLE, STYLE_SECONDARY_BTN, STYLE_SPECIAL_ACTION_BTN, STYLE_TRANSFER_BTN, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY, apply_compact_table_style
 )
 from gui.icons import get_icon, get_svg_pixmap, ICON_COLOR_DEFAULT, ICON_COLOR_ACTIVE, ICON_COLOR_ACCENT
 from gui.widgets.collapsible_section import CollapsibleSection
@@ -317,7 +315,7 @@ class PanoramaInteractiveCanvas(QWidget):
 
         pm = self._active_pixmap()
         if pm is None or pm.isNull():
-            painter.setPen(QColor("#78909c"))
+            painter.setPen(QColor(TEXT_MUTED))
             font = QFont()
             font.setPointSize(12)
             font.setBold(True)
@@ -339,7 +337,7 @@ class PanoramaInteractiveCanvas(QWidget):
             crop_screen_w = cw * self._zoom
             crop_screen_h = ch * self._zoom
 
-            pen = QPen(QColor("#00e676"), 2, Qt.DashLine)
+            pen = QPen(QColor(CHART_GREEN), 2, Qt.DashLine)
             painter.setPen(pen)
             painter.setBrush(Qt.NoBrush)
             painter.drawRect(QRectF(crop_screen_x, crop_screen_y, crop_screen_w, crop_screen_h))
@@ -395,10 +393,10 @@ class PanoramaTab(QWidget):
 
         sess_bar = QHBoxLayout()
         self.btn_save_sess = QPushButton("Guardar Sesión")
-        self.btn_save_sess.setIcon(get_icon("save", color="#a1a1aa"))
+        self.btn_save_sess.setIcon(get_icon("save", color=TEXT_SECONDARY))
         self.btn_save_sess.setStyleSheet(STYLE_SECONDARY_BTN)
         self.btn_load_sess = QPushButton("Cargar Sesión")
-        self.btn_load_sess.setIcon(get_icon("folder", color="#a1a1aa"))
+        self.btn_load_sess.setIcon(get_icon("folder", color=TEXT_SECONDARY))
         self.btn_load_sess.setStyleSheet(STYLE_SECONDARY_BTN)
         sess_bar.addWidget(self.btn_save_sess)
         sess_bar.addWidget(self.btn_load_sess)
@@ -406,16 +404,16 @@ class PanoramaTab(QWidget):
 
         btn_bar = QHBoxLayout()
         self.btn_add_files = QPushButton("Añadir Tomas")
-        self.btn_add_files.setIcon(get_icon("plus", color="#a1a1aa"))
+        self.btn_add_files.setIcon(get_icon("plus", color=TEXT_SECONDARY))
         self.btn_add_files.setStyleSheet(STYLE_SECONDARY_BTN)
         self.btn_add_dir = QPushButton("Carpeta")
-        self.btn_add_dir.setIcon(get_icon("folder", color="#a1a1aa"))
+        self.btn_add_dir.setIcon(get_icon("folder", color=TEXT_SECONDARY))
         self.btn_add_dir.setStyleSheet(STYLE_SECONDARY_BTN)
         self.btn_remove = QPushButton("Quitar")
-        self.btn_remove.setIcon(get_icon("x", color="#a1a1aa"))
+        self.btn_remove.setIcon(get_icon("x", color=TEXT_SECONDARY))
         self.btn_remove.setStyleSheet(STYLE_SECONDARY_BTN)
         self.btn_clear = QPushButton("Limpiar")
-        self.btn_clear.setIcon(get_icon("trash", color="#a1a1aa"))
+        self.btn_clear.setIcon(get_icon("trash", color=TEXT_SECONDARY))
         self.btn_clear.setStyleSheet(STYLE_SECONDARY_BTN)
         btn_bar.addWidget(self.btn_add_files)
         btn_bar.addWidget(self.btn_add_dir)
@@ -442,16 +440,16 @@ class PanoramaTab(QWidget):
         # Botones de ordenación
         order_bar = QHBoxLayout()
         self.btn_up = QPushButton("Subir")
-        self.btn_up.setIcon(get_icon("chevron_up", color="#a1a1aa"))
+        self.btn_up.setIcon(get_icon("chevron_up", color=TEXT_SECONDARY))
         self.btn_up.setStyleSheet(STYLE_SECONDARY_BTN)
         self.btn_down = QPushButton("Bajar")
-        self.btn_down.setIcon(get_icon("chevron_down", color="#a1a1aa"))
+        self.btn_down.setIcon(get_icon("chevron_down", color=TEXT_SECONDARY))
         self.btn_down.setStyleSheet(STYLE_SECONDARY_BTN)
         self.btn_sort_time = QPushButton("Ordenar por Hora")
-        self.btn_sort_time.setIcon(get_icon("refresh", color="#a1a1aa"))
+        self.btn_sort_time.setIcon(get_icon("refresh", color=TEXT_SECONDARY))
         self.btn_sort_time.setStyleSheet(STYLE_SECONDARY_BTN)
         self.btn_blink = QPushButton("Visor Blink")
-        self.btn_blink.setIcon(get_icon("eye", color="#a1a1aa"))
+        self.btn_blink.setIcon(get_icon("eye", color=TEXT_SECONDARY))
         self.btn_blink.setStyleSheet(STYLE_SECONDARY_BTN)
         self.btn_blink.setToolTip("Abre el visor interactivo Blink para revisar paneles y cribar con teclado (X/P)")
         order_bar.addWidget(self.btn_up)
@@ -791,13 +789,13 @@ class PanoramaTab(QWidget):
         btn_action_layout.setSpacing(6)
 
         self.btn_preview = QPushButton("Borrador (25%)")
-        self.btn_preview.setIcon(get_icon("eye", color="#ffffff"))
+        self.btn_preview.setIcon(get_icon("eye", color=ON_PRIMARY))
         self.btn_preview.setFixedHeight(40)
         self.btn_preview.setStyleSheet(STYLE_SECONDARY_BTN)
         self.btn_preview.setToolTip("Genera una vista previa rápida al 25% de resolución (~2-3s) para validar costuras, proyección y curvatura.")
 
         self.btn_stitch = QPushButton("Coser Alta Resolución")
-        self.btn_stitch.setIcon(get_icon("play", color="#ffffff"))
+        self.btn_stitch.setIcon(get_icon("play", color=ON_PRIMARY))
         self.btn_stitch.setFixedHeight(40)
         self.btn_stitch.setStyleSheet(STYLE_RUN_IDLE)
         self.btn_stitch.setToolTip("Ejecuta el cosido final completo a resolución nativa con fusión multibanda.")
@@ -807,7 +805,7 @@ class PanoramaTab(QWidget):
         proc_layout.addLayout(btn_action_layout)
 
         self.btn_cancel = QPushButton("Cancelar")
-        self.btn_cancel.setIcon(get_icon("stop", color="#ffffff"))
+        self.btn_cancel.setIcon(get_icon("stop", color=ON_PRIMARY))
         self.btn_cancel.setFixedHeight(40)
         self.btn_cancel.setStyleSheet(STYLE_CANCEL_ACTIVE)
         self.btn_cancel.setVisible(False)
@@ -816,12 +814,12 @@ class PanoramaTab(QWidget):
 
         self.lbl_status = QLabel("Listo para componer.")
         self.lbl_status.setWordWrap(True)
-        self.lbl_status.setStyleSheet("color: #b0bec5; font-size: 12px;")
+        self.lbl_status.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
         proc_layout.addWidget(self.lbl_status)
 
         line = QFrame()
         line.setFrameShape(QFrame.HLine)
-        line.setStyleSheet("color: #37474f;")
+        line.setStyleSheet(f"color: {BG_HOVER};")
         proc_layout.addWidget(line)
 
         btn_row_exp = QHBoxLayout()
@@ -847,7 +845,7 @@ class PanoramaTab(QWidget):
         )
 
         self.btn_to_developer = QPushButton("Enviar al Revelador")
-        self.btn_to_developer.setIcon(get_icon("sliders", size=13, color="#2f81f7"))
+        self.btn_to_developer.setIcon(get_icon("sliders", size=13, color=ACCENT_COBALT))
         self.btn_to_developer.setStyleSheet(STYLE_SPECIAL_ACTION_BTN)
         self.btn_to_developer.setFixedHeight(36)
         self.btn_to_developer.setEnabled(False)
@@ -893,13 +891,13 @@ class PanoramaTab(QWidget):
 
         # Botones de aumento gradual (+ / -)
         self.btn_zoom_out = QPushButton()
-        self.btn_zoom_out.setIcon(get_icon("zoom_out", color="#94a3b8", hover_color="#ffffff", size=13))
+        self.btn_zoom_out.setIcon(get_icon("zoom_out", color=TEXT_SECONDARY, hover_color=ON_PRIMARY, size=13))
         self.btn_zoom_out.setToolTip("Reducir zoom (-)")
         self.btn_zoom_out.setFixedSize(28, 26)
         self.toolbar.insert_custom_widget_before_stretch(self.btn_zoom_out)
 
         self.btn_zoom_in = QPushButton()
-        self.btn_zoom_in.setIcon(get_icon("zoom_in", color="#94a3b8", hover_color="#ffffff", size=13))
+        self.btn_zoom_in.setIcon(get_icon("zoom_in", color=TEXT_SECONDARY, hover_color=ON_PRIMARY, size=13))
         self.btn_zoom_in.setToolTip("Aumentar zoom (+)")
         self.btn_zoom_in.setFixedSize(28, 26)
         self.toolbar.insert_custom_widget_before_stretch(self.btn_zoom_in)
@@ -908,7 +906,7 @@ class PanoramaTab(QWidget):
 
         # Botón Ver Recorte
         self.btn_toggle_crop = QPushButton("Ver Recorte")
-        self.btn_toggle_crop.setIcon(get_icon("crop", color="#94a3b8", hover_color="#ffffff", active_color="#38bdf8", size=13))
+        self.btn_toggle_crop.setIcon(get_icon("crop", color=TEXT_SECONDARY, hover_color=ON_PRIMARY, active_color=STATUS_INFO, size=13))
         self.btn_toggle_crop.setCheckable(True)
         self.btn_toggle_crop.setChecked(True)
         self.btn_toggle_crop.setToolTip("Alterna entre la panorámica recortada al rectángulo válido y la vista completa con bordes.")
@@ -916,7 +914,7 @@ class PanoramaTab(QWidget):
 
         # Estadísticas y resolución a la derecha
         self.lbl_stats = QLabel("Sin panorámica generada")
-        self.lbl_stats.setStyleSheet("color: #2f81f7; font-size: 12px; font-weight: bold;")
+        self.lbl_stats.setStyleSheet(f"color: {ACCENT_COBALT}; font-size: 12px; font-weight: bold;")
         self.toolbar.add_widget(self.lbl_stats)
 
         right_layout.addWidget(self.toolbar)
@@ -1180,7 +1178,7 @@ class PanoramaTab(QWidget):
             idx_item = QTableWidgetItem(idx_str)
             idx_item.setTextAlignment(Qt.AlignCenter)
             if is_burst:
-                idx_item.setForeground(QColor("#80d8ff"))
+                idx_item.setForeground(QColor(OVERLAY_GUIDE))
             self.table_panels.setItem(row, 1, idx_item)
 
             # 2. Archivo

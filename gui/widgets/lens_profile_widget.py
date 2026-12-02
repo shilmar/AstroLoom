@@ -35,6 +35,9 @@ from core.lens_profiles import (
     profile_to_grid_config,
     select_best_profile_entry,
 )
+from gui.theme import (
+    ACCENT_COBALT_PRESSED, ON_PRIMARY, STATUS_INFO, TEXT_SECONDARY
+)
 
 
 _LENS_BRAND_PATTERNS: tuple[tuple[str, str], ...] = (
@@ -191,7 +194,7 @@ class LensProfileWidget(QWidget):
 
         self.lbl_status = QLabel("Perfil: Sin tomas cargadas")
         self.lbl_status.setWordWrap(True)
-        self.lbl_status.setStyleSheet("color: #9aa5b4; font-size: 12px;")
+        self.lbl_status.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
         layout.addWidget(self.lbl_status)
 
         # Filtro por fabricante + botón importar .lcp
@@ -264,9 +267,9 @@ class LensProfileWidget(QWidget):
                 self.btn_preview.setCheckable(True)
                 self.btn_preview.setStyleSheet(
                     "QPushButton:checked {"
-                    "  background-color: #1d4ed8;"
-                    "  color: #ffffff;"
-                    "  border: 1px solid #60a5fa;"
+                    f"  background-color: {ACCENT_COBALT_PRESSED};"
+                    f"  color: {ON_PRIMARY};"
+                    f"  border: 1px solid {STATUS_INFO};"
                     "  font-weight: bold;"
                     "}"
                 )

@@ -13,7 +13,7 @@ from PySide6.QtCore import Qt
 from gui.icons import get_svg_pixmap, get_icon
 from gui.theme import (
     BG_WINDOW, BG_PANEL, BG_CARD, BG_INPUT, BORDER_BASE, BORDER_HOVER,
-    TEXT_PRIMARY, TEXT_SECONDARY, TEXT_MUTED, ACCENT_COBALT,
+    TEXT_PRIMARY, TEXT_SECONDARY, TEXT_MUTED, ACCENT_COBALT, ON_PRIMARY,
     STYLE_SECONDARY_BTN, STYLE_RUN_IDLE, DOMAIN_GROUND, STATUS_WARNING, STATUS_INFO
 )
 from core.mask_layers import (
@@ -261,7 +261,7 @@ class CoronalStackDialog(QDialog):
         btn_box.addWidget(btn_cancel)
 
         btn_accept = QPushButton("Enviar al Revelador")
-        btn_accept.setIcon(get_icon("arrow_right", color="#ffffff"))
+        btn_accept.setIcon(get_icon("arrow_right", color=ON_PRIMARY))
         btn_accept.setCursor(Qt.PointingHandCursor)
         btn_accept.setStyleSheet(STYLE_RUN_IDLE)
         btn_accept.clicked.connect(self.accept)

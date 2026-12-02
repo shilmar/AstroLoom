@@ -10,7 +10,9 @@ from PySide6.QtCore import Qt, Signal
 from gui.widgets.collapsible_section import CollapsibleSection
 from gui.widgets.precision_slider import PrecisionSliderRow
 from gui.icons import get_icon
-from gui.theme import STYLE_SPECIAL_ACTION_BTN, STYLE_SECONDARY_BTN, TEXT_SECONDARY
+from gui.theme import (
+    ACCENT_COBALT, BG_CARD_HEADER, BG_INPUT, BORDER_BASE, BORDER_HOVER, ON_PRIMARY, STATUS_SUCCESS, STYLE_SECONDARY_BTN, STYLE_SPECIAL_ACTION_BTN, TEXT_PRIMARY, TEXT_SECONDARY
+)
 
 
 class ColorWbPanel(QWidget):
@@ -63,7 +65,7 @@ class ColorWbPanel(QWidget):
 
         # Sliders de alta precisión para Balance de Blancos con pistas degradadas al 35% de saturación
         self.row_temp = PrecisionSliderRow("Temperatura:", -1000, 1000, 0, scale=1000.0, decimals=3, force_sign=True, label_width=115)
-        self.row_temp.set_track_gradient("qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #4B739B, stop:0.5 #2C2C32, stop:1 #9B794B)")
+        self.row_temp.set_track_gradient(f"qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #4B739B, stop:0.5 {BG_INPUT}, stop:1 #9B794B)")
         self.slider_temp = self.row_temp.slider
         self.spin_temp = self.row_temp.spin
         self.lbl_temp = self.row_temp.lbl_value
@@ -74,7 +76,7 @@ class ColorWbPanel(QWidget):
         wb_layout.addWidget(self.row_temp)
 
         self.row_tint = PrecisionSliderRow("Tinte (V/M):", -1000, 1000, 0, scale=1000.0, decimals=3, force_sign=True, label_width=115)
-        self.row_tint.set_track_gradient("qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #4B9B65, stop:0.5 #2C2C32, stop:1 #9B4B8E)")
+        self.row_tint.set_track_gradient(f"qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #4B9B65, stop:0.5 {BG_INPUT}, stop:1 #9B4B8E)")
         self.slider_tint = self.row_tint.slider
         self.spin_tint = self.row_tint.spin
         self.lbl_tint = self.row_tint.lbl_value
@@ -86,28 +88,28 @@ class ColorWbPanel(QWidget):
 
         row_wb_btn = QHBoxLayout()
         self.btn_pipette = QPushButton("Pipeta WB (W)")
-        self.btn_pipette.setIcon(get_icon("pipette", color="#e4e4e7", active_color="#2f81f7", size=13))
+        self.btn_pipette.setIcon(get_icon("pipette", color=TEXT_PRIMARY, active_color=ACCENT_COBALT, size=13))
         self.btn_pipette.setCheckable(True)
         self.btn_pipette.setCursor(Qt.PointingHandCursor)
-        self.btn_pipette.setStyleSheet("""
-            QPushButton {
-                background-color: #2c2c32;
-                color: #e4e4e7;
-                border: 1px solid #2e2e35;
+        self.btn_pipette.setStyleSheet(f"""
+            QPushButton {{
+                background-color: {BG_INPUT};
+                color: {TEXT_PRIMARY};
+                border: 1px solid {BORDER_BASE};
                 border-radius: 4px;
                 padding: 4px 8px;
                 font-weight: 500;
                 font-size: 12px;
-            }
-            QPushButton:hover {
-                background-color: #3f3f46;
-                color: #ffffff;
-            }
-            QPushButton:checked {
+            }}
+            QPushButton:hover {{
+                background-color: {BORDER_HOVER};
+                color: {ON_PRIMARY};
+            }}
+            QPushButton:checked {{
                 background-color: rgba(47, 129, 247, 0.15);
-                color: #2f81f7;
-                border: 1px solid #2f81f7;
-            }
+                color: {ACCENT_COBALT};
+                border: 1px solid {ACCENT_COBALT};
+            }}
         """)
         self.btn_pipette.setToolTip("Activa la pipeta para calibrar el balance de blancos haciendo clic sobre un fondo neutro en la imagen (Atajo: W)")
         self.btn_pipette.toggled.connect(self._on_pipette_toggled)
@@ -123,7 +125,7 @@ class ColorWbPanel(QWidget):
         # Fila Calibración Fotométrica del Color (PCC Real)
         row_pcc = QHBoxLayout()
         self.btn_pcc = QPushButton("Calibración PCC (Gaia)")
-        self.btn_pcc.setIcon(get_icon("star", color="#2f81f7", size=13))
+        self.btn_pcc.setIcon(get_icon("star", color=ACCENT_COBALT, size=13))
         self.btn_pcc.setCursor(Qt.PointingHandCursor)
         self.btn_pcc.setToolTip("Calibra el color físico exacto de las estrellas contra el estándar solar Gaia G2V (BP - RP = 0.82)")
         self.btn_pcc.setStyleSheet(STYLE_SPECIAL_ACTION_BTN)
@@ -213,7 +215,7 @@ class ColorWbPanel(QWidget):
         chroma_layout.addWidget(lbl_chroma_hint)
 
         self.row_scnr_green = PrecisionSliderRow("Reducción Verde (SCNR):", 0, 100, 0, scale=1.0, decimals=0, unit="%", label_width=145)
-        self.row_scnr_green.set_track_gradient("qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #4B9B65, stop:1.0 #18181B)")
+        self.row_scnr_green.set_track_gradient(f"qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #4B9B65, stop:1.0 {BG_CARD_HEADER})")
         self.slider_scnr_green = self.row_scnr_green.slider
         self.lbl_scnr_green = self.row_scnr_green.lbl_value
         self.slider_scnr_green.valueChanged.connect(self._on_scnr_green_changed)
@@ -222,7 +224,7 @@ class ColorWbPanel(QWidget):
         chroma_layout.addWidget(self.row_scnr_green)
 
         self.row_unpurple = PrecisionSliderRow("Atenuar Halos Magenta:", 0, 100, 0, scale=1.0, decimals=0, unit="%", label_width=145)
-        self.row_unpurple.set_track_gradient("qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #9B4B8E, stop:1.0 #18181B)")
+        self.row_unpurple.set_track_gradient(f"qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #9B4B8E, stop:1.0 {BG_CARD_HEADER})")
         self.slider_unpurple = self.row_unpurple.slider
         self.lbl_unpurple = self.row_unpurple.lbl_value
         self.slider_unpurple.valueChanged.connect(self._on_unpurple_changed)
@@ -359,7 +361,7 @@ class ColorWbPanel(QWidget):
         if hasattr(self, 'lbl_pcc_status'):
             if abs(self.pcc_kr - 1.0) > 1e-4 or abs(self.pcc_kb - 1.0) > 1e-4:
                 self.lbl_pcc_status.setText(f"PCC Activo: R={self.pcc_kr:.3f}, B={self.pcc_kb:.3f}")
-                self.lbl_pcc_status.setStyleSheet("color: #4ade80; font-size: 12px; font-weight: bold;")
+                self.lbl_pcc_status.setStyleSheet(f"color: {STATUS_SUCCESS}; font-size: 12px; font-weight: bold;")
             else:
                 self.lbl_pcc_status.setText("PCC: Inactivo (Ganancias 1.000)")
                 self.lbl_pcc_status.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")

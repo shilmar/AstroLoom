@@ -28,8 +28,7 @@ from gui.widgets.drop_widgets import DropTableWidget
 from gui.icons import get_icon
 from core.startrails import extract_shot_exif
 from gui.theme import (
-    BG_CANVAS, BORDER_BASE, BG_PANEL, TEXT_PRIMARY, TEXT_SECONDARY,
-    apply_compact_table_style,
+    ACCENT_COBALT, ACCENT_RED, BG_CANVAS, BG_CARD_HEADER, BG_PANEL, BORDER_BASE, ON_PRIMARY, STATUS_ERROR, STATUS_SUCCESS, STATUS_WARNING, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY, apply_compact_table_style
 )
 
 
@@ -331,22 +330,22 @@ class SeriesFilesTableWidget(QWidget):
         status_l.setSpacing(6)
 
         self.lbl_scan_status = QLabel("Extrayendo metadatos...")
-        self.lbl_scan_status.setStyleSheet("color: #90a4ae; font-size: 12px;")
+        self.lbl_scan_status.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
         status_l.addWidget(self.lbl_scan_status)
 
         self.progress_bar = QProgressBar()
         self.progress_bar.setFixedHeight(12)
         self.progress_bar.setTextVisible(False)
-        self.progress_bar.setStyleSheet("""
-            QProgressBar {
-                background-color: #161b22;
-                border: 1px solid #30363d;
+        self.progress_bar.setStyleSheet(f"""
+            QProgressBar {{
+                background-color: {BG_CARD_HEADER};
+                border: 1px solid {BORDER_BASE};
                 border-radius: 3px;
-            }
-            QProgressBar::chunk {
-                background-color: #2f81f7;
+            }}
+            QProgressBar::chunk {{
+                background-color: {ACCENT_COBALT};
                 border-radius: 2px;
-            }
+            }}
         """)
         status_l.addWidget(self.progress_bar, 1)
 
@@ -738,7 +737,7 @@ class SeriesFilesTableWidget(QWidget):
             ref_item = QTableWidgetItem("● REF" if is_ref else "")
             ref_item.setTextAlignment(Qt.AlignCenter)
             if is_ref:
-                ref_item.setForeground(QColor("#2f81f7"))
+                ref_item.setForeground(QColor(ACCENT_COBALT))
             self.table.setItem(row, self.col_ref, ref_item)
 
         # Columna Archivo (Nombre)
@@ -788,22 +787,22 @@ class SeriesFilesTableWidget(QWidget):
             btn_del = QPushButton("×")
             btn_del.setFixedSize(18, 18)
             btn_del.setToolTip("Eliminar esta toma")
-            btn_del.setStyleSheet("""
-                QPushButton {
-                    color: #a1a1aa;
+            btn_del.setStyleSheet(f"""
+                QPushButton {{
+                    color: {TEXT_SECONDARY};
                     background: transparent;
-                    border: 1px solid #2e2e35;
+                    border: 1px solid {BORDER_BASE};
                     border-radius: 3px;
                     font-weight: bold;
                     font-size: 13px;
                     line-height: 14px;
                     padding: 0px;
-                }
-                QPushButton:hover {
-                    background: #b91c1c;
-                    color: #ffffff;
-                    border-color: #ef4444;
-                }
+                }}
+                QPushButton:hover {{
+                    background: {ACCENT_RED};
+                    color: {ON_PRIMARY};
+                    border-color: {STATUS_ERROR};
+                }}
             """)
             p_cap = path
             btn_del.clicked.connect(lambda checked=False, p=p_cap: self.remove_file(p))
@@ -851,7 +850,7 @@ class SeriesFilesTableWidget(QWidget):
                 continue
             if r == self.ref_idx:
                 item.setText("● REF")
-                item.setForeground(QColor("#2f81f7"))
+                item.setForeground(QColor(ACCENT_COBALT))
             else:
                 item.setText("")
         self.table.blockSignals(False)
@@ -931,7 +930,7 @@ class SeriesFilesTableWidget(QWidget):
         if res is None:
             item = ScoreTableWidgetItem("—")
             item.setTextAlignment(Qt.AlignCenter)
-            item.setForeground(QColor("#71717a"))
+            item.setForeground(QColor(TEXT_MUTED))
             item.setData(Qt.UserRole, -1.0)
             self.table.setItem(row, self.col_quality, item)
             return
@@ -955,11 +954,11 @@ class SeriesFilesTableWidget(QWidget):
         item.setData(Qt.UserRole, float(score_val) if score_val is not None else -1.0)
 
         if status == "EXCELLENT":
-            item.setForeground(QColor("#4ade80"))
+            item.setForeground(QColor(STATUS_SUCCESS))
         elif status == "ACCEPTABLE":
-            item.setForeground(QColor("#facc15"))
+            item.setForeground(QColor(STATUS_WARNING))
         else:
-            item.setForeground(QColor("#f87171"))
+            item.setForeground(QColor(STATUS_ERROR))
 
         fwhm = getattr(res, "fwhm", None)
         fwhm_str = f"{fwhm:.1f} px" if (fwhm is not None and fwhm > 0 and fwhm == fwhm) else "N/D"

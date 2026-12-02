@@ -12,6 +12,9 @@ from PySide6.QtCore import Qt, Signal
 from gui.widgets.collapsible_section import CollapsibleSection
 from gui.widgets.precision_slider import PrecisionSliderRow
 from gui.icons import get_icon
+from gui.theme import (
+    BG_CARD_ALT, BG_HOVER, CHART_GREEN, OVERLAY_GUIDE, OVERLAY_WARN, TEXT_PRIMARY
+)
 
 
 class StretchingPanel(QWidget):
@@ -67,22 +70,22 @@ class StretchingPanel(QWidget):
         row_stretch_mode.setSpacing(4)
 
         self.btn_mode_mtf = QPushButton("MTF Estándar")
-        self.btn_mode_mtf.setIcon(get_icon("sliders", color="#80d8ff", size=12))
+        self.btn_mode_mtf.setIcon(get_icon("sliders", color=OVERLAY_GUIDE, size=12))
         self.btn_mode_mtf.setCheckable(True)
         self.btn_mode_mtf.setChecked(True)
         self.btn_mode_mtf.setStyleSheet(
-            "QPushButton { font-size: 12px; padding: 4px; font-weight: bold; border-radius: 4px; background: #262933; color: #cfd8dc; }"
-            "QPushButton:checked { background: #3b4252; color: #80d8ff; border: 1px solid #80d8ff; }"
+            f"QPushButton {{ font-size: 12px; padding: 4px; font-weight: bold; border-radius: 4px; background: {BG_CARD_ALT}; color: {TEXT_PRIMARY}; }}"
+            f"QPushButton:checked {{ background: {BG_HOVER}; color: {OVERLAY_GUIDE}; border: 1px solid {OVERLAY_GUIDE}; }}"
         )
         self.btn_mode_mtf.setToolTip("Estirado logarítmico rápido mediante Función de Transferencia de Medios Tonos (MTF)")
         self.btn_mode_mtf.clicked.connect(lambda: self.set_stretch_mode("mtf"))
 
         self.btn_mode_ghs = QPushButton("Hiperbólico (GHS)")
-        self.btn_mode_ghs.setIcon(get_icon("chart", color="#ffb74d", size=12))
+        self.btn_mode_ghs.setIcon(get_icon("chart", color=OVERLAY_WARN, size=12))
         self.btn_mode_ghs.setCheckable(True)
         self.btn_mode_ghs.setStyleSheet(
-            "QPushButton { font-size: 12px; padding: 4px; font-weight: bold; border-radius: 4px; background: #262933; color: #cfd8dc; }"
-            "QPushButton:checked { background: #3b4252; color: #ffb74d; border: 1px solid #ffb74d; }"
+            f"QPushButton {{ font-size: 12px; padding: 4px; font-weight: bold; border-radius: 4px; background: {BG_CARD_ALT}; color: {TEXT_PRIMARY}; }}"
+            f"QPushButton:checked {{ background: {BG_HOVER}; color: {OVERLAY_WARN}; border: 1px solid {OVERLAY_WARN}; }}"
         )
         self.btn_mode_ghs.setToolTip("Estirado hiperbólico avanzado (GHS): máximo contraste en nebulosas protegiendo estrellas")
         self.btn_mode_ghs.clicked.connect(lambda: self.set_stretch_mode("ghs"))
@@ -104,8 +107,8 @@ class StretchingPanel(QWidget):
 
         btn_row_mtf = QHBoxLayout()
         btn_auto_mtf = QPushButton("Auto-Estirado MTF")
-        btn_auto_mtf.setIcon(get_icon("sparkles", color="#80d8ff", size=12))
-        btn_auto_mtf.setStyleSheet("font-weight: bold; color: #80d8ff;")
+        btn_auto_mtf.setIcon(get_icon("sparkles", color=OVERLAY_GUIDE, size=12))
+        btn_auto_mtf.setStyleSheet(f"font-weight: bold; color: {OVERLAY_GUIDE};")
         btn_auto_mtf.clicked.connect(self.auto_mtf_requested.emit)
         btn_reset_tone = QPushButton("Restablecer MTF")
         btn_reset_tone.clicked.connect(self.reset_sliders)
@@ -157,16 +160,16 @@ class StretchingPanel(QWidget):
 
         btn_row_ghs = QHBoxLayout()
         self.btn_auto_ghs = QPushButton("Auto-GHS")
-        self.btn_auto_ghs.setIcon(get_icon("sparkles", color="#ffb74d", size=12))
-        self.btn_auto_ghs.setStyleSheet("font-weight: bold; color: #ffb74d;")
+        self.btn_auto_ghs.setIcon(get_icon("sparkles", color=OVERLAY_WARN, size=12))
+        self.btn_auto_ghs.setStyleSheet(f"font-weight: bold; color: {OVERLAY_WARN};")
         self.btn_auto_ghs.clicked.connect(self.auto_ghs_requested.emit)
         self.btn_auto_ghs.setToolTip("Calcula y aplica automáticamente los parámetros óptimos de GHS según el histograma")
 
         self.btn_ghs_pipette = QPushButton("Cuentagotas SP")
-        self.btn_ghs_pipette.setIcon(get_icon("pipette", color="#80d8ff", size=12))
+        self.btn_ghs_pipette.setIcon(get_icon("pipette", color=OVERLAY_GUIDE, size=12))
         self.btn_ghs_pipette.setCheckable(True)
         self.btn_ghs_pipette.setCursor(Qt.PointingHandCursor)
-        self.btn_ghs_pipette.setStyleSheet("font-weight: bold; color: #80d8ff;")
+        self.btn_ghs_pipette.setStyleSheet(f"font-weight: bold; color: {OVERLAY_GUIDE};")
         self.btn_ghs_pipette.setToolTip("Haz clic aquí y luego pincha en el fondo de cielo o estructura del lienzo para centrar el Punto de Simetría (SP)")
         self.btn_ghs_pipette.toggled.connect(self.ghs_pipette_toggled.emit)
 
@@ -182,22 +185,22 @@ class StretchingPanel(QWidget):
         row_ghs_color = QHBoxLayout()
         row_ghs_color.setSpacing(4)
         self.btn_ghs_luma = QPushButton("Luminancia (Color)")
-        self.btn_ghs_luma.setIcon(get_icon("chart", color="#80d8ff", size=11))
+        self.btn_ghs_luma.setIcon(get_icon("chart", color=OVERLAY_GUIDE, size=11))
         self.btn_ghs_luma.setCheckable(True)
         self.btn_ghs_luma.setChecked(True)
         self.btn_ghs_luma.setStyleSheet(
-            "QPushButton { font-size: 12px; padding: 3px; font-weight: bold; border-radius: 3px; background: #262933; color: #cfd8dc; }"
-            "QPushButton:checked { background: #3b4252; color: #80d8ff; border: 1px solid #80d8ff; }"
+            f"QPushButton {{ font-size: 12px; padding: 3px; font-weight: bold; border-radius: 3px; background: {BG_CARD_ALT}; color: {TEXT_PRIMARY}; }}"
+            f"QPushButton:checked {{ background: {BG_HOVER}; color: {OVERLAY_GUIDE}; border: 1px solid {OVERLAY_GUIDE}; }}"
         )
         self.btn_ghs_luma.setToolTip("Preserva la saturación natural y matices estirando solo la luminancia Rec.709")
         self.btn_ghs_luma.clicked.connect(lambda: self.set_ghs_color_mode("luma"))
 
         self.btn_ghs_rgb = QPushButton("RGB Enlazado")
-        self.btn_ghs_rgb.setIcon(get_icon("palette", color="#00e676", size=11))
+        self.btn_ghs_rgb.setIcon(get_icon("palette", color=CHART_GREEN, size=11))
         self.btn_ghs_rgb.setCheckable(True)
         self.btn_ghs_rgb.setStyleSheet(
-            "QPushButton { font-size: 12px; padding: 3px; font-weight: bold; border-radius: 3px; background: #262933; color: #cfd8dc; }"
-            "QPushButton:checked { background: #3b4252; color: #00e676; border: 1px solid #00e676; }"
+            f"QPushButton {{ font-size: 12px; padding: 3px; font-weight: bold; border-radius: 3px; background: {BG_CARD_ALT}; color: {TEXT_PRIMARY}; }}"
+            f"QPushButton:checked {{ background: {BG_HOVER}; color: {CHART_GREEN}; border: 1px solid {CHART_GREEN}; }}"
         )
         self.btn_ghs_rgb.setToolTip("Aplica la curva GHS uniformemente sobre los canales R, G y B")
         self.btn_ghs_rgb.clicked.connect(lambda: self.set_ghs_color_mode("rgb"))

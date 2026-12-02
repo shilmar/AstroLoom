@@ -16,6 +16,9 @@ from gui.canvas_viewport import (
     resolve_use_gpu_viewport,
 )
 from gui.widgets.drop_widgets import collect_image_files_from_mime
+from gui.theme import (
+    ACCENT_COBALT, BG_CANVAS, BG_PANEL, ON_PRIMARY, OVERLAY_ACTIVE, OVERLAY_GUIDE, OVERLAY_MAGENTA, OVERLAY_PURPLE, OVERLAY_WARN, STATUS_INFO, TEXT_PRIMARY
+)
 
 try:
     import astroloom_rs
@@ -2309,7 +2312,7 @@ class MaskCanvas(QWidget):
         gl_base_drawn = self._is_gl_base_drawn()
         if not gl_base_drawn:
             self._ensure_base_pixmap()
-            painter.fillRect(self.rect(), QColor("#0a0a0b"))
+            painter.fillRect(self.rect(), QColor(BG_CANVAS))
         if not self.base_pixmap or self.base_pixmap.isNull():
             painter.setPen(QColor(130, 130, 130))
             painter.drawText(self.rect(), Qt.AlignCenter, "Carga una toma o imagen para previsualizar aquí.")
@@ -2411,11 +2414,11 @@ class MaskCanvas(QWidget):
             painter.setPen(Qt.NoPen)
             painter.drawEllipse(handle_rect.adjusted(1, 2, 1, 2))
 
-            painter.setBrush(QBrush(QColor("#1a1a1e")))
-            painter.setPen(QPen(QColor("#2f81f7"), 2))
+            painter.setBrush(QBrush(QColor(BG_PANEL)))
+            painter.setPen(QPen(QColor(ACCENT_COBALT), 2))
             painter.drawEllipse(handle_rect)
 
-            painter.setBrush(QBrush(QColor("#2f81f7")))
+            painter.setBrush(QBrush(QColor(ACCENT_COBALT)))
             painter.setPen(Qt.NoPen)
 
             if is_horiz:
@@ -2483,13 +2486,13 @@ class MaskCanvas(QWidget):
             painter.setBrush(QBrush(QColor(16, 18, 24, 215)))
             painter.setPen(QPen(QColor(90, 100, 120), 1))
             painter.drawRoundedRect(rect_b_antes, 4.0, 4.0)
-            painter.setPen(QColor("#eceff4"))
+            painter.setPen(QColor(TEXT_PRIMARY))
             painter.drawText(rect_b_antes, Qt.AlignCenter, "ANTES")
 
             painter.setBrush(QBrush(QColor(16, 24, 36, 215)))
             painter.setPen(QPen(QColor(0, 112, 255, 180), 1))
             painter.drawRoundedRect(rect_b_desp, 4.0, 4.0)
-            painter.setPen(QColor("#80d8ff"))
+            painter.setPen(QColor(OVERLAY_GUIDE))
             painter.drawText(rect_b_desp, Qt.AlignCenter, "DESPUÉS")
 
         else:
@@ -2563,13 +2566,13 @@ class MaskCanvas(QWidget):
         painter.save()
         painter.setRenderHint(QPainter.Antialiasing, True)
 
-        pen_cyan = QPen(QColor("#80d8ff"), 1.8)
-        pen_dashed = QPen(QColor("#80d8ff"), 1.4, Qt.DashLine)
+        pen_cyan = QPen(QColor(OVERLAY_GUIDE), 1.8)
+        pen_dashed = QPen(QColor(OVERLAY_GUIDE), 1.4, Qt.DashLine)
         pen_dotted = QPen(QColor(128, 216, 255, 140), 1.2, Qt.DotLine)
-        brush_cyan = QBrush(QColor("#00e5ff"))
-        brush_white = QBrush(QColor("#ffffff"))
-        brush_mid = QBrush(QColor("#ffd54f"))
-        pen_white = QPen(QColor("#ffffff"), 1.5)
+        brush_cyan = QBrush(QColor(OVERLAY_ACTIVE))
+        brush_white = QBrush(QColor(ON_PRIMARY))
+        brush_mid = QBrush(QColor(OVERLAY_WARN))
+        pen_white = QPen(QColor(ON_PRIMARY), 1.5)
 
         if layer.mask_type == "gradient_linear":
             p0 = getattr(layer, "linear_p0", (0.5, 0.75))
@@ -2641,7 +2644,7 @@ class MaskCanvas(QWidget):
 
                     # Tirador P2 (Borde B: Blanco con borde ámbar si asimétrico, cyan si simétrico)
                     painter.setBrush(brush_white)
-                    pen_p2 = QPen(QColor("#ffb74d"), 2.0) if not getattr(layer, "linear_symmetric", True) else pen_cyan
+                    pen_p2 = QPen(QColor(OVERLAY_WARN), 2.0) if not getattr(layer, "linear_symmetric", True) else pen_cyan
                     painter.setPen(pen_p2)
                     painter.drawEllipse(s2, 6.0, 6.0)
 
@@ -2785,14 +2788,14 @@ class MaskCanvas(QWidget):
 
             is_active = (idx == self._bg_hovered_idx or idx == self._bg_dragging_idx)
             if is_active:
-                pen_color = QColor("#ffd54f")
+                pen_color = QColor(OVERLAY_WARN)
                 fill_color = QColor(255, 213, 79, 65)
-                cross_color = QColor("#ffffff")
+                cross_color = QColor(ON_PRIMARY)
                 stroke_w = 2.0
             else:
-                pen_color = QColor("#80d8ff")
+                pen_color = QColor(OVERLAY_GUIDE)
                 fill_color = QColor(0, 170, 255, 35)
-                cross_color = QColor("#80d8ff")
+                cross_color = QColor(OVERLAY_GUIDE)
                 stroke_w = 1.2
 
             box_rect = QRectF(sx - half_box, sy - half_box, box_px, box_px)
@@ -2830,14 +2833,14 @@ class MaskCanvas(QWidget):
 
             is_active = (idx == self._dust_hovered_idx or idx == self._dust_dragging_idx)
             if is_active:
-                pen_color = QColor("#ff4081")  # Rosa magenta brillante
+                pen_color = QColor(OVERLAY_MAGENTA)  # Rosa magenta brillante
                 fill_color = QColor(255, 64, 129, 65)
-                cross_color = QColor("#ffffff")
+                cross_color = QColor(ON_PRIMARY)
                 stroke_w = 2.0
             else:
-                pen_color = QColor("#e040fb")  # Púrpura cósmico
+                pen_color = QColor(OVERLAY_PURPLE)  # Púrpura cósmico
                 fill_color = QColor(224, 64, 251, 35)
-                cross_color = QColor("#e040fb")
+                cross_color = QColor(OVERLAY_PURPLE)
                 stroke_w = 1.3
 
             # Retícula circular
@@ -2989,9 +2992,9 @@ class MaskCanvas(QWidget):
             for ray in self.radiant_rays:
                 sx1, sy1 = to_screen(ray["radiant_pt"])
                 sx2, sy2 = to_screen(ray["target_pt"])
-                col = QColor(ray.get("color", "#64b5f6"))
+                col = QColor(ray.get("color", STATUS_INFO))
                 if not col.isValid():
-                    col = QColor("#64b5f6")
+                    col = QColor(STATUS_INFO)
                 col.setAlpha(105)
                 pen = QPen(col, 1.0, Qt.DashLine)
                 pen.setDashPattern([5.0, 4.0])
@@ -3002,7 +3005,7 @@ class MaskCanvas(QWidget):
         # 2. Marcador del punto radiante
         if self.radiant_point is not None:
             rx, ry = to_screen(self.radiant_point)
-            rad_color = QColor("#ff4081")
+            rad_color = QColor(OVERLAY_MAGENTA)
             painter.save()
             painter.setRenderHint(QPainter.Antialiasing)
 
@@ -3145,16 +3148,16 @@ class MaskCanvas(QWidget):
         painter.setBrush(Qt.NoBrush)
         painter.setPen(QPen(QColor(24, 30, 42, 240), 5))
         painter.drawEllipse(lens_rect)
-        painter.setPen(QPen(QColor("#80d8ff"), 2))
+        painter.setPen(QPen(QColor(OVERLAY_GUIDE), 2))
         painter.drawEllipse(lens_rect.adjusted(2.5, 2.5, -2.5, -2.5))
 
         # 6. Insignia de aumento en la parte inferior de la lente
         badge_w, badge_h = 72.0, 18.0
         badge_rect = QRectF(cx - badge_w / 2.0, cy + lens_r - badge_h - 4, badge_w, badge_h)
         painter.setBrush(QBrush(QColor(16, 22, 32, 230)))
-        painter.setPen(QPen(QColor("#80d8ff"), 1))
+        painter.setPen(QPen(QColor(OVERLAY_GUIDE), 1))
         painter.drawRoundedRect(badge_rect, 4.0, 4.0)
-        painter.setPen(QColor("#ffffff"))
+        painter.setPen(QColor(ON_PRIMARY))
         bf = painter.font()
         bf.setBold(True)
         bf.setPointSize(8)
@@ -3196,7 +3199,7 @@ class MaskCanvas(QWidget):
         painter.drawLine(cx, cy - cr, cx, cy + cr)
         painter.drawEllipse(QPointF(cx, cy), 4, 4)
 
-        painter.setPen(QPen(QColor("#80d8ff"), 1))
+        painter.setPen(QPen(QColor(OVERLAY_GUIDE), 1))
         painter.drawLine(cx - cr, cy, cx + cr, cy)
         painter.drawLine(cx, cy - cr, cx, cy + cr)
         painter.drawEllipse(QPointF(cx, cy), 4, 4)
@@ -3211,7 +3214,7 @@ class MaskCanvas(QWidget):
             by = cy + 18
 
         b_rect = QRectF(bx, by, bw, bh)
-        painter.setPen(QPen(QColor("#80d8ff"), 1.2))
+        painter.setPen(QPen(QColor(OVERLAY_GUIDE), 1.2))
         painter.setBrush(QBrush(QColor(16, 22, 32, 235)))
         painter.drawRoundedRect(b_rect, 6.0, 6.0)
 
@@ -3222,7 +3225,7 @@ class MaskCanvas(QWidget):
         painter.drawRoundedRect(swatch_rect, 3.0, 3.0)
 
         # Textos de valores RGB y ayuda
-        painter.setPen(QColor("#ffffff"))
+        painter.setPen(QColor(ON_PRIMARY))
         f = painter.font()
         f.setBold(True)
         f.setPointSize(9)
@@ -3241,7 +3244,7 @@ class MaskCanvas(QWidget):
         """Dibuja un marco delimitador punteado y una insignia informativa durante el arrastre."""
         painter.save()
         painter.setRenderHint(QPainter.Antialiasing)
-        pen = QPen(QColor("#80d8ff"), 2, Qt.DashLine)
+        pen = QPen(QColor(OVERLAY_GUIDE), 2, Qt.DashLine)
         painter.setPen(pen)
         painter.setBrush(QBrush(QColor(20, 35, 55, 130)))
         painter.drawRoundedRect(QRectF(self.rect()).adjusted(6, 6, -6, -6), 8.0, 8.0)
@@ -3251,13 +3254,13 @@ class MaskCanvas(QWidget):
         cx = (self.width() - cw) / 2
         cy = (self.height() - ch) / 2
         pill_rect = QRectF(cx, cy, cw, ch)
-        painter.setPen(QPen(QColor("#2f81f7"), 1.5))
+        painter.setPen(QPen(QColor(ACCENT_COBALT), 1.5))
         painter.setBrush(QBrush(QColor(26, 26, 30, 235)))
         painter.drawRoundedRect(pill_rect, 6.0, 6.0)
-        icon_pix = get_svg_pixmap("upload", color="#60a5fa", size=16)
+        icon_pix = get_svg_pixmap("upload", color=STATUS_INFO, size=16)
         if not icon_pix.isNull():
             painter.drawPixmap(int(cx + 14), int(cy + (ch - 16) / 2), icon_pix)
-        painter.setPen(QColor("#ffffff"))
+        painter.setPen(QColor(ON_PRIMARY))
         f = painter.font()
         f.setBold(True)
         f.setPointSize(10)
@@ -3945,7 +3948,7 @@ class MaskCanvas(QWidget):
         painter.setBrush(QBrush(QColor(16, 20, 28, 220)))
         painter.setPen(QPen(QColor(80, 160, 255, 180), 1))
         painter.drawRoundedRect(badge_rect, 4.0, 4.0)
-        painter.setPen(QColor("#80d8ff"))
+        painter.setPen(QColor(OVERLAY_GUIDE))
         painter.drawText(badge_rect, Qt.AlignCenter, badge_txt)
 
         painter.restore()

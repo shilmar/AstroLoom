@@ -21,9 +21,7 @@ from core.config_manager import load_config, save_config
 from core.i18n import tr, get_i18n
 from core.log_hub import get_logs_dir, is_debug_enabled, set_debug_enabled
 from gui.theme import (
-    STYLE_RUN_IDLE, STYLE_SECONDARY_BTN, STYLE_SPECIAL_ACTION_BTN,
-    BG_CANVAS, BG_PANEL, BG_CARD, BG_INPUT, BORDER_BASE,
-    ACCENT_COBALT, TEXT_PRIMARY, TEXT_SECONDARY, TEXT_MUTED
+    ACCENT_COBALT, BG_CANVAS, BG_CARD, BG_INPUT, BG_PANEL, BORDER_BASE, ON_PRIMARY, OVERLAY_GUIDE, OVERLAY_WARN, STATUS_SUCCESS, STYLE_RUN_IDLE, STYLE_SECONDARY_BTN, STYLE_SPECIAL_ACTION_BTN, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY
 )
 from gui.widgets.collapsible_section import CollapsibleSection
 from gui.widgets.precision_slider import PrecisionSliderRow, PrecisionSpinBox
@@ -75,12 +73,12 @@ class ShowcaseViewer(QWidget):
 
             # Borde sutil acentuado
             painter.setClipping(False)
-            pen = QPen(QColor("#232738"), 1.5)
+            pen = QPen(QColor(BG_CARD), 1.5)
             painter.setPen(pen)
             painter.setBrush(Qt.NoBrush)
             painter.drawRoundedRect(QRectF(x, y, scaled.width(), scaled.height()), 8, 8)
         else:
-            painter.setPen(QColor("#78909c"))
+            painter.setPen(QColor(TEXT_MUTED))
             painter.drawText(QRectF(0, 0, w, h), Qt.AlignCenter, "Imagen de demostración no disponible")
 
 
@@ -244,7 +242,7 @@ class SettingsTab(QWidget):
         row_ai_btns.setSpacing(8)
 
         self.btn_check_models = QPushButton("Comprobar Integridad de Modelos IA")
-        self.btn_check_models.setIcon(get_icon("check", color=ACCENT_COBALT, hover_color="#ffffff"))
+        self.btn_check_models.setIcon(get_icon("check", color=ACCENT_COBALT, hover_color=ON_PRIMARY))
         self.btn_check_models.setStyleSheet(STYLE_SPECIAL_ACTION_BTN)
         self.btn_check_models.setCursor(Qt.PointingHandCursor)
         self.btn_check_models.clicked.connect(lambda: self._verify_all_ai_models(show_dialog=True))
@@ -316,7 +314,7 @@ class SettingsTab(QWidget):
         # Perfil de color ICC incrustado
         row_icc = QHBoxLayout()
         lbl_icc = QLabel("Perfil de color ICC en TIFF:")
-        lbl_icc.setStyleSheet("color: #94a3b8; font-size: 12px;")
+        lbl_icc.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
         lbl_icc.setFixedWidth(170)
         row_icc.addWidget(lbl_icc)
 
@@ -343,7 +341,7 @@ class SettingsTab(QWidget):
         # Idioma de la interfaz / Language
         row_lang = QHBoxLayout()
         lbl_lang = QLabel(tr("settings.language", "Idioma de la Interfaz:"))
-        lbl_lang.setStyleSheet("color: #94a3b8; font-size: 12px;")
+        lbl_lang.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
         lbl_lang.setFixedWidth(170)
         row_lang.addWidget(lbl_lang)
 
@@ -395,7 +393,7 @@ class SettingsTab(QWidget):
         # Estrategia de almacenamiento intermedio
         row_storage = QHBoxLayout()
         lbl_strg = QLabel("Búfer intermedio:")
-        lbl_strg.setStyleSheet("color: #94a3b8; font-size: 12px;")
+        lbl_strg.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
         lbl_strg.setFixedWidth(170)
         row_storage.addWidget(lbl_strg)
 
@@ -421,7 +419,7 @@ class SettingsTab(QWidget):
         # Estado de Aceleración Nativa Rust / Rayon
         row_rust = QHBoxLayout()
         lbl_rust_title = QLabel("Aceleración Nativa (Rust Rayon):")
-        lbl_rust_title.setStyleSheet("color: #94a3b8; font-size: 12px;")
+        lbl_rust_title.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
         lbl_rust_title.setFixedWidth(180)
         row_rust.addWidget(lbl_rust_title)
 
@@ -432,7 +430,7 @@ class SettingsTab(QWidget):
             HAS_RUST = False
 
         status_txt = "● Activa (Kernels nativos multihilo Rayon SIMD)" if HAS_RUST else "● Inactiva (Fallback a NumPy estándar)"
-        status_color = "#4ade80" if HAS_RUST else "#94a3b8"
+        status_color = STATUS_SUCCESS if HAS_RUST else TEXT_SECONDARY
         lbl_rust_status = QLabel(status_txt)
         lbl_rust_status.setStyleSheet(f"color: {status_color}; font-weight: 600; font-size: 12px;")
         row_rust.addWidget(lbl_rust_status)
@@ -483,7 +481,7 @@ class SettingsTab(QWidget):
         # -------------------------------------------------------------
         self.btn_save = QPushButton("Guardar Cambios de Configuración")
         self.btn_save.setObjectName("btn_save")
-        self.btn_save.setIcon(get_icon("save", color="#ffffff"))
+        self.btn_save.setIcon(get_icon("save", color=ON_PRIMARY))
         self.btn_save.setFixedHeight(40)
         self.btn_save.setCursor(Qt.PointingHandCursor)
         self.btn_save.setStyleSheet(STYLE_RUN_IDLE)
@@ -548,12 +546,12 @@ class SettingsTab(QWidget):
 
         row_author_title = QHBoxLayout()
         lbl_work_title = QLabel("Vía Láctea Estival — Centro Galáctico y Paisaje")
-        lbl_work_title.setStyleSheet("font-weight: bold; font-size: 12px; color: #ffd54f;")
+        lbl_work_title.setStyleSheet(f"font-weight: bold; font-size: 12px; color: {OVERLAY_WARN};")
         row_author_title.addWidget(lbl_work_title)
         row_author_title.addStretch()
 
         self.lbl_engine_badge = QLabel(f"AstroLoom v{APP_VERSION}")
-        self.lbl_engine_badge.setStyleSheet("color: #80d8ff; font-size: 12px; font-weight: bold;")
+        self.lbl_engine_badge.setStyleSheet(f"color: {OVERLAY_GUIDE}; font-size: 12px; font-weight: bold;")
         row_author_title.addWidget(self.lbl_engine_badge)
 
         author_layout.addLayout(row_author_title)
@@ -561,10 +559,10 @@ class SettingsTab(QWidget):
         row_credits = QHBoxLayout()
         row_credits.setSpacing(6)
         lbl_cam_icon = QLabel()
-        lbl_cam_icon.setPixmap(get_svg_pixmap("camera", color="#94a3b8", size=14))
+        lbl_cam_icon.setPixmap(get_svg_pixmap("camera", color=TEXT_SECONDARY, size=14))
         row_credits.addWidget(lbl_cam_icon)
         lbl_credits = QLabel("Fotografía, Apilado y Revelado: Shilmar (100% AstroLoom Suite)")
-        lbl_credits.setStyleSheet("font-size: 12px; color: #e0e0e0; font-weight: 500;")
+        lbl_credits.setStyleSheet(f"font-size: 12px; color: {TEXT_PRIMARY}; font-weight: 500;")
         row_credits.addWidget(lbl_credits)
         row_credits.addStretch()
         author_layout.addLayout(row_credits)
@@ -574,11 +572,11 @@ class SettingsTab(QWidget):
         row_tags.setSpacing(6)
 
         tags = [
-            ("● Flujo 100% AstroLoom", "#4ade80", "#0e2a18", "#1c5a32"),
-            ("● 32-bit Float HDR", "#80d8ff", "#0d2b3e", "#1b4d6e"),
+            ("● Flujo 100% AstroLoom", STATUS_SUCCESS, "#0e2a18", "#1c5a32"),
+            ("● 32-bit Float HDR", OVERLAY_GUIDE, "#0d2b3e", "#1b4d6e"),
             ("● StarNet++ AI", "#ce93d8", "#2c1236", "#59266e"),
-            ("● MTF Asinh", "#ffd54f", "#332a0d", "#66541a"),
-            ("● Alineación Subpíxel", "#a5d6a7", "#132d18", "#275931"),
+            ("● MTF Asinh", OVERLAY_WARN, "#332a0d", "#66541a"),
+            ("● Alineación Subpíxel", STATUS_SUCCESS, "#132d18", "#275931"),
         ]
         for tag_text, fg_col, bg_col, border_col in tags:
             tag_lbl = QLabel(tag_text)
@@ -649,11 +647,11 @@ class SettingsTab(QWidget):
             sn_path = get_starnet_model_path()
             sz_mb = (os.path.getsize(sn_path) / (1024 * 1024)) if sn_path and os.path.exists(sn_path) else 0.0
             self.lbl_sn_status.setText(f"● StarNet v2 ONNX: Listo ({sz_mb:.1f} MB, GPU DirectML)")
-            self.lbl_sn_status.setStyleSheet("color: #4ade80; font-size: 12px; font-weight: 600;")
+            self.lbl_sn_status.setStyleSheet(f"color: {STATUS_SUCCESS}; font-size: 12px; font-weight: 600;")
             report.append(f"✓ StarNet v2 ONNX: {os.path.basename(sn_path)} ({sz_mb:.1f} MB) - Listo")
         else:
             self.lbl_sn_status.setText("○ StarNet v2: No instalado (descarga automática bajo demanda)")
-            self.lbl_sn_status.setStyleSheet("color: #94a3b8; font-size: 12px;")
+            self.lbl_sn_status.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
             report.append("○ StarNet v2: No instalado (se descargará al usar en Revelador)")
 
         # 2. NAFNet Denoise
@@ -661,11 +659,11 @@ class SettingsTab(QWidget):
             naf_path = get_nafnet_model_path()
             sz_mb = (os.path.getsize(naf_path) / (1024 * 1024)) if naf_path and os.path.exists(naf_path) else 0.0
             self.lbl_nafnet_status.setText(f"● NAFNet Denoise AI: Listo ({sz_mb:.1f} MB, GPU DirectML)")
-            self.lbl_nafnet_status.setStyleSheet("color: #4ade80; font-size: 12px; font-weight: 600;")
+            self.lbl_nafnet_status.setStyleSheet(f"color: {STATUS_SUCCESS}; font-size: 12px; font-weight: 600;")
             report.append(f"✓ NAFNet Denoise: {os.path.basename(naf_path)} ({sz_mb:.1f} MB) - Listo")
         else:
             self.lbl_nafnet_status.setText("○ NAFNet Denoise AI: No instalado (descarga automática bajo demanda)")
-            self.lbl_nafnet_status.setStyleSheet("color: #94a3b8; font-size: 12px;")
+            self.lbl_nafnet_status.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
             report.append("○ NAFNet Denoise: No instalado (se descargará al usar en Revelador)")
 
         # 3. SkySeg / AI Horizon
@@ -673,11 +671,11 @@ class SettingsTab(QWidget):
             sky_path = get_model_path()
             sz_mb = (os.path.getsize(sky_path) / (1024 * 1024)) if sky_path and os.path.exists(sky_path) else 0.0
             self.lbl_skyseg_status.setText(f"● SkySeg Horizon AI: Listo ({sz_mb:.1f} MB, GPU DirectML)")
-            self.lbl_skyseg_status.setStyleSheet("color: #4ade80; font-size: 12px; font-weight: 600;")
+            self.lbl_skyseg_status.setStyleSheet(f"color: {STATUS_SUCCESS}; font-size: 12px; font-weight: 600;")
             report.append(f"✓ SkySeg Horizon: {os.path.basename(sky_path)} ({sz_mb:.1f} MB) - Listo")
         else:
             self.lbl_skyseg_status.setText("○ SkySeg Horizon AI: No instalado (descarga automática bajo demanda)")
-            self.lbl_skyseg_status.setStyleSheet("color: #94a3b8; font-size: 12px;")
+            self.lbl_skyseg_status.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
             report.append("○ SkySeg Horizon: No instalado (se descargará al usar en Revelador)")
 
         if show_dialog:

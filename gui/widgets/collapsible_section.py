@@ -18,9 +18,7 @@ from PySide6.QtGui import QCursor, QFont
 
 from gui.icons import get_svg_pixmap, get_icon, ICON_COLOR_DEFAULT, ICON_COLOR_ACTIVE, ICON_COLOR_MUTED
 from gui.theme import (
-    BG_CARD, BG_CARD_HEADER, BG_INPUT, BG_HOVER, BORDER_BASE, BORDER_HOVER,
-    TEXT_PRIMARY, TEXT_SECONDARY, TEXT_MUTED, ACCENT_COBALT,
-    DOMAIN_SKY, DOMAIN_GROUND, DOMAIN_AI
+    ACCENT_COBALT, BG_CARD, BG_CARD_HEADER, BG_HOVER, BG_INPUT, BORDER_BASE, BORDER_HOVER, DOMAIN_AI, DOMAIN_GROUND, DOMAIN_SKY, ON_PRIMARY, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY
 )
 
 # Micro-acentos semánticos por dominio fotográfico
@@ -177,7 +175,7 @@ class CollapsibleSection(QWidget):
 
         # Título de la sección
         self.lbl_title = QLabel(self._title_text)
-        self.lbl_title.setStyleSheet("font-weight: 600; color: #e4e4e7; font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px;")
+        self.lbl_title.setStyleSheet(f"font-weight: 600; color: {TEXT_PRIMARY}; font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px;")
         self.lbl_title.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
         header_layout.addWidget(self.lbl_title)
 
@@ -205,20 +203,20 @@ class CollapsibleSection(QWidget):
         self.btn_reset.setFixedSize(20, 20)
         self.btn_reset.setCursor(Qt.PointingHandCursor)
         self.btn_reset.setToolTip("Restablecer controles de esta sección")
-        self.btn_reset.setIcon(get_icon("refresh", color="#71717a", hover_color="#e4e4e7", active_color="#2f81f7", size=13))
-        self.btn_reset.setStyleSheet("""
-            QPushButton {
+        self.btn_reset.setIcon(get_icon("refresh", color=TEXT_MUTED, hover_color=TEXT_PRIMARY, active_color=ACCENT_COBALT, size=13))
+        self.btn_reset.setStyleSheet(f"""
+            QPushButton {{
                 background: transparent;
                 border: none;
                 border-radius: 11px;
                 padding: 0px;
-            }
-            QPushButton:hover {
-                background: #2c2c32;
-            }
-            QPushButton:pressed {
-                background: #383840;
-            }
+            }}
+            QPushButton:hover {{
+                background: {BG_INPUT};
+            }}
+            QPushButton:pressed {{
+                background: {BG_HOVER};
+            }}
         """)
         self.btn_reset.clicked.connect(self._on_reset_clicked)
         if not self._on_reset_callback:
@@ -233,26 +231,26 @@ class CollapsibleSection(QWidget):
         self.btn_switch.setFixedSize(30, 16)
         self.btn_switch.setCursor(Qt.PointingHandCursor)
         self.btn_switch.setText("●")
-        self.btn_switch.setStyleSheet("""
-            QPushButton#SectionSwitch {
-                background-color: #2f81f7;
-                border: 1px solid #2f81f7;
+        self.btn_switch.setStyleSheet(f"""
+            QPushButton#SectionSwitch {{
+                background-color: {ACCENT_COBALT};
+                border: 1px solid {ACCENT_COBALT};
                 border-radius: 8px;
-                color: #ffffff;
+                color: {ON_PRIMARY};
                 font-size: 12px;
                 text-align: right;
                 padding-right: 3px;
                 padding-bottom: 1px;
-            }
-            QPushButton#SectionSwitch:!checked {
-                background-color: #2c2c32;
-                border: 1px solid #2e2e35;
+            }}
+            QPushButton#SectionSwitch:!checked {{
+                background-color: {BG_INPUT};
+                border: 1px solid {BORDER_BASE};
                 border-radius: 8px;
-                color: #71717a;
+                color: {TEXT_MUTED};
                 text-align: left;
                 padding-left: 3px;
                 padding-bottom: 1px;
-            }
+            }}
         """)
         self.btn_switch.toggled.connect(self._on_switch_toggled)
         self.btn_switch.setVisible(False)
@@ -275,15 +273,15 @@ class CollapsibleSection(QWidget):
     def _update_arrow_pixmap(self) -> None:
         """Actualiza el chevron SVG según el estado desplegado/colapsado."""
         if self._is_expanded:
-            self.lbl_arrow.setPixmap(get_svg_pixmap("chevron_down", color="#a1a1aa", size=11))
+            self.lbl_arrow.setPixmap(get_svg_pixmap("chevron_down", color=TEXT_SECONDARY, size=11))
         else:
-            self.lbl_arrow.setPixmap(get_svg_pixmap("chevron_right", color="#71717a", size=11))
+            self.lbl_arrow.setPixmap(get_svg_pixmap("chevron_right", color=TEXT_MUTED, size=11))
 
     def _update_styles(self) -> None:
         """Aplica estilos con profundidad y relieve visual estilo DaVinci Resolve / Blender."""
-        header_bg = "#18181b"
-        card_body_bg = "#222226"
-        border_col = "#2e2e35"
+        header_bg = BG_CARD_HEADER
+        card_body_bg = BG_CARD
+        border_col = BORDER_BASE
         border_radius = "6px 6px 0px 0px" if self._is_expanded else "6px"
 
         self.header.setStyleSheet(f"""
@@ -293,8 +291,8 @@ class CollapsibleSection(QWidget):
                 border-radius: {border_radius};
             }}
             QFrame#CollapsibleHeader:hover {{
-                background-color: #202025;
-                border-color: #3f3f46;
+                background-color: {BG_CARD};
+                border-color: {BORDER_HOVER};
             }}
         """)
 

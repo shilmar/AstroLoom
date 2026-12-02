@@ -15,7 +15,8 @@ from core import APP_VERSION
 from core.i18n import tr, get_i18n
 from gui.theme import (
     STYLE_STATUS_PILL, BG_CARD, BG_INPUT, BORDER_BASE, BORDER_HOVER,
-    ACCENT_COBALT, ACCENT_RED, TEXT_PRIMARY
+    ACCENT_COBALT, ACCENT_RED, TEXT_PRIMARY, ON_PRIMARY,
+    STATUS_WARNING, STATUS_ERROR, DOMAIN_GROUND
 )
 from gui.icons import get_icon
 from gui.tab_stacker import StackerTab
@@ -71,11 +72,11 @@ class MainWindow(QMainWindow):
 
         # 2. Píldora de aviso de Fallback GPU -> CPU
         self.lbl_gpu_fallback = QPushButton(" Fallback CPU (VRAM)")
-        self.lbl_gpu_fallback.setIcon(get_icon("alert", color="#fbbf24", size=12))
+        self.lbl_gpu_fallback.setIcon(get_icon("alert", color=STATUS_WARNING, size=12))
         self.lbl_gpu_fallback.setStyleSheet(
-            f"QPushButton {{ background-color: {BG_INPUT}; border: 1px solid #d97706; border-radius: 4px;"
-            " padding: 2px 8px; color: #fbbf24; font-weight: bold; font-size: 12px; }"
-            f"QPushButton:hover {{ background-color: {BG_CARD}; border-color: #fbbf24; }}"
+            f"QPushButton {{ background-color: {BG_INPUT}; border: 1px solid {DOMAIN_GROUND}; border-radius: 4px;"
+            f" padding: 2px 8px; color: {STATUS_WARNING}; font-weight: bold; font-size: 12px; }}"
+            f"QPushButton:hover {{ background-color: {BG_CARD}; border-color: {STATUS_WARNING}; }}"
         )
         self.lbl_gpu_fallback.setToolTip("La GPU se quedó sin memoria (VRAM). Se continuó en CPU de forma segura.")
         self.lbl_gpu_fallback.setVisible(False)
@@ -97,7 +98,7 @@ class MainWindow(QMainWindow):
             f"  padding: 2px 8px; color: {TEXT_PRIMARY}; font-weight: bold; font-size: 12px;"
             f"}}"
             f"QPushButton:hover {{"
-            f"  background-color: {BG_CARD}; border-color: {ACCENT_COBALT}; color: #ffffff;"
+            f"  background-color: {BG_CARD}; border-color: {ACCENT_COBALT}; color: {ON_PRIMARY};"
             f"}}"
             f"QPushButton:pressed {{"
             f"  background-color: {BG_CARD};"
@@ -158,7 +159,7 @@ class MainWindow(QMainWindow):
             self.lbl_ram_monitor.setText(f"RAM: {pct:.0f}% ({used_gb:.1f} / {total_gb:.1f} GB)")
             if pct > 85:
                 self.lbl_ram_monitor.setStyleSheet(
-                    f"background-color: rgba(218, 54, 51, 0.22); border: 1px solid {ACCENT_RED}; border-radius: 4px; padding: 2px 8px; color: #fca5a5; font-weight: bold; font-size: 12px;"
+                    f"background-color: rgba(218, 54, 51, 0.22); border: 1px solid {ACCENT_RED}; border-radius: 4px; padding: 2px 8px; color: {STATUS_ERROR}; font-weight: bold; font-size: 12px;"
                 )
             else:
                 self.lbl_ram_monitor.setStyleSheet(STYLE_STATUS_PILL)

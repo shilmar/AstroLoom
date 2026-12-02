@@ -9,6 +9,9 @@ from PySide6.QtCore import QPoint, QPointF, QRectF, Qt
 from PySide6.QtGui import (
     QBrush, QColor, QFont, QImage, QPainter, QPainterPath, QPen, QPixmap
 )
+from gui.theme import (
+    BG_PANEL, OVERLAY_GUIDE, TEXT_PRIMARY
+)
 
 try:
     import astroloom_rs
@@ -227,12 +230,12 @@ class SplitViewHelper:
         painter.drawEllipse(handle_rect.adjusted(1, 2, 1, 2))
 
         # Cuerpo del tirador
-        painter.setBrush(QBrush(QColor("#1a1b24")))
-        painter.setPen(QPen(QColor("#80d8ff"), 2))
+        painter.setBrush(QBrush(QColor(BG_PANEL)))
+        painter.setPen(QPen(QColor(OVERLAY_GUIDE), 2))
         painter.drawEllipse(handle_rect)
 
         # Flechas direccionales dentro del tirador
-        painter.setBrush(QBrush(QColor("#80d8ff")))
+        painter.setBrush(QBrush(QColor(OVERLAY_GUIDE)))
         painter.setPen(Qt.NoPen)
 
         if is_horiz:
@@ -303,12 +306,12 @@ class SplitViewHelper:
         painter.setBrush(QBrush(QColor(16, 18, 24, 215)))
         painter.setPen(QPen(QColor(90, 100, 120), 1))
         painter.drawRoundedRect(rect_b_antes, 4.0, 4.0)
-        painter.setPen(QColor("#eceff4"))
+        painter.setPen(QColor(TEXT_PRIMARY))
         painter.drawText(rect_b_antes, Qt.AlignCenter, badge_before)
 
         # Dibujar Badge "Después"
         painter.setBrush(QBrush(QColor(16, 24, 36, 215)))
         painter.setPen(QPen(QColor(0, 112, 255, 180), 1))
         painter.drawRoundedRect(rect_b_desp, 4.0, 4.0)
-        painter.setPen(QColor("#80d8ff"))
+        painter.setPen(QColor(OVERLAY_GUIDE))
         painter.drawText(rect_b_desp, Qt.AlignCenter, badge_after)

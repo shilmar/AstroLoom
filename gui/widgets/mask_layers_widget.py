@@ -31,8 +31,7 @@ from core.mask_layers import (
 )
 
 from gui.theme import (
-    BG_PANEL, BORDER_BASE, TEXT_PRIMARY, TEXT_SECONDARY, TEXT_MUTED,
-    TEXT_CYAN, ACCENT_CYAN, STATUS_INFO
+    ACCENT_COBALT, ACCENT_CYAN, BG_CANVAS, BG_CARD, BG_CARD_ALT, BG_CARD_HEADER, BG_HOVER, BG_INPUT, BG_PANEL, BORDER_BASE, DOMAIN_AI, DOMAIN_GROUND, ON_PRIMARY, STATUS_INFO, STATUS_WARNING, TEXT_CYAN, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY
 )
 from gui.icons import get_icon, get_svg_pixmap
 from gui.widgets.mask_layers import (
@@ -478,13 +477,13 @@ class MaskLayersWidget(QWidget):
             btn.setCheckable(True)
             btn.setFixedSize(22, 20)
             btn.setCursor(Qt.PointingHandCursor)
-            btn.setStyleSheet("""
-                QPushButton {
-                    background-color: #2c2c32; color: #a1a1aa; border: 1px solid #2e2e35;
+            btn.setStyleSheet(f"""
+                QPushButton {{
+                    background-color: {BG_INPUT}; color: {TEXT_SECONDARY}; border: 1px solid {BORDER_BASE};
                     border-radius: 3px; font-size: 12px; font-weight: 600; padding: 0px;
-                }
-                QPushButton:hover { background-color: #383840; color: #ffffff; }
-                QPushButton:checked { background-color: #2f81f7; color: #ffffff; border-color: #2f81f7; font-weight: bold; }
+                }}
+                QPushButton:hover {{ background-color: {BG_HOVER}; color: {ON_PRIMARY}; }}
+                QPushButton:checked {{ background-color: {ACCENT_COBALT}; color: {ON_PRIMARY}; border-color: {ACCENT_COBALT}; font-weight: bold; }}
             """)
             self.btn_group_size.addButton(btn)
             row_header.addWidget(btn)
@@ -499,15 +498,15 @@ class MaskLayersWidget(QWidget):
         self.list_layers = QListWidget()
         self.list_layers.setMinimumHeight(70)
         self.list_layers.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        self.list_layers.setStyleSheet("""
-            QListWidget {
-                background-color: #18181b; border: 1px solid #2e2e35; border-radius: 5px; padding: 3px;
-            }
-            QListWidget::item {
+        self.list_layers.setStyleSheet(f"""
+            QListWidget {{
+                background-color: {BG_CARD_HEADER}; border: 1px solid {BORDER_BASE}; border-radius: 5px; padding: 3px;
+            }}
+            QListWidget::item {{
                 background: transparent; border: none; margin-bottom: 3px; padding: 0px;
-            }
-            QListWidget::item:selected { background: transparent; border: none; }
-            QListWidget::item:hover:!selected { background: transparent; }
+            }}
+            QListWidget::item:selected {{ background: transparent; border: none; }}
+            QListWidget::item:hover:!selected {{ background: transparent; }}
         """)
         self.list_layers.currentRowChanged.connect(self._on_layer_selection_changed)
         self.list_layers.itemClicked.connect(lambda item: self._on_layer_selection_changed(self.list_layers.row(item)))
@@ -581,7 +580,7 @@ class MaskLayersWidget(QWidget):
         row_blend.setSpacing(6)
 
         lbl_blend = QLabel("Modo de Fusión:")
-        lbl_blend.setStyleSheet("color: #b0bec5; font-size: 12px; font-weight: 600;")
+        lbl_blend.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px; font-weight: 600;")
         row_blend.addWidget(lbl_blend)
 
         self.combo_blend_mode = QComboBox()
@@ -1113,19 +1112,19 @@ class MaskLayersWidget(QWidget):
         - Ajustes locales / máscaras cielo: Celeste (#38BDF8) u otros (#818CF8)
         """
         if layer.mask_type == MASK_TYPE_IMAGE_STARS:
-            return "#38BDF8", "rgba(56, 189, 248, 0.40)"
+            return STATUS_INFO, "rgba(56, 189, 248, 0.40)"
         elif layer.mask_type == MASK_TYPE_IMAGE_STARLESS:
-            return "#8B5CF6", "rgba(139, 92, 246, 0.40)"
+            return DOMAIN_AI, "rgba(139, 92, 246, 0.40)"
         elif layer.mask_type in (MASK_TYPE_IMAGE_GROUND, MASK_TYPE_GROUND):
-            return "#D97706", "rgba(217, 119, 6, 0.40)"
+            return DOMAIN_GROUND, "rgba(217, 119, 6, 0.40)"
         elif layer.mask_type == MASK_TYPE_IMAGE_BASE:
-            return "#3B82F6", "rgba(59, 130, 246, 0.35)"
+            return ACCENT_COBALT, "rgba(59, 130, 246, 0.35)"
         elif layer.mask_type == MASK_TYPE_IMAGE_RASTER:
-            return "#F59E0B", "rgba(245, 158, 11, 0.40)"
+            return STATUS_WARNING, "rgba(245, 158, 11, 0.40)"
         elif layer.mask_type == MASK_TYPE_SKY:
-            return "#38BDF8", "rgba(56, 189, 248, 0.35)"
+            return STATUS_INFO, "rgba(56, 189, 248, 0.35)"
         else:
-            return "#818CF8", "rgba(129, 140, 248, 0.30)"
+            return DOMAIN_AI, "rgba(129, 140, 248, 0.30)"
 
     def _style_layer_row(self, row_widget: QWidget, layer: MaskLayer, is_selected: bool) -> None:
         """Aplica estilo táctil con fondo #262932 y borde izquierdo semántico de 3px según dominio característico."""
@@ -1136,8 +1135,8 @@ class MaskLayersWidget(QWidget):
         if is_selected:
             row_widget.setStyleSheet(f"""
                 QWidget#LayerRowWidget {{
-                    background-color: #262932;
-                    border: 1px solid #2e2e35;
+                    background-color: {BG_CARD_ALT};
+                    border: 1px solid {BORDER_BASE};
                     border-left: 3px solid {active_col};
                     border-radius: 4px;
                 }}
@@ -1145,14 +1144,14 @@ class MaskLayersWidget(QWidget):
         else:
             row_widget.setStyleSheet(f"""
                 QWidget#LayerRowWidget {{
-                    background-color: #1a1a20;
-                    border: 1px solid #282830;
+                    background-color: {BG_PANEL};
+                    border: 1px solid {BG_CARD_ALT};
                     border-left: 3px solid {dim_col};
                     border-radius: 4px;
                 }}
                 QWidget#LayerRowWidget:hover {{
-                    background-color: #222228;
-                    border-color: #383842;
+                    background-color: {BG_CARD};
+                    border-color: {BG_HOVER};
                     border-left: 3px solid {active_col};
                 }}
             """)
@@ -1205,8 +1204,8 @@ class MaskLayersWidget(QWidget):
                     MASK_TYPE_GRADIENT_LINEAR: "sliders", MASK_TYPE_GRADIENT_RADIAL: "target",
                 }.get(layer.mask_type, "layers")
 
-            ico_col = active_col if layer.enabled else "#607d8b"
-            fg_col = "#e4e4e7" if layer.enabled else "#71717a"
+            ico_col = active_col if layer.enabled else TEXT_MUTED
+            fg_col = TEXT_PRIMARY if layer.enabled else TEXT_MUTED
 
             item = QListWidgetItem()
             item.setSizeHint(QSize(0, row_h))
@@ -1242,10 +1241,10 @@ class MaskLayersWidget(QWidget):
                 lbl_thumb_img = QLabel()
                 lbl_thumb_img.setFixedSize(tw + 2, th + 2)
                 is_img_active = is_layer_selected and (target == "image")
-                border_img = active_col if is_img_active else (dim_col if layer.enabled else "#161b26")
+                border_img = active_col if is_img_active else (dim_col if layer.enabled else BG_CARD_HEADER)
                 lbl_thumb_img.setStyleSheet(f"""
                     QLabel {{
-                        background-color: #07090e; border: {2 if is_img_active else 1}px solid {border_img}; border-radius: 3px;
+                        background-color: {BG_CANVAS}; border: {2 if is_img_active else 1}px solid {border_img}; border-radius: 3px;
                     }}
                 """)
                 lbl_thumb_img.setAlignment(Qt.AlignCenter)
@@ -1259,11 +1258,11 @@ class MaskLayersWidget(QWidget):
                 lbl_thumb_mask.setFixedSize(tw + 2, th + 2)
                 has_mask = layer.brush_mask is not None
                 is_mask_active = is_layer_selected and (target == "mask")
-                border_mask = "#38bdf8" if is_mask_active else ("#28324a" if (has_mask and layer.enabled) else "#2d3748")
+                border_mask = STATUS_INFO if is_mask_active else ("#28324a" if (has_mask and layer.enabled) else BG_INPUT)
                 bstyle_mask = "solid" if (has_mask or is_mask_active) else "dashed"
                 lbl_thumb_mask.setStyleSheet(f"""
                     QLabel {{
-                        background-color: #07090e; border: {2 if is_mask_active else 1}px {bstyle_mask} {border_mask}; border-radius: 3px;
+                        background-color: {BG_CANVAS}; border: {2 if is_mask_active else 1}px {bstyle_mask} {border_mask}; border-radius: 3px;
                     }}
                 """)
                 lbl_thumb_mask.setAlignment(Qt.AlignCenter)
@@ -1310,10 +1309,10 @@ class MaskLayersWidget(QWidget):
                 pix = self._get_layer_thumbnail_pixmap(layer)
                 lbl_thumb = QLabel()
                 lbl_thumb.setFixedSize(tw + 2, th + 2)
-                border_col = active_col if is_layer_selected else (dim_col if layer.enabled else "#161b26")
+                border_col = active_col if is_layer_selected else (dim_col if layer.enabled else BG_CARD_HEADER)
                 lbl_thumb.setStyleSheet(f"""
                     QLabel {{
-                        background-color: #07090e; border: 1px solid {border_col}; border-radius: 3px;
+                        background-color: {BG_CANVAS}; border: 1px solid {border_col}; border-radius: 3px;
                     }}
                 """)
                 lbl_thumb.setAlignment(Qt.AlignCenter)
@@ -1333,7 +1332,7 @@ class MaskLayersWidget(QWidget):
             row_layout.addWidget(lbl_icon)
 
             bold_css = "font-weight: bold; " if layer.is_system_layer else ""
-            tag_col = active_col if layer.enabled else "#71717a"
+            tag_col = active_col if layer.enabled else TEXT_MUTED
             lbl_title = QLabel()
             lbl_title.setText(f"{layer.name}  <span style='color: {tag_col}; font-weight: normal; font-size: {max(9, title_pt - 1)}pt;'>[{type_tag}]</span>")
             lbl_title.setTextFormat(Qt.RichText)
@@ -1347,14 +1346,14 @@ class MaskLayersWidget(QWidget):
             row_layout.addWidget(lbl_title, stretch=1)
 
             btn_eye = QPushButton()
-            eye_color = fg_col if layer.enabled else "#78909c"
+            eye_color = fg_col if layer.enabled else TEXT_MUTED
             btn_eye.setIcon(get_icon("eye" if layer.enabled else "eye_off", color=eye_color, size=14))
             btn_eye.setFixedSize(26, 22)
             btn_eye.setCursor(Qt.PointingHandCursor)
             btn_eye.setToolTip("Capa visible (clic para ocultar)" if layer.enabled else "Capa oculta (clic para mostrar)")
-            btn_eye.setStyleSheet("""
-                QPushButton { background-color: transparent; border: none; padding: 0px; }
-                QPushButton:hover { background-color: #2a3147; border-radius: 3px; }
+            btn_eye.setStyleSheet(f"""
+                QPushButton {{ background-color: transparent; border: none; padding: 0px; }}
+                QPushButton:hover {{ background-color: {BG_INPUT}; border-radius: 3px; }}
             """)
 
             h = make_click_handler(layer.id, i)
@@ -1365,7 +1364,7 @@ class MaskLayersWidget(QWidget):
             limit_mode = getattr(layer, "limit_mask", LIMIT_MASK_NONE)
             if limit_mode in (LIMIT_MASK_SKY, LIMIT_MASK_GROUND):
                 is_sky_lim = (limit_mode == LIMIT_MASK_SKY)
-                lim_col = "#38bdf8" if is_sky_lim else "#f59e0b"
+                lim_col = STATUS_INFO if is_sky_lim else STATUS_WARNING
                 lim_badge = QWidget()
                 lim_badge.setObjectName("limit_badge")
                 lim_badge.setStyleSheet(
@@ -1383,7 +1382,7 @@ class MaskLayersWidget(QWidget):
                 lim_lay.setSpacing(2)
 
                 lbl_excl = QLabel("!")
-                lbl_excl.setStyleSheet("color: #f59e0b; font-weight: bold; font-size: 10pt; background: transparent;")
+                lbl_excl.setStyleSheet(f"color: {STATUS_WARNING}; font-weight: bold; font-size: 10pt; background: transparent;")
                 lim_lay.addWidget(lbl_excl)
 
                 lbl_lim_ico = QLabel()
@@ -1436,7 +1435,7 @@ class MaskLayersWidget(QWidget):
                 if w:
                     btn_eye = w.findChild(QPushButton)
                     if btn_eye:
-                        fg_col = "#e0e6f0" if layer.enabled else "#78909c"
+                        fg_col = TEXT_PRIMARY if layer.enabled else TEXT_MUTED
                         btn_eye.setIcon(get_icon("eye" if layer.enabled else "eye_off", color=fg_col, size=14))
 
             if layer.id == self._selected_layer_id:
@@ -1562,64 +1561,64 @@ class MaskLayersWidget(QWidget):
                 self.preview_mask_requested.emit(None)
 
     def _apply_layer_theme(self, layer: Optional[MaskLayer]) -> None:
-        neutral_border = "#2e2e35"
-        neutral_bg = "#222226"
+        neutral_border = BORDER_BASE
+        neutral_bg = BG_CARD
         if layer is None:
-            self.grp_local_adj.apply_theme(neutral_border, "#3B82F6", neutral_bg, "Ajustes Locales de Revelado")
-            self.grp_mask_def.apply_theme(neutral_border, "#3B82F6", neutral_bg, "Definición de Máscara")
+            self.grp_local_adj.apply_theme(neutral_border, ACCENT_COBALT, neutral_bg, "Ajustes Locales de Revelado")
+            self.grp_mask_def.apply_theme(neutral_border, ACCENT_COBALT, neutral_bg, "Definición de Máscara")
             return
 
         mtype = layer.mask_type
         if mtype in (MASK_TYPE_IMAGE_GROUND, MASK_TYPE_GROUND):
-            title_c = "#D97706"  # Ámbar Suelo/Paisaje
+            title_c = DOMAIN_GROUND  # Ámbar Suelo/Paisaje
             adj_title = "Ajustes de Capa de Suelo (Post-Estirado)"
             mask_def_title = "Definición de Máscara de Suelo"
         elif mtype == MASK_TYPE_IMAGE_STARLESS:
-            title_c = "#8B5CF6"  # Violeta suave IA (StarNet)
+            title_c = DOMAIN_AI  # Violeta suave IA (StarNet)
             adj_title = "Ajustes de Capa de Fondo Nebular"
             mask_def_title = "Definición de Máscara"
         elif mtype == MASK_TYPE_IMAGE_STARS:
-            title_c = "#3B82F6"  # Azul Cielo/Estrellas
+            title_c = ACCENT_COBALT  # Azul Cielo/Estrellas
             adj_title = "Ajustes de Capa de Estrellas"
             mask_def_title = "Definición de Máscara"
         elif mtype == MASK_TYPE_BRUSH:
-            title_c = "#8B5CF6"  # Violeta suave
+            title_c = DOMAIN_AI  # Violeta suave
             adj_title = "Ajustes Locales de Pincel"
             mask_def_title = "Trazo y Parámetros de Pincel"
         elif mtype == MASK_TYPE_LUMA:
-            title_c = "#e2e8f0"  # Neutral silver
+            title_c = TEXT_PRIMARY  # Neutral silver
             adj_title = "Ajustes Locales de Luminancia"
             mask_def_title = "Rango de Luminancia"
         elif mtype == MASK_TYPE_COLOR:
-            title_c = "#3B82F6"  # Azul
+            title_c = ACCENT_COBALT  # Azul
             adj_title = "Ajustes Locales de Color HSV"
             mask_def_title = "Tono y Tolerancia de Color"
         elif mtype == MASK_TYPE_SKY:
-            title_c = "#3B82F6"  # Azul Cielo
+            title_c = ACCENT_COBALT  # Azul Cielo
             adj_title = "Ajustes de Capa de Cielo"
             mask_def_title = "Definición de Máscara de Cielo"
         elif mtype == MASK_TYPE_IMAGE_BASE:
-            title_c = "#3B82F6"  # Azul Cielo Base
+            title_c = ACCENT_COBALT  # Azul Cielo Base
             adj_title = "Ajustes de Imagen Base"
             mask_def_title = "Definición de Máscara"
         elif mtype == MASK_TYPE_IMAGE_RASTER:
-            title_c = "#D97706"  # Ámbar
+            title_c = DOMAIN_GROUND  # Ámbar
             adj_title = "Ajustes de Capa Ráster / Filtro Coronal"
             mask_def_title = "Máscara Espacial de Capa (Pincel)"
         elif mtype in (MASK_TYPE_GRADIENT_LINEAR, MASK_TYPE_GRADIENT_RADIAL):
-            title_c = "#94a3b8"  # Slate neutro sutil
+            title_c = TEXT_SECONDARY  # Slate neutro sutil
             adj_title = "Ajustes Locales de Gradiente"
             mask_def_title = "Propiedades de Gradiente"
         else:
-            title_c = "#3B82F6"
+            title_c = ACCENT_COBALT
             adj_title = "Ajustes Locales de Revelado"
             mask_def_title = "Definición de Máscara"
 
         self.grp_local_adj.apply_theme(neutral_border, title_c, neutral_bg, adj_title)
         self.grp_mask_def.apply_theme(neutral_border, title_c, neutral_bg, mask_def_title)
-        self.grp_gnd_special.apply_theme(neutral_border, "#D97706", neutral_bg, "Ajustes Tonales Especiales de Suelo (Pre-Estirado Lineal)")
-        self.grp_stars_special.apply_theme(neutral_border, "#3B82F6", neutral_bg, "Ajustes Especiales de Estrellas")
-        self.grp_starless_special.apply_theme(neutral_border, "#8B5CF6", neutral_bg, "Ajustes Especiales de Fondo Nebular")
+        self.grp_gnd_special.apply_theme(neutral_border, DOMAIN_GROUND, neutral_bg, "Ajustes Tonales Especiales de Suelo (Pre-Estirado Lineal)")
+        self.grp_stars_special.apply_theme(neutral_border, ACCENT_COBALT, neutral_bg, "Ajustes Especiales de Estrellas")
+        self.grp_starless_special.apply_theme(neutral_border, DOMAIN_AI, neutral_bg, "Ajustes Especiales de Fondo Nebular")
 
     def select_layer_by_id(self, layer_id: str) -> bool:
         for layer in self.layers:
@@ -1660,7 +1659,7 @@ class MaskLayersWidget(QWidget):
                     if w:
                         btn_eye = w.findChild(QPushButton)
                         if btn_eye:
-                            fg_col = "#e0e6f0" if layer.enabled else "#78909c"
+                            fg_col = TEXT_PRIMARY if layer.enabled else TEXT_MUTED
                             btn_eye.setIcon(get_icon("eye" if layer.enabled else "eye_off", color=fg_col, size=14))
 
     def _on_layer_invert_toggled(self, checked: bool) -> None:

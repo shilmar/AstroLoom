@@ -14,8 +14,10 @@ from PySide6.QtWidgets import (
 )
 from gui.icons import get_icon
 from gui.theme import (
-    BG_PANEL, BORDER_BASE, TEXT_PRIMARY, TEXT_SECONDARY,
-    TEXT_MUTED, TEXT_CYAN, ACCENT_CYAN
+    BG_CANVAS, BG_PANEL, BG_INPUT, BG_HOVER, BORDER_BASE, BORDER_HOVER,
+    TEXT_PRIMARY, TEXT_SECONDARY, TEXT_MUTED, TEXT_CYAN,
+    ACCENT_COBALT, ACCENT_COBALT_HOVER, ACCENT_COBALT_PRESSED, ACCENT_CYAN,
+    STATUS_INFO, STATUS_ERROR
 )
 
 
@@ -55,7 +57,7 @@ class ViewerToolbar(QWidget):
         if show_left_toggle:
             self.btn_toggle_left_panel = QPushButton()
             self.btn_toggle_left_panel.setIcon(
-                get_icon("panel_left", color="#94a3b8", hover_color="#ffffff", active_color="#38bdf8", size=14)
+                get_icon("panel_left", color=TEXT_SECONDARY, hover_color=TEXT_PRIMARY, active_color=ACCENT_COBALT, size=14)
             )
             self.btn_toggle_left_panel.setCheckable(True)
             self.btn_toggle_left_panel.setChecked(True)
@@ -89,7 +91,7 @@ class ViewerToolbar(QWidget):
         if show_composite_btn:
             self.btn_composite = QPushButton("Ver Compuesto")
             self.btn_composite.setIcon(
-                get_icon("layers", color="#94a3b8", hover_color="#ffffff", active_color="#38bdf8", size=13)
+                get_icon("layers", color=TEXT_SECONDARY, hover_color=TEXT_PRIMARY, active_color=ACCENT_COBALT, size=13)
             )
             self.btn_composite.setCheckable(True)
             self.btn_composite.setChecked(False)
@@ -108,7 +110,7 @@ class ViewerToolbar(QWidget):
         if show_clipping:
             self.btn_clipping = QPushButton("Aviso recorte")
             self.btn_clipping.setIcon(
-                get_icon("alert", color="#94a3b8", hover_color="#ffffff", active_color="#f87171", size=13)
+                get_icon("alert", color=TEXT_SECONDARY, hover_color=TEXT_PRIMARY, active_color=STATUS_ERROR, size=13)
             )
             self.btn_clipping.setCheckable(True)
             self.btn_clipping.setCursor(Qt.PointingHandCursor)
@@ -126,7 +128,7 @@ class ViewerToolbar(QWidget):
         if show_zoom:
             self.btn_zoom_100 = QPushButton("1:1")
             self.btn_zoom_100.setIcon(
-                get_icon("zoom_in", color="#94a3b8", hover_color="#ffffff", active_color="#38bdf8", size=13)
+                get_icon("zoom_in", color=TEXT_SECONDARY, hover_color=TEXT_PRIMARY, active_color=ACCENT_COBALT, size=13)
             )
             self.btn_zoom_100.setCheckable(True)
             self.btn_zoom_100.setCursor(Qt.PointingHandCursor)
@@ -139,7 +141,7 @@ class ViewerToolbar(QWidget):
 
             self.btn_zoom_fit = QPushButton("Ajustar")
             self.btn_zoom_fit.setIcon(
-                get_icon("maximize", color="#94a3b8", hover_color="#ffffff", active_color="#38bdf8", size=13)
+                get_icon("maximize", color=TEXT_SECONDARY, hover_color=TEXT_PRIMARY, active_color=ACCENT_COBALT, size=13)
             )
             self.btn_zoom_fit.setCursor(Qt.PointingHandCursor)
             self.btn_zoom_fit.setToolTip("Ajusta la imagen completa a la ventana del visor.")
@@ -151,7 +153,7 @@ class ViewerToolbar(QWidget):
         if show_magnifier:
             self.btn_magnifier = QPushButton()
             self.btn_magnifier.setIcon(
-                get_icon("search", color="#94a3b8", hover_color="#ffffff", active_color="#38bdf8", size=13)
+                get_icon("search", color=TEXT_SECONDARY, hover_color=TEXT_PRIMARY, active_color=ACCENT_COBALT, size=13)
             )
             self.btn_magnifier.setCheckable(True)
             self.btn_magnifier.setCursor(Qt.PointingHandCursor)
@@ -175,7 +177,7 @@ class ViewerToolbar(QWidget):
             self._add_separator()
             self.btn_toggle_right_panel = QPushButton()
             self.btn_toggle_right_panel.setIcon(
-                get_icon("panel_right", color="#94a3b8", hover_color="#ffffff", active_color="#38bdf8", size=14)
+                get_icon("panel_right", color=TEXT_SECONDARY, hover_color=TEXT_PRIMARY, active_color=ACCENT_COBALT, size=14)
             )
             self.btn_toggle_right_panel.setCheckable(True)
             self.btn_toggle_right_panel.setChecked(True)
@@ -193,7 +195,7 @@ class ViewerToolbar(QWidget):
         sep = QFrame()
         sep.setFrameShape(QFrame.VLine)
         sep.setFrameShadow(QFrame.Sunken)
-        sep.setStyleSheet("color: #2b3042; margin: 4px 2px;")
+        sep.setStyleSheet(f"color: {BORDER_BASE}; margin: 4px 2px;")
         self._layout.addWidget(sep)
 
     def insert_custom_widget_before_stretch(self, widget: QWidget) -> None:
@@ -207,7 +209,7 @@ class ViewerToolbar(QWidget):
         sep = QFrame()
         sep.setFrameShape(QFrame.VLine)
         sep.setFrameShadow(QFrame.Sunken)
-        sep.setStyleSheet("color: #2b3042; margin: 4px 2px;")
+        sep.setStyleSheet(f"color: {BORDER_BASE}; margin: 4px 2px;")
         self._layout.insertWidget(idx, sep)
 
     def add_widget(self, widget: QWidget) -> None:
@@ -279,8 +281,8 @@ class ViewerToolbar(QWidget):
                 border-bottom: 1px solid {BORDER_BASE};
             }}
             QPushButton {{
-                background-color: #1e2230;
-                border: 1px solid #33384c;
+                background-color: {BG_INPUT};
+                border: 1px solid {BORDER_BASE};
                 border-radius: 4px;
                 padding: 3px 9px;
                 color: {TEXT_PRIMARY};
@@ -288,22 +290,22 @@ class ViewerToolbar(QWidget):
                 font-weight: bold;
             }}
             QPushButton:hover {{
-                background-color: #282e42;
-                border-color: {TEXT_CYAN};
+                background-color: {BG_HOVER};
+                border-color: {BORDER_HOVER};
             }}
             QPushButton:checked {{
-                background-color: #0d47a1;
-                color: #ffffff;
-                border-color: {ACCENT_CYAN};
+                background-color: {ACCENT_COBALT_PRESSED};
+                color: {TEXT_PRIMARY};
+                border-color: {ACCENT_COBALT};
             }}
             QPushButton:disabled {{
-                background-color: #141620;
+                background-color: {BG_PANEL};
                 color: {TEXT_MUTED};
                 border-color: {BORDER_BASE};
             }}
             QComboBox {{
-                background-color: #1e2230;
-                border: 1px solid #33384c;
+                background-color: {BG_INPUT};
+                border: 1px solid {BORDER_BASE};
                 border-radius: 4px;
                 padding: 2px 8px;
                 color: {TEXT_PRIMARY};
@@ -339,7 +341,7 @@ class CanvasFooterBar(QWidget):
 
         # 1. Indicador de Herramienta Activa (Pill badge)
         self.lbl_tool_badge = QLabel("● Modo: Vista General")
-        self.lbl_tool_badge.setStyleSheet("color: #38bdf8; font-size: 12px; font-weight: 600;")
+        self.lbl_tool_badge.setStyleSheet(f"color: {STATUS_INFO}; font-size: 12px; font-weight: 600;")
         layout.addWidget(self.lbl_tool_badge)
 
         # Separador vertical
@@ -350,7 +352,7 @@ class CanvasFooterBar(QWidget):
 
         # 2. Información de Zoom
         self.lbl_canvas_zoom = QLabel("Zoom: Ajustar (Fit)")
-        self.lbl_canvas_zoom.setStyleSheet("color: #94a3b8; font-size: 12px;")
+        self.lbl_canvas_zoom.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
         layout.addWidget(self.lbl_canvas_zoom)
 
         # Espaciador elástico
@@ -362,26 +364,26 @@ class CanvasFooterBar(QWidget):
         self.progress_bar.setFixedWidth(290)
         self.progress_bar.setTextVisible(True)
         self.progress_bar.setVisible(False)
-        self.progress_bar.setStyleSheet("""
-            QProgressBar {
-                border: 1px solid #475569;
+        self.progress_bar.setStyleSheet(f"""
+            QProgressBar {{
+                border: 1px solid {BORDER_HOVER};
                 border-radius: 4px;
-                background-color: #0b0f19;
+                background-color: {BG_CANVAS};
                 text-align: center;
-                color: #e2e8f0;
+                color: {TEXT_PRIMARY};
                 font-size: 12px;
                 font-weight: 600;
-            }
-            QProgressBar::chunk {
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #0284c7, stop:1 #38bdf8);
+            }}
+            QProgressBar::chunk {{
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {ACCENT_COBALT_PRESSED}, stop:1 {ACCENT_COBALT});
                 border-radius: 3px;
-            }
+            }}
         """)
         layout.addWidget(self.progress_bar)
 
         # 4. Metadatos de la Imagen (Resolución, MP, Profundidad, Espacio de Color)
         self.lbl_canvas_info = QLabel("Sin imagen cargada")
-        self.lbl_canvas_info.setStyleSheet("color: #94a3b8; font-size: 12px;")
+        self.lbl_canvas_info.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
         layout.addWidget(self.lbl_canvas_info)
 
     def set_zoom_text(self, text: str) -> None:

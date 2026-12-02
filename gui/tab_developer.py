@@ -105,9 +105,7 @@ from core.developer_presets import (
 )
 from gui.dialog_presets import SavePresetDialog, PresetManagerDialog
 from gui.theme import (
-    STYLE_RUN_IDLE, STYLE_SPECIAL_ACTION_BTN, STYLE_SECONDARY_BTN,
-    BG_PANEL, BG_CARD, BG_INPUT, BORDER_BASE, BORDER_HOVER, ACCENT_COBALT,
-    TEXT_PRIMARY, TEXT_SECONDARY, TEXT_MUTED
+    ACCENT_COBALT, BG_CARD, BG_INPUT, BG_PANEL, BORDER_BASE, BORDER_HOVER, ON_PRIMARY, STYLE_RUN_IDLE, STYLE_SECONDARY_BTN, STYLE_SPECIAL_ACTION_BTN, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY
 )
 from gui.developer.panels.panel_color_wb import ColorWbPanel
 from gui.developer.panels.panel_deconvolution import DeconvolutionPanel
@@ -419,7 +417,7 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
         proj_btn_row.setSpacing(4)
 
         self.btn_open_proj = QPushButton("Abrir")
-        self.btn_open_proj.setIcon(get_icon("folder", size=13, color="#a1a1aa"))
+        self.btn_open_proj.setIcon(get_icon("folder", size=13, color=TEXT_SECONDARY))
         self.btn_open_proj.setToolTip("Abrir proyecto de revelado .devloom (Atajo: Ctrl+O)")
         self.btn_open_proj.setCursor(Qt.PointingHandCursor)
         self.btn_open_proj.setStyleSheet(STYLE_SECONDARY_BTN)
@@ -427,7 +425,7 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
         proj_btn_row.addWidget(self.btn_open_proj)
 
         self.btn_save_proj = QPushButton("Guardar")
-        self.btn_save_proj.setIcon(get_icon("save", size=13, color="#a1a1aa"))
+        self.btn_save_proj.setIcon(get_icon("save", size=13, color=TEXT_SECONDARY))
         self.btn_save_proj.setToolTip("Guardar sesión de revelado actual (Atajo: Ctrl+S)")
         self.btn_save_proj.setCursor(Qt.PointingHandCursor)
         self.btn_save_proj.setStyleSheet(STYLE_SECONDARY_BTN)
@@ -435,7 +433,7 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
         proj_btn_row.addWidget(self.btn_save_proj)
 
         self.btn_save_as_proj = QPushButton("Guardar Como...")
-        self.btn_save_as_proj.setIcon(get_icon("copy", size=13, color="#a1a1aa"))
+        self.btn_save_as_proj.setIcon(get_icon("copy", size=13, color=TEXT_SECONDARY))
         self.btn_save_as_proj.setToolTip("Guardar sesión de revelado en un archivo nuevo (Atajo: Ctrl+Shift+S)")
         self.btn_save_as_proj.setCursor(Qt.PointingHandCursor)
         self.btn_save_as_proj.setStyleSheet(STYLE_SECONDARY_BTN)
@@ -451,7 +449,7 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
         row_open_reveal.setSpacing(4)
 
         self.btn_open_img = QPushButton("Abrir Imagen...")
-        self.btn_open_img.setIcon(get_icon("folder", color="#e4e4e7", size=14))
+        self.btn_open_img.setIcon(get_icon("folder", color=TEXT_PRIMARY, size=14))
         self.btn_open_img.setToolTip("Abrir imagen (TIFF / FITS / XISF / RAW)...")
         self.btn_open_img.setStyleSheet(STYLE_SECONDARY_BTN)
         self.btn_open_img.setFixedHeight(28)
@@ -461,7 +459,7 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
 
         # Botón de Arranque Rápido: 1-Click Start Astro-Reveal
         self.btn_start_reveal = QPushButton(" Astro-Reveal")
-        self.btn_start_reveal.setIcon(get_icon("sparkles", color=ACCENT_COBALT, hover_color="#ffffff", size=14))
+        self.btn_start_reveal.setIcon(get_icon("sparkles", color=ACCENT_COBALT, hover_color=ON_PRIMARY, size=14))
         self.btn_start_reveal.setToolTip("1-Click Start Astro-Reveal: detecta horizonte por IA, neutraliza el fondo celestial, auto-estira el cielo y evalúa el suelo con Smart Ground Lift.")
         self.btn_start_reveal.setCursor(Qt.PointingHandCursor)
         self.btn_start_reveal.setFixedHeight(28)
@@ -711,13 +709,13 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
         row_curve_mode.setSpacing(4)
 
         btn_curve_style = (
-            "QPushButton { font-size: 12px; padding: 4px; font-weight: bold; border-radius: 4px; background: #2c2c32; color: #a1a1aa; border: 1px solid #2e2e35; }"
-            "QPushButton:hover { background: #3f3f46; color: #ffffff; }"
-            "QPushButton:checked { background: rgba(47, 129, 247, 0.15); color: #2f81f7; border: 1px solid #2f81f7; }"
+            f"QPushButton {{ font-size: 12px; padding: 4px; font-weight: bold; border-radius: 4px; background: {BG_INPUT}; color: {TEXT_SECONDARY}; border: 1px solid {BORDER_BASE}; }}"
+            f"QPushButton:hover {{ background: {BORDER_HOVER}; color: {ON_PRIMARY}; }}"
+            f"QPushButton:checked {{ background: rgba(47, 129, 247, 0.15); color: {ACCENT_COBALT}; border: 1px solid {ACCENT_COBALT}; }}"
         )
 
         self.btn_curve_rgb = QPushButton("Tonos (RGB)")
-        self.btn_curve_rgb.setIcon(get_icon("curve", color="#a1a1aa", active_color="#2f81f7", size=12))
+        self.btn_curve_rgb.setIcon(get_icon("curve", color=TEXT_SECONDARY, active_color=ACCENT_COBALT, size=12))
         self.btn_curve_rgb.setCheckable(True)
         self.btn_curve_rgb.setChecked(True)
         self.btn_curve_rgb.setStyleSheet(btn_curve_style)
@@ -725,14 +723,14 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
         self.btn_curve_rgb.clicked.connect(lambda: self._set_curve_mode("rgb"))
 
         self.btn_curve_hue = QPushButton("Tono vs Sat")
-        self.btn_curve_hue.setIcon(get_icon("palette", color="#a1a1aa", active_color="#2f81f7", size=12))
+        self.btn_curve_hue.setIcon(get_icon("palette", color=TEXT_SECONDARY, active_color=ACCENT_COBALT, size=12))
         self.btn_curve_hue.setCheckable(True)
         self.btn_curve_hue.setStyleSheet(btn_curve_style)
         self.btn_curve_hue.setToolTip("Curva selectiva de saturación en función del tono (Hue vs Sat).\nPermite saturar selectivamente H-alfa / nebulosas o neutralizar tonalidades no deseadas.")
         self.btn_curve_hue.clicked.connect(lambda: self._set_curve_mode("hue_sat"))
 
         self.btn_curve_luma = QPushButton("Luma vs Sat")
-        self.btn_curve_luma.setIcon(get_icon("chart", color="#a1a1aa", active_color="#2f81f7", size=12))
+        self.btn_curve_luma.setIcon(get_icon("chart", color=TEXT_SECONDARY, active_color=ACCENT_COBALT, size=12))
         self.btn_curve_luma.setCheckable(True)
         self.btn_curve_luma.setStyleSheet(btn_curve_style)
         self.btn_curve_luma.setToolTip("Curva selectiva de saturación en función de la luminancia (Luma vs Sat).\nPermite desaturar sombras oscuras para eliminar ruido de crominancia del cielo.")
@@ -1011,7 +1009,7 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
         def _update_masks_badge():
             count = len(self.mask_layers_widget.layers)
             if count > 0:
-                self.sec_masks.set_status_badge(f"● {count} {'capas' if count > 1 else 'capa'}", "#3B82F6")
+                self.sec_masks.set_status_badge(f"● {count} {'capas' if count > 1 else 'capa'}", ACCENT_COBALT)
             else:
                 self.sec_masks.set_status_badge("")
         self.mask_layers_widget.layers_changed.connect(_update_masks_badge)
@@ -1330,7 +1328,7 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
             }}
             #canvas_toolbar QPushButton:checked {{
                 background-color: rgba(47, 129, 247, 0.2);
-                color: #ffffff;
+                color: {ON_PRIMARY};
                 border-color: {ACCENT_COBALT};
             }}
             #canvas_toolbar QPushButton:disabled {{

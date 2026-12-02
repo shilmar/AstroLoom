@@ -12,7 +12,9 @@ from PySide6.QtCore import Qt, Signal
 
 from gui.widgets.collapsible_section import CollapsibleSection
 from gui.icons import get_icon
-from gui.theme import (ACCENT_COBALT, DOMAIN_GROUND, TEXT_MUTED, TEXT_SECONDARY)
+from gui.theme import (
+    ACCENT_COBALT, ACCENT_COBALT_HOVER, ACCENT_RED, BG_CARD, BG_HOVER, BG_INPUT, BG_PANEL, BORDER_BASE, BORDER_HOVER, DOMAIN_GROUND, ON_PRIMARY, STATUS_ERROR, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY
+)
 
 
 class GroundSkyPanel(QWidget):
@@ -65,24 +67,24 @@ class GroundSkyPanel(QWidget):
         self.btn_ai_mask.setIcon(get_icon("sparkles", color=ACCENT_COBALT, size=14))
         self.btn_ai_mask.setCursor(Qt.PointingHandCursor)
         self.btn_ai_mask.setFixedHeight(32)
-        self.btn_ai_mask.setStyleSheet("""
-            QPushButton {
+        self.btn_ai_mask.setStyleSheet(f"""
+            QPushButton {{
                 background-color: rgba(47, 129, 247, 0.12);
-                color: #2f81f7;
+                color: {ACCENT_COBALT};
                 font-weight: bold;
-                border: 1px solid #2f81f7;
+                border: 1px solid {ACCENT_COBALT};
                 border-radius: 4px;
                 padding: 4px 12px;
                 font-size: 12px;
-            }
-            QPushButton:hover {
+            }}
+            QPushButton:hover {{
                 background-color: rgba(47, 129, 247, 0.22);
-                border-color: #388bfd;
-                color: #ffffff;
-            }
-            QPushButton:pressed {
+                border-color: {ACCENT_COBALT_HOVER};
+                color: {ON_PRIMARY};
+            }}
+            QPushButton:pressed {{
                 background-color: rgba(47, 129, 247, 0.32);
-            }
+            }}
         """)
         self.btn_ai_mask.setToolTip("Detecta automáticamente el horizonte y suelo mediante IA ligera U²-Net con 1 solo clic")
         self.btn_ai_mask.clicked.connect(self.ai_mask_requested.emit)
@@ -95,21 +97,21 @@ class GroundSkyPanel(QWidget):
         self.btn_edit_ground_mask = QPushButton("Pintar en Lienzo (M)")
         self.btn_edit_ground_mask.setIcon(get_icon("brush", size=13))
         self.btn_edit_ground_mask.setCursor(Qt.PointingHandCursor)
-        self.btn_edit_ground_mask.setStyleSheet("""
-            QPushButton {
-                background-color: #2c2c32;
-                color: #e4e4e7;
-                border: 1px solid #2e2e35;
+        self.btn_edit_ground_mask.setStyleSheet(f"""
+            QPushButton {{
+                background-color: {BG_INPUT};
+                color: {TEXT_PRIMARY};
+                border: 1px solid {BORDER_BASE};
                 border-radius: 4px;
                 padding: 4px 8px;
                 font-size: 12px;
                 font-weight: 500;
-            }
-            QPushButton:hover {
-                background-color: #383840;
-                border-color: #3f3f46;
-                color: #ffffff;
-            }
+            }}
+            QPushButton:hover {{
+                background-color: {BG_HOVER};
+                border-color: {BORDER_HOVER};
+                color: {ON_PRIMARY};
+            }}
         """)
         self.btn_edit_ground_mask.setToolTip("Abre la herramienta de trazado interactivo de máscara en el visor (Atajo: M)")
         self.btn_edit_ground_mask.clicked.connect(self.edit_mask_requested.emit)
@@ -119,25 +121,25 @@ class GroundSkyPanel(QWidget):
         self.btn_overlay_mask.setIcon(get_icon("layers", size=13))
         self.btn_overlay_mask.setCheckable(True)
         self.btn_overlay_mask.setCursor(Qt.PointingHandCursor)
-        self.btn_overlay_mask.setStyleSheet("""
-            QPushButton {
-                background-color: #2c2c32;
-                color: #e4e4e7;
-                border: 1px solid #2e2e35;
+        self.btn_overlay_mask.setStyleSheet(f"""
+            QPushButton {{
+                background-color: {BG_INPUT};
+                color: {TEXT_PRIMARY};
+                border: 1px solid {BORDER_BASE};
                 border-radius: 4px;
                 padding: 4px 8px;
                 font-size: 12px;
-            }
-            QPushButton:checked {
-                background-color: #2f81f7;
-                color: #ffffff;
-                border-color: #2f81f7;
+            }}
+            QPushButton:checked {{
+                background-color: {ACCENT_COBALT};
+                color: {ON_PRIMARY};
+                border-color: {ACCENT_COBALT};
                 font-weight: bold;
-            }
-            QPushButton:hover {
-                background-color: #383840;
-                color: #ffffff;
-            }
+            }}
+            QPushButton:hover {{
+                background-color: {BG_HOVER};
+                color: {ON_PRIMARY};
+            }}
         """)
         self.btn_overlay_mask.setToolTip("Alterna la visualización superpuesta (overlay verde/rojo) de la máscara en el lienzo")
         self.btn_overlay_mask.toggled.connect(self.overlay_toggled.emit)
@@ -146,25 +148,25 @@ class GroundSkyPanel(QWidget):
         self.btn_delete_mask = QPushButton("Borrar")
         self.btn_delete_mask.setIcon(get_icon("trash", size=13))
         self.btn_delete_mask.setCursor(Qt.PointingHandCursor)
-        self.btn_delete_mask.setStyleSheet("""
-            QPushButton {
-                background-color: #2c2c32;
-                color: #e4e4e7;
-                border: 1px solid #2e2e35;
+        self.btn_delete_mask.setStyleSheet(f"""
+            QPushButton {{
+                background-color: {BG_INPUT};
+                color: {TEXT_PRIMARY};
+                border: 1px solid {BORDER_BASE};
                 border-radius: 4px;
                 padding: 4px 8px;
                 font-size: 12px;
-            }
-            QPushButton:hover {
-                background-color: #383840;
-                border-color: #da3633;
-                color: #f87171;
-            }
-            QPushButton:disabled {
-                background-color: #1a1a1e;
-                color: #71717a;
-                border: 1px solid #242429;
-            }
+            }}
+            QPushButton:hover {{
+                background-color: {BG_HOVER};
+                border-color: {ACCENT_RED};
+                color: {STATUS_ERROR};
+            }}
+            QPushButton:disabled {{
+                background-color: {BG_PANEL};
+                color: {TEXT_MUTED};
+                border: 1px solid {BG_CARD};
+            }}
         """)
         self.btn_delete_mask.setToolTip("Elimina la máscara actual y devuelve el cielo a cobertura completa")
         self.btn_delete_mask.clicked.connect(self.delete_mask_requested.emit)
@@ -183,13 +185,13 @@ class GroundSkyPanel(QWidget):
 
         # 5. Tarjeta informativa de la Capa de Suelo en el gestor
         self.card_gnd_info = QFrame()
-        self.card_gnd_info.setStyleSheet("""
-            QFrame {
-                background-color: #222227;
-                border: 1px solid #2e2e35;
+        self.card_gnd_info.setStyleSheet(f"""
+            QFrame {{
+                background-color: {BG_CARD};
+                border: 1px solid {BORDER_BASE};
                 border-radius: 6px;
                 padding: 4px;
-            }
+            }}
         """)
         layout_card_gnd = QVBoxLayout(self.card_gnd_info)
         layout_card_gnd.setContentsMargins(6, 6, 6, 6)

@@ -40,9 +40,7 @@ from gui.widgets.drop_widgets import DropTableWidget, DropListWidget
 from gui.widgets.series_table_widget import SeriesFilesTableWidget
 from gui.widgets.mask_layers.layer_thumbnails import LayerListResizeHandle
 from gui.theme import (
-    STYLE_RUN_IDLE, STYLE_RUN_ACTIVE, STYLE_RUN_CANCELLING, STYLE_TRANSFER_BTN,
-    STYLE_SPECIAL_ACTION_BTN, STYLE_SECONDARY_BTN, TEXT_PRIMARY, TEXT_SECONDARY,
-    BORDER_BASE, BG_CANVAS, BG_PANEL, BG_CARD, BG_INPUT, ACCENT_COBALT
+    ACCENT_COBALT, BG_CANVAS, BG_CARD, BG_INPUT, BG_PANEL, BORDER_BASE, ON_PRIMARY, STATUS_SUCCESS, STYLE_RUN_ACTIVE, STYLE_RUN_CANCELLING, STYLE_RUN_IDLE, STYLE_SECONDARY_BTN, STYLE_SPECIAL_ACTION_BTN, STYLE_TRANSFER_BTN, TEXT_PRIMARY, TEXT_SECONDARY
 )
 from gui.icons import get_icon, ICON_COLOR_DEFAULT, ICON_COLOR_ACTIVE, ICON_COLOR_MUTED
 from gui.widgets.collapsible_section import CollapsibleSection
@@ -173,13 +171,13 @@ class StartrailsTab(QWidget):
         btn_box.setSpacing(6)
 
         self.btn_add_files = QPushButton("Añadir Tomas...")
-        self.btn_add_files.setIcon(get_icon("plus", size=13, color="#a1a1aa"))
+        self.btn_add_files.setIcon(get_icon("plus", size=13, color=TEXT_SECONDARY))
         self.btn_add_files.setStyleSheet(STYLE_SECONDARY_BTN)
         self.btn_add_files.setToolTip("Añade tomas a la pestaña activa (Lights, Darks o Flats)")
         self.btn_add_files.clicked.connect(self._on_add_current_tab_files)
 
         self.btn_clear_files = QPushButton("Limpiar Pestaña")
-        self.btn_clear_files.setIcon(get_icon("trash", size=13, color="#a1a1aa"))
+        self.btn_clear_files.setIcon(get_icon("trash", size=13, color=TEXT_SECONDARY))
         self.btn_clear_files.setStyleSheet(STYLE_SECONDARY_BTN)
         self.btn_clear_files.setToolTip("Descarta los archivos de la pestaña activa")
         self.btn_clear_files.clicked.connect(self._on_clear_current_tab_files)
@@ -191,13 +189,13 @@ class StartrailsTab(QWidget):
         self.btn_clear_darks = self.btn_clear_files
 
         self.btn_set_ref = QPushButton("Marcar REF")
-        self.btn_set_ref.setIcon(get_icon("target", size=13, color="#a1a1aa"))
+        self.btn_set_ref.setIcon(get_icon("target", size=13, color=TEXT_SECONDARY))
         self.btn_set_ref.setStyleSheet(STYLE_SECONDARY_BTN)
         self.btn_set_ref.setToolTip("Establece la toma seleccionada como referencia para el suelo y previsualización")
         self.btn_set_ref.clicked.connect(self._on_set_ref_clicked)
 
         self.btn_blink = QPushButton("Visor Blink")
-        self.btn_blink.setIcon(get_icon("eye", size=13, color="#a1a1aa"))
+        self.btn_blink.setIcon(get_icon("eye", size=13, color=TEXT_SECONDARY))
         self.btn_blink.setStyleSheet(STYLE_SECONDARY_BTN)
         self.btn_blink.setToolTip("Abre el visor interactivo Blink para revisar la serie, estirar al vuelo y cribar tomas (X/P)")
         self.btn_blink.clicked.connect(self.open_blink_viewer)
@@ -264,10 +262,10 @@ class StartrailsTab(QWidget):
         tab_lights_layout.addWidget(self.table_widget_lights)
 
         self.lbl_files_summary = QLabel("0 tomas cargadas")
-        self.lbl_files_summary.setStyleSheet("color: #2f81f7; font-weight: bold; font-size: 12px;")
+        self.lbl_files_summary.setStyleSheet(f"color: {ACCENT_COBALT}; font-weight: bold; font-size: 12px;")
         tab_lights_layout.addWidget(self.lbl_files_summary)
 
-        self.tabs_files.addTab(tab_lights, get_icon("star", size=14, color="#a1a1aa"), "Lights")
+        self.tabs_files.addTab(tab_lights, get_icon("star", size=14, color=TEXT_SECONDARY), "Lights")
 
         # Pestaña 2: Darks (Sustracción térmica)
         tab_darks = QWidget()
@@ -288,7 +286,7 @@ class StartrailsTab(QWidget):
         self.lbl_darks_count.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
         tab_darks_layout.addWidget(self.lbl_darks_count)
 
-        self.tabs_files.addTab(tab_darks, get_icon("moon", size=14, color="#a1a1aa"), "Darks")
+        self.tabs_files.addTab(tab_darks, get_icon("moon", size=14, color=TEXT_SECONDARY), "Darks")
 
         # Pestaña 3: Flats (Corrección de viñeteo y motas de polvo)
         tab_flats = QWidget()
@@ -309,7 +307,7 @@ class StartrailsTab(QWidget):
         self.lbl_flats_count.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
         tab_flats_layout.addWidget(self.lbl_flats_count)
 
-        self.tabs_files.addTab(tab_flats, get_icon("sun", size=14, color="#a1a1aa"), "Flats")
+        self.tabs_files.addTab(tab_flats, get_icon("sun", size=14, color=TEXT_SECONDARY), "Flats")
 
         self.tabs_files.currentChanged.connect(self._on_files_tab_changed)
         files_layout.addWidget(self.tabs_files)
@@ -531,7 +529,7 @@ class StartrailsTab(QWidget):
 
         # Botón para reajuste rápido sin recalcular todo
         self.btn_apply_color_live = QPushButton("Aplicar a la Imagen Actual (Retoque Rápido)")
-        self.btn_apply_color_live.setIcon(get_icon("sparkles", size=13, color="#2f81f7"))
+        self.btn_apply_color_live.setIcon(get_icon("sparkles", size=13, color=ACCENT_COBALT))
         self.btn_apply_color_live.setStyleSheet(STYLE_SPECIAL_ACTION_BTN)
         self.btn_apply_color_live.setToolTip(
             "Aplica los ajustes de saturación y recuperación de núcleos a la circumpolar ya generada\n"
@@ -572,7 +570,7 @@ class StartrailsTab(QWidget):
 
         # Máscara de horizonte
         self.btn_ai_mask = QPushButton("Auto-Detectar Suelo (IA)")
-        self.btn_ai_mask.setIcon(get_icon("sparkles", size=15, color="#2f81f7"))
+        self.btn_ai_mask.setIcon(get_icon("sparkles", size=15, color=ACCENT_COBALT))
         self.btn_ai_mask.setCursor(Qt.PointingHandCursor)
         self.btn_ai_mask.setStyleSheet(STYLE_SPECIAL_ACTION_BTN)
         self.btn_ai_mask.setToolTip("Segmenta automáticamente el horizonte con IA ligera U²-Net y Guided Filter sobre la toma de referencia")
@@ -581,13 +579,13 @@ class StartrailsTab(QWidget):
 
         row_mask_btns = QHBoxLayout()
         self.btn_load_mask = QPushButton("Cargar...")
-        self.btn_load_mask.setIcon(get_icon("folder", size=13, color="#a1a1aa"))
+        self.btn_load_mask.setIcon(get_icon("folder", size=13, color=TEXT_SECONDARY))
         self.btn_load_mask.setStyleSheet(STYLE_SECONDARY_BTN)
         self.btn_load_mask.setToolTip("Carga un archivo PNG, TIFF o FITS con la máscara de cielo/suelo")
         self.btn_load_mask.clicked.connect(self._on_load_mask_clicked)
 
         self.btn_import_stacker_mask = QPushButton("Del Apilador")
-        self.btn_import_stacker_mask.setIcon(get_icon("brush", size=13, color="#a1a1aa"))
+        self.btn_import_stacker_mask.setIcon(get_icon("brush", size=13, color=TEXT_SECONDARY))
         self.btn_import_stacker_mask.setStyleSheet(STYLE_SECONDARY_BTN)
         self.btn_import_stacker_mask.setToolTip("Importa con un solo clic la máscara de horizonte calculada en la Pestaña 1")
         self.btn_import_stacker_mask.clicked.connect(self._on_import_stacker_mask_clicked)
@@ -682,7 +680,7 @@ class StartrailsTab(QWidget):
         self.lbl_tl_path.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
         self.lbl_tl_path.setWordWrap(True)
         self.btn_tl_dest = QPushButton("Cambiar Destino...")
-        self.btn_tl_dest.setIcon(get_icon("folder", size=12, color="#a1a1aa"))
+        self.btn_tl_dest.setIcon(get_icon("folder", size=12, color=TEXT_SECONDARY))
         self.btn_tl_dest.setStyleSheet(STYLE_SECONDARY_BTN)
         self.btn_tl_dest.clicked.connect(self._on_select_timelapse_dest_clicked)
         row_dest.addWidget(self.lbl_tl_path, 1)
@@ -691,7 +689,7 @@ class StartrailsTab(QWidget):
 
         # Botón de reproducción de timelapse generado
         self.btn_play_timelapse = QPushButton("Reproducir Vídeo Time-Lapse")
-        self.btn_play_timelapse.setIcon(get_icon("play", size=14, color="#e4e4e7"))
+        self.btn_play_timelapse.setIcon(get_icon("play", size=14, color=TEXT_PRIMARY))
         self.btn_play_timelapse.setStyleSheet(STYLE_SECONDARY_BTN)
         self.btn_play_timelapse.setEnabled(False)
         self.btn_play_timelapse.clicked.connect(self._on_play_timelapse_clicked)
@@ -733,7 +731,7 @@ class StartrailsTab(QWidget):
         self.btn_save_tiff_32 = self.btn_save_tiff
 
         self.btn_send_to_dev = QPushButton("Enviar al Revelador")
-        self.btn_send_to_dev.setIcon(get_icon("sliders", size=13, color="#2f81f7"))
+        self.btn_send_to_dev.setIcon(get_icon("sliders", size=13, color=ACCENT_COBALT))
         self.btn_send_to_dev.setFixedHeight(36)
         self.btn_send_to_dev.setStyleSheet(STYLE_SPECIAL_ACTION_BTN)
         self.btn_send_to_dev.setToolTip("Transfiere la imagen de trazas generada directamente al Revelador / Editor.")
@@ -784,7 +782,7 @@ class StartrailsTab(QWidget):
         self.toolbar.view_mode_changed.connect(self._on_view_mode_changed)
 
         self.lbl_view_status = QLabel("")
-        self.lbl_view_status.setStyleSheet("color: #b0bec5; font-size: 12px;")
+        self.lbl_view_status.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
         self.toolbar.add_widget(self.lbl_view_status)
 
         self.canvas = MaskCanvas(self, enable_masking=False)
@@ -989,7 +987,7 @@ class StartrailsTab(QWidget):
         self.btn_play_timelapse.setEnabled(False)
         self.btn_apply_color_live.setEnabled(False)
         self.lbl_tl_path.setText("Destino: Automático (junto a las tomas)")
-        self.lbl_tl_path.setStyleSheet("color: #90a4ae; font-size: 12px;")
+        self.lbl_tl_path.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
         self.log("Lista de tomas vaciada y máscara reiniciada.")
 
     def _update_files_summary(self) -> None:
@@ -1009,12 +1007,12 @@ class StartrailsTab(QWidget):
     def _on_darks_files_changed(self, files: List[str]) -> None:
         count = len(files)
         self.lbl_darks_count.setText(f"{count} darks cargados")
-        self.lbl_darks_count.setStyleSheet("color: #a5d6a7; font-weight: bold; font-size: 12px;" if count > 0 else f"color: {TEXT_SECONDARY}; font-size: 12px;")
+        self.lbl_darks_count.setStyleSheet(f"color: {STATUS_SUCCESS}; font-weight: bold; font-size: 12px;" if count > 0 else f"color: {TEXT_SECONDARY}; font-size: 12px;")
 
     def _on_flats_files_changed(self, files: List[str]) -> None:
         count = len(files)
         self.lbl_flats_count.setText(f"{count} flats cargados")
-        self.lbl_flats_count.setStyleSheet("color: #a5d6a7; font-weight: bold; font-size: 12px;" if count > 0 else f"color: {TEXT_SECONDARY}; font-size: 12px;")
+        self.lbl_flats_count.setStyleSheet(f"color: {STATUS_SUCCESS}; font-weight: bold; font-size: 12px;" if count > 0 else f"color: {TEXT_SECONDARY}; font-size: 12px;")
         if hasattr(self, "lens_widget"):
             self.lens_widget.set_has_master_flat(count > 0)
 
@@ -1387,7 +1385,7 @@ class StartrailsTab(QWidget):
         if self.current_mask is not None:
             h, w = self.current_mask.shape[:2]
             self.lbl_mask_status.setText(f"Máscara activa ({w}x{h} px)")
-            self.lbl_mask_status.setStyleSheet("color: #2f81f7; font-weight: bold; font-size: 12px;")
+            self.lbl_mask_status.setStyleSheet(f"color: {ACCENT_COBALT}; font-weight: bold; font-size: 12px;")
         else:
             self.lbl_mask_status.setText("Sin máscara de horizonte asignada")
             self.lbl_mask_status.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
@@ -1408,17 +1406,17 @@ class StartrailsTab(QWidget):
         """Configura el texto, estilo y disponibilidad del botón principal de ejecución."""
         if state == "running":
             self.btn_run.setText("CANCELAR PROCESAMIENTO")
-            self.btn_run.setIcon(get_icon("stop", size=16, color="#ffffff"))
+            self.btn_run.setIcon(get_icon("stop", size=16, color=ON_PRIMARY))
             self.btn_run.setStyleSheet(STYLE_RUN_ACTIVE)
             self.btn_run.setEnabled(True)
         elif state == "cancelling":
             self.btn_run.setText("Cancelando procesamiento...")
-            self.btn_run.setIcon(get_icon("stop", size=16, color="#ffffff"))
+            self.btn_run.setIcon(get_icon("stop", size=16, color=ON_PRIMARY))
             self.btn_run.setStyleSheet(STYLE_RUN_CANCELLING)
             self.btn_run.setEnabled(False)
         else: # idle
             self.btn_run.setText("GENERAR TRAZAS DE ESTRELLAS (STARTRAILS)")
-            self.btn_run.setIcon(get_icon("play", size=16, color="#ffffff"))
+            self.btn_run.setIcon(get_icon("play", size=16, color=ON_PRIMARY))
             self.btn_run.setStyleSheet(STYLE_RUN_IDLE)
             self.btn_run.setEnabled(True)
 
@@ -1647,7 +1645,7 @@ class StartrailsTab(QWidget):
         if path:
             self.timelapse_custom_path = path
             self.lbl_tl_path.setText(f"Destino: {os.path.basename(path)}")
-            self.lbl_tl_path.setStyleSheet("color: #81c784; font-size: 12px; font-weight: bold;")
+            self.lbl_tl_path.setStyleSheet(f"color: {STATUS_SUCCESS}; font-size: 12px; font-weight: bold;")
             self.lbl_tl_path.setToolTip(path)
 
     def _on_play_timelapse_clicked(self) -> None:

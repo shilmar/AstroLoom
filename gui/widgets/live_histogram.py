@@ -19,6 +19,9 @@ from PySide6.QtGui import (
     QLinearGradient, QCursor
 )
 from PySide6.QtWidgets import QWidget, QSizePolicy
+from gui.theme import (
+    BG_CARD, BG_CARD_HEADER, BG_HOVER, BG_PANEL, OVERLAY_ACTIVE, STATUS_ERROR, STATUS_INFO, TEXT_MUTED
+)
 
 
 class LiveRGBHistogramWidget(QWidget):
@@ -99,12 +102,12 @@ class LiveRGBHistogramWidget(QWidget):
 
         # 1. Fondo de tarjeta oscura en relieve
         card_rect = QRectF(margin_x, margin_top, inner_w, inner_h)
-        painter.setBrush(QBrush(QColor("#131622")))
-        painter.setPen(QPen(QColor("#232738"), 1.0))
+        painter.setBrush(QBrush(QColor(BG_CARD_HEADER)))
+        painter.setPen(QPen(QColor(BG_CARD), 1.0))
         painter.drawRoundedRect(card_rect, 6.0, 6.0)
 
         # 2. Rejilla y guías tonales sutiles (25%, 50%, 75%)
-        pen_grid = QPen(QColor("#1c2234"), 1.0, Qt.DotLine)
+        pen_grid = QPen(QColor(BG_PANEL), 1.0, Qt.DotLine)
         painter.setPen(pen_grid)
         for pct in (0.25, 0.50, 0.75):
             gx = margin_x + inner_w * pct
@@ -160,7 +163,7 @@ class LiveRGBHistogramWidget(QWidget):
                 painter.setPen(QPen(QColor(241, 245, 249, 160), 1.2))
                 painter.drawPath(path_l)
         else:
-            painter.setPen(QColor("#64748b"))
+            painter.setPen(QColor(TEXT_MUTED))
             font = painter.font()
             font.setPixelSize(11)
             painter.setFont(font)
@@ -169,8 +172,8 @@ class LiveRGBHistogramWidget(QWidget):
         # 4. Indicadores de recorte triangulares en las esquinas
         # Sombras (Esquina Superior Izquierda)
         tl_box = QRectF(margin_x + 3, margin_top + 3, 16, 16)
-        color_shadow = QColor("#00e5ff") if self._clip_shadows_active else (
-            QColor("#38bdf8") if self._has_shadow_clip else QColor("#334155")
+        color_shadow = QColor(OVERLAY_ACTIVE) if self._clip_shadows_active else (
+            QColor(STATUS_INFO) if self._has_shadow_clip else QColor(BG_HOVER)
         )
         painter.setBrush(QBrush(color_shadow))
         painter.setPen(Qt.NoPen)
@@ -183,8 +186,8 @@ class LiveRGBHistogramWidget(QWidget):
 
         # Luces (Esquina Superior Derecha)
         tr_box = QRectF(margin_x + inner_w - 19, margin_top + 3, 16, 16)
-        color_hl = QColor("#f43f5e") if self._clip_highlights_active else (
-            QColor("#fb7185") if self._has_highlight_clip else QColor("#334155")
+        color_hl = QColor(STATUS_ERROR) if self._clip_highlights_active else (
+            QColor("#fb7185") if self._has_highlight_clip else QColor(BG_HOVER)
         )
         painter.setBrush(QBrush(color_hl))
         painter.setPen(Qt.NoPen)

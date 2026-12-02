@@ -12,7 +12,7 @@ from PySide6.QtCore import Signal
 from gui.widgets.collapsible_section import CollapsibleSection
 from gui.icons import get_icon
 from gui.theme import (
-    STYLE_SPECIAL_ACTION_BTN, STYLE_SECONDARY_BTN, ACCENT_COBALT, TEXT_SECONDARY
+    ACCENT_COBALT, ON_PRIMARY, STYLE_SECONDARY_BTN, STYLE_SPECIAL_ACTION_BTN, TEXT_SECONDARY
 )
 
 
@@ -40,7 +40,7 @@ class PresetsPanel(QWidget):
 
         # Botón 1: Galería Visual de Presets (Destacado)
         self.btn_manage_presets = QPushButton("Galería de Presets...")
-        self.btn_manage_presets.setIcon(get_icon("sparkles", color=ACCENT_COBALT, hover_color="#ffffff", size=13))
+        self.btn_manage_presets.setIcon(get_icon("sparkles", color=ACCENT_COBALT, hover_color=ON_PRIMARY, size=13))
         self.btn_manage_presets.setToolTip("Abre la galería visual con miniaturas en vivo sobre tu imagen, modulación de intensidad y previsualización en tiempo real")
         self.btn_manage_presets.setStyleSheet(STYLE_SPECIAL_ACTION_BTN)
         self.btn_manage_presets.clicked.connect(self.manage_requested.emit)
@@ -48,7 +48,7 @@ class PresetsPanel(QWidget):
 
         # Botón 2: Guardar Ajustes Actuales
         self.btn_save_preset = QPushButton("Guardar...")
-        self.btn_save_preset.setIcon(get_icon("save", color=TEXT_SECONDARY, hover_color="#ffffff", size=12))
+        self.btn_save_preset.setIcon(get_icon("save", color=TEXT_SECONDARY, hover_color=ON_PRIMARY, size=12))
         self.btn_save_preset.setToolTip("Guarda los ajustes y deslizadores actuales como un nuevo preset reutilizable")
         self.btn_save_preset.setStyleSheet(STYLE_SECONDARY_BTN)
         self.btn_save_preset.clicked.connect(self.save_requested.emit)

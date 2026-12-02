@@ -11,8 +11,7 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtGui import QCursor
 from gui.theme import (
-    BG_INPUT, BG_HOVER, BORDER_BASE, BORDER_HOVER, ACCENT_COBALT, ACCENT_COBALT_HOVER,
-    TEXT_PRIMARY, TEXT_SECONDARY, STATUS_INFO
+    ACCENT_COBALT, ACCENT_COBALT_HOVER, BG_CANVAS, BG_CARD_ALT, BG_CARD_HEADER, BG_HOVER, BG_INPUT, BORDER_BASE, BORDER_HOVER, DOMAIN_AI, ON_PRIMARY, OVERLAY_MAGENTA, STATUS_ERROR, STATUS_INFO, STATUS_WARNING, TEXT_PRIMARY, TEXT_SECONDARY
 )
 
 
@@ -64,7 +63,7 @@ class PrecisionSpinBox(QDoubleSpinBox):
                 QDoubleSpinBox:focus {{
                     border-color: {ACCENT_COBALT};
                     background-color: {BG_INPUT};
-                    color: #ffffff;
+                    color: {ON_PRIMARY};
                 }}
                 {btn_css}
             """)
@@ -87,7 +86,7 @@ class PrecisionSpinBox(QDoubleSpinBox):
                 QDoubleSpinBox:focus {{
                     border-color: {ACCENT_COBALT};
                     background-color: {BG_INPUT};
-                    color: #ffffff;
+                    color: {ON_PRIMARY};
                 }}
                 {btn_css}
             """)
@@ -256,12 +255,12 @@ class PrecisionSliderRow(QWidget):
     def _update_styles(self) -> None:
         modified = (self.slider.value() != self.raw_default)
         if modified:
-            self.lbl_dot.setStyleSheet("color: #3b82f6; font-size: 8px;")
-            self.lbl_title.setStyleSheet("color: #e4e4e7; font-weight: 600; font-size: 12px;")
+            self.lbl_dot.setStyleSheet(f"color: {ACCENT_COBALT}; font-size: 8px;")
+            self.lbl_title.setStyleSheet(f"color: {TEXT_PRIMARY}; font-weight: 600; font-size: 12px;")
             self.spin.set_modified(True)
         else:
             self.lbl_dot.setStyleSheet("color: transparent; font-size: 8px;")
-            self.lbl_title.setStyleSheet("color: #a1a1aa; font-weight: normal; font-size: 12px;")
+            self.lbl_title.setStyleSheet(f"color: {TEXT_SECONDARY}; font-weight: normal; font-size: 12px;")
             self.spin.set_modified(False)
 
     def set_track_gradient(self, gradient_css: str, add_page_css: Optional[str] = None) -> None:
@@ -272,7 +271,7 @@ class PrecisionSliderRow(QWidget):
         add_page_rule = f"background: {add_page_css}; border-radius: 2.5px;" if add_page_css else "background: transparent;"
         self.slider.setStyleSheet(f"""
             QSlider::groove:horizontal {{
-                border: 1px solid #2e2e35;
+                border: 1px solid {BORDER_BASE};
                 height: 5px;
                 background: {gradient_css};
                 border-radius: 2.5px;
@@ -284,24 +283,24 @@ class PrecisionSliderRow(QWidget):
                 {add_page_rule}
             }}
             QSlider::handle:horizontal {{
-                background: #F4F4F5;
+                background: {TEXT_PRIMARY};
                 width: 8px;
                 height: 16px;
                 margin: -6px 0;
                 border-radius: 4px;
-                border: 1px solid #18181B;
+                border: 1px solid {BG_CARD_HEADER};
             }}
             QSlider::handle:horizontal:hover {{
-                background: #FFFFFF;
-                border: 1px solid #09090B;
+                background: {ON_PRIMARY};
+                border: 1px solid {BG_CANVAS};
             }}
             QSlider::handle:horizontal:pressed {{
-                background: #E4E4E7;
-                border: 1px solid #09090B;
+                background: {TEXT_PRIMARY};
+                border: 1px solid {BG_CANVAS};
             }}
             QSlider::handle:horizontal:disabled {{
-                background: #52525B;
-                border: 1px solid #27272A;
+                background: {BORDER_HOVER};
+                border: 1px solid {BG_CARD_ALT};
             }}
         """)
 
@@ -314,8 +313,8 @@ class PrecisionSliderRow(QWidget):
         """
         sat_gradient = (
             "qlineargradient(x1:0, y1:0, x2:1, y2:0, "
-            "stop:0 #33333A, stop:0.20 #4A4A55, stop:0.38 #5E5E6E, "
-            "stop:0.52 #0EA5E9, stop:0.68 #8B5CF6, stop:0.82 #EC4899, stop:0.92 #EF4444, stop:1.0 #F59E0B)"
+            f"stop:0 {BG_HOVER}, stop:0.20 {BORDER_HOVER}, stop:0.38 {BORDER_HOVER}, "
+            f"stop:0.52 {STATUS_INFO}, stop:0.68 {DOMAIN_AI}, stop:0.82 {OVERLAY_MAGENTA}, stop:0.92 {STATUS_ERROR}, stop:1.0 {STATUS_WARNING})"
         )
         self.set_track_gradient(sat_gradient, add_page_css="rgba(18, 18, 20, 0.45)")
 

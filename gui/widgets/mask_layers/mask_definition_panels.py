@@ -32,7 +32,7 @@ from core.mask_layers import (
 )
 from gui.icons import get_icon
 from gui.theme import (
-    STYLE_SECONDARY_BTN, STYLE_SPECIAL_ACTION_BTN, ACCENT_COBALT, STATUS_INFO, TEXT_SECONDARY
+    ACCENT_COBALT, ACCENT_COBALT_HOVER, BG_CARD_ALT, BG_HOVER, BG_INPUT, BG_PANEL, BORDER_BASE, BORDER_HOVER, DOMAIN_GROUND, ON_PRIMARY, OVERLAY_GUIDE, OVERLAY_WARN, STATUS_ERROR, STATUS_INFO, STATUS_SUCCESS, STATUS_WARNING, STYLE_SECONDARY_BTN, STYLE_SPECIAL_ACTION_BTN, TEXT_PRIMARY, TEXT_SECONDARY
 )
 from gui.widgets.precision_slider import PrecisionSliderRow
 from gui.widgets.mask_layers.common import make_resettable_label, make_box_qss, attach_groupbox_reset_button
@@ -144,26 +144,26 @@ class MaskDefinitionWidget(QGroupBox):
         self.btn_preview_mask.setIcon(get_icon("eye", color=ACCENT_COBALT, size=13))
         self.btn_preview_mask.setCheckable(True)
         self.btn_preview_mask.setCursor(Qt.PointingHandCursor)
-        self.btn_preview_mask.setStyleSheet("""
-            QPushButton {
+        self.btn_preview_mask.setStyleSheet(f"""
+            QPushButton {{
                 background-color: rgba(47, 129, 247, 0.12);
-                color: #2f81f7;
-                border: 1px solid #2f81f7;
+                color: {ACCENT_COBALT};
+                border: 1px solid {ACCENT_COBALT};
                 border-radius: 4px;
                 padding: 5px;
                 font-size: 12px;
                 font-weight: bold;
-            }
-            QPushButton:hover {
+            }}
+            QPushButton:hover {{
                 background-color: rgba(47, 129, 247, 0.22);
-                border-color: #388bfd;
-                color: #ffffff;
-            }
-            QPushButton:checked {
-                background-color: #2f81f7;
-                color: #ffffff;
-                border: 1px solid #2f81f7;
-            }
+                border-color: {ACCENT_COBALT_HOVER};
+                color: {ON_PRIMARY};
+            }}
+            QPushButton:checked {{
+                background-color: {ACCENT_COBALT};
+                color: {ON_PRIMARY};
+                border: 1px solid {ACCENT_COBALT};
+            }}
         """)
         self.btn_preview_mask.toggled.connect(self._on_preview_mask_toggled)
         self.layout_mask_def.addWidget(self.btn_preview_mask)
@@ -273,26 +273,26 @@ class MaskDefinitionWidget(QGroupBox):
         row_b_flow.addWidget(self.slider_b_flow, stretch=1)
         brush_layout.addLayout(row_b_flow)
 
-        brush_toggle_qss = """
-            QPushButton {
+        brush_toggle_qss = f"""
+            QPushButton {{
                 font-size: 12px;
                 padding: 4px 8px;
                 font-weight: bold;
                 border-radius: 4px;
-                background-color: #2c2c32;
-                color: #e4e4e7;
-                border: 1px solid #2e2e35;
-            }
-            QPushButton:hover {
-                background-color: #383840;
-                border-color: #3f3f46;
-                color: #ffffff;
-            }
-            QPushButton:checked {
+                background-color: {BG_INPUT};
+                color: {TEXT_PRIMARY};
+                border: 1px solid {BORDER_BASE};
+            }}
+            QPushButton:hover {{
+                background-color: {BG_HOVER};
+                border-color: {BORDER_HOVER};
+                color: {ON_PRIMARY};
+            }}
+            QPushButton:checked {{
                 background-color: rgba(47, 129, 247, 0.15);
-                color: #2f81f7;
-                border: 1px solid #2f81f7;
-            }
+                color: {ACCENT_COBALT};
+                border: 1px solid {ACCENT_COBALT};
+            }}
         """
 
         # Fila Modos de pincel
@@ -393,12 +393,12 @@ class MaskDefinitionWidget(QGroupBox):
         row_hue = QHBoxLayout()
         row_hue.addWidget(make_resettable_label(QLabel("Matiz (Hue):"), lambda: self.slider_hue.setValue(0), "0°"))
         self.lbl_hue_val = QLabel("0°")
-        self.lbl_hue_val.setStyleSheet("color: #ffd54f; font-weight: bold;")
+        self.lbl_hue_val.setStyleSheet(f"color: {OVERLAY_WARN}; font-weight: bold;")
         row_hue.addWidget(self.lbl_hue_val)
 
         self.lbl_color_swatch = QLabel()
         self.lbl_color_swatch.setFixedSize(22, 16)
-        self.lbl_color_swatch.setStyleSheet("background-color: #ff0000; border: 1px solid #ffffff; border-radius: 3px;")
+        self.lbl_color_swatch.setStyleSheet(f"background-color: #ff0000; border: 1px solid {ON_PRIMARY}; border-radius: 3px;")
         row_hue.addWidget(self.lbl_color_swatch)
 
         self.slider_hue = QSlider(Qt.Horizontal)
@@ -415,18 +415,18 @@ class MaskDefinitionWidget(QGroupBox):
         self.btn_pick_color.setCheckable(True)
         self.btn_pick_color.setCursor(Qt.PointingHandCursor)
         self.btn_pick_color.setToolTip("Activa la pipeta para hacer clic en el visor y definir automáticamente el matiz")
-        self.btn_pick_color.setStyleSheet("""
-            QPushButton {
-                background-color: #262933;
-                color: #e0e0e0;
-                border: 1px solid #4c566a;
+        self.btn_pick_color.setStyleSheet(f"""
+            QPushButton {{
+                background-color: {BG_CARD_ALT};
+                color: {TEXT_PRIMARY};
+                border: 1px solid {BORDER_HOVER};
                 border-radius: 4px;
                 padding: 4px 8px;
                 font-weight: bold;
                 font-size: 12px;
-            }
-            QPushButton:hover { background-color: #3b4252; border-color: #ffd54f; color: #ffffff; }
-            QPushButton:checked { background-color: #d97706; color: #ffffff; border: 1px solid #f59e0b; font-weight: bold; }
+            }}
+            QPushButton:hover {{ background-color: {BG_HOVER}; border-color: {OVERLAY_WARN}; color: {ON_PRIMARY}; }}
+            QPushButton:checked {{ background-color: {DOMAIN_GROUND}; color: {ON_PRIMARY}; border: 1px solid {STATUS_WARNING}; font-weight: bold; }}
         """)
         self.btn_pick_color.toggled.connect(self._on_pick_color_toggled)
         row_pick.addWidget(self.btn_pick_color)
@@ -454,22 +454,22 @@ class MaskDefinitionWidget(QGroupBox):
 
         row_color_presets = QHBoxLayout()
         btn_pre_halpha = QPushButton("● H-Alfa (0°)")
-        btn_pre_halpha.setStyleSheet("color: #ff5252; font-weight: 500;")
+        btn_pre_halpha.setStyleSheet(f"color: {STATUS_ERROR}; font-weight: 500;")
         btn_pre_halpha.clicked.connect(lambda: self._set_color_preset(0, 30))
         row_color_presets.addWidget(btn_pre_halpha)
 
         btn_pre_oiii = QPushButton("● OIII (190°)")
-        btn_pre_oiii.setStyleSheet("color: #40c4ff; font-weight: 500;")
+        btn_pre_oiii.setStyleSheet(f"color: {OVERLAY_GUIDE}; font-weight: 500;")
         btn_pre_oiii.clicked.connect(lambda: self._set_color_preset(190, 35))
         row_color_presets.addWidget(btn_pre_oiii)
 
         btn_pre_sodium = QPushButton("● Sodio (38°)")
-        btn_pre_sodium.setStyleSheet("color: #ffb74d; font-weight: 500;")
+        btn_pre_sodium.setStyleSheet(f"color: {OVERLAY_WARN}; font-weight: 500;")
         btn_pre_sodium.clicked.connect(lambda: self._set_color_preset(38, 25))
         row_color_presets.addWidget(btn_pre_sodium)
 
         btn_pre_airglow = QPushButton("● Airglow (115°)")
-        btn_pre_airglow.setStyleSheet("color: #69f0ae; font-weight: 500;")
+        btn_pre_airglow.setStyleSheet(f"color: {STATUS_SUCCESS}; font-weight: 500;")
         btn_pre_airglow.clicked.connect(lambda: self._set_color_preset(115, 30))
         row_color_presets.addWidget(btn_pre_airglow)
 
@@ -720,8 +720,8 @@ class MaskDefinitionWidget(QGroupBox):
         is_paint = (mode == "paint")
         self.btn_b_paint.setChecked(is_paint)
         self.btn_b_erase.setChecked(not is_paint)
-        self.btn_b_paint.setIcon(get_icon("brush", color=ACCENT_COBALT if is_paint else "#a1a1aa", size=13))
-        self.btn_b_erase.setIcon(get_icon("x", color=ACCENT_COBALT if not is_paint else "#a1a1aa", size=13))
+        self.btn_b_paint.setIcon(get_icon("brush", color=ACCENT_COBALT if is_paint else TEXT_SECONDARY, size=13))
+        self.btn_b_erase.setIcon(get_icon("x", color=ACCENT_COBALT if not is_paint else TEXT_SECONDARY, size=13))
 
     def _set_brush_mode(self, mode: str) -> None:
         if self._updating_ui: return
@@ -879,10 +879,10 @@ class MaskDefinitionWidget(QGroupBox):
                 detected_fresh = True
         else:
             menu = QMenu(self)
-            menu.setStyleSheet("""
-                QMenu { background-color: #1a1e29; color: #e2e8f0; border: 1px solid #33384c; padding: 4px; }
-                QMenu::item { padding: 6px 20px; font-size: 12px; }
-                QMenu::item:selected { background-color: #2b3245; color: #80d8ff; }
+            menu.setStyleSheet(f"""
+                QMenu {{ background-color: {BG_PANEL}; color: {TEXT_PRIMARY}; border: 1px solid {BG_HOVER}; padding: 4px; }}
+                QMenu::item {{ padding: 6px 20px; font-size: 12px; }}
+                QMenu::item:selected {{ background-color: {BG_INPUT}; color: {OVERLAY_GUIDE}; }}
             """)
             act_master = None
             act_base = None
@@ -1015,7 +1015,7 @@ class MaskDefinitionWidget(QGroupBox):
     def _update_color_swatch(self, hue: int) -> None:
         col = QColor.fromHsv(int(round(hue)) % 360, 240, 240)
         self.lbl_color_swatch.setStyleSheet(
-            f"background-color: {col.name()}; border: 1px solid #ffffff; border-radius: 3px;"
+            f"background-color: {col.name()}; border: 1px solid {ON_PRIMARY}; border-radius: 3px;"
         )
 
     def _on_pick_color_toggled(self, checked: bool) -> None:
@@ -1203,7 +1203,7 @@ class MaskDefinitionWidget(QGroupBox):
                 self._emit_mask_preview()
 
     def _on_preview_mask_toggled(self, checked: bool) -> None:
-        self.btn_preview_mask.setIcon(get_icon("eye", color="#ffffff" if checked else "#2f81f7", size=13))
+        self.btn_preview_mask.setIcon(get_icon("eye", color=ON_PRIMARY if checked else ACCENT_COBALT, size=13))
         self.preview_mask_toggled.emit(checked)
         if checked:
             self._emit_mask_preview()
