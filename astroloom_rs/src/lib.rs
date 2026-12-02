@@ -156,6 +156,9 @@ fn astroloom_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(ai_preprocessing::accumulate_tile_hann_inplace_rs, m)?)?;
     m.add_function(wrap_pyfunction!(ai_preprocessing::reconstruct_hann_tiling_rs, m)?)?;
     m.add_function(wrap_pyfunction!(ai_preprocessing::prepare_starnet_tiles_rs, m)?)?;
+    m.add_function(wrap_pyfunction!(ai_preprocessing::prepare_starnet_stream_rs, m)?)?;
+    m.add_function(wrap_pyfunction!(ai_preprocessing::extract_starnet_tile_batch_rs, m)?)?;
+    m.add_function(wrap_pyfunction!(ai_preprocessing::write_starnet_tile_batch_inplace_rs, m)?)?;
     m.add_function(wrap_pyfunction!(ai_preprocessing::assemble_starnet_tiles_rs, m)?)?;
 
     // 16. Serialización Paralela de Proyectos .devloom - Prioridad 14 (core/project_io.py)

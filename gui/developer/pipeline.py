@@ -242,6 +242,7 @@ def apply_developer_pipeline(
         is_dragging_antihalo=is_dragging_antihalo,
         abort_flag=abort_flag,
         global_stats=global_stats,
+        use_layer_cache=(not is_full_res) or (crop_rect is not None),
     )
     if comp_res is None:
         return None

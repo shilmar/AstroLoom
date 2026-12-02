@@ -238,8 +238,7 @@ def run_starnet_onnx(
     log(f"Iniciando inferencia nativa StarNet v2 ONNX ({w}x{h} px)...")
 
     # 2. Protección del suelo: neutralizar el paisaje con el fondo del cielo si hay máscara
-    input_data = base_work.copy()
-    mask_3d = None
+    mask_broadcast = None
     if sky_mask_work is not None:
         if sky_mask_work.shape[:2] != (h, w):
             mask_aligned = cv2.resize(sky_mask_work, (w, h), interpolation=cv2.INTER_LINEAR)
@@ -247,17 +246,19 @@ def run_starnet_onnx(
             mask_aligned = sky_mask_work
 
         mask_2d = mask_aligned[..., 0] if mask_aligned.ndim == 3 else mask_aligned
-        sky_pixels = input_data[mask_2d > 0.5]
+        sky_pixels = base_work[mask_2d > 0.5]
         bg_color = np.median(sky_pixels, axis=0) if len(sky_pixels) > 0 else np.array([0.005, 0.005, 0.005], dtype=np.float32)
-        mask_3d = np.repeat(mask_2d[..., np.newaxis], 3, axis=2)
-        input_data = (input_data * mask_3d) + (bg_color * (1.0 - mask_3d))
+        mask_broadcast = np.ascontiguousarray(mask_2d[..., np.newaxis], dtype=np.float32)
+        input_data = np.ascontiguousarray((base_work * mask_broadcast) + (bg_color * (1.0 - mask_broadcast)), dtype=np.float32)
+    else:
+        input_data = np.ascontiguousarray(base_work, dtype=np.float32)
 
     tile_size = DEFAULT_TILE_SIZE
     stride = max(32, min(tile_size - 16, stride))
 
-    # Ruta acelerada en Rust (Fase 16)
-    log("Preparando baldosas y estirado analítico MTF con motor acelerado en Rust...")
-    tiles_4d, coords, bps, ms = astroloom_rs.prepare_starnet_tiles_rs(
+    # Ruta streaming en Rust (Bloque 4.4): calcula MTF global sin materializar el tensor 4D completo
+    log("Preparando rejilla y estirado analítico MTF (streaming por micro-lotes)...")
+    coords, bps, ms = astroloom_rs.prepare_starnet_stream_rs(
         input_data, tile_size=tile_size, stride=stride, is_linear=is_linear
     )
     total_tiles = len(coords)
@@ -272,7 +273,7 @@ def run_starnet_onnx(
         supports_batch = False
     batch_size = 4 if supports_batch else 1
 
-    # Reutilizar tiles_4d in-place para evitar duplicar el pico de RAM del tensor 4D
+    final_starless = np.empty((h, w, 3), dtype=np.float32)
     start = 0
     while start < total_tiles:
         if cancel_check and cancel_check():
@@ -280,11 +281,20 @@ def run_starnet_onnx(
             raise InterruptedError("Operación cancelada por el usuario.")
 
         end = min(total_tiles, start + batch_size)
-        in_batch = tiles_4d[start:end]
+        batch_coords = coords[start:end]
+        in_batch = astroloom_rs.extract_starnet_tile_batch_rs(
+            input_data,
+            batch_coords,
+            tile_size=tile_size,
+            stride=stride,
+            is_linear=is_linear,
+            bps=bps,
+            ms=ms,
+        )
         try:
             out_batch = sess.run(None, {'x:0': in_batch})[0]
         except Exception as run_err:
-            if end - start > 1:
+            if len(batch_coords) > 1:
                 batch_size = 1
                 continue
             active_providers = sess.get_providers()
@@ -300,21 +310,29 @@ def run_starnet_onnx(
                 out_batch = sess.run(None, {'x:0': in_batch})[0]
             else:
                 raise run_err
-        tiles_4d[start:end] = np.clip(out_batch, 0.0, 1.0)
+        out_batch = np.ascontiguousarray(np.clip(out_batch, 0.0, 1.0), dtype=np.float32)
+        astroloom_rs.write_starnet_tile_batch_inplace_rs(
+            final_starless,
+            out_batch,
+            batch_coords,
+            tile_size=tile_size,
+            stride=stride,
+            is_linear=is_linear,
+            bps=bps,
+            ms=ms,
+            orig_img=input_data,
+        )
         start = end
 
         pct = int((start / total_tiles) * 100)
         log(f"Separando estrellas con StarNet v2 AI...\nBloque {start} de {total_tiles} ({pct}%)", start, total_tiles)
 
-    log("Recomponiendo imagen y revirtiendo estirado MTF en Rust...")
-    final_starless = astroloom_rs.assemble_starnet_tiles_rs(
-        tiles_4d, coords, orig_h=h, orig_w=w, stride=stride, tile_size=tile_size,
-        is_linear=is_linear, bps=bps, ms=ms, orig_img=input_data, use_hann=False
-    )
+    log("Recomponiendo imagen Starless final...")
+    del input_data
 
     # 7. Restaurar suelo real intacto si se suministró sky_mask
-    if mask_3d is not None:
-        starless_final = (final_starless * mask_3d) + (base_work * (1.0 - mask_3d))
+    if mask_broadcast is not None:
+        starless_final = (final_starless * mask_broadcast) + (base_work * (1.0 - mask_broadcast))
     else:
         starless_final = final_starless
 

@@ -1,7 +1,7 @@
 use numpy::ndarray::{Array3, Array4, ArrayD, IxDyn};
 use numpy::{
     IntoPyArray, PyArray3, PyArray4, PyArrayDyn, PyArrayMethods, PyReadonlyArray3,
-    PyReadonlyArray4, PyReadonlyArrayDyn, PyUntypedArrayMethods,
+    PyReadonlyArray4, PyReadonlyArrayDyn, PyReadwriteArray3, PyUntypedArrayMethods,
 };
 use pyo3::prelude::*;
 use rayon::prelude::*;
@@ -707,23 +707,16 @@ fn mtf_inverse_pixel(val: f32, ch_orig: f32, bp: f32, m: f32) -> f32 {
 
 /// Prepara las baldosas y parámetros MTF de una imagen para inferencia con StarNet v2.
 /// Devuelve (tiles_4d, coords, bps, ms).
-#[pyfunction]
-#[pyo3(signature = (img, tile_size=512, stride=384, is_linear=true, target_bg=0.25, shadows_factor=-2.80))]
-pub fn prepare_starnet_tiles_rs<'py>(
-    py: Python<'py>,
-    img: PyReadonlyArray3<'py, f32>,
+type StarnetCoords = Vec<(usize, usize, usize, usize)>;
+
+fn compute_starnet_grid_and_mtf(
+    img_view: numpy::ndarray::ArrayView3<'_, f32>,
     tile_size: usize,
     stride: usize,
     is_linear: bool,
     target_bg: f32,
     shadows_factor: f32,
-) -> PyResult<(
-    Bound<'py, PyArray4<f32>>,
-    Vec<(usize, usize, usize, usize)>,
-    Vec<f32>,
-    Vec<f32>,
-)> {
-    let img_view = img.as_array();
+) -> PyResult<(StarnetCoords, Vec<f32>, Vec<f32>, usize, usize)> {
     let shape = img_view.shape();
     if shape.len() != 3 || shape[2] != 3 {
         return Err(pyo3::exceptions::PyValueError::new_err(
@@ -763,12 +756,8 @@ pub fn prepare_starnet_tiles_rs<'py>(
         }
     }
 
-    let total_tiles = coords.len();
-
-    // 1. Calcular parámetros MTF por canal si es lineal
     let mut bps = vec![0.0f32; 3];
     let mut ms = vec![0.5f32; 3];
-
     if is_linear {
         for c in 0..3 {
             let mut sample = Vec::with_capacity((h / 4 + 1) * (w / 4 + 1));
@@ -783,15 +772,29 @@ pub fn prepare_starnet_tiles_rs<'py>(
         }
     }
 
-    // 2. Extraer todos los tiles en un buffer plano en paralelo sin GIL
-    let mut tiles_data = vec![0.0f32; total_tiles * actual_tile_size * actual_tile_size * 3];
+    Ok((coords, bps, ms, actual_tile_size, border))
+}
+
+fn extract_starnet_coords_batch(
+    py: Python<'_>,
+    img_view: numpy::ndarray::ArrayView3<'_, f32>,
+    coords_slice: &[(usize, usize, usize, usize)],
+    actual_tile_size: usize,
+    border: usize,
+    is_linear: bool,
+    bps: &[f32],
+    ms: &[f32],
+) -> Vec<f32> {
+    let shape = img_view.shape();
+    let (h, w) = (shape[0], shape[1]);
+    let mut tiles_data = vec![0.0f32; coords_slice.len() * actual_tile_size * actual_tile_size * 3];
 
     py.allow_threads(|| {
         tiles_data
             .par_chunks_exact_mut(actual_tile_size * actual_tile_size * 3)
             .enumerate()
             .for_each(|(t_idx, patch_buf)| {
-                let (cy, cx, _, _) = coords[t_idx];
+                let (cy, cx, _, _) = coords_slice[t_idx];
                 for ty in 0..actual_tile_size {
                     let py_pos = (cy as isize) - (border as isize) + (ty as isize);
                     let src_y = reflect_border(py_pos, h);
@@ -811,6 +814,47 @@ pub fn prepare_starnet_tiles_rs<'py>(
             });
     });
 
+    tiles_data
+}
+
+#[pyfunction]
+#[pyo3(signature = (img, tile_size=512, stride=384, is_linear=true, target_bg=0.25, shadows_factor=-2.80))]
+pub fn prepare_starnet_tiles_rs<'py>(
+    py: Python<'py>,
+    img: PyReadonlyArray3<'py, f32>,
+    tile_size: usize,
+    stride: usize,
+    is_linear: bool,
+    target_bg: f32,
+    shadows_factor: f32,
+) -> PyResult<(
+    Bound<'py, PyArray4<f32>>,
+    Vec<(usize, usize, usize, usize)>,
+    Vec<f32>,
+    Vec<f32>,
+)> {
+    let img_view = img.as_array();
+    let (coords, bps, ms, actual_tile_size, border) = compute_starnet_grid_and_mtf(
+        img_view,
+        tile_size,
+        stride,
+        is_linear,
+        target_bg,
+        shadows_factor,
+    )?;
+
+    let total_tiles = coords.len();
+    let tiles_data = extract_starnet_coords_batch(
+        py,
+        img_view,
+        &coords,
+        actual_tile_size,
+        border,
+        is_linear,
+        &bps,
+        &ms,
+    );
+
     let arr = Array4::from_shape_vec(
         (total_tiles, actual_tile_size, actual_tile_size, 3),
         tiles_data,
@@ -820,6 +864,163 @@ pub fn prepare_starnet_tiles_rs<'py>(
     })?;
 
     Ok((arr.into_pyarray(py), coords, bps, ms))
+}
+
+/// Calcula la rejilla de coordenadas y los parámetros MTF globales sin reservar el tensor 4D completo.
+#[pyfunction]
+#[pyo3(signature = (img, tile_size=512, stride=384, is_linear=true, target_bg=0.25, shadows_factor=-2.80))]
+pub fn prepare_starnet_stream_rs<'py>(
+    img: PyReadonlyArray3<'py, f32>,
+    tile_size: usize,
+    stride: usize,
+    is_linear: bool,
+    target_bg: f32,
+    shadows_factor: f32,
+) -> PyResult<(StarnetCoords, Vec<f32>, Vec<f32>)> {
+    let img_view = img.as_array();
+    let (coords, bps, ms, _, _) = compute_starnet_grid_and_mtf(
+        img_view,
+        tile_size,
+        stride,
+        is_linear,
+        target_bg,
+        shadows_factor,
+    )?;
+    Ok((coords, bps, ms))
+}
+
+/// Extrae y aplica MTF únicamente al sub-lote de teselas indicado para streaming con baja RAM.
+#[pyfunction]
+#[pyo3(signature = (img, coords_batch, tile_size=512, stride=384, is_linear=true, bps=None, ms=None))]
+pub fn extract_starnet_tile_batch_rs<'py>(
+    py: Python<'py>,
+    img: PyReadonlyArray3<'py, f32>,
+    coords_batch: StarnetCoords,
+    tile_size: usize,
+    stride: usize,
+    is_linear: bool,
+    bps: Option<Vec<f32>>,
+    ms: Option<Vec<f32>>,
+) -> PyResult<Bound<'py, PyArray4<f32>>> {
+    let img_view = img.as_array();
+    let shape = img_view.shape();
+    if shape.len() != 3 || shape[2] != 3 || shape[0] == 0 || shape[1] == 0 {
+        return Err(pyo3::exceptions::PyValueError::new_err(
+            "img debe tener forma no vacía (H, W, 3)",
+        ));
+    }
+    let actual_tile_size = tile_size.max(32);
+    let actual_stride = stride.clamp(16, actual_tile_size.saturating_sub(16)).max(1);
+    let border = (actual_tile_size - actual_stride) / 2;
+    let bps_vec = bps.unwrap_or_else(|| vec![0.0; 3]);
+    let ms_vec = ms.unwrap_or_else(|| vec![0.5; 3]);
+    if bps_vec.len() < 3 || ms_vec.len() < 3 {
+        return Err(pyo3::exceptions::PyValueError::new_err(
+            "bps y ms deben tener al menos 3 elementos",
+        ));
+    }
+
+    let tiles_data = extract_starnet_coords_batch(
+        py,
+        img_view,
+        &coords_batch,
+        actual_tile_size,
+        border,
+        is_linear,
+        &bps_vec,
+        &ms_vec,
+    );
+
+    let arr = Array4::from_shape_vec(
+        (coords_batch.len(), actual_tile_size, actual_tile_size, 3),
+        tiles_data,
+    )
+    .map_err(|e| {
+        pyo3::exceptions::PyRuntimeError::new_err(format!("Error creando Array4: {:?}", e))
+    })?;
+    Ok(arr.into_pyarray(py))
+}
+
+/// Escribe un lote de teselas inferidas directamente en out_img (H, W, 3) revirtiendo MTF sin copias globales.
+#[pyfunction]
+#[pyo3(signature = (out_img, tiles_batch, coords_batch, tile_size=512, stride=384, is_linear=true, bps=None, ms=None, orig_img=None))]
+pub fn write_starnet_tile_batch_inplace_rs<'py>(
+    mut out_img: PyReadwriteArray3<'py, f32>,
+    tiles_batch: PyReadonlyArray4<'py, f32>,
+    coords_batch: StarnetCoords,
+    tile_size: usize,
+    stride: usize,
+    is_linear: bool,
+    bps: Option<Vec<f32>>,
+    ms: Option<Vec<f32>>,
+    orig_img: Option<PyReadonlyArray3<'py, f32>>,
+) -> PyResult<()> {
+    let mut out_view = out_img.as_array_mut();
+    let tiles_view = tiles_batch.as_array();
+    let orig_view = orig_img.as_ref().map(|o| o.as_array());
+
+    let out_shape = out_view.shape();
+    if out_shape.len() != 3 || out_shape[2] != 3 {
+        return Err(pyo3::exceptions::PyValueError::new_err(
+            "out_img debe tener forma (H, W, 3)",
+        ));
+    }
+    let (orig_h, orig_w) = (out_shape[0], out_shape[1]);
+
+    if tiles_view.shape()[0] != coords_batch.len() {
+        return Err(pyo3::exceptions::PyValueError::new_err(format!(
+            "Número de baldosas ({}) no coincide con coordenadas ({})",
+            tiles_view.shape()[0],
+            coords_batch.len()
+        )));
+    }
+
+    let actual_tile_size = tile_size.max(32);
+    let actual_stride = stride.max(1);
+    let border = (actual_tile_size.saturating_sub(actual_stride)) / 2;
+
+    let have_mtf = is_linear && bps.is_some() && ms.is_some();
+    let bps_vec = bps.unwrap_or_else(|| vec![0.0; 3]);
+    let ms_vec = ms.unwrap_or_else(|| vec![0.5; 3]);
+    if have_mtf && (bps_vec.len() < 3 || ms_vec.len() < 3) {
+        return Err(pyo3::exceptions::PyValueError::new_err(
+            "bps y ms deben tener al menos 3 elementos",
+        ));
+    }
+
+    for (t_idx, &(y, x, h_chunk, w_chunk)) in coords_batch.iter().enumerate() {
+        for dy in 0..h_chunk {
+            let iy = y + dy;
+            if iy >= orig_h {
+                continue;
+            }
+            let ty = border + dy;
+            for dx in 0..w_chunk {
+                let ix = x + dx;
+                if ix >= orig_w {
+                    continue;
+                }
+                let tx = border + dx;
+                for c in 0..3 {
+                    let mut val = unsafe { *tiles_view.uget([t_idx, ty, tx, c]) };
+                    if have_mtf {
+                        let ch_orig = match orig_view {
+                            Some(ref ov) => unsafe { *ov.uget([iy, ix, c]) },
+                            None => f32::INFINITY,
+                        };
+                        val = mtf_inverse_pixel(val, ch_orig, bps_vec[c], ms_vec[c]);
+                    } else {
+                        val = val.clamp(0.0, 1.0);
+                    }
+                    unsafe {
+                        *out_view.uget_mut([iy, ix, c]) = val;
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(())
 }
 
 enum TileAccessor<'a> {

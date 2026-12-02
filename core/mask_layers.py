@@ -7,6 +7,7 @@ locales paramétricos independientes y conciencia de capas StarNet (Compuesta, S
 import uuid
 import copy
 import base64
+from collections import OrderedDict
 from dataclasses import dataclass, field, asdict
 from typing import Optional, List, Dict, Any, Tuple, Union, Callable
 import threading
@@ -797,14 +798,14 @@ def compute_layer_mask(
     if getattr(layer, "refine_edges", False) and getattr(layer, "refine_strength", 0.0) > 1e-4:
         ref_key = (
             layer.id,
-            id(base_rgb),
+            _array_cache_token(base_rgb),
             (h, w),
             crop_rect,
             layer.mask_type,
             getattr(layer, "brush_mask_version", 0),
-            id(layer.brush_mask),
-            id(layer.custom_mask),
-            id(master_sky_mask),
+            _array_cache_token(layer.brush_mask),
+            _array_cache_token(layer.custom_mask),
+            _array_cache_token(master_sky_mask),
             layer.inverted,
             limit_mode,
             round(float(layer.luma_min), 4),
@@ -827,8 +828,7 @@ def compute_layer_mask(
             round(float(layer.refine_strength), 4),
             getattr(layer, "refine_radius", None),
         )
-        with _MASK_CACHE_LOCK:
-            cached_ref = _REFINED_MASK_CACHE.get(ref_key)
+        cached_ref = _lru_cache_get(_REFINED_MASK_CACHE, ref_key)
         if cached_ref is not None:
             m = cached_ref
         else:
@@ -837,10 +837,14 @@ def compute_layer_mask(
                 strength=layer.refine_strength,
                 radius=getattr(layer, "refine_radius", None)
             )
-            with _MASK_CACHE_LOCK:
-                if len(_REFINED_MASK_CACHE) >= _MAX_REFINED_MASK_CACHE:
-                    _REFINED_MASK_CACHE.pop(next(iter(_REFINED_MASK_CACHE)), None)
-                _REFINED_MASK_CACHE[ref_key] = m
+            _lru_cache_put(
+                _REFINED_MASK_CACHE,
+                "ref",
+                ref_key,
+                m,
+                _MAX_REFINED_MASK_CACHE,
+                _MAX_REFINED_MASK_BYTES,
+            )
 
     return np.clip(m, 0.0, 1.0).astype(np.float32)
 
@@ -1333,11 +1337,80 @@ def apply_blend_mode(
 
 
 # --- Caché de Composición Incremental (Sub-composite Cache) y Máscaras Refinadas ---
+# Presupuesto LRU en bytes dimensionado para cargas interactivas (Preview <=1600px ~20 MB/subcompuesto,
+# Zoom 1:1 tiles ~10 MB/subcompuesto) evitando retener buffers full-res (24-60 MP: 275-684 MB c/u).
 _MASK_CACHE_LOCK = threading.Lock()
-_SUBCOMPOSITE_CACHE: Dict[Tuple, np.ndarray] = {}
+_SUBCOMPOSITE_CACHE: "OrderedDict[Tuple, np.ndarray]" = OrderedDict()
 _MAX_SUBCOMPOSITE_CACHE = 64
-_REFINED_MASK_CACHE: Dict[Tuple, np.ndarray] = {}
+_MAX_SUBCOMPOSITE_BYTES = 256 * 1024 * 1024
+_REFINED_MASK_CACHE: "OrderedDict[Tuple, np.ndarray]" = OrderedDict()
 _MAX_REFINED_MASK_CACHE = 32
+_MAX_REFINED_MASK_BYTES = 96 * 1024 * 1024
+_CACHE_BYTES = {"sub": 0, "ref": 0}
+
+
+def _array_cache_token(arr: Optional[np.ndarray]) -> Optional[Tuple]:
+    """Token compacto O(1) con muestreo de píxeles para evitar colisiones de id() tras GC."""
+    if arr is None:
+        return None
+    if not isinstance(arr, np.ndarray):
+        return (id(arr), type(arr).__name__)
+    if arr.size == 0:
+        return (id(arr), arr.shape, arr.dtype.str, b"")
+    if arr.ndim >= 2:
+        h, w = arr.shape[:2]
+        samples = (
+            np.asarray(arr[0, 0]).tobytes(),
+            np.asarray(arr[h // 4, w // 4]).tobytes(),
+            np.asarray(arr[h // 2, w // 2]).tobytes(),
+            np.asarray(arr[(3 * h) // 4, (3 * w) // 4]).tobytes(),
+            np.asarray(arr[h - 1, w - 1]).tobytes(),
+        )
+    else:
+        n = arr.shape[0]
+        samples = (
+            np.asarray(arr[0]).tobytes(),
+            np.asarray(arr[n // 2]).tobytes(),
+            np.asarray(arr[n - 1]).tobytes(),
+        )
+    return (id(arr), arr.shape, arr.dtype.str, samples)
+
+
+def _lru_cache_get(cache: OrderedDict, key: Tuple) -> Optional[np.ndarray]:
+    with _MASK_CACHE_LOCK:
+        val = cache.get(key)
+        if val is not None:
+            cache.move_to_end(key)
+        return val
+
+
+def _lru_cache_put(
+    cache: OrderedDict,
+    byte_slot: str,
+    key: Tuple,
+    val: np.ndarray,
+    max_entries: int,
+    max_bytes: int,
+) -> None:
+    if val is None or max_entries <= 0 or max_bytes <= 0:
+        return
+    nbytes = int(getattr(val, "nbytes", 0))
+    # Omitir tensores full-res (>50% del presupuesto) para no expulsar la caché interactiva de preview/tiles.
+    if nbytes > (max_bytes // 2):
+        return
+    with _MASK_CACHE_LOCK:
+        old = cache.get(key)
+        if old is not None:
+            _CACHE_BYTES[byte_slot] = max(0, _CACHE_BYTES[byte_slot] - int(getattr(old, "nbytes", 0)))
+            cache[key] = val
+            cache.move_to_end(key)
+            _CACHE_BYTES[byte_slot] += nbytes
+            return
+        while len(cache) > 0 and (len(cache) >= max_entries or _CACHE_BYTES[byte_slot] + nbytes > max_bytes):
+            _, evicted = cache.popitem(last=False)
+            _CACHE_BYTES[byte_slot] = max(0, _CACHE_BYTES[byte_slot] - int(getattr(evicted, "nbytes", 0)))
+        cache[key] = val
+        _CACHE_BYTES[byte_slot] += nbytes
 
 
 def _compute_mask_roi(mask_2d: np.ndarray, pad: int) -> Optional[Tuple[int, int, int, int]]:
@@ -1360,6 +1433,8 @@ def clear_subcomposite_cache() -> None:
     with _MASK_CACHE_LOCK:
         _SUBCOMPOSITE_CACHE.clear()
         _REFINED_MASK_CACHE.clear()
+        _CACHE_BYTES["sub"] = 0
+        _CACHE_BYTES["ref"] = 0
 
 def _compute_subcomposite_key(
     composite_image: np.ndarray,
@@ -1396,10 +1471,10 @@ def _compute_subcomposite_key(
             float(getattr(l, "scale_x", 1.0)),
             float(getattr(l, "scale_y", 1.0)),
             float(getattr(l, "angle", 0.0)),
-            id(l.image_data),
-            id(l.brush_mask),
+            _array_cache_token(l.image_data),
+            _array_cache_token(l.brush_mask),
             getattr(l, "brush_mask_version", 0),
-            id(l.custom_mask),
+            _array_cache_token(l.custom_mask),
             l.inverted,
             getattr(l, "linear_p0", None),
             getattr(l, "linear_p1", None),
@@ -1430,11 +1505,11 @@ def _compute_subcomposite_key(
         l.mask_type == MASK_TYPE_IMAGE_RASTER for l in layers_below
     )
     return (
-        id(composite_image),
+        _array_cache_token(composite_image),
         composite_image.shape,
-        id(master_sky_mask) if master_sky_mask is not None else None,
-        id(starless_image) if starless_image is not None else None,
-        id(stars_image) if stars_image is not None else None,
+        _array_cache_token(master_sky_mask),
+        _array_cache_token(starless_image),
+        _array_cache_token(stars_image),
         crop_rect,
         draft_matters,
         layer_signatures
@@ -1451,6 +1526,7 @@ def apply_all_mask_layers(
     full_image_shape: Optional[Tuple[int, int]] = None,
     fast_draft: bool = False,
     abort_flag: Optional[Callable[[], bool]] = None,
+    use_cache: bool = True,
 ) -> Optional[np.ndarray]:
     """
     Aplica secuencialmente la composición de capas,
@@ -1488,15 +1564,14 @@ def apply_all_mask_layers(
     # Aceleración incremental: reutilizar prefijo ya compuesto si está en caché (también en Zoom 1:1)
     start_cut = len(mask_layers)
     canvas = None
-    if len(mask_layers) > 1:
+    if use_cache and len(mask_layers) > 1:
         for cut in range(1, len(mask_layers)):
             if abort_flag and abort_flag():
                 return None
             ck = _compute_subcomposite_key(
                 composite_image, mask_layers[cut:], master_sky_mask, starless_image, stars_image, crop_rect, fast_draft
             )
-            with _MASK_CACHE_LOCK:
-                cached_sub = _SUBCOMPOSITE_CACHE.get(ck)
+            cached_sub = _lru_cache_get(_SUBCOMPOSITE_CACHE, ck)
             if cached_sub is not None:
                 canvas = cached_sub.copy()
                 start_cut = cut
@@ -1536,15 +1611,19 @@ def apply_all_mask_layers(
         if abort_flag and abort_flag():
             return None
         # Poblar la caché de subcomposición para consultas O(1) de capas superiores
-        if i + 1 < len(mask_layers):
+        if use_cache and i + 1 < len(mask_layers):
             ck = _compute_subcomposite_key(
                 composite_image, mask_layers[i + 1:], master_sky_mask, starless_image, stars_image, crop_rect, fast_draft
             )
-            with _MASK_CACHE_LOCK:
-                if ck not in _SUBCOMPOSITE_CACHE:
-                    if len(_SUBCOMPOSITE_CACHE) >= _MAX_SUBCOMPOSITE_CACHE:
-                        _SUBCOMPOSITE_CACHE.pop(next(iter(_SUBCOMPOSITE_CACHE)), None)
-                    _SUBCOMPOSITE_CACHE[ck] = canvas.copy()
+            if _lru_cache_get(_SUBCOMPOSITE_CACHE, ck) is None:
+                _lru_cache_put(
+                    _SUBCOMPOSITE_CACHE,
+                    "sub",
+                    ck,
+                    canvas.copy(),
+                    _MAX_SUBCOMPOSITE_CACHE,
+                    _MAX_SUBCOMPOSITE_BYTES,
+                )
 
         layer = mask_layers[i]
         if not layer.enabled:
@@ -1850,8 +1929,7 @@ def get_canvas_below_layer(
     ck = _compute_subcomposite_key(
         composite_image, layers_below, master_sky_mask, starless_image, stars_image, crop_rect
     )
-    with _MASK_CACHE_LOCK:
-        cached = _SUBCOMPOSITE_CACHE.get(ck)
+    cached = _lru_cache_get(_SUBCOMPOSITE_CACHE, ck)
     if cached is not None:
         return cached
 
@@ -1864,10 +1942,14 @@ def get_canvas_below_layer(
         crop_rect=crop_rect,
         full_image_shape=full_image_shape
     )
-    with _MASK_CACHE_LOCK:
-        if len(_SUBCOMPOSITE_CACHE) >= _MAX_SUBCOMPOSITE_CACHE:
-            _SUBCOMPOSITE_CACHE.pop(next(iter(_SUBCOMPOSITE_CACHE)), None)
-        _SUBCOMPOSITE_CACHE[ck] = res
+    _lru_cache_put(
+        _SUBCOMPOSITE_CACHE,
+        "sub",
+        ck,
+        res,
+        _MAX_SUBCOMPOSITE_CACHE,
+        _MAX_SUBCOMPOSITE_BYTES,
+    )
     return res
 
 

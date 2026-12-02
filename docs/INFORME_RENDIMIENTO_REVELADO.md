@@ -2,7 +2,7 @@
 
 **Fecha de auditoría:** 2026-12-02  
 **Alcance revisado:** `gui/tab_developer.py`, `gui/developer/*`, `gui/canvas.py`, `gui/widgets/mask_layers*`, `gui/dialog_presets.py`, `core/*` asociados al Revelado y kernels Rust `astroloom_rs/src/*`.  
-**Estado de progreso:** Bloques 1, 2 (2A, 2B, 2C) y 3 (**Paralelización ONNX/PSD/RGB**) completados y verificados; queda únicamente el **Bloque 4 (Consumo de RAM)**.
+**Estado de progreso:** Bloques 1, 2 (2A, 2B, 2C), 3 y **4A (4.1, 4.3, 4.4 de RAM)** completados y verificados; quedan pendientes dentro del Bloque 4 únicamente **4.2 (`undo_stack` híbrido)** y **4.5 (opt. selectivas 2D / `raw_linear_starless`)**.
 
 ---
 
@@ -223,3 +223,22 @@ Mediciones realizadas sin modificar el código de producción mediante script di
    - Soporte de micro-lotes (`batch_size=4`) cuando la entrada del grafo ONNX declara eje batch dinámico, con degradación automática e instantánea a `batch_size=1` si la sesión/DirectML rechaza `batch > 1`.
    - En `_run_single_scale_tiled` (NAFNet), el post-procesado CPU (`np.transpose` + `accumulate_tile_hann_inplace_rs`) se solapa con la siguiente llamada `session.run` mediante `ThreadPoolExecutor(max_workers=1)` sin condiciones de carrera en los acumuladores.
 4. **Pruebas:** Nuevo archivo de pruebas `tests/test_developer_phase3.py`.
+
+---
+
+## 10. Plan de ataque y registro de cambios: Bloque 4A (Reducción de RAM: 4.1, 4.3 y 4.4)
+
+1. **`core/mask_layers.py`, `gui/developer/pipeline_stages.py` & `gui/developer/pipeline.py` (Subbloque 4.1 — Cachés LRU con presupuesto en bytes):**
+   - `_SUBCOMPOSITE_CACHE` y `_REFINED_MASK_CACHE` pasan a `OrderedDict` LRU real (`move_to_end()`) con tracking de bytes (`_CACHE_BYTES`) y techos calibrados para cargas interactivas (`1600 px` / tiles Zoom 1:1): **`256 MiB`** para subcompuestos (`~12` previews a `~20.5 MB` o `~26` tiles) y **`96 MiB`** para máscaras refinadas (`~14` máscaras preview a `~6.8 MB`).
+   - Tensores individuales `> 50%` del presupuesto (`> 128 MiB` en subcompuesto o `> 48 MiB` en máscara, i.e. exportaciones full-res `>= 12 MP`) se omiten para no expulsar la caché interactiva; `apply_developer_pipeline(..., is_preview=False, crop_rect=None)` pasa `use_layer_cache=False`.
+   - Claves reforzadas con `_array_cache_token` (forma, dtype y muestreo O(1) de 5 píxeles) para evitar colisiones por reutilización de `id()` tras GC.
+   - **Medición 24 MP (`apply_all_mask_layers`, 5 capas):** caché retenida pasa de **4 entradas = `1098.6 MB` (`+1464.9 MB` RSS)** a **`0 entradas (0.0 MB)`, delta RSS `+367.9 MB`**.
+2. **`astroloom_rs/src/project_codec.rs` (Subbloque 4.3 — Streaming y lotes en `.devloom`):**
+   - `encode_png_16bit` escribe bloques de hasta 64 filas mediante `stream_writer()` (~2.2 MB en 24 MP frente a `~137 MB` de `raw_bytes`), y `decode_png_to_f32` decodifica fila a fila (`next_row()`).
+   - `write_devloom_project_rs` y `read_devloom_project_rs` procesan entradas en lotes acotados (`DEVLOOM_CODEC_BATCH = 2`), escribiendo/entregando y liberando buffers entre lotes.
+   - **Medición 24 MP (`write_devloom_project_rs`, 4 arrays):** PeakWS pasa de **`4066.8 MB` (surge `+2900.0 MB`)** a **`2619.1 MB` (surge `+1462.9 MB`, `-1447.7 MB` en pico)** en **`531.0 ms`** (`244.8 MB` archivo).
+3. **`astroloom_rs/src/{ai_preprocessing,lib}.rs` & `core/starnet_onnx.py` (Subbloque 4.4 — Streaming por micro-lotes StarNet ONNX):**
+   - Añadidas `prepare_starnet_stream_rs`, `extract_starnet_tile_batch_rs` y `write_starnet_tile_batch_inplace_rs`, conservando intactas las funciones batch previas para compatibilidad con `tests/test_ai_tiling.py`.
+   - `run_starnet_onnx` evita `base_work.copy()` cuando no hay `sky_mask` y sustituye `mask_3d = np.repeat(..., 3)` por broadcast `mask_2d[..., np.newaxis]`, extrayendo e invirtiendo MTF por lotes (`batch_size = 4` o `1` en fallback).
+   - **Medición 24 MP (`176` teselas `512x512x3`):** tensor en RAM pasa de **`528.0 MB`** (`~2112.0 MB` en 2x upsample) a **`12.0 MB`** (`-97.7%` en 1x / `-99.4%` en 2x), con paridad matemática `< 1e-6` en **`277.2 ms`** totales de preparación+escritura.
+4. **Pruebas:** Nuevo archivo `tests/test_developer_phase4a.py` (**`170 passed in 23.26s`** junto con fases anteriores, IO `.devloom`, tiling IA y PSD).

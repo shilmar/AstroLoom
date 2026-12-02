@@ -67,17 +67,32 @@ pub fn encode_png_16bit(
         ));
     }
 
-    let mut raw_bytes = vec![0u8; num_samples * 2];
-    for (i, &val) in data[..num_samples].iter().enumerate() {
-        let u = (val.clamp(0.0, 1.0) * 65535.0).round() as u16;
-        let be = u.to_be_bytes();
-        raw_bytes[i * 2] = be[0];
-        raw_bytes[i * 2 + 1] = be[1];
-    }
+    // Streaming por bloques de filas para evitar reservar ~137 MB contiguos por imagen en 24 MP
+    let samples_per_row = width as usize * channels;
+    let chunk_rows = 64usize.min(height as usize).max(1);
+    let mut chunk_bytes = vec![0u8; chunk_rows * samples_per_row * 2];
+    let mut stream = writer
+        .stream_writer()
+        .map_err(|e| format!("Error abriendo stream PNG: {}", e))?;
 
-    writer
-        .write_image_data(&raw_bytes)
-        .map_err(|e| format!("Error escribiendo datos PNG: {}", e))?;
+    for row_start in (0..height as usize).step_by(chunk_rows) {
+        let rows = (height as usize - row_start).min(chunk_rows);
+        let sample_start = row_start * samples_per_row;
+        let sample_count = rows * samples_per_row;
+        let byte_len = sample_count * 2;
+        for (i, &val) in data[sample_start..sample_start + sample_count].iter().enumerate() {
+            let u = (val.clamp(0.0, 1.0) * 65535.0).round() as u16;
+            let be = u.to_be_bytes();
+            chunk_bytes[i * 2] = be[0];
+            chunk_bytes[i * 2 + 1] = be[1];
+        }
+        stream
+            .write_all(&chunk_bytes[..byte_len])
+            .map_err(|e| format!("Error escribiendo datos PNG: {}", e))?;
+    }
+    stream
+        .finish()
+        .map_err(|e| format!("Error finalizando stream PNG: {}", e))?;
     drop(writer);
     Ok(out)
 }
@@ -89,11 +104,10 @@ pub fn decode_png_to_f32(raw_png: &[u8]) -> Result<(usize, usize, usize, Vec<f32
         .read_info()
         .map_err(|e| format!("Error leyendo información de PNG: {}", e))?;
 
-    let info = reader.info().clone();
-    let width = info.width as usize;
-    let height = info.height as usize;
-    let bit_depth = info.bit_depth;
-    let color_type = info.color_type;
+    let (width, height, bit_depth, color_type) = {
+        let info = reader.info();
+        (info.width as usize, info.height as usize, info.bit_depth, info.color_type)
+    };
 
     let channels = match color_type {
         ColorType::Grayscale => 1,
@@ -103,43 +117,44 @@ pub fn decode_png_to_f32(raw_png: &[u8]) -> Result<(usize, usize, usize, Vec<f32
         ColorType::Indexed => return Err("PNG indexado no soportado".to_string()),
     };
 
-    let bytes_per_sample = match bit_depth {
-        BitDepth::Sixteen => 2,
-        BitDepth::Eight => 1,
+    match bit_depth {
+        BitDepth::Sixteen | BitDepth::Eight => {}
         _ => return Err(format!("Profundidad de bits no soportada: {:?}", bit_depth)),
-    };
-
-    let total_bytes = reader
-        .output_buffer_size()
-        .unwrap_or(width * height * channels * bytes_per_sample);
-    let mut buf = vec![0u8; total_bytes];
-    let _frame_info = reader
-        .next_frame(&mut buf)
-        .map_err(|e| format!("Error decodificando fotograma PNG: {}", e))?;
+    }
 
     let total_samples = width * height * channels;
     let mut f32_out = Vec::with_capacity(total_samples);
 
-    match bit_depth {
-        BitDepth::Sixteen => {
-            let num_samples = buf.len() / 2;
-            let take = num_samples.min(total_samples);
-            for i in 0..take {
-                let sample = u16::from_be_bytes([buf[2 * i], buf[2 * i + 1]]);
-                f32_out.push(sample as f32 / 65535.0);
+    // Decodificar fila a fila para no duplicar en memoria todo el frame u16 descomprimido
+    while let Some(row) = reader
+        .next_row()
+        .map_err(|e| format!("Error decodificando fila PNG: {}", e))?
+    {
+        let row_bytes = row.data();
+        match bit_depth {
+            BitDepth::Sixteen => {
+                for chunk in row_bytes.chunks_exact(2) {
+                    let sample = u16::from_be_bytes([chunk[0], chunk[1]]);
+                    f32_out.push(sample as f32 / 65535.0);
+                }
             }
-        }
-        BitDepth::Eight => {
-            let take = buf.len().min(total_samples);
-            for &b in &buf[..take] {
-                f32_out.push(b as f32 / 255.0);
+            BitDepth::Eight => {
+                for &b in row_bytes {
+                    f32_out.push(b as f32 / 255.0);
+                }
             }
+            _ => unreachable!(),
         }
-        _ => return Err(format!("Profundidad de bits no soportada: {:?}", bit_depth)),
+    }
+
+    if f32_out.len() > total_samples {
+        f32_out.truncate(total_samples);
     }
 
     Ok((width, height, channels, f32_out))
 }
+
+const DEVLOOM_CODEC_BATCH: usize = 2;
 
 /// Guarda un archivo .devloom completo en paralelo.
 ///
@@ -152,7 +167,6 @@ pub fn write_devloom_project_rs<'py>(
     manifest_json: &str,
     images: Vec<(String, PyReadonlyArrayDyn<'py, f32>)>,
 ) -> PyResult<bool> {
-    // 1. Validar y preparar descriptores de imágenes en el hilo principal con el GIL
     struct PendingTask {
         name: String,
         width: u32,
@@ -161,48 +175,18 @@ pub fn write_devloom_project_rs<'py>(
         data: Vec<f32>,
     }
 
-    let mut tasks = Vec::with_capacity(images.len());
-    for (name, arr) in images {
+    // Validar formas antes de abrir/crear el archivo de proyecto
+    for (name, arr) in &images {
         let shape = arr.shape();
-        let (height, width, channels) = match shape.len() {
-            2 => (shape[0], shape[1], 1),
-            3 => (shape[0], shape[1], shape[2]),
-            _ => {
-                return Err(PyValueError::new_err(format!(
-                    "Dimensión de array no soportada para '{}': {:?}",
-                    name, shape
-                )));
-            }
-        };
-
-        let data = match arr.as_slice() {
-            Ok(s) => s.to_vec(),
-            Err(_) => arr.as_array().iter().copied().collect(),
-        };
-
-        tasks.push(PendingTask {
-            name,
-            width: width as u32,
-            height: height as u32,
-            channels,
-            data,
-        });
+        if shape.len() != 2 && shape.len() != 3 {
+            return Err(PyValueError::new_err(format!(
+                "Dimensión de array no soportada para '{}': {:?}",
+                name, shape
+            )));
+        }
     }
 
-    // 2. Codificación paralela en Rayon liberando el GIL
-    let encoded_results: Result<Vec<(String, Vec<u8>)>, String> = py.allow_threads(|| {
-        tasks
-            .into_par_iter()
-            .map(|t| {
-                let png_bytes = encode_png_16bit(&t.data, t.width, t.height, t.channels)?;
-                Ok((t.name, png_bytes))
-            })
-            .collect()
-    });
-
-    let encoded_images = encoded_results.map_err(|e| PyRuntimeError::new_err(e))?;
-
-    // 3. Empaquetado en contenedor ZIP
+    // 1. Abrir contenedor ZIP y escribir project.json inmediatamente
     let file = File::create(file_path).map_err(|e| {
         PyIOError::new_err(format!(
             "No se pudo crear el archivo de proyecto '{}': {}",
@@ -211,7 +195,6 @@ pub fn write_devloom_project_rs<'py>(
     })?;
     let mut zip = ZipWriter::new(BufWriter::new(file));
 
-    // Manifiesto project.json con compresión Deflated
     let deflated_opts =
         SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
     zip.start_file("project.json", deflated_opts)
@@ -219,15 +202,50 @@ pub fn write_devloom_project_rs<'py>(
     zip.write_all(manifest_json.as_bytes())
         .map_err(|e| PyIOError::new_err(format!("Error escribiendo project.json: {}", e)))?;
 
-    // Archivos PNG precomprimidos almacenados directamente (Stored) para máxima velocidad
     let stored_opts = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
-    for (name, png_bytes) in encoded_images {
-        zip.start_file(name.as_str(), stored_opts).map_err(|e| {
-            PyRuntimeError::new_err(format!("Error en ZIP entrada '{}': {}", name, e))
-        })?;
-        zip.write_all(&png_bytes).map_err(|e| {
-            PyIOError::new_err(format!("Error escribiendo PNG '{}': {}", name, e))
-        })?;
+
+    // 2. Codificar y escribir en lotes acotados (DEVLOOM_CODEC_BATCH) para acotar el pico de RAM
+    for batch in images.chunks(DEVLOOM_CODEC_BATCH) {
+        let mut tasks = Vec::with_capacity(batch.len());
+        for (name, arr) in batch {
+            let shape = arr.shape();
+            let (height, width, channels) = if shape.len() == 2 {
+                (shape[0], shape[1], 1)
+            } else {
+                (shape[0], shape[1], shape[2])
+            };
+            let data = match arr.as_slice() {
+                Ok(s) => s.to_vec(),
+                Err(_) => arr.as_array().iter().copied().collect(),
+            };
+            tasks.push(PendingTask {
+                name: name.clone(),
+                width: width as u32,
+                height: height as u32,
+                channels,
+                data,
+            });
+        }
+
+        let encoded_results: Result<Vec<(String, Vec<u8>)>, String> = py.allow_threads(|| {
+            tasks
+                .into_par_iter()
+                .map(|t| {
+                    let png_bytes = encode_png_16bit(&t.data, t.width, t.height, t.channels)?;
+                    Ok((t.name, png_bytes))
+                })
+                .collect()
+        });
+
+        let encoded_images = encoded_results.map_err(PyRuntimeError::new_err)?;
+        for (name, png_bytes) in encoded_images {
+            zip.start_file(name.as_str(), stored_opts).map_err(|e| {
+                PyRuntimeError::new_err(format!("Error en ZIP entrada '{}': {}", name, e))
+            })?;
+            zip.write_all(&png_bytes).map_err(|e| {
+                PyIOError::new_err(format!("Error escribiendo PNG '{}': {}", name, e))
+            })?;
+        }
     }
 
     zip.finish()
@@ -269,63 +287,70 @@ pub fn read_devloom_project_rs<'py>(
             .map_err(|e| PyIOError::new_err(format!("Error leyendo project.json: {}", e)))?;
     }
 
-    // 2. Extraer todos los streams de PNG en memoria
-    let mut raw_pngs: Vec<(String, Vec<u8>)> = Vec::new();
+    // 2. Localizar entradas .png sin cargarlas todas simultáneamente en memoria
+    let mut png_indices: Vec<usize> = Vec::new();
     for i in 0..archive.len() {
-        let mut entry = archive.by_index(i).map_err(|e| {
+        let entry = archive.by_index(i).map_err(|e| {
             PyRuntimeError::new_err(format!("Error accediendo a entrada ZIP {}: {}", i, e))
         })?;
-
-        let entry_name = entry
-            .name()
-            .map_err(|e| PyRuntimeError::new_err(format!("Error leyendo nombre de entrada: {}", e)))?;
-        let name = entry_name.to_string();
-        if name.ends_with(".png") {
-            let mut buf = Vec::with_capacity(entry.size() as usize);
-            entry
-                .read_to_end(&mut buf)
-                .map_err(|e| PyIOError::new_err(format!("Error leyendo entrada '{}': {}", name, e)))?;
-            raw_pngs.push((name, buf));
+        if entry.name().map(|n| n.ends_with(".png")).unwrap_or(false) {
+            png_indices.push(i);
         }
     }
 
-    // 3. Decodificación paralela de todos los PNG con Rayon (liberando GIL)
-    let decoded_results: Result<Vec<DecodedImage>, String> = py.allow_threads(|| {
-        raw_pngs
-            .into_par_iter()
-            .map(|(name, raw_bytes)| {
-                let (width, height, channels, data) = decode_png_to_f32(&raw_bytes)?;
-                Ok(DecodedImage {
-                    name,
-                    width,
-                    height,
-                    channels,
-                    data,
-                })
-            })
-            .collect()
-    });
-
-    let decoded_images = decoded_results.map_err(|e| PyRuntimeError::new_err(e))?;
-
-    // 4. Construcción del diccionario Python con matrices NumPy
+    // 3. Extraer, decodificar en paralelo y pasar a Python en lotes acotados
     let dict = PyDict::new(py);
-    for img in decoded_images {
-        let shape = if img.channels == 1 {
-            vec![img.height, img.width]
-        } else {
-            vec![img.height, img.width, img.channels]
-        };
+    for idx_batch in png_indices.chunks(DEVLOOM_CODEC_BATCH) {
+        let mut raw_pngs: Vec<(String, Vec<u8>)> = Vec::with_capacity(idx_batch.len());
+        for &i in idx_batch {
+            let mut entry = archive.by_index(i).map_err(|e| {
+                PyRuntimeError::new_err(format!("Error accediendo a entrada ZIP {}: {}", i, e))
+            })?;
+            let entry_name = entry.name().map_err(|e| {
+                PyRuntimeError::new_err(format!("Error leyendo nombre de entrada: {}", e))
+            })?;
+            let name = entry_name.to_string();
+            let mut buf = Vec::with_capacity(entry.size() as usize);
+            entry.read_to_end(&mut buf).map_err(|e| {
+                PyIOError::new_err(format!("Error leyendo entrada '{}': {}", name, e))
+            })?;
+            raw_pngs.push((name, buf));
+        }
 
-        let arr = ArrayD::from_shape_vec(IxDyn(&shape), img.data).map_err(|e| {
-            PyRuntimeError::new_err(format!(
-                "Error convirtiendo array para '{}': {:?}",
-                img.name, e
-            ))
-        })?;
+        let decoded_results: Result<Vec<DecodedImage>, String> = py.allow_threads(|| {
+            raw_pngs
+                .into_par_iter()
+                .map(|(name, raw_bytes)| {
+                    let (width, height, channels, data) = decode_png_to_f32(&raw_bytes)?;
+                    Ok(DecodedImage {
+                        name,
+                        width,
+                        height,
+                        channels,
+                        data,
+                    })
+                })
+                .collect()
+        });
 
-        let py_arr = arr.into_pyarray(py);
-        dict.set_item(img.name, py_arr)?;
+        let decoded_images = decoded_results.map_err(PyRuntimeError::new_err)?;
+        for img in decoded_images {
+            let shape = if img.channels == 1 {
+                vec![img.height, img.width]
+            } else {
+                vec![img.height, img.width, img.channels]
+            };
+
+            let arr = ArrayD::from_shape_vec(IxDyn(&shape), img.data).map_err(|e| {
+                PyRuntimeError::new_err(format!(
+                    "Error convirtiendo array para '{}': {:?}",
+                    img.name, e
+                ))
+            })?;
+
+            let py_arr = arr.into_pyarray(py);
+            dict.set_item(img.name, py_arr)?;
+        }
     }
 
     Ok((manifest_json, dict))

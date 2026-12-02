@@ -595,6 +595,7 @@ def run_composition_and_layers_stage(
     is_dragging_antihalo: bool,
     abort_flag: Optional[Callable[[], bool]],
     global_stats: Optional[Dict[str, float]],
+    use_layer_cache: bool = True,
 ) -> Optional[Tuple[np.ndarray, np.ndarray, Optional[np.ndarray], Optional[np.ndarray]]]:
     """Etapas 13-16: capa de estrellas, capas/máscaras locales, USM, ondículas, anti-halo y manchas."""
     # 13. Preparación de la capa de estrellas para composición
@@ -650,6 +651,7 @@ def run_composition_and_layers_stage(
             full_image_shape=full_shape,
             fast_draft=is_scrubbing,
             abort_flag=abort_flag,
+            use_cache=use_layer_cache,
         )
         if res_layers is None:
             return None
