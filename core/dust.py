@@ -8,10 +8,16 @@ Inspired by Lightcraft's classical computer vision pipeline:
 """
 from __future__ import annotations
 
+from collections import OrderedDict
+import hashlib
 import math
+import threading
 from typing import List, Dict, Tuple, Optional, Any, Union
 import numpy as np
 import cv2
+
+_DUST_HP_CACHE: OrderedDict = OrderedDict()
+_DUST_HP_LOCK = threading.Lock()
 
 
 def _to_luma(img: np.ndarray) -> np.ndarray:
@@ -439,26 +445,39 @@ def visualize_dust_spots(
 ) -> np.ndarray:
     """Generate a high-pass diagnostic view where sensor dust spots and specks stand out as white dots on black.
 
-    'Visualize Spots (A)' inspection mode.
+    'Visualize Spots (A)' inspection mode. Caches high-pass map (|luma - blurred|) across threshold changes.
     """
     if img is None or img.size == 0:
         return img
 
     h, w = img.shape[:2]
     long_edge = float(max(w, h))
+    sy = max(1, h // 16)
+    sx = max(1, w // 16)
+    sig = hashlib.blake2b(np.ascontiguousarray(img[::sy, ::sx]).tobytes(), digest_size=16).digest()
+    cache_key = (img.shape, str(img.dtype), sig)
 
-    luma = _to_luma(img)
+    with _DUST_HP_LOCK:
+        high_pass = _DUST_HP_CACHE.get(cache_key)
+        if high_pass is not None:
+            _DUST_HP_CACHE.move_to_end(cache_key)
 
-    # Blur radius of spot inspection view (fraction of long edge)
-    spot_sigma = max(2.0, 0.008 * long_edge)
-    ksize = int(math.ceil(spot_sigma * 4.0)) | 1
-    blurred = cv2.GaussianBlur(luma, (ksize, ksize), spot_sigma)
+    if high_pass is None:
+        luma = _to_luma(img)
+        spot_sigma = max(2.0, 0.008 * long_edge)
+        ksize = int(math.ceil(spot_sigma * 4.0)) | 1
+        blurred = cv2.GaussianBlur(luma, (ksize, ksize), spot_sigma)
+        high_pass = np.abs(luma - blurred)
+        with _DUST_HP_LOCK:
+            _DUST_HP_CACHE[cache_key] = high_pass
+            _DUST_HP_CACHE.move_to_end(cache_key)
+            while len(_DUST_HP_CACHE) > 2:
+                _DUST_HP_CACHE.popitem(last=False)
 
     # Threshold mapping: 100 shows faintest specks, 0 only strong ones
     k = 1.0 - np.clip(threshold, 0.0, 100.0) / 100.0
     thr = float(0.005 + 0.15 * (k * k))
 
-    high_pass = np.abs(luma - blurred)
     binary = (high_pass > thr).astype(np.float32)
 
     # Return 3-channel RGB image in float32 [0..1]

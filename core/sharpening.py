@@ -14,6 +14,15 @@ import astroloom_rs
 HAS_RUST = True
 
 
+def _extract_sharpening_luma(image: np.ndarray) -> np.ndarray:
+    """Extrae luminancia 2D contigua en float32 [0.0, 1.0] para máscaras y enfoque USM."""
+    if image.ndim == 3 and image.shape[2] >= 3:
+        luma = 0.299 * image[..., 0] + 0.587 * image[..., 1] + 0.114 * image[..., 2]
+    else:
+        luma = image.squeeze() if image.ndim == 3 else image
+    return np.ascontiguousarray(np.clip(luma, 0.0, 1.0), dtype=np.float32)
+
+
 def compute_edge_mask(
     image: np.ndarray,
     masking: float = 0.0,
@@ -21,6 +30,7 @@ def compute_edge_mask(
     stars_mask: Optional[np.ndarray] = None,
     scope: str = "ground",
     global_p99: Optional[float] = None,
+    precomputed_luma: Optional[np.ndarray] = None,
 ) -> np.ndarray:
     """
     Calcula un mapa de ponderación de bordes [0.0, 1.0] basado en gradientes espaciales.
@@ -39,13 +49,11 @@ def compute_edge_mask(
     if image is None:
         raise ValueError("image cannot be None")
 
-    # 1. Extracción de luminancia perceptiva ITU-R BT.709
-    if image.ndim == 3 and image.shape[2] >= 3:
-        luma = 0.299 * image[..., 0] + 0.587 * image[..., 1] + 0.114 * image[..., 2]
+    # 1. Extracción de luminancia (reutilizable si ya se calculó para USM)
+    if precomputed_luma is not None:
+        luma = np.ascontiguousarray(precomputed_luma, dtype=np.float32)
     else:
-        luma = image.squeeze() if image.ndim == 3 else image
-
-    luma = np.ascontiguousarray(np.clip(luma, 0.0, 1.0), dtype=np.float32)
+        luma = _extract_sharpening_luma(image)
     h, w = luma.shape[:2]
 
     # 2. Detección de gradientes horizontales y verticales
@@ -105,6 +113,7 @@ def apply_unsharp_mask(
     radius: float = 1.0,
     detail: float = 25.0,
     edge_mask: Optional[np.ndarray] = None,
+    precomputed_luma: Optional[np.ndarray] = None,
 ) -> np.ndarray:
     """
     Aplica una máscara de enfoque selectiva basada en luminancia.
@@ -123,12 +132,12 @@ def apply_unsharp_mask(
         return image
 
     is_rgb = image.ndim == 3 and image.shape[2] >= 3
-    if is_rgb:
-        luma = 0.299 * image[..., 0] + 0.587 * image[..., 1] + 0.114 * image[..., 2]
+    if precomputed_luma is not None:
+        luma = np.ascontiguousarray(precomputed_luma, dtype=np.float32)
+    elif is_rgb:
+        luma = np.ascontiguousarray(0.299 * image[..., 0] + 0.587 * image[..., 1] + 0.114 * image[..., 2], dtype=np.float32)
     else:
-        luma = image.squeeze() if image.ndim == 3 else image
-
-    luma = np.ascontiguousarray(luma, dtype=np.float32)
+        luma = np.ascontiguousarray(image.squeeze() if image.ndim == 3 else image, dtype=np.float32)
     h, w = luma.shape[:2]
 
     # Componente paso-bajo gaussiana

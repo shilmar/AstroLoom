@@ -9,7 +9,7 @@ from typing import Optional
 import numpy as np
 import astroloom_rs
 
-from core.stretch import manual_stretch
+from core.stretch import manual_stretch, adjust_contrast
 from core.ghs import compute_ghs_lut
 
 HAS_RUST = True
@@ -39,12 +39,12 @@ def compute_combined_stf_lut(
     ghs_bp: float = 0.0,
     curve_lut_rgb: Optional[np.ndarray] = None,
     contrast: float = 0.0,
-    contrast_pivot: float = 0.5,
+    contrast_pivot: Optional[float] = None,
     lut_size: int = 65536
 ) -> np.ndarray:
     """
     Compone en una sola Look-Up Table (LUT) 1D de 16 bits (65.536 valores) las etapas
-    de estirado (MTF o GHS), curva tonal spline RGB y contraste.
+    de estirado (MTF o GHS), curva tonal spline RGB y contraste sigmoidal.
     """
     x = np.linspace(0.0, 1.0, lut_size, dtype=np.float32)
 
@@ -63,8 +63,6 @@ def compute_combined_stf_lut(
         y = np.interp(y, c_x, curve_lut_rgb).astype(np.float32)
 
     if abs(contrast) > 1e-4:
-        factor = float(np.tan((contrast + 1.0) * (np.pi / 4.0)))
-        diff = y - contrast_pivot
-        y = np.clip(contrast_pivot + diff * factor, 0.0, 1.0)
+        y = adjust_contrast(y, contrast=float(contrast), pivot=contrast_pivot, fast_draft=False)
 
     return (np.clip(y, 0.0, 1.0) * 255.0).astype(np.uint8)

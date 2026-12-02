@@ -503,9 +503,10 @@ def run_spatial_stage(
         return None
 
     # 11. Efecto Orton y Resplandor de Polvo Galáctico
-    has_active_starless = image_starless is not None and mask_layers is not None and len(mask_layers) > 0
+    # Cuando StarNet está activo (image_starless is not None), Orton ya se aplicó en
+    # process_starless_base_array (evitando doble aplicación cuando mask_layers es None/vacío).
     orton_strength = state.orton_strength / 100.0
-    if orton_strength > 1e-4 and not has_active_starless:
+    if orton_strength > 1e-4 and image_starless is None:
         orig_h_ort, orig_w_ort = stretched.shape[:2]
         if is_scrubbing and max(orig_w_ort, orig_h_ort) > 800:
             scale_ort = 800.0 / float(max(orig_w_ort, orig_h_ort))
@@ -545,10 +546,11 @@ def run_spatial_stage(
         return None
 
     # 12. Filtro Difusor y Realce de Constelaciones
+    has_active_starless_layers = image_starless is not None and mask_layers is not None and len(mask_layers) > 0
     star_diff_strength = state.star_diff_strength / 100.0
     sd_modes = ["screen", "soft_light", "additive"]
     sd_mode = sd_modes[state.star_diff_mode_idx] if 0 <= state.star_diff_mode_idx < len(sd_modes) else "screen"
-    if star_diff_strength > 1e-4 and not has_active_starless:
+    if star_diff_strength > 1e-4 and not has_active_starless_layers:
         orig_h_sd, orig_w_sd = stretched.shape[:2]
         if is_scrubbing and max(orig_w_sd, orig_h_sd) > 800:
             scale_sd = 800.0 / float(max(orig_w_sd, orig_h_sd))
@@ -657,7 +659,7 @@ def run_composition_and_layers_stage(
     sharp_amt = getattr(state, "sharp_amount", 0)
     sharp_preview = getattr(state, "sharp_mask_preview", False)
     if sharp_amt > 0 or sharp_preview:
-        from core.sharpening import compute_edge_mask, apply_unsharp_mask
+        from core.sharpening import compute_edge_mask, apply_unsharp_mask, _extract_sharpening_luma
         scope_names = ["ground", "sky_starless", "global"]
         scope_idx = getattr(state, "sharp_scope_idx", 0)
         scope = scope_names[scope_idx] if 0 <= scope_idx < len(scope_names) else "ground"
@@ -666,6 +668,7 @@ def run_composition_and_layers_stage(
             if (scope == "sky_starless" and image_stars is not None)
             else None
         )
+        shared_luma = _extract_sharpening_luma(stretched)
         edge_mask = compute_edge_mask(
             stretched,
             masking=float(getattr(state, "sharp_masking", 0)),
@@ -673,16 +676,23 @@ def run_composition_and_layers_stage(
             stars_mask=star_mask_ref,
             scope=scope,
             global_p99=(float(global_stats["edge_p99"]) if (global_stats and "edge_p99" in global_stats) else None),
+            precomputed_luma=shared_luma,
         )
         if sharp_preview:
             stretched = np.repeat(edge_mask[..., np.newaxis], 3, axis=2)
         else:
+            raw_luma = (
+                shared_luma
+                if (float(np.min(stretched)) >= 0.0 and float(np.max(stretched)) <= 1.0)
+                else None
+            )
             stretched = apply_unsharp_mask(
                 stretched,
                 amount=float(sharp_amt),
                 radius=float(getattr(state, "sharp_radius", 10)) / 10.0,
                 detail=float(getattr(state, "sharp_detail", 25)),
                 edge_mask=edge_mask,
+                precomputed_luma=raw_luma,
             )
 
     # 14c. Realce Multiescala por Ondículas (À-Trous B3-Spline)

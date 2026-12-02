@@ -2,7 +2,7 @@
 
 **Fecha de auditoría:** 2026-12-02  
 **Alcance revisado:** `gui/tab_developer.py`, `gui/developer/*`, `gui/canvas.py`, `gui/widgets/mask_layers*`, `gui/dialog_presets.py`, `core/*` asociados al Revelado y kernels Rust `astroloom_rs/src/*`.  
-**Estado de progreso:** Bloque 1 (**Desbloqueo del hilo UI Qt**) completado en 1A, 1B, 1C, núcleo 1D, `_do_save_project` y `_detect_horizon_from_image` en capa ráster. **Bloque 2A** (caché estable, hitos `linear`/`graded` en teselas, `pad_margin` dinámico y eliminación de copias `uint16` ansiosas) completado y verificado.
+**Estado de progreso:** Bloque 1 (**Desbloqueo del hilo UI Qt**) completado (1A–1D excepto 3 puntos diferidos). **Bloque 2A** y **Bloque 2B** completados y verificados; **Bloque 2C** (kernels Rust + deconvolución/LP/PCC) listo para abordar.
 
 ---
 
@@ -175,8 +175,8 @@ Mediciones realizadas sin modificar el código de producción mediante script di
 | Subbloque | Objetivo concreto | Archivos principales | Estado |
 |---|---|---|---|
 | **2A** | Estabilizar claves `key_pre_lp` / `key_stars` (sin invalidación espuria por `id(target_img)`), eliminar copia muerta `_cache_ms_stars_u16` y diferir `_cache_ms_linear_u16` a evaluación perezosa en `_get_lut_source_u16`, unificar actualización de hitos (`_store_preview_milestones`), añadir hitos `linear` y `graded` a `render_single_tile` / `_build_tile_context`, y ajustar `compute_tile_pad_margin` dinámico (`0..192 px`) | `gui/developer/render_engine.py`, `gui/developer/tile_engine.py`, `gui/tab_developer.py` | **Completado** |
-| **2B** | Alinear fórmula sigmoide de `compute_combined_stf_lut` (`core/display_transfer.py`) con `adjust_contrast`, corregir doble Orton cuando `mask_layers=None`, compartir luminancia 2D en `Spatial` y cachear `(luma - blurred)` en `visualize_dust_spots` | `core/display_transfer.py`, `gui/developer/pipeline_stages.py`, `core/dust.py` | **Pendiente (siguiente)** |
-| **2C** | Cancelación interna + TLS en deconvolución R-L Rust (`deconv.rs` / `core/deconvolution.py`), kernel Rust para contaminación lumínica (`core/light_pollution.py`) y optimización `select_nth_unstable` / fuera de GIL en PCC / filtros (`core/pcc.py`, `astroloom_rs`) | `astroloom_rs/src/*`, `core/deconvolution.py`, `core/light_pollution.py`, `core/pcc.py` | **Pendiente** |
+| **2B** | Alinear fórmula sigmoide de `compute_combined_stf_lut` (`core/display_transfer.py`) con `adjust_contrast`, corregir doble Orton cuando `mask_layers=None`, compartir luminancia 2D en USM (`core/sharpening.py` + `pipeline_stages.py`) y cachear `(luma - blurred)` en `visualize_dust_spots` (`core/dust.py`) | `core/display_transfer.py`, `core/sharpening.py`, `gui/developer/pipeline_stages.py`, `core/dust.py` | **Completado** |
+| **2C** | Cancelación interna + TLS en deconvolución R-L Rust (`deconv.rs` / `core/deconvolution.py`), kernel Rust para contaminación lumínica (`core/light_pollution.py`) y optimización `select_nth_unstable` / fuera de GIL en PCC / filtros (`core/pcc.py`, `astroloom_rs`) | `astroloom_rs/src/*`, `core/deconvolution.py`, `core/light_pollution.py`, `core/pcc.py` | **Pendiente (siguiente)** |
 
 ### Detalle de cambios aplicados en Subbloque 2A
 1. **`gui/developer/render_engine.py` & `gui/tab_developer.py`:**
@@ -187,3 +187,13 @@ Mediciones realizadas sin modificar el código de producción mediante script di
    - `TileContext` y `_build_tile_context` incorporan `stretch_key` y `graded_key` (incluyendo `dust_visualize`, `gnd_dn_val` e identidad AI de suelo) y `render_single_tile` reutiliza hitos `spatial`, `graded`, `stretch` y `linear` para omitir `run_linear_stage` y `run_tone_and_contrast_stage` al cambiar sliders tardíos.
    - `compute_tile_pad_margin` escala dinámicamente desde `0 px` (renders puramente pixel-a-pixel), `32 px` (sharpen/claridad/deconv/denoise/capas locales con blur o claridad), `64 px` (dehaze/ondículas/dust_visualize) hasta `[48, 192] px` (`2.0 * radius`) para Orton/StarDiff.
 3. **Pruebas:** Nuevo archivo de pruebas `tests/test_developer_phase2a.py` (conversión perezosa LUT `uint16`, claves estables `key_pre_lp`, hitos `linear`/`graded` en teselas y `pad_margin` dinámico sin costuras).
+
+### Detalle de cambios aplicados en Subbloque 2B
+1. **`core/display_transfer.py`:**
+   - `compute_combined_stf_lut` usa `adjust_contrast(..., pivot=contrast_pivot)` (sigmoide normalizada con pivote `0.35` por defecto, idéntica a `adjust_contrast` y `adjust_contrast_masked_rs`), eliminando la divergencia visual de hasta `0.394` al soltar el deslizador de contraste.
+2. **`gui/developer/pipeline_stages.py` & `core/sharpening.py`:**
+   - Etapa 11 (Orton) se omite siempre que `image_starless is not None` porque `process_starless_base_array` ya aplicó Orton sobre Starless, corrigiendo la doble aplicación cuando `mask_layers` es `None` o vacío (incluyendo exportación PSD `_render_starless`).
+   - `_extract_sharpening_luma` / `precomputed_luma` comparten la extracción de luminancia 2D entre `compute_edge_mask` y `apply_unsharp_mask` (etapa 14b).
+3. **`core/dust.py`:**
+   - `visualize_dust_spots` cachea `|luma - blurred|` (LRU de 2 entradas protegido por `Lock` con hash blake2b submuestreado), evitando recalcular `_to_luma` y `GaussianBlur` al ajustar el umbral de inspección.
+4. **Pruebas:** Nuevo archivo de pruebas `tests/test_developer_phase2b.py`.
