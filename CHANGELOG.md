@@ -3,6 +3,35 @@
 Todas las novedades, mejoras y correcciones notables de **AstroLoom** (anteriormente *Apilator*) se documentan en este archivo.
 El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/) y este proyecto se adhiere a [Semantic Versioning](https://semver.org/lang/es/).
 
+## [0.20.1] - 2026-12-02
+
+### Añadido
+* **Kernels Nativos en Rust para Contaminación Lumínica, PCC y Deconvolución RGB (`astroloom_rs/src/developer.rs`, `photometry.rs`, `deconv.rs`):**
+  - Añadidos `apply_parametric_light_pollution_rs` (`562.9 ms → 31.4 ms` en 24 MP), `estimate_background_median_mad_rs` mediante `select_nth_unstable` (`243.3 ms → 13.1 ms` en PCC) y `richardson_lucy_deconv_rgb_rs` compartiendo un único `Fft2dConvolver` entre R, G y B.
+* **Streaming por Micro-Lotes en StarNet ONNX (`astroloom_rs/src/ai_preprocessing.rs`, `core/starnet_onnx.py`):**
+  - Añadidas `prepare_starnet_stream_rs`, `extract_starnet_tile_batch_rs` y `write_starnet_tile_batch_inplace_rs` manteniendo intactas las funciones batch previas.
+
+### Modificado
+* **Desbloqueo del Hilo UI Qt en el Revelador (`gui/developer/`, `gui/widgets/mask_layers/`, `gui/dialog_presets.py`):**
+  - Preprocesado Starless movido a `PipelineWorker`; refinado inmediato asíncrono tras soltar deslizadores, controles y gradientes; histogramas de capa muestreados a `256 px` con debounce de `80 ms`; y ejecución en `CallableTaskWorker` para ABE/RBF, Auto-PSF, pincel, horizonte IA/ráster, guardado `.devloom`, exportación y miniaturas de presets.
+* **Estabilidad de Cachés, Exactitud Matemática y Zoom 1:1 (`gui/developer/`, `core/display_transfer.py`, `core/sharpening.py`, `core/dust.py`):**
+  - Claves estables (`key_pre_lp`, `key_stars`), LUT `uint16` perezosa, milestones `linear`/`graded` en `tile_engine.py`, margen dinámico de tesela (`0..192 px`), alineación exacta de sigmoide en `compute_combined_stf_lut` (`pivot=0.35`, error máximo `0.3943 → 0.0044`), luminancia 2D compartida en USM y caché de `visualize_dust_spots`.
+* **Paralelización ONNX y Exportación PSD (`core/starnet_onnx.py`, `core/ai_denoise.py`, `gui/developer/io_project_manager.py`):**
+  - Micro-lotes `batch_size=4` (con fallback a `batch=1`) en StarNet y NAFNet ONNX, solapamiento de acumulación Hann en NAFNet y reutilización de hitos `shared_spatial`/`proc_sl` al exportar PSD.
+* **Reducción del Consumo de RAM (`core/mask_layers.py`, `astroloom_rs/src/project_codec.rs`, `gui/developer/`):**
+  - `_SUBCOMPOSITE_CACHE` (`256 MiB`) y `_REFINED_MASK_CACHE` (`96 MiB`) convertidas a `OrderedDict` LRU con clave reforzada (`_array_cache_token`) y bypass en exportación full-res.
+  - Codec `.devloom` en lotes acotados (`DEVLOOM_CODEC_BATCH = 2`) con streaming PNG por filas (`-1447.7 MB` de pico WorkingSet en 24 MP), streaming StarNet ONNX (`528 MB` / `~2.1 GB` en 2× → `12 MB`), *Copy-on-Write* en `raw_linear_starless` y `ResolutionPyramid(max_levels=3)`.
+* **Sistema de Tokens de Tema y Feedback en Barra de Progreso (`gui/`):**
+  - Migración completa de colores, diálogos y widgets a tokens de tema e iconos SVG, fuente base `12 px`, paneles laterales colapsables a `340 px` y sustitución de modales de guardado/exportación/avisos por mensajes en barra de estado/progreso.
+* **Sincronización de Versión (`v0.20.1`):**
+  - Actualizada la versión a `0.20.1` en `core/__init__.py`, `astroloom_rs` (`Cargo.toml`, `Cargo.lock`, `pyproject.toml`), `packaging/AstroLoom.iss` y documentación.
+
+### Corregido
+* **Exportación PSD Multicapa y Orton (`core/psd_export.py`, `gui/developer/pipeline_stages.py`):**
+  - Corregido el orden de capas UI → PSD respetando capas intercaladas (`Fondo Starless`, `Suelo`, `Estrellas`), restauradas las máscaras algorítmicas (`compute_effective_layer_mask`), eliminado el doble estirado mediante lienzo acumulado (`running_canvas`) y corregida la doble aplicación de Orton cuando `image_starless` está presente.
+* **Estabilidad de Eventos Qt (`gui/widgets/mask_layers/common.py`):**
+  - Protegido `_GroupBoxResetPositioner.eventFilter` frente a eventos tardíos durante el cierre de widgets.
+
 ## [0.20.0] - 2026-12-01
 
 ### Añadido

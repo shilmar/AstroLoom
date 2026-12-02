@@ -142,8 +142,8 @@ class RenderMixin:
 
         h, w = self.image_32bit.shape[:2]
 
-        # Pirámides de resolución multi-escala (Level 1: <=1600px Preview, Level 2: <=800px Draft 60 FPS)
-        self.pyramid_image = ResolutionPyramid(self.image_32bit, max_preview_dim=1600, max_levels=4)
+        # Pirámides de resolución multi-escala (Level 1: <=1600px Preview, Level 2: <=1000px Draft 60 FPS)
+        self.pyramid_image = ResolutionPyramid(self.image_32bit, max_preview_dim=1600, max_levels=3)
         self.preview_proxy = self.pyramid_image.preview
         self.draft_proxy = self.pyramid_image.draft
 
@@ -151,7 +151,7 @@ class RenderMixin:
         dh, dw = self.draft_proxy.shape[:2]
 
         if self.image_starless is not None:
-            self.pyramid_starless = ResolutionPyramid(self.image_starless, max_preview_dim=1600, max_levels=4)
+            self.pyramid_starless = ResolutionPyramid(self.image_starless, max_preview_dim=1600, max_levels=3)
             p_sl = self.pyramid_starless.preview
             d_sl = self.pyramid_starless.draft
             if p_sl.shape[:2] != (ph, pw):
@@ -161,7 +161,7 @@ class RenderMixin:
             self.proxy_starless = np.ascontiguousarray(p_sl, dtype=np.float32)
             self.draft_starless = np.ascontiguousarray(d_sl, dtype=np.float32)
 
-            self.pyramid_stars = ResolutionPyramid(self.image_stars, max_preview_dim=1600, max_levels=4)
+            self.pyramid_stars = ResolutionPyramid(self.image_stars, max_preview_dim=1600, max_levels=3)
             p_st = self.pyramid_stars.preview
             d_st = self.pyramid_stars.draft
             if p_st.shape[:2] != (ph, pw):

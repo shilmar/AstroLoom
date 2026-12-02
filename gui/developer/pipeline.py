@@ -32,7 +32,7 @@ class ResolutionPyramid:
     - Level 3: Thumbnail scale (max_dim <= 400 px) for thumbnails & histograms.
     """
 
-    def __init__(self, full_res_image: np.ndarray, max_preview_dim: int = 1600, max_levels: int = 4):
+    def __init__(self, full_res_image: np.ndarray, max_preview_dim: int = 1600, max_levels: int = 3):
         if full_res_image is None:
             raise ValueError("full_res_image cannot be None")
         self.levels: List[np.ndarray] = [full_res_image]

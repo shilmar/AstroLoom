@@ -4,7 +4,7 @@
 
 **Suite y Estación de Trabajo Integral para Astrofotografía de Paisaje, Cielo Profundo y Eventos Astronómicos**
 
-[![Version](https://img.shields.io/badge/version-v0.20.0-blue.svg)](https://github.com/shilmar/AstroLoom/releases)
+[![Version](https://img.shields.io/badge/version-v0.20.1-blue.svg)](https://github.com/shilmar/AstroLoom/releases)
 [![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12%20%7C%203.13-blue)](https://www.python.org/)
 [![Rust](https://img.shields.io/badge/rust-2021%20edition-orange.svg)](https://www.rust-lang.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
@@ -47,6 +47,22 @@ Impulsada por una arquitectura híbrida que combina una interfaz gráfica reacti
 | **5. Startrails** | Circumpolares continuas o efecto cometa en streaming $O(1)$, supresión automática de satélites y aviones, relleno de pausas (*gap filling*), recuperación cromática de estrellas y exportación de vídeo 4K. |
 | **6. Lluvias de Meteoros** | Detección algorítmica de bólidos, cribado en galería interactiva, filtros anti-aviones/satélites y reproyección al radiante celeste con flujo neto. |
 | **7. Panorámicas (Mosaicos)** | Cosido 2D multifila de ultra-alta resolución, alineación por asterismos en Rust (<2 ms), fusión híbrida *Dual-Zone* (árboles nítidos sin efecto fantasma) y auto-recorte rectangular $O(H \times W)$. |
+
+---
+
+## 🚀 Novedades de la Versión v0.20.1
+
+* **Fluidez Total en UI y Pipeline Asíncrono del Revelador (`gui/developer/`, `gui/widgets/mask_layers/`):**
+  - Preprocesado y composición Starless movidos al worker en segundo plano (`PipelineWorker`), refinamiento inmediato no bloqueante al soltar deslizadores, histogramas de capa desacoplados (`256 px` + debounce) y tareas pesadas (ABE/RBF, Auto-PSF, horizonte IA/ráster, guardado `.devloom` y exportación) en `CallableTaskWorker`.
+  - Diálogos modales de exportación, guardado y avisos sustituidos por retroalimentación directa en barra de progreso y estado; interfaz unificada con tokens de tema, iconos SVG, fuente base `12 px` y paneles colapsables.
+* **Kernels Rust Acelerados y Paralelización ONNX/RGB (`astroloom_rs`, `core/`):**
+  - Nuevos kernels Rayon en Rust para contaminación lumínica paramétrica (`~20×` más rápido en 24 MP), estimación mediana/MAD en PCC (`~18.6×` más rápido), deconvolución RGB compartiendo plan FFT 2D (`richardson_lucy_deconv_rgb_rs`) y buffers *scratch* reutilizados por hilo.
+  - Inferencia ONNX por micro-lotes (`batch_size=4` con fallback automático a `1`) en StarNet++ v2 y NAFNet Denoise con solapamiento Hann en paralelo.
+* **Reducción Drástica de RAM (`core/mask_layers.py`, `project_codec.rs`, `starnet_onnx.py`):**
+  - Cachés de máscaras y subcomposición con presupuesto LRU en bytes (`256 MiB` / `96 MiB`) y bypass en exportación full-res (`-1.1 GB` retenidos en 24 MP).
+  - Codec `.devloom` por lotes acotados y streaming PNG por filas (`-1.45 GB` de pico al guardar 4 capas 24 MP), streaming por micro-lotes en StarNet ONNX (`528 MB` / `~2.1 GB` → **`12 MB`**), *Copy-on-Write* en `raw_linear_starless` y `ResolutionPyramid(max_levels=3)`.
+* **Exportación PSD Multicapa Corregida (`core/psd_export.py`):**
+  - Restaurado el orden correcto de capas intercaladas (`Fondo Starless`, `Suelo`, `Estrellas` y máscaras), incluidas máscaras algorítmicas y lienzo acumulado sin doble exposición ni doble Orton.
 
 ---
 

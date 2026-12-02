@@ -1,9 +1,9 @@
 ; packaging/AstroLoom.iss - Instalador Inno Setup 6 para AstroLoom (one-dir, por usuario)
 ; Compilar tras `pyinstaller --clean Astroloom.spec`:
-;   iscc /DMyAppVersion=0.20.0 packaging\AstroLoom.iss
+;   iscc /DMyAppVersion=0.20.1 packaging\AstroLoom.iss
 
 #ifndef MyAppVersion
-  #define MyAppVersion "0.20.0"
+  #define MyAppVersion "0.20.1"
 #endif
 
 #define MyAppName "AstroLoom"

@@ -160,7 +160,8 @@ class AIWorkersMixin:
             stars_img = stars_img * mask_3d
 
         self.image_starless = np.ascontiguousarray(starless_img, dtype=np.float32)
-        self.raw_linear_starless = self.image_starless.copy()
+        # Copy-on-Write: no duplicar hasta activar estirado adaptativo (ahorra 275-687 MB)
+        self.raw_linear_starless = None
         self.starless_is_stretched = False
         self.image_stars = np.ascontiguousarray(stars_img, dtype=np.float32)
         self._cache_starless_ai = None
@@ -646,11 +647,9 @@ class AIWorkersMixin:
         self.redo_stack.clear()
         self._update_undo_redo_buttons()
 
-        # Usar la base lineal virgen para garantizar idempotencia estadística
-        src = getattr(self, "raw_linear_starless", None)
-        if src is None:
-            src = self.image_starless.copy()
-            self.raw_linear_starless = src.copy()
+        # Usar la base lineal virgen para garantizar idempotencia estadística (CoW si aún no se estiró)
+        prev_raw = getattr(self, "raw_linear_starless", None)
+        src = prev_raw if prev_raw is not None else self.image_starless
 
         # Leer parámetros configurados desde el gestor de capas
         params = self.mask_layers_widget.get_autostretch_params() if hasattr(self, 'mask_layers_widget') else {}
@@ -675,6 +674,8 @@ class AIWorkersMixin:
             unlinked=unlinked,
             feather_radius=feather_radius
         )
+        if prev_raw is None:
+            self.raw_linear_starless = self.image_starless
         self.image_starless = stretched_starless
         self.starless_is_stretched = True
         self._cache_starless_ai = None

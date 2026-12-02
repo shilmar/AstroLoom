@@ -1268,14 +1268,15 @@ class ProjectIOMixin:
                 on_progress(65, "Restaurando capas desacopladas de StarNet...")
                 self.image_starless = np.ascontiguousarray(sl_img, dtype=np.float32)
                 self.image_stars = np.ascontiguousarray(st_img, dtype=np.float32)
-                self.raw_linear_starless = np.ascontiguousarray(raw_sl_img, dtype=np.float32) if raw_sl_img is not None else self.image_starless.copy()
+                self.raw_linear_starless = np.ascontiguousarray(raw_sl_img, dtype=np.float32) if raw_sl_img is not None else None
                 self.starless_is_stretched = proj_data.get("starless_is_stretched", False)
 
                 # Si las capas StarNet difieren dimensionalmente de la imagen base cargada
                 # (por ejemplo, si se recortó la imagen en sesión antes de guardar el proyecto),
                 # reconstruimos la base lineal 32-bit exacta a partir de las capas desacopladas.
                 if self.image_32bit is None or self.image_32bit.shape[:2] != self.image_starless.shape[:2]:
-                    base_reconstructed = self.raw_linear_starless + self.image_stars
+                    raw_base = self.raw_linear_starless if self.raw_linear_starless is not None else self.image_starless
+                    base_reconstructed = raw_base + self.image_stars
                     self.image_32bit = np.clip(base_reconstructed, 0.0, 1.0).astype(np.float32)
                     self.canvas.set_native_image_size((self.image_32bit.shape[1], self.image_32bit.shape[0]))
                     self._is_cropped = True
