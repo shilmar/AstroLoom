@@ -2,7 +2,7 @@
 
 **Fecha de auditoría:** 2026-12-02  
 **Alcance revisado:** `gui/tab_developer.py`, `gui/developer/*`, `gui/canvas.py`, `gui/widgets/mask_layers*`, `gui/dialog_presets.py`, `core/*` asociados al Revelado y kernels Rust `astroloom_rs/src/*`.  
-**Estado de progreso:** Bloque 1 (**Desbloqueo del hilo UI Qt**) completado (1A–1D excepto 3 puntos diferidos). **Bloque 2 (2A, 2B y 2C)** completado y verificado; **Bloque 3 (Paralelización ONNX/PSD)** y **Bloque 4 (Consumo de RAM)** pendientes.
+**Estado de progreso:** Bloques 1, 2 (2A, 2B, 2C) y 3 (**Paralelización ONNX/PSD/RGB**) completados y verificados; queda únicamente el **Bloque 4 (Consumo de RAM)**.
 
 ---
 
@@ -209,3 +209,17 @@ Mediciones realizadas sin modificar el código de producción mediante script di
    - Paralelizadas copias y transposiciones internas de `suppress_cmos_banding_rs` con Rayon.
    - Protegido `_GroupBoxResetPositioner.eventFilter` frente a eventos tardíos durante destrucción Qt en `common.py`.
 4. **Pruebas:** Nuevo archivo de pruebas `tests/test_developer_phase2c.py`.
+
+---
+
+## 9. Plan de ataque y registro de cambios: Bloque 3 (Paralelización CPU, GPU/ONNX y PSD)
+
+1. **`gui/developer/io_project_manager.py` (Exportación PSD):**
+   - `_execute_export_job` solicita `return_milestones=True` al renderizar el compuesto principal PSD para reutilizar `shared_spatial` en `_render_base` / `_render_starless` cuando comparten imagen y máscara (`full_mask is None`).
+   - `_render_starless` reutiliza `proc_sl` ya calculado evitando duplicar `process_starless_base_array` full-res.
+2. **`astroloom_rs/src/deconv.rs` & `core/deconvolution.py` (Deconvolución RGB `luminance_only=False`):**
+   - Añadido `richardson_lucy_deconv_rgb_rs` compartiendo un único `Fft2dConvolver` (planes FFT + espectro PSF + buffers temporales) entre R, G y B sin contención Rayon ni triple pico de memoria FFT.
+3. **`core/starnet_onnx.py` & `core/ai_denoise.py` (Inferencia ONNX):**
+   - Soporte de micro-lotes (`batch_size=4`) cuando la entrada del grafo ONNX declara eje batch dinámico, con degradación automática e instantánea a `batch_size=1` si la sesión/DirectML rechaza `batch > 1`.
+   - En `_run_single_scale_tiled` (NAFNet), el post-procesado CPU (`np.transpose` + `accumulate_tile_hann_inplace_rs`) se solapa con la siguiente llamada `session.run` mediante `ThreadPoolExecutor(max_workers=1)` sin condiciones de carrera en los acumuladores.
+4. **Pruebas:** Nuevo archivo de pruebas `tests/test_developer_phase3.py`.

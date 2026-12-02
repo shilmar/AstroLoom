@@ -265,20 +265,32 @@ def run_starnet_onnx(
     log(f"Dividiendo imagen en {total_tiles} bloques ({tile_size}x{tile_size}, paso={stride}, margen={border}px)...")
 
     sess = _create_inference_session(path)
+    try:
+        in_shape = sess.get_inputs()[0].shape
+        supports_batch = bool(in_shape) and (in_shape[0] is None or isinstance(in_shape[0], str) or in_shape[0] == -1)
+    except Exception:
+        supports_batch = False
+    batch_size = 4 if supports_batch else 1
+
     # Reutilizar tiles_4d in-place para evitar duplicar el pico de RAM del tensor 4D
-    for tile_idx in range(total_tiles):
+    start = 0
+    while start < total_tiles:
         if cancel_check and cancel_check():
             log("Separación cancelada por el usuario.")
             raise InterruptedError("Operación cancelada por el usuario.")
 
-        in_batch = tiles_4d[tile_idx : tile_idx + 1]
+        end = min(total_tiles, start + batch_size)
+        in_batch = tiles_4d[start:end]
         try:
             out_batch = sess.run(None, {'x:0': in_batch})[0]
         except Exception as run_err:
+            if end - start > 1:
+                batch_size = 1
+                continue
             active_providers = sess.get_providers()
             if active_providers and active_providers[0] != "CPUExecutionProvider":
                 logger.warning(f"Error GPU en StarNet ({run_err}). Degradando a CPU...")
-                log("⚠️ VRAM insuficiente. Continuando separación en CPU...", tile_idx + 1, total_tiles)
+                log("⚠️ VRAM insuficiente. Continuando separación en CPU...", start + 1, total_tiles)
                 notify_gpu_fallback(f"StarNet v2 AI: {run_err}")
                 try:
                     del sess
@@ -288,10 +300,11 @@ def run_starnet_onnx(
                 out_batch = sess.run(None, {'x:0': in_batch})[0]
             else:
                 raise run_err
-        tiles_4d[tile_idx] = np.clip(out_batch[0], 0.0, 1.0)
+        tiles_4d[start:end] = np.clip(out_batch, 0.0, 1.0)
+        start = end
 
-        pct = int(((tile_idx + 1) / total_tiles) * 100)
-        log(f"Separando estrellas con StarNet v2 AI...\nBloque {tile_idx + 1} de {total_tiles} ({pct}%)", tile_idx + 1, total_tiles)
+        pct = int((start / total_tiles) * 100)
+        log(f"Separando estrellas con StarNet v2 AI...\nBloque {start} de {total_tiles} ({pct}%)", start, total_tiles)
 
     log("Recomponiendo imagen y revirtiendo estirado MTF en Rust...")
     final_starless = astroloom_rs.assemble_starnet_tiles_rs(

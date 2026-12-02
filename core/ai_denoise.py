@@ -303,18 +303,58 @@ def _run_single_scale_tiled(
         gc.collect()
         raise MemoryError("Memoria RAM insuficiente para asignar el acumulador de reducción de ruido NAFNet.")
 
+    from concurrent.futures import ThreadPoolExecutor
+
+    coords_list = [(y, x) for y in y_coords for x in x_coords]
+    try:
+        in_shape = session.get_inputs()[0].shape
+        supports_batch = bool(in_shape) and (in_shape[0] is None or isinstance(in_shape[0], str) or in_shape[0] == -1)
+    except Exception:
+        supports_batch = False
+    batch_size = 4 if supports_batch else 1
+
+    def _accumulate_batch(batch_out: np.ndarray, batch_coords: List[Tuple[int, int]]) -> None:
+        for b_idx, (by, bx) in enumerate(batch_coords):
+            out_tile = np.transpose(batch_out[b_idx], (1, 2, 0))
+            astroloom_rs.accumulate_tile_hann_inplace_rs(
+                accumulator_img,
+                accumulator_weights,
+                np.ascontiguousarray(out_tile, dtype=np.float32),
+                hann_win,
+                by,
+                bx,
+            )
+
     current_tile = 0
-    for y in y_coords:
-        for x in x_coords:
+    idx = 0
+    pending_acc = None
+    with ThreadPoolExecutor(max_workers=1) as acc_exec:
+        while idx < len(coords_list):
             if cancel_check and cancel_check():
+                if pending_acc is not None:
+                    pending_acc.result()
                 raise InterruptedError("Inferencia NAFNet cancelada por el usuario.")
 
-            tile_in = padded_img[y:y + tile_size, x:x + tile_size]
-            tensor_in = np.transpose(tile_in, (2, 0, 1))[np.newaxis, ...].astype(np.float32)
+            batch_coords = coords_list[idx : idx + batch_size]
+            if len(batch_coords) == 1:
+                by, bx = batch_coords[0]
+                tile_in = padded_img[by:by + tile_size, bx:bx + tile_size]
+                tensor_in = np.transpose(tile_in, (2, 0, 1))[np.newaxis, ...].astype(np.float32)
+            else:
+                tensor_in = np.stack(
+                    [np.transpose(padded_img[by:by + tile_size, bx:bx + tile_size], (2, 0, 1)) for by, bx in batch_coords],
+                    axis=0,
+                ).astype(np.float32)
 
             try:
                 outputs = session.run([output_name], {input_name: tensor_in})
             except Exception as run_err:
+                if len(batch_coords) > 1:
+                    batch_size = 1
+                    continue
+                if pending_acc is not None:
+                    pending_acc.result()
+                    pending_acc = None
                 active_providers = session.get_providers()
                 if active_providers and active_providers[0] != "CPUExecutionProvider" and model_path:
                     logger.warning(f"Error GPU en NAFNet ({run_err}). Degradando a CPU...")
@@ -324,7 +364,6 @@ def _run_single_scale_tiled(
                     gc.collect()
                     try:
                         session = _create_inference_session(model_path, use_cache=True, force_cpu=True)
-                        # Actualizar caché principal para que pasadas posteriores usen CPU directamente
                         set_cached_session(model_path, session, force_cpu=False)
                         input_name = session.get_inputs()[0].name
                         output_name = session.get_outputs()[0].name
@@ -336,16 +375,18 @@ def _run_single_scale_tiled(
                     import gc
                     gc.collect()
                     raise run_err
-            out_tile = outputs[0].squeeze(0)
-            out_tile = np.transpose(out_tile, (1, 2, 0))
 
-            astroloom_rs.accumulate_tile_hann_inplace_rs(
-                accumulator_img, accumulator_weights, np.ascontiguousarray(out_tile, dtype=np.float32), hann_win, y, x
-            )
+            if pending_acc is not None:
+                pending_acc.result()
+            pending_acc = acc_exec.submit(_accumulate_batch, outputs[0], batch_coords)
 
-            current_tile += 1
+            current_tile += len(batch_coords)
+            idx += len(batch_coords)
             if progress_callback and total_tiles_all > 0:
                 progress_callback(progress_offset + current_tile, total_tiles_all)
+
+        if pending_acc is not None:
+            pending_acc.result()
 
     if HAS_RUST_AI and hasattr(astroloom_rs, 'reconstruct_hann_tiling_rs'):
         clean_out = astroloom_rs.reconstruct_hann_tiling_rs(

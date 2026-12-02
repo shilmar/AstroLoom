@@ -58,6 +58,7 @@ fn astroloom_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(deconv::generate_moffat_psf_rs, m)?)?;
     m.add_function(wrap_pyfunction!(deconv::generate_gaussian_psf_rs, m)?)?;
     m.add_function(wrap_pyfunction!(deconv::richardson_lucy_deconv_rs, m)?)?;
+    m.add_function(wrap_pyfunction!(deconv::richardson_lucy_deconv_rgb_rs, m)?)?;
     m.add_function(wrap_pyfunction!(deconv::reconstruct_deconv_color_rs, m)?)?;
 
     // 6. Detección y Fusión de Lluvias de Meteoros - Prioridad 4 (core/meteors.py)

@@ -93,7 +93,14 @@ def _execute_export_job(job: Dict[str, Any], emit_progress) -> tuple[str, str, L
 
     emit_progress(18, "Renderizando compuesto base...")
 
-    def _run_pipe(target: np.ndarray, mask: Optional[np.ndarray], with_layers: bool) -> np.ndarray:
+    def _run_pipe(
+        target: np.ndarray,
+        mask: Optional[np.ndarray],
+        with_layers: bool,
+        *,
+        return_milestones: bool = False,
+        precomputed_spatial: Optional[np.ndarray] = None,
+    ):
         return apply_developer_pipeline(
             target_img=target,
             state=job["state"],
@@ -106,17 +113,23 @@ def _execute_export_job(job: Dict[str, Any], emit_progress) -> tuple[str, str, L
             is_preview=False,
             is_scrubbing=False,
             full_shape=(h_full, w_full),
+            precomputed_spatial_base=precomputed_spatial,
+            return_milestones=return_milestones,
             cached_ground_ai=job["cached_ground_ai"],
         )
-
-    processed = _run_pipe(full_base, full_mask, True)
-    emit_progress(35, "Compuesto listo")
 
     target_cs = job["target_cs"]
     icc_labels = {"srgb": "sRGB", "adobe": "Adobe RGB (1998)", "prophoto": "ProPhoto RGB"}
     icc_desc_str = icc_labels.get(target_cs, "sRGB")
 
     is_psd = (ext == '.psd') or ("Photoshop" in selected_filter and ext not in ['.tif', '.tiff', '.jpg', '.jpeg'])
+    shared_spatial = None
+    if is_psd:
+        processed, _, _, _, _, shared_spatial, _ = _run_pipe(full_base, full_mask, True, return_milestones=True)
+    else:
+        processed = _run_pipe(full_base, full_mask, True)
+    emit_progress(35, "Compuesto listo")
+
     if is_psd:
         from core.psd_export import export_developer_psd
 
@@ -124,7 +137,8 @@ def _execute_export_job(job: Dict[str, Any], emit_progress) -> tuple[str, str, L
         logs.append("[PSD] Preparando capas reveladas y estiradas en 16-bit...")
 
         def _render_base():
-            return _run_pipe(base_img, None, False)
+            spt = shared_spatial if (sl_img is None and full_mask is None) else None
+            return _run_pipe(base_img, None, False, precomputed_spatial=spt)
 
         def _render_ground():
             if clean_m is not None and full_mask is not None:
@@ -133,18 +147,22 @@ def _execute_export_job(job: Dict[str, Any], emit_progress) -> tuple[str, str, L
 
         def _render_starless():
             if sl_img is not None:
-                starless_full, _, _ = process_starless_base_array(
-                    sl_img,
-                    full_mask,
-                    is_full_res=True,
-                    is_draft=False,
-                    crop_rect=None,
-                    full_shape=(h_full, w_full),
-                    cached_starless_ai=job["cached_starless_ai"],
-                    starless_ai_enabled=job["starless_ai_enabled"],
-                    **job["starless_params"],
-                )
-                return _run_pipe(starless_full, full_mask, False)
+                if raw_mask_3d is None and full_mask is None:
+                    starless_full = proc_sl
+                else:
+                    starless_full, _, _ = process_starless_base_array(
+                        sl_img,
+                        full_mask,
+                        is_full_res=True,
+                        is_draft=False,
+                        crop_rect=None,
+                        full_shape=(h_full, w_full),
+                        cached_starless_ai=job["cached_starless_ai"],
+                        starless_ai_enabled=job["starless_ai_enabled"],
+                        **job["starless_params"],
+                    )
+                spt = shared_spatial if (starless_full is full_base and full_mask is None) else None
+                return _run_pipe(starless_full, full_mask, False, precomputed_spatial=spt)
             return None
 
         def _render_stars():

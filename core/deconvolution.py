@@ -260,7 +260,42 @@ def richardson_lucy_deconvolve(
             callback_interval=2,
         )
 
-    if work_channel.ndim == 3:
+    if work_channel.ndim == 3 and hasattr(astroloom_rs, "richardson_lucy_deconv_rgb_rs"):
+        if abort_flag and abort_flag():
+            raise InterruptedError("Deconvolución cancelada por el usuario.")
+
+        work_3d = np.ascontiguousarray(work_channel, dtype=np.float32)
+        if deringing > 0.0 and np.any(work_3d > 0.65):
+            k_star = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+            sm_3d = np.ascontiguousarray(
+                np.stack([cv2.dilate((work_3d[:, :, ch] > 0.65).astype(np.float32), k_star) for ch in range(3)], axis=2),
+                dtype=np.float32,
+            )
+            df_3d = np.ascontiguousarray(work_3d * (1.0 - deringing), dtype=np.float32)
+        else:
+            sm_3d = None
+            df_3d = None
+
+        cnames = (" R", " G", " B")
+
+        def _on_step_rgb(ch_idx: int, done_it: int, total_it: int):
+            if abort_flag and abort_flag():
+                raise InterruptedError("Deconvolución cancelada por el usuario.")
+            if progress_callback and (done_it % 2 == 0 or done_it == total_it):
+                pct = int((done_it / float(total_it)) * 100.0)
+                progress_callback(pct, f"Deconvolución R-L FFT (Rust{cnames[ch_idx]}): iteración {done_it}/{total_it}")
+
+        est = astroloom_rs.richardson_lucy_deconv_rgb_rs(
+            work_3d,
+            psf_c,
+            iterations=iterations,
+            noise_threshold_sq=float(noise_threshold_sq),
+            bright_star_mask_rgb=sm_3d,
+            deringing_floor_rgb=df_3d,
+            step_callback=_on_step_rgb if (progress_callback or abort_flag) else None,
+            callback_interval=2,
+        )
+    elif work_channel.ndim == 3:
         est = np.empty_like(work_channel)
         for ch, cname in enumerate((" R", " G", " B")):
             est[:, :, ch] = _run_rl_2d(work_channel[:, :, ch], cname)

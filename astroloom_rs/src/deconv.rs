@@ -1,5 +1,5 @@
 use num_complex::Complex;
-use numpy::ndarray::{Array2, Array3};
+use numpy::ndarray::{Array2, Array3, ArrayView2};
 use numpy::{IntoPyArray, PyArray2, PyArray3, PyReadonlyArray2, PyReadonlyArray3};
 use pyo3::prelude::*;
 use rayon::prelude::*;
@@ -471,7 +471,7 @@ pub fn generate_gaussian_psf_rs<'py>(
 }
 
 #[inline]
-fn copy_view2_flat(view: &numpy::ndarray::ArrayView2<'_, f32>, h: usize, w: usize) -> Vec<f32> {
+fn copy_view2_flat(view: &ArrayView2<'_, f32>, h: usize, w: usize) -> Vec<f32> {
     let mut buf = vec![0.0f32; h * w];
     buf.par_chunks_mut(w).enumerate().for_each(|(y, row_out)| {
         for x in 0..w {
@@ -479,6 +479,108 @@ fn copy_view2_flat(view: &numpy::ndarray::ArrayView2<'_, f32>, h: usize, w: usiz
         }
     });
     buf
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_rl_2d_with_convolver(
+    fft_conv: &mut Option<Fft2dConvolver>,
+    work_flat: &[f32],
+    psf_flat: &[f32],
+    psf_flipped: &[f32],
+    ksize: usize,
+    h: usize,
+    w: usize,
+    iterations: usize,
+    noise_threshold_sq: f32,
+    sm_slice: Option<&[f32]>,
+    df_slice: Option<&[f32]>,
+    est_buf: &mut [f32],
+    conv_buf: &mut [f32],
+    b_proj_buf: &mut [f32],
+    step_callback: Option<&PyObject>,
+    callback_interval: usize,
+    ch_idx: Option<usize>,
+) -> PyResult<()> {
+    let has_deringing = sm_slice.is_some() && df_slice.is_some();
+    let iv = callback_interval.max(1);
+
+    for it in 0..iterations {
+        // 1. Convolución de est_buf con la PSF -> conv_buf
+        if let Some(ref mut fc) = fft_conv {
+            fc.convolve(est_buf, conv_buf, false);
+        } else {
+            convolve2d_reflect(est_buf, conv_buf, h, w, psf_flat, ksize);
+        }
+
+        // 2. Fusión de ratio: conv_buf = work / (conv + 1e-6)
+        conv_buf
+            .par_chunks_mut(w)
+            .enumerate()
+            .for_each(|(y, row_conv)| {
+                let row_offset = y * w;
+                for x in 0..w {
+                    let w_val = unsafe { *work_flat.get_unchecked(row_offset + x) };
+                    row_conv[x] = w_val / (row_conv[x] + 1e-6);
+                }
+            });
+
+        // 3. Convolución del ratio con la PSF invertida -> b_proj_buf
+        if let Some(ref mut fc) = fft_conv {
+            fc.convolve(conv_buf, b_proj_buf, true);
+        } else {
+            convolve2d_reflect(conv_buf, b_proj_buf, h, w, psf_flipped, ksize);
+        }
+
+        // 4. Actualización fusionada: amortiguación bayesiana + clamping + deringing
+        est_buf
+            .par_chunks_mut(w)
+            .enumerate()
+            .for_each(|(y, row_est)| {
+                let row_offset = y * w;
+                for x in 0..w {
+                    let idx = row_offset + x;
+                    let b_proj = unsafe { *b_proj_buf.get_unchecked(idx) };
+                    let delta = b_proj - 1.0;
+
+                    let update_factor = if noise_threshold_sq > 0.0 {
+                        let delta_sq = delta * delta;
+                        let damp_weight = delta_sq / (delta_sq + noise_threshold_sq + 1e-7);
+                        1.0 + delta * damp_weight
+                    } else {
+                        b_proj
+                    };
+
+                    let mut new_est = (row_est[x] * update_factor).clamp(0.0, 1.0);
+
+                    if has_deringing {
+                        let mask_val = unsafe { *sm_slice.unwrap().get_unchecked(idx) };
+                        if mask_val > 0.1 {
+                            let floor_val = unsafe { *df_slice.unwrap().get_unchecked(idx) };
+                            if new_est < floor_val {
+                                new_est = floor_val;
+                            }
+                        }
+                    }
+
+                    row_est[x] = new_est;
+                }
+            });
+
+        let done = it + 1;
+        if let Some(cb) = step_callback {
+            if done % iv == 0 || done == iterations {
+                Python::with_gil(|py_cb| -> PyResult<()> {
+                    match ch_idx {
+                        Some(ch) => cb.call1(py_cb, (ch, done, iterations))?,
+                        None => cb.call1(py_cb, (done, iterations))?,
+                    };
+                    Ok(())
+                })?;
+            }
+        }
+    }
+
+    Ok(())
 }
 
 #[pyfunction]
@@ -538,95 +640,153 @@ pub fn richardson_lucy_deconv_rs<'py>(
 
         let mut conv_buf = vec![0.0f32; total_pixels];
         let mut b_proj_buf = vec![0.0f32; total_pixels];
-
-        let has_deringing = star_mask_flat.is_some() && floor_flat.is_some();
-        let sm_slice = star_mask_flat.as_deref();
-        let df_slice = floor_flat.as_deref();
         let mut fft_conv = if ksize >= 11 && h >= 16 && w >= 16 {
             Some(Fft2dConvolver::new(h, w, &psf_flat, ksize))
         } else {
             None
         };
 
-        let iv = callback_interval.max(1);
-        for it in 0..iterations {
-            // 1. Convolución de est_buf con la PSF -> conv_buf
-            if let Some(ref mut fc) = fft_conv {
-                fc.convolve(&est_buf, &mut conv_buf, false);
-            } else {
-                convolve2d_reflect(&est_buf, &mut conv_buf, h, w, &psf_flat, ksize);
-            }
-
-            // 2. Fusión de ratio: conv_buf = work / (conv + 1e-6)
-            conv_buf
-                .par_chunks_mut(w)
-                .enumerate()
-                .for_each(|(y, row_conv)| {
-                    let row_offset = y * w;
-                    for x in 0..w {
-                        let w_val = unsafe { *work_flat.get_unchecked(row_offset + x) };
-                        let c_val = row_conv[x];
-                        row_conv[x] = w_val / (c_val + 1e-6);
-                    }
-                });
-
-            // 3. Convolución del ratio con la PSF invertida -> b_proj_buf
-            if let Some(ref mut fc) = fft_conv {
-                fc.convolve(&conv_buf, &mut b_proj_buf, true);
-            } else {
-                convolve2d_reflect(&conv_buf, &mut b_proj_buf, h, w, &psf_flipped, ksize);
-            }
-
-            // 4. Actualización fusionada: amortiguación bayesiana + clamping + deringing
-            est_buf
-                .par_chunks_mut(w)
-                .enumerate()
-                .for_each(|(y, row_est)| {
-                    let row_offset = y * w;
-                    for x in 0..w {
-                        let idx = row_offset + x;
-                        let b_proj = unsafe { *b_proj_buf.get_unchecked(idx) };
-                        let delta = b_proj - 1.0;
-
-                        let update_factor = if noise_threshold_sq > 0.0 {
-                            let delta_sq = delta * delta;
-                            let damp_weight = delta_sq / (delta_sq + noise_threshold_sq + 1e-7);
-                            1.0 + delta * damp_weight
-                        } else {
-                            b_proj
-                        };
-
-                        let mut new_est = (row_est[x] * update_factor).clamp(0.0, 1.0);
-
-                        if has_deringing {
-                            let mask_val = unsafe { *sm_slice.unwrap().get_unchecked(idx) };
-                            if mask_val > 0.1 {
-                                let floor_val = unsafe { *df_slice.unwrap().get_unchecked(idx) };
-                                if new_est < floor_val {
-                                    new_est = floor_val;
-                                }
-                            }
-                        }
-
-                        row_est[x] = new_est;
-                    }
-                });
-
-            let done = it + 1;
-            if let Some(ref cb) = step_callback {
-                if done % iv == 0 || done == iterations {
-                    Python::with_gil(|py_cb| -> PyResult<()> {
-                        cb.call1(py_cb, (done, iterations))?;
-                        Ok(())
-                    })?;
-                }
-            }
-        }
+        run_rl_2d_with_convolver(
+            &mut fft_conv,
+            &work_flat,
+            &psf_flat,
+            &psf_flipped,
+            ksize,
+            h,
+            w,
+            iterations,
+            noise_threshold_sq,
+            star_mask_flat.as_deref(),
+            floor_flat.as_deref(),
+            &mut est_buf,
+            &mut conv_buf,
+            &mut b_proj_buf,
+            step_callback.as_ref(),
+            callback_interval,
+            None,
+        )?;
 
         Ok(est_buf)
     })?;
 
     let arr = Array2::from_shape_vec((h, w), out_vec).unwrap();
+    Ok(arr.into_pyarray(py))
+}
+
+#[pyfunction]
+#[pyo3(signature = (
+    work_rgb,
+    psf_kernel,
+    iterations=15,
+    noise_threshold_sq=0.0,
+    bright_star_mask_rgb=None,
+    deringing_floor_rgb=None,
+    step_callback=None,
+    callback_interval=2
+))]
+pub fn richardson_lucy_deconv_rgb_rs<'py>(
+    py: Python<'py>,
+    work_rgb: PyReadonlyArray3<'py, f32>,
+    psf_kernel: PyReadonlyArray2<'py, f32>,
+    iterations: usize,
+    noise_threshold_sq: f32,
+    bright_star_mask_rgb: Option<PyReadonlyArray3<'py, f32>>,
+    deringing_floor_rgb: Option<PyReadonlyArray3<'py, f32>>,
+    step_callback: Option<PyObject>,
+    callback_interval: usize,
+) -> PyResult<Bound<'py, PyArray3<f32>>> {
+    let work_view = work_rgb.as_array();
+    let (h, w, c) = work_view.dim();
+    assert_eq!(c, 3, "work_rgb must have 3 channels");
+    let total_pixels = h * w;
+
+    let psf_view = psf_kernel.as_array();
+    let (kh, kw) = psf_view.dim();
+    assert_eq!(kh, kw, "PSF kernel must be square");
+    let ksize = kh;
+
+    let sm_view = bright_star_mask_rgb.as_ref().map(|sm| sm.as_array());
+    let df_view = deringing_floor_rgb.as_ref().map(|df| df.as_array());
+
+    let out_vec = py.allow_threads(|| -> PyResult<Vec<f32>> {
+        let mut psf_flat = Vec::with_capacity(ksize * ksize);
+        for y in 0..ksize {
+            for x in 0..ksize {
+                psf_flat.push(unsafe { *psf_view.uget((y, x)) });
+            }
+        }
+        let mut psf_flipped = psf_flat.clone();
+        psf_flipped.reverse();
+
+        let mut fft_conv = if ksize >= 11 && h >= 16 && w >= 16 {
+            Some(Fft2dConvolver::new(h, w, &psf_flat, ksize))
+        } else {
+            None
+        };
+
+        let mut work_ch = vec![0.0f32; total_pixels];
+        let mut est_ch = vec![0.0f32; total_pixels];
+        let mut conv_buf = vec![0.0f32; total_pixels];
+        let mut b_proj_buf = vec![0.0f32; total_pixels];
+        let mut sm_ch = sm_view.as_ref().map(|_| vec![0.0f32; total_pixels]);
+        let mut df_ch = df_view.as_ref().map(|_| vec![0.0f32; total_pixels]);
+        let mut out_rgb = vec![0.0f32; total_pixels * 3];
+
+        for ch in 0..3 {
+            work_ch.par_chunks_mut(w).enumerate().for_each(|(y, row_out)| {
+                for x in 0..w {
+                    row_out[x] = unsafe { *work_view.uget((y, x, ch)) };
+                }
+            });
+            est_ch.copy_from_slice(&work_ch);
+
+            if let (Some(ref smv), Some(ref mut smb)) = (&sm_view, &mut sm_ch) {
+                smb.par_chunks_mut(w).enumerate().for_each(|(y, row_out)| {
+                    for x in 0..w {
+                        row_out[x] = unsafe { *smv.uget((y, x, ch)) };
+                    }
+                });
+            }
+            if let (Some(ref dfv), Some(ref mut dfb)) = (&df_view, &mut df_ch) {
+                dfb.par_chunks_mut(w).enumerate().for_each(|(y, row_out)| {
+                    for x in 0..w {
+                        row_out[x] = unsafe { *dfv.uget((y, x, ch)) };
+                    }
+                });
+            }
+
+            run_rl_2d_with_convolver(
+                &mut fft_conv,
+                &work_ch,
+                &psf_flat,
+                &psf_flipped,
+                ksize,
+                h,
+                w,
+                iterations,
+                noise_threshold_sq,
+                sm_ch.as_deref(),
+                df_ch.as_deref(),
+                &mut est_ch,
+                &mut conv_buf,
+                &mut b_proj_buf,
+                step_callback.as_ref(),
+                callback_interval,
+                Some(ch),
+            )?;
+
+            out_rgb.par_chunks_mut(w * 3).enumerate().for_each(|(y, row_out)| {
+                let src_off = y * w;
+                for x in 0..w {
+                    row_out[x * 3 + ch] = unsafe { *est_ch.get_unchecked(src_off + x) };
+                }
+            });
+        }
+
+        Ok(out_rgb)
+    })?;
+
+    let arr = Array3::from_shape_vec((h, w, 3), out_vec).unwrap();
     Ok(arr.into_pyarray(py))
 }
 
