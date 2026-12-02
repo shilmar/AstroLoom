@@ -388,8 +388,8 @@ class ProjectIOMixin:
             return
 
         filtros = (
-            "Imágenes Astronómicas y RAW (*.tif *.tiff *.fits *.fit *.nef *.cr2 *.cr3 *.arw *.dng *.png *.jpg *.jpeg);;"
-            "Archivos TIFF / FITS (*.tif *.tiff *.fits *.fit);;"
+            "Imágenes Astronómicas y RAW (*.tif *.tiff *.fits *.fit *.xisf *.nef *.cr2 *.cr3 *.arw *.dng *.png *.jpg *.jpeg);;"
+            "Archivos TIFF / FITS / XISF (*.tif *.tiff *.fits *.fit *.xisf);;"
             "Archivos RAW (*.nef *.cr2 *.cr3 *.arw *.dng);;"
             "Todos los archivos (*.*)"
         )
@@ -479,10 +479,11 @@ class ProjectIOMixin:
         if not self._check_unsaved_changes():
             return
         filtros = (
-            "Imágenes Astronómicas y RAW (*.tif *.tiff *.fits *.fit *.nef *.cr2 *.cr3 *.arw *.dng);;"
+            "Imágenes Astronómicas y RAW (*.tif *.tiff *.fits *.fit *.xisf *.nef *.cr2 *.cr3 *.arw *.dng);;"
             "Archivos RAW (*.nef *.cr2 *.cr3 *.arw *.dng);;"
             "Archivos TIFF (*.tif *.tiff);;"
-            "Archivos FITS (*.fits *.fit)"
+            "Archivos FITS (*.fits *.fit);;"
+            "Archivos XISF (*.xisf)"
         )
         cfg = load_config()
         default_dir = cfg.get("stacked_dir", os.getcwd())
@@ -1052,8 +1053,8 @@ class ProjectIOMixin:
                 )
                 if reply == QMessageBox.Yes:
                     filtros = (
-                        "Imágenes Astronómicas y RAW (*.tif *.tiff *.fits *.fit *.nef *.cr2 *.cr3 *.arw *.dng);;"
-                        "Archivos TIFF (*.tif *.tiff);;Archivos FITS (*.fits *.fit);;Todos los archivos (*.*)"
+                        "Imágenes Astronómicas y RAW (*.tif *.tiff *.fits *.fit *.xisf *.nef *.cr2 *.cr3 *.arw *.dng);;"
+                        "Archivos TIFF (*.tif *.tiff);;Archivos FITS (*.fits *.fit);;Archivos XISF (*.xisf);;Todos los archivos (*.*)"
                     )
                     found_path, _ = QFileDialog.getOpenFileName(
                         self,

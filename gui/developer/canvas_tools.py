@@ -1188,7 +1188,7 @@ class CanvasToolsMixin:
         if selected == act_ai:
             self._detect_mask_ai_from_toolbar()
         elif act_stacker and selected == act_stacker:
-            self._apply_loaded_mask(stacker_mask, source_desc="Apilador (Stacker)")
+            self._apply_loaded_mask(stacker_mask, source_desc="Apilador")
         elif selected == act_file:
             self._load_mask_from_file()
 

@@ -1677,18 +1677,3 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/
 
 ---
 
-## [0.5.12] - 2026-10-06
-### Añadido
-* Motor de gestión de memoria ultra-eficiente para apilado de lotes masivos.
-* Pipeline nativo CPU multi-hilo optimizado por franjas de procesamiento (chunks).
-* Eliminación de cuellos de botella en la comunicación entre procesos (IPC).
-
-## [0.5.11] - 2026-10-05
-### Añadido
-* Validación preventiva de orientación de fotogramas.
-* Suite unificada de StarNet++ con manejo robusto de excepciones y formatos FITS/TIFF.
-
-## [0.5.10] - 2026-10-04
-### Añadido
-* Pipeline completo de calibración astronómica con pestañas independientes para Flats y Bias.
-* Refinamiento guiado de bordes en segmentación con visualizador 1:1 nativo.

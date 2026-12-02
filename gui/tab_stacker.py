@@ -3,6 +3,7 @@ import os
 import cv2
 import numpy as np
 import time
+from typing import Optional
 
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLabel,
@@ -12,7 +13,7 @@ from PySide6.QtWidgets import (
     QScrollArea, QProgressDialog, QFrame
 )
 from PySide6.QtCore import Qt, Signal, QCoreApplication
-from PySide6.QtGui import QCursor
+from PySide6.QtGui import QCursor, QShortcut, QKeySequence
 
 from core.log_hub import log_hub
 
@@ -20,7 +21,10 @@ from core.project_manager import ProjectManager
 from core.masking import refine_mask_guided, apply_direct_brush_to_mask
 from core.stacking import load_image_as_float32, scan_raw_batch_metadata
 from gui.canvas import MaskCanvas
-from gui.widgets.viewer_toolbar import CanvasFooterBar
+from gui.widgets.viewer_toolbar import (
+    ViewerToolbar, CanvasFooterBar,
+    bind_collapsible_left_panel, toggle_collapsible_left_panel
+)
 from gui.widgets.series_table_widget import SeriesFilesTableWidget
 from gui.worker import StackingWorker, SubstackingWorker, QualityCullingWorker, AIHorizonWorker, ModelDownloadWorker
 from core.gpu_backend import is_gpu_enabled
@@ -141,6 +145,7 @@ class StackerTab(QWidget):
 
         splitter = QSplitter(Qt.Horizontal)
         splitter.setChildrenCollapsible(True)
+        self.splitter = splitter
 
         # 1. Lienzo Interactivo con soporte de arrastrar y soltar
         self.canvas = MaskCanvas(self, enable_masking=True)
@@ -150,6 +155,7 @@ class StackerTab(QWidget):
         # 2. Panel lateral (Scrollable con Log y Ejecución Fijos Abajo)
         left_panel = QWidget()
         left_panel.setMinimumWidth(340)
+        self.left_panel = left_panel
         left_panel_layout = QVBoxLayout(left_panel)
         left_panel_layout.setContentsMargins(4, 4, 4, 4)
         left_panel_layout.setSpacing(6)
@@ -889,11 +895,19 @@ class StackerTab(QWidget):
 
         splitter.addWidget(left_panel)
 
-        # Contenedor derecho: Lienzo interactivo + Barra de pie de estado y progreso
+        # Contenedor derecho: Barra superior + Lienzo interactivo + Barra de pie
         right_container = QWidget()
         right_layout = QVBoxLayout(right_container)
         right_layout.setContentsMargins(0, 0, 0, 0)
         right_layout.setSpacing(0)
+
+        self.toolbar = ViewerToolbar(self, show_left_toggle=True, show_zoom=True)
+        self.toolbar.left_panel_toggled.connect(self.toggle_left_panel)
+        self.toolbar.connect_canvas(self.canvas)
+        bind_collapsible_left_panel(self.splitter, self.left_panel, self.toolbar)
+        self._setup_stacker_mask_toolbar()
+        right_layout.addWidget(self.toolbar)
+
         right_layout.addWidget(self.canvas, 1)
         self.canvas_footer = CanvasFooterBar(self)
         self.progress_bar = self.canvas_footer.progress_bar
@@ -908,6 +922,152 @@ class StackerTab(QWidget):
         splitter.setStretchFactor(1, 10)
         splitter.setSizes([520, 1400])
         layout.addWidget(splitter)
+
+        self.shortcut_f7 = QShortcut(QKeySequence(Qt.Key_F7), self)
+        self.shortcut_f7.setContext(Qt.WidgetWithChildrenShortcut)
+        self.shortcut_f7.activated.connect(lambda: self.toggle_left_panel())
+
+        self.shortcut_bracket = QShortcut(QKeySequence(Qt.Key_BracketLeft), self)
+        self.shortcut_bracket.setContext(Qt.WidgetWithChildrenShortcut)
+        self.shortcut_bracket.activated.connect(lambda: self.toggle_left_panel())
+
+    def toggle_left_panel(self, visible: Optional[bool] = None) -> None:
+        """Muestra u oculta el panel lateral izquierdo del apilador (Atajo: F7 o [)."""
+        if not hasattr(self, 'left_panel'):
+            return
+        toggle_collapsible_left_panel(
+            self, self.left_panel, getattr(self, 'splitter', None), getattr(self, 'toolbar', None), visible, 520
+        )
+
+    def _setup_stacker_mask_toolbar(self) -> None:
+        """Inserta los controles de máscara en la barra superior tras los botones de zoom."""
+        self.toolbar.add_separator_before_stretch()
+
+        self.btn_tb_brush_sky = QPushButton("● Cielo")
+        self.btn_tb_brush_sky.setCheckable(True)
+        self.btn_tb_brush_sky.setChecked(True)
+        self.btn_tb_brush_sky.setCursor(Qt.PointingHandCursor)
+        self.btn_tb_brush_sky.setStyleSheet("""
+            QPushButton { background-color: #1a2e22; color: #a5d6a7; border: 1px solid #2e7d32; border-radius: 4px; padding: 3px 8px; font-weight: bold; }
+            QPushButton:checked { background-color: #2e7d32; color: #ffffff; border-color: #66bb6a; }
+        """)
+        self.btn_tb_brush_sky.setToolTip("Pinta semillas de CIELO (trazo verde)")
+        self.toolbar.insert_custom_widget_before_stretch(self.btn_tb_brush_sky)
+
+        self.btn_tb_brush_gnd = QPushButton("● Suelo")
+        self.btn_tb_brush_gnd.setCheckable(True)
+        self.btn_tb_brush_gnd.setCursor(Qt.PointingHandCursor)
+        self.btn_tb_brush_gnd.setStyleSheet("""
+            QPushButton { background-color: #2e1a1a; color: #ef9a9a; border: 1px solid #c62828; border-radius: 4px; padding: 3px 8px; font-weight: bold; }
+            QPushButton:checked { background-color: #c62828; color: #ffffff; border-color: #ef5350; }
+        """)
+        self.btn_tb_brush_gnd.setToolTip("Pinta semillas de SUELO (trazo rojo)")
+        self.toolbar.insert_custom_widget_before_stretch(self.btn_tb_brush_gnd)
+
+        self.tb_brush_group = QButtonGroup(self)
+        self.tb_brush_group.setExclusive(True)
+        self.tb_brush_group.addButton(self.btn_tb_brush_sky, 2)
+        self.tb_brush_group.addButton(self.btn_tb_brush_gnd, 1)
+        self.btn_tb_brush_sky.toggled.connect(lambda chk: self.rb_sky.setChecked(chk) if chk != self.rb_sky.isChecked() else None)
+        self.btn_tb_brush_gnd.toggled.connect(lambda chk: self.rb_ground.setChecked(chk) if chk != self.rb_ground.isChecked() else None)
+        self.rb_sky.toggled.connect(lambda chk: self.btn_tb_brush_sky.setChecked(chk) if chk != self.btn_tb_brush_sky.isChecked() else None)
+        self.rb_ground.toggled.connect(lambda chk: self.btn_tb_brush_gnd.setChecked(chk) if chk != self.btn_tb_brush_gnd.isChecked() else None)
+
+        self.toolbar.add_separator_before_stretch()
+
+        lbl_r = QLabel("Pincel:")
+        lbl_r.setStyleSheet(f"color: {TEXT_SECONDARY};")
+        self.toolbar.insert_custom_widget_before_stretch(lbl_r)
+
+        self.slider_tb_brush = QSlider(Qt.Horizontal)
+        self.slider_tb_brush.setRange(5, 120)
+        self.slider_tb_brush.setValue(self.slider_brush.value())
+        self.slider_tb_brush.setFixedWidth(80)
+        self.slider_tb_brush.setToolTip("Tamaño del pincel en píxeles (o rueda del ratón)")
+        self.slider_tb_brush.valueChanged.connect(self.slider_brush.setValue)
+        self.toolbar.insert_custom_widget_before_stretch(self.slider_tb_brush)
+
+        self.lbl_tb_brush_val = QLabel(f"{self.slider_brush.value()} px")
+        self.lbl_tb_brush_val.setStyleSheet(f"color: {TEXT_PRIMARY}; font-weight: bold; min-width: 38px;")
+        self.toolbar.insert_custom_widget_before_stretch(self.lbl_tb_brush_val)
+
+        self.toolbar.add_separator_before_stretch()
+
+        lbl_f = QLabel("Borde:")
+        lbl_f.setStyleSheet(f"color: {TEXT_SECONDARY};")
+        self.toolbar.insert_custom_widget_before_stretch(lbl_f)
+
+        self.spin_tb_feather = QSpinBox()
+        self.spin_tb_feather.setRange(1, 31)
+        self.spin_tb_feather.setSingleStep(2)
+        self.spin_tb_feather.setValue(self.spin_feather.value())
+        self.spin_tb_feather.setSuffix(" px")
+        self.spin_tb_feather.setFixedWidth(66)
+        self.spin_tb_feather.setToolTip("Suavizado gaussiano en el borde del horizonte")
+        self.spin_tb_feather.valueChanged.connect(self.spin_feather.setValue)
+        self.spin_feather.valueChanged.connect(self.spin_tb_feather.setValue)
+        self.toolbar.insert_custom_widget_before_stretch(self.spin_tb_feather)
+
+        lbl_it = QLabel("Pasos:")
+        lbl_it.setStyleSheet(f"color: {TEXT_SECONDARY};")
+        self.toolbar.insert_custom_widget_before_stretch(lbl_it)
+
+        self.spin_tb_iter = QSpinBox()
+        self.spin_tb_iter.setRange(1, 8)
+        self.spin_tb_iter.setValue(self.spin_iter.value())
+        self.spin_tb_iter.setFixedWidth(46)
+        self.spin_tb_iter.setToolTip("Iteraciones de segmentación GrabCut")
+        self.spin_tb_iter.valueChanged.connect(self.spin_iter.setValue)
+        self.spin_iter.valueChanged.connect(self.spin_tb_iter.setValue)
+        self.toolbar.insert_custom_widget_before_stretch(self.spin_tb_iter)
+
+        self.toolbar.add_separator_before_stretch()
+
+        self.btn_tb_ai_mask = QPushButton("Máscara IA")
+        self.btn_tb_ai_mask.setIcon(get_icon("sparkles", color=ACCENT_COBALT, hover_color="#ffffff", size=13))
+        self.btn_tb_ai_mask.setCursor(Qt.PointingHandCursor)
+        self.btn_tb_ai_mask.setStyleSheet(STYLE_SPECIAL_ACTION_BTN)
+        self.btn_tb_ai_mask.setToolTip("Detecta automáticamente el horizonte y suelo mediante IA con 1 solo clic")
+        self.btn_tb_ai_mask.clicked.connect(self.start_auto_ai_mask)
+        self.toolbar.insert_custom_widget_before_stretch(self.btn_tb_ai_mask)
+
+        self.btn_tb_generate_mask = QPushButton("Generar")
+        self.btn_tb_generate_mask.setIcon(get_icon("check", color="#ffffff", size=13))
+        self.btn_tb_generate_mask.setCursor(Qt.PointingHandCursor)
+        self.btn_tb_generate_mask.setToolTip("Refina la máscara usando GrabCut y los trazos dibujados")
+        self.btn_tb_generate_mask.clicked.connect(self.refine_mask)
+        self.toolbar.insert_custom_widget_before_stretch(self.btn_tb_generate_mask)
+
+        self.btn_tb_load_mask = QPushButton("Cargar...")
+        self.btn_tb_load_mask.setIcon(get_icon("folder", color=TEXT_SECONDARY, hover_color="#ffffff", size=13))
+        self.btn_tb_load_mask.setCursor(Qt.PointingHandCursor)
+        self.btn_tb_load_mask.setToolTip("Carga una máscara desde archivo PNG")
+        self.btn_tb_load_mask.clicked.connect(self.load_mask)
+        self.toolbar.insert_custom_widget_before_stretch(self.btn_tb_load_mask)
+
+        self.btn_tb_mask_overlay = QPushButton("Ver")
+        self.btn_tb_mask_overlay.setIcon(get_icon("eye", color=TEXT_SECONDARY, hover_color="#ffffff", active_color="#4ade80", size=13))
+        self.btn_tb_mask_overlay.setCheckable(True)
+        self.btn_tb_mask_overlay.setChecked(self.chk_show_mask.isChecked())
+        self.btn_tb_mask_overlay.setCursor(Qt.PointingHandCursor)
+        self.btn_tb_mask_overlay.setToolTip("Muestra u oculta la superposición de la máscara")
+        self.btn_tb_mask_overlay.toggled.connect(self.chk_show_mask.setChecked)
+        self.chk_show_mask.toggled.connect(self.btn_tb_mask_overlay.setChecked)
+        self.toolbar.insert_custom_widget_before_stretch(self.btn_tb_mask_overlay)
+
+        self.btn_tb_clear_scribbles = QPushButton("Trazos")
+        self.btn_tb_clear_scribbles.setIcon(get_icon("trash", color=TEXT_SECONDARY, hover_color="#ffffff", size=13))
+        self.btn_tb_clear_scribbles.setCursor(Qt.PointingHandCursor)
+        self.btn_tb_clear_scribbles.setToolTip("Borra los trazos dibujados sin eliminar la máscara calculada")
+        self.btn_tb_clear_scribbles.clicked.connect(self.canvas.clear_scribbles)
+        self.toolbar.insert_custom_widget_before_stretch(self.btn_tb_clear_scribbles)
+
+        self.btn_tb_delete_mask = QPushButton("Quitar")
+        self.btn_tb_delete_mask.setIcon(get_icon("x", color="#f87171", size=13))
+        self.btn_tb_delete_mask.setCursor(Qt.PointingHandCursor)
+        self.btn_tb_delete_mask.setToolTip("Elimina la máscara activa y los trazos")
+        self.btn_tb_delete_mask.clicked.connect(self.clear_mask)
+        self.toolbar.insert_custom_widget_before_stretch(self.btn_tb_delete_mask)
 
     def _apply_styles(self) -> None:
         """Los estilos base provienen de gui.theme (Cosmic Dark Pro)."""
@@ -1428,12 +1588,23 @@ class StackerTab(QWidget):
     def update_brush_slider(self, val):
         self.canvas.set_brush_radius(val)
         self.lbl_brush.setText(f"{val * 2} px")
+        if hasattr(self, 'lbl_tb_brush_val'):
+            self.lbl_tb_brush_val.setText(f"{val} px")
+        if hasattr(self, 'slider_tb_brush') and self.slider_tb_brush.value() != val:
+            self.slider_tb_brush.blockSignals(True)
+            self.slider_tb_brush.setValue(val)
+            self.slider_tb_brush.blockSignals(False)
 
     def on_canvas_brush_changed(self, radius):
         self.slider_brush.blockSignals(True)
         self.slider_brush.setValue(radius)
         self.slider_brush.blockSignals(False)
         self.lbl_brush.setText(f"{radius * 2} px")
+        if hasattr(self, 'slider_tb_brush'):
+            self.slider_tb_brush.blockSignals(True)
+            self.slider_tb_brush.setValue(radius)
+            self.slider_tb_brush.blockSignals(False)
+            self.lbl_tb_brush_val.setText(f"{radius} px")
 
     def start_auto_ai_mask(self):
         """Lanza la detección automática de cielo/suelo mediante IA Ligera o fallback."""
@@ -1514,6 +1685,8 @@ class StackerTab(QWidget):
 
     def _run_horizon_worker(self, force_algorithmic: bool = False):
         self.btn_auto_ai_mask.setEnabled(False)
+        if hasattr(self, 'btn_tb_ai_mask'):
+            self.btn_tb_ai_mask.setEnabled(False)
         self.btn_auto_ai_mask.setText("Detectando suelo...")
         self.btn_auto_ai_mask.setIcon(get_icon("refresh", size=15, color="#2f81f7"))
         self.log_message("[IA HORIZONTE] Ejecutando segmentación de cielo y suelo...")
@@ -1549,6 +1722,8 @@ class StackerTab(QWidget):
 
     def _on_ai_mask_finished(self, mask: np.ndarray, method_name: str):
         self.btn_auto_ai_mask.setEnabled(True)
+        if hasattr(self, 'btn_tb_ai_mask'):
+            self.btn_tb_ai_mask.setEnabled(True)
         self.btn_auto_ai_mask.setText("Auto-Detectar Suelo (IA 1-Click)")
         self.btn_auto_ai_mask.setIcon(get_icon("sparkles", size=15, color="#2f81f7"))
         self.unsetCursor()
@@ -1560,6 +1735,8 @@ class StackerTab(QWidget):
 
     def _on_ai_mask_error(self, err_msg: str):
         self.btn_auto_ai_mask.setEnabled(True)
+        if hasattr(self, 'btn_tb_ai_mask'):
+            self.btn_tb_ai_mask.setEnabled(True)
         self.btn_auto_ai_mask.setText("Auto-Detectar Suelo (IA 1-Click)")
         self.btn_auto_ai_mask.setIcon(get_icon("sparkles", size=15, color="#2f81f7"))
         self.unsetCursor()

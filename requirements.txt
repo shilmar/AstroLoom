@@ -5,11 +5,12 @@ PySide6>=6.5.0
 numpy>=1.26.0
 opencv-python>=4.8.0
 
-# Lectura de archivos RAW y TIFF
+# Lectura de archivos RAW, TIFF y XISF
 rawpy>=0.20.0
 tifffile>=2023.7.0
 imagecodecs>=2024.1.1
 Pillow>=10.0.0
+xisf>=1.0.0
 
 # Inferencia de IA (Detección de horizonte y Reducción de Ruido NAFNet acelerada por GPU)
 onnxruntime-directml>=1.16.0; sys_platform == 'win32'

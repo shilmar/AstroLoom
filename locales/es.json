@@ -13,14 +13,14 @@
     "log_btn": " Registro",
     "log_btn_tooltip": "Abrir Registro de Actividad y Telemetría",
     "tabs": {
-      "stacker": "1. Apilador (Stacker)",
-      "developer": "2. Revelador / Editor",
+      "stacker": "1. Apilador",
+      "developer": "2. Revelador",
       "eclipse_hdr": "3. Eclipses (HDR)",
       "eclipse_collage": "4. Eclipses (Collage)",
-      "startrails": "5. Trazas de Estrellas (Startrails)",
+      "startrails": "5. Startrails",
       "meteors": "6. Lluvias de Meteoros",
-      "panorama": "7. Panorámicas (Mosaicos)",
-      "settings": "8. Configuración / Ajustes"
+      "panorama": "7. Panorámicas",
+      "settings": "8. Configuración"
     }
   },
   "common": {

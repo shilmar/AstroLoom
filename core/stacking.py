@@ -240,6 +240,26 @@ def load_image_as_float32(
         data /= denom
         res = data
 
+    elif ext == '.xisf':
+        from xisf import XISF
+        raw = XISF.read(filepath)
+        if np.issubdtype(raw.dtype, np.integer):
+            data = raw.astype(np.float32)
+            data /= np.float32(np.iinfo(raw.dtype).max)
+        else:
+            data = np.array(raw, dtype=np.float32, copy=True)
+            d_min, d_max = float(data.min()), float(data.max())
+            if d_max > 1.05 or d_min < 0.0:
+                data -= d_min
+                data /= (d_max - d_min + 1e-8)
+        if data.ndim == 2:
+            data = np.stack([data] * 3, axis=-1)
+        elif data.ndim == 3 and data.shape[2] == 1:
+            data = np.repeat(data, 3, axis=2)
+        elif data.ndim == 3 and data.shape[2] > 3:
+            data = data[..., :3]
+        res = np.clip(data, 0.0, 1.0)
+
     elif ext in ['.tif', '.tiff']:
         data = tifffile.imread(filepath).astype(np.float32)
         if data.ndim == 2:
@@ -308,6 +328,13 @@ def get_image_dimensions(filepath: str) -> tuple[int, int]:
         try:
             from core.fits_io import get_fits_dimensions
             return get_fits_dimensions(filepath)
+        except Exception:
+            pass
+    elif ext == '.xisf':
+        try:
+            from xisf import XISF
+            geom = XISF(filepath).get_images_metadata()[0]["geometry"]
+            return int(geom[1]), int(geom[0])
         except Exception:
             pass
     else:

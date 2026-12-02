@@ -14,13 +14,13 @@
     "log_btn_tooltip": "Open Activity Log and Telemetry",
     "tabs": {
       "stacker": "1. Stacker",
-      "developer": "2. Developer / Editor",
+      "developer": "2. Developer",
       "eclipse_hdr": "3. Eclipses (HDR)",
       "eclipse_collage": "4. Eclipses (Collage)",
-      "startrails": "5. Star Trails (Startrails)",
+      "startrails": "5. Star Trails ",
       "meteors": "6. Meteor Showers",
-      "panorama": "7. Panoramas (Mosaics)",
-      "settings": "8. Configuration / Settings"
+      "panorama": "7. Panoramas ",
+      "settings": "8. Settings"
     }
   },
   "common": {
