@@ -4,13 +4,14 @@ gui/developer/async_worker.py - Gestor de renderizado asíncrono en segundo plan
 Permite ejecutar el pipeline de revelado en hilos del QThreadPool sin bloquear el hilo principal de la interfaz (UI).
 Incluye cancelación de solicitudes obsoletas y entrega ordenada por request_id.
 """
-from typing import Optional, Dict, Any, List
+from typing import Optional, Dict, Any, List, Callable
 import logging
 import numpy as np
-from PySide6.QtCore import QObject, Signal, QRunnable, QThreadPool
+from PySide6.QtCore import QObject, Signal, QRunnable, QThreadPool, QThread
 
 from gui.developer.developer_state import DeveloperState
 from gui.developer.pipeline import apply_developer_pipeline
+from gui.developer.pipeline_stages import process_starless_base_array
 
 logger = logging.getLogger("AstroLoom.PipelineWorker")
 
@@ -52,6 +53,7 @@ class PipelineWorker(QRunnable):
         is_dragging_deconv: bool = False,
         is_dragging_antihalo: bool = False,
         global_stats: Optional[Dict[str, float]] = None,
+        starless_job: Optional[Dict[str, Any]] = None,
     ):
         super().__init__()
         self.setAutoDelete(True)
@@ -78,6 +80,7 @@ class PipelineWorker(QRunnable):
         self.is_dragging_deconv = is_dragging_deconv
         self.is_dragging_antihalo = is_dragging_antihalo
         self.global_stats = global_stats
+        self.starless_job = starless_job
 
         self.signals = PipelineSignals()
         self._is_aborted = False
@@ -91,8 +94,42 @@ class PipelineWorker(QRunnable):
             return
 
         try:
+            target_img = self.target_img
+            if self.starless_job is not None:
+                job = self.starless_job
+                proc_sl, new_pre, ai_invalidated = process_starless_base_array(
+                    job["starless"],
+                    job.get("mask_3d"),
+                    is_full_res=bool(job.get("is_full_res", False)),
+                    is_draft=bool(job.get("is_draft", False)),
+                    crop_rect=job.get("crop_rect"),
+                    full_shape=job.get("full_shape"),
+                    cached_starless_ai=job.get("cached_starless_ai"),
+                    starless_ai_enabled=bool(job.get("starless_ai_enabled", False)),
+                    pre_starless_img=job.get("pre_starless_img"),
+                    **job["params"],
+                )
+                if self._is_aborted or proc_sl is None:
+                    return
+
+                stars = job.get("stars")
+                view_mode = int(job.get("view_layer_mode", 0))
+                has_img_layers = bool(job.get("has_img_layers", False))
+                if has_img_layers:
+                    target_img = stars if view_mode == 2 else proc_sl
+                elif view_mode == 0 and stars is not None:
+                    target_img = np.clip(proc_sl + (stars * float(job.get("star_intensity", 1.0))), 0.0, 1.0)
+                elif view_mode == 1:
+                    target_img = proc_sl
+                else:
+                    target_img = stars if stars is not None else proc_sl
+
+                job["composed"] = (target_img, proc_sl, new_pre, ai_invalidated)
+                if self._is_aborted:
+                    return
+
             res = apply_developer_pipeline(
-                target_img=self.target_img,
+                target_img=target_img,
                 state=self.state,
                 precomputed_mask=self.precomputed_mask,
                 image_stars=self.image_stars,
@@ -172,6 +209,7 @@ class AsyncPipelineManager(QObject):
         is_dragging_deconv: bool = False,
         is_dragging_antihalo: bool = False,
         global_stats: Optional[Dict[str, float]] = None,
+        starless_job: Optional[Dict[str, Any]] = None,
     ) -> int:
         """Envía una nueva tarea de renderizado descartando las solicitudes anteriores."""
         # Abortar worker anterior e invalidar solicitudes pendientes en vuelo
@@ -202,6 +240,7 @@ class AsyncPipelineManager(QObject):
             is_dragging_deconv=is_dragging_deconv,
             is_dragging_antihalo=is_dragging_antihalo,
             global_stats=global_stats,
+            starless_job=starless_job,
         )
         self._active_worker = worker
 
@@ -221,3 +260,27 @@ class AsyncPipelineManager(QObject):
         if req_id == self._current_request_id:
             self._active_worker = None
             self.pipeline_failed.emit(req_id, error_msg)
+
+
+class CallableTaskWorker(QThread):
+    """Worker QThread ligero para ejecutar tareas puntuales del Revelador fuera del hilo UI."""
+
+    progress_changed = Signal(int, str)
+    finished_success = Signal(object)
+    error_occurred = Signal(str)
+
+    def __init__(self, fn: Callable[..., Any], pass_progress: bool = False, parent: Optional[QObject] = None):
+        super().__init__(parent)
+        self._fn = fn
+        self._pass_progress = pass_progress
+
+    def run(self):
+        try:
+            if self._pass_progress:
+                result = self._fn(lambda pct, msg="": self.progress_changed.emit(int(pct), str(msg)))
+            else:
+                result = self._fn()
+            self.finished_success.emit(result)
+        except Exception as e:
+            logger.error(f"Error en CallableTaskWorker: {e}", exc_info=True)
+            self.error_occurred.emit(str(e))

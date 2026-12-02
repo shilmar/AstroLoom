@@ -490,7 +490,7 @@ class HistoryPresetsMixin:
             self._deferred_zoom_draft_request = False
             self._request_zoom_100_tiles(emit_incomplete=False, force=True)
         else:
-            self.update_stretch_preview(immediate=True)
+            self.update_stretch_preview(immediate=True, synchronous=False)
         self._commit_action()
 
     def _on_control_committed(self):
@@ -503,7 +503,7 @@ class HistoryPresetsMixin:
         self._is_scrubbing_layer_slider = False
         self._is_dragging_deconv = False
         self._is_dragging_antihalo = False
-        self.update_stretch_preview(immediate=True)
+        self.update_stretch_preview(immediate=True, synchronous=False)
         self._commit_action()
 
     def _capture_state(self, include_mask_layers: bool = True) -> dict:

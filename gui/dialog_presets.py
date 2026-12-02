@@ -9,7 +9,7 @@ import cv2
 from typing import Optional, Dict, Any, List
 from pathlib import Path
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, Signal, QTimer
 from PySide6.QtGui import QColor, QFont, QImage, QPixmap, QPainter
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QTextEdit,
@@ -872,11 +872,12 @@ class PresetManagerDialog(QDialog):
             self.combo_cat_filter.setCurrentText(current_cat)
         self.combo_cat_filter.blockSignals(False)
 
-        # Construir cuadrícula de tarjetas con miniaturas renderizadas
+        # Construir cuadrícula de tarjetas de inmediato con marcador ligero;
+        # las miniaturas reales se renderizan incrementalmente sin bloquear la apertura.
+        self._thumb_gen_token = getattr(self, "_thumb_gen_token", 0) + 1
         cols = 2
         for idx, preset in enumerate(self.all_presets):
-            thumb_pix = self._generate_thumbnail_for_preset(preset)
-            card = PresetCardWidget(preset, thumb_pixmap=thumb_pix, parent=self.w_cards_container)
+            card = PresetCardWidget(preset, thumb_pixmap=None, parent=self.w_cards_container)
             card.clicked.connect(self._on_card_clicked)
             card.double_clicked.connect(self._on_card_double_clicked)
             r, c = divmod(idx, cols)
@@ -884,6 +885,22 @@ class PresetManagerDialog(QDialog):
             self.card_widgets.append(card)
 
         self._apply_filter()
+        if self.raw_thumb_base is not None and self.card_widgets:
+            self._schedule_next_preset_thumb(0, self._thumb_gen_token)
+
+    def _schedule_next_preset_thumb(self, idx: int, token: int) -> None:
+        if token != getattr(self, "_thumb_gen_token", 0) or idx >= len(self.card_widgets):
+            return
+        QTimer.singleShot(0, lambda i=idx, t=token: self._render_preset_thumb_step(i, t))
+
+    def _render_preset_thumb_step(self, idx: int, token: int) -> None:
+        if token != getattr(self, "_thumb_gen_token", 0) or idx >= len(self.card_widgets):
+            return
+        card = self.card_widgets[idx]
+        pix = self._generate_thumbnail_for_preset(card.preset)
+        if pix is not None and not pix.isNull():
+            card.lbl_thumb.setPixmap(pix)
+        self._schedule_next_preset_thumb(idx + 1, token)
 
     def _apply_filter(self):
         """Filtra las tarjetas visuales según búsqueda y categoría."""
@@ -1037,8 +1054,13 @@ class PresetManagerDialog(QDialog):
         self.accept()
 
     def reject(self):
+        self._thumb_gen_token = getattr(self, "_thumb_gen_token", 0) + 1
         self.preview_cancelled.emit()
         super().reject()
+
+    def done(self, result: int):
+        self._thumb_gen_token = getattr(self, "_thumb_gen_token", 0) + 1
+        super().done(result)
 
     def _on_export_clicked(self):
         if not self.selected_preset:

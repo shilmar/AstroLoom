@@ -60,6 +60,7 @@ from core.mask_layers import (
 )
 from gui.developer.developer_state import DeveloperState
 from gui.developer.pipeline import ResolutionPyramid, apply_developer_pipeline
+from gui.developer.pipeline_stages import process_starless_base_array
 from gui.developer.async_worker import AsyncPipelineManager
 from gui.developer.tile_engine import (
     TileContext,
@@ -209,10 +210,76 @@ class RenderMixin:
         if hasattr(self, 'mask_layers_widget'):
             self.mask_layers_widget.invalidate_layer_thumbnail(None)
 
+    def _starless_filter_params(self) -> Dict[str, Any]:
+        return {
+            "denoise_strength": float(getattr(self, "denoise_strength", 0.0)),
+            "denoise_color_strength": float(getattr(self, "denoise_color_strength", 0.5)),
+            "denoise_masking": float(getattr(self, "denoise_masking", 0.5)),
+            "clarity_starless_val": float(getattr(self, "clarity_starless_val", 0.0)),
+            "texture_clarity_starless_val": float(getattr(self, "texture_clarity_starless_val", 0.0)),
+            "dehaze_starless_val": float(getattr(self, "dehaze_starless_val", 0.0)),
+            "multiescala_estructura": float(getattr(self, "multiescala_estructura", 0.0)),
+            "multiescala_fondo": float(getattr(self, "multiescala_fondo", 0.0)),
+            "orton_strength": float(getattr(self, "orton_strength", 0.0)),
+            "orton_radius": float(getattr(self, "orton_radius", 40.0)),
+            "orton_threshold": float(getattr(self, "orton_threshold", 0.05)),
+            "orton_tint_type": getattr(self, "orton_tint_type", "warm_gold"),
+            "orton_custom_tint": tuple(getattr(self, "orton_custom_tint", (1.0, 0.85, 0.55))),
+            "orton_tint_strength": float(getattr(self, "orton_tint_strength", 0.5)),
+            "orton_mode": getattr(self, "orton_mode", "screen"),
+        }
+
+    def _build_starless_cache_keys(
+        self,
+        starless: np.ndarray,
+        mask_3d: Optional[np.ndarray],
+        is_full_res: bool,
+        is_draft: bool,
+        crop_rect: Optional[tuple[int, int, int, int]],
+        params: Dict[str, Any],
+    ) -> Tuple[tuple, tuple]:
+        cache_key_pre = (
+            id(starless),
+            id(mask_3d),
+            id(getattr(self, "_cache_starless_ai", None)),
+            crop_rect,
+            is_full_res,
+            is_draft,
+            round(params["denoise_strength"], 4),
+            round(params["denoise_color_strength"], 4),
+            round(params["denoise_masking"], 4),
+            round(params["clarity_starless_val"], 4),
+            round(params["texture_clarity_starless_val"], 4),
+            round(params["dehaze_starless_val"], 4),
+            round(params["multiescala_estructura"], 4),
+            round(params["multiescala_fondo"], 4),
+        )
+        cache_key_full = cache_key_pre + (
+            round(params["orton_strength"], 4),
+            round(params["orton_radius"], 2),
+            round(params["orton_threshold"], 4),
+            params["orton_tint_type"],
+            params["orton_custom_tint"],
+            round(params["orton_tint_strength"], 4),
+            params["orton_mode"],
+        )
+        return cache_key_full, cache_key_pre
+
+    def _is_starless_neutral(self, params: Dict[str, Any]) -> bool:
+        return (
+            params["denoise_strength"] <= 1e-4
+            and abs(params["clarity_starless_val"]) <= 1e-4
+            and abs(params["texture_clarity_starless_val"]) <= 1e-4
+            and abs(params["dehaze_starless_val"]) <= 1e-4
+            and abs(params["multiescala_estructura"]) <= 1e-4
+            and params["multiescala_fondo"] <= 1e-4
+            and params["orton_strength"] <= 1e-4
+        )
+
     def _process_starless_base(
-        self, 
-        starless: Optional[np.ndarray], 
-        mask_3d: Optional[np.ndarray] = None, 
+        self,
+        starless: Optional[np.ndarray],
+        mask_3d: Optional[np.ndarray] = None,
         is_full_res: bool = True,
         crop_rect: Optional[tuple[int, int, int, int]] = None,
         use_cache: Optional[bool] = None,
@@ -221,197 +288,56 @@ class RenderMixin:
         if starless is None:
             return None
 
-        if crop_rect is None and getattr(self, 'is_zoomed_100', False):
-            crop_rect = getattr(self, '_zoom_crop_rect', None)
+        if crop_rect is None and getattr(self, "is_zoomed_100", False):
+            crop_rect = getattr(self, "_zoom_crop_rect", None)
 
         allow_cache = (not is_full_res) if use_cache is None else bool(use_cache)
-
-        # Bypass ultra-rápido si todos los filtros lineales están neutros
-        is_neutral = (
-            getattr(self, 'denoise_strength', 0.0) <= 1e-4 and
-            abs(getattr(self, 'clarity_starless_val', 0.0)) <= 1e-4 and
-            abs(getattr(self, 'texture_clarity_starless_val', 0.0)) <= 1e-4 and
-            abs(getattr(self, 'dehaze_starless_val', 0.0)) <= 1e-4 and
-            abs(getattr(self, 'multiescala_estructura', 0.0)) <= 1e-4 and
-            getattr(self, 'multiescala_fondo', 0.0) <= 1e-4 and
-            getattr(self, 'orton_strength', 0.0) <= 1e-4
-        )
-        if is_neutral:
+        params = self._starless_filter_params()
+        if self._is_starless_neutral(params):
             return starless
 
-        is_draft = (not is_full_res and getattr(self, '_is_scrubbing_heavy_slider', False))
+        is_draft = not is_full_res and getattr(self, "_is_scrubbing_heavy_slider", False)
         orig_h, orig_w = starless.shape[:2]
-
-        cache_key_full = (
-            id(starless),
-            id(mask_3d),
-            id(getattr(self, '_cache_starless_ai', None)),
-            crop_rect,
-            is_full_res,
-            is_draft,
-            round(float(getattr(self, 'denoise_strength', 0.0)), 4),
-            round(float(getattr(self, 'denoise_color_strength', 0.5)), 4),
-            round(float(getattr(self, 'denoise_masking', 0.5)), 4),
-            round(float(getattr(self, 'clarity_starless_val', 0.0)), 4),
-            round(float(getattr(self, 'texture_clarity_starless_val', 0.0)), 4),
-            round(float(getattr(self, 'dehaze_starless_val', 0.0)), 4),
-            round(float(getattr(self, 'multiescala_estructura', 0.0)), 4),
-            round(float(getattr(self, 'multiescala_fondo', 0.0)), 4),
-            round(float(getattr(self, 'orton_strength', 0.0)), 4),
-            round(float(getattr(self, 'orton_radius', 40.0)), 2),
-            round(float(getattr(self, 'orton_threshold', 0.05)), 4),
-            getattr(self, 'orton_tint_type', 'warm_gold'),
-            getattr(self, 'orton_custom_tint', (1.0, 0.85, 0.55)),
-            round(float(getattr(self, 'orton_tint_strength', 0.5)), 4),
-            getattr(self, 'orton_mode', 'screen')
+        cache_key_full, cache_key_pre = self._build_starless_cache_keys(
+            starless, mask_3d, is_full_res, is_draft, crop_rect, params
         )
         if allow_cache and self._cache_starless_key == cache_key_full and self._cache_starless_linear is not None:
             return self._cache_starless_linear
 
-        # Verificación en caché de RAM Nivel 1b (Denoise, Claridad, Ondículas pre-Orton)
-        cache_key_pre = (
-            id(starless),
-            id(mask_3d),
-            id(getattr(self, '_cache_starless_ai', None)),
-            crop_rect,
-            is_full_res,
-            is_draft,
-            round(float(getattr(self, 'denoise_strength', 0.0)), 4),
-            round(float(getattr(self, 'denoise_color_strength', 0.5)), 4),
-            round(float(getattr(self, 'denoise_masking', 0.5)), 4),
-            round(float(getattr(self, 'clarity_starless_val', 0.0)), 4),
-            round(float(getattr(self, 'texture_clarity_starless_val', 0.0)), 4),
-            round(float(getattr(self, 'dehaze_starless_val', 0.0)), 4),
-            round(float(getattr(self, 'multiescala_estructura', 0.0)), 4),
-            round(float(getattr(self, 'multiescala_fondo', 0.0)), 4),
-        )
+        pre_img = None
         if allow_cache and self._cache_starless_pre_key == cache_key_pre and self._cache_starless_pre_img is not None:
-            proc_starless = self._cache_starless_pre_img.copy()
-            proc_mask_3d = mask_3d
-        else:
-            if is_draft and max(orig_w, orig_h) > 800:
-                scale_d = 800.0 / float(max(orig_w, orig_h))
-                draft_w = max(32, int(orig_w * scale_d))
-                draft_h = max(32, int(orig_h * scale_d))
-                proc_starless = cv2.resize(starless, (draft_w, draft_h), interpolation=cv2.INTER_AREA)
-                proc_mask_3d = cv2.resize(mask_3d, (draft_w, draft_h), interpolation=cv2.INTER_AREA) if mask_3d is not None else None
-            else:
-                proc_starless = starless.copy()
-                proc_mask_3d = mask_3d
+            pre_img = self._cache_starless_pre_img
 
-            # 1. Reducción de Ruido Multietapa (Luminancia + Croma + Máscara o NAFNet IA)
-            if self.denoise_strength > 1e-4:
-                cached_ai = getattr(self, '_cache_starless_ai', None)
-                use_ai = getattr(self, 'starless_ai_denoise_enabled', False) and (cached_ai is not None)
-                if use_ai:
-                    h_f, w_f = self.image_32bit.shape[:2] if self.image_32bit is not None else cached_ai.shape[:2]
-                    h_c, w_c = cached_ai.shape[:2]
-                    ratio_c = w_c / float(h_c) if h_c > 0 else 1.0
-                    ratio_f = w_f / float(h_f) if h_f > 0 else 1.0
-                    if abs(ratio_c - ratio_f) > 0.05 and crop_rect is None:
-                        self._cache_starless_ai = None
-                        use_ai = False
-                if use_ai:
-                    if crop_rect is not None:
-                        x1, y1, x2, y2 = crop_rect
-                        sx = w_c / float(w_f)
-                        sy = h_c / float(h_f)
-                        sx1 = max(0, min(w_c, int(round(x1 * sx))))
-                        sy1 = max(0, min(h_c, int(round(y1 * sy))))
-                        sx2 = max(0, min(w_c, int(round(x2 * sx))))
-                        sy2 = max(0, min(h_c, int(round(y2 * sy))))
-                        ai_sub = cached_ai[sy1:sy2, sx1:sx2]
-                        if ai_sub.shape[:2] != proc_starless.shape[:2]:
-                            ai_aligned = cv2.resize(ai_sub, (proc_starless.shape[1], proc_starless.shape[0]), interpolation=cv2.INTER_LINEAR)
-                        else:
-                            ai_aligned = ai_sub
-                    elif cached_ai.shape[:2] != proc_starless.shape[:2]:
-                        ai_aligned = cv2.resize(cached_ai, (proc_starless.shape[1], proc_starless.shape[0]), interpolation=cv2.INTER_AREA)
-                    else:
-                        ai_aligned = cached_ai
-                    k = float(np.clip(self.denoise_strength, 0.0, 1.0))
-                    denoised = cv2.addWeighted(ai_aligned, k, proc_starless, 1.0 - k, 0.0)
-                else:
-                    dn_color_ratio = getattr(self, 'denoise_color_strength', 0.5) / 0.5
-                    dn_color = min(1.0, self.denoise_strength * dn_color_ratio)
-                    from core.denoise import apply_astro_denoise
-                    denoised = apply_astro_denoise(
-                        proc_starless,
-                        strength=self.denoise_strength,
-                        color_strength=dn_color,
-                        masking=getattr(self, 'denoise_masking', 0.5),
-                        sky_mask=proc_mask_3d[..., 0] if proc_mask_3d is not None else None,
-                        is_draft=is_draft,
-                        is_full_res=(is_full_res and not is_draft)
-                    )
-                if proc_mask_3d is not None:
-                    proc_starless = (denoised * proc_mask_3d) + (proc_starless * (1.0 - proc_mask_3d))
-                else:
-                    proc_starless = denoised
+        full_shape = self.image_32bit.shape[:2] if self.image_32bit is not None else None
+        processed_starless, new_pre, ai_invalidated = process_starless_base_array(
+            starless,
+            mask_3d,
+            is_full_res=is_full_res,
+            is_draft=is_draft,
+            crop_rect=crop_rect,
+            full_shape=full_shape,
+            cached_starless_ai=getattr(self, "_cache_starless_ai", None),
+            starless_ai_enabled=bool(getattr(self, "starless_ai_denoise_enabled", False)),
+            pre_starless_img=pre_img,
+            **params,
+        )
+        if ai_invalidated:
+            self._cache_starless_ai = None
 
-            # 2. Claridad Clásica (Gauss), Claridad Textura (Seti) y Borrar Neblina
-            if abs(self.clarity_starless_val) > 1e-4:
-                clarified = apply_clarity(proc_starless, strength=self.clarity_starless_val)
-                if proc_mask_3d is not None:
-                    proc_starless = (clarified * proc_mask_3d) + (proc_starless * (1.0 - proc_mask_3d))
-                else:
-                    proc_starless = clarified
+        if allow_cache and new_pre is not None:
+            self._cache_starless_pre_key = cache_key_pre
+            self._cache_starless_pre_img = new_pre
 
-            if abs(self.texture_clarity_starless_val) > 1e-4:
-                from core.sharpening import apply_texture_clarity
-                t_clarified = apply_texture_clarity(proc_starless, strength=self.texture_clarity_starless_val)
-                if proc_mask_3d is not None:
-                    proc_starless = (t_clarified * proc_mask_3d) + (proc_starless * (1.0 - proc_mask_3d))
-                else:
-                    proc_starless = t_clarified
-
-            if abs(self.dehaze_starless_val) > 1e-4:
-                dehazed = apply_dehaze(proc_starless, strength=self.dehaze_starless_val)
-                if proc_mask_3d is not None:
-                    proc_starless = (dehazed * proc_mask_3d) + (proc_starless * (1.0 - proc_mask_3d))
-                else:
-                    proc_starless = dehazed
-
-            # 3. Ondículas sobre la capa de fondo
-            if abs(self.multiescala_estructura) > 1e-4 or self.multiescala_fondo > 1e-4:
-                proc_starless = realce_multiescala_ondiculas(
-                    proc_starless,
-                    fuerza_estructura=self.multiescala_estructura,
-                    reduccion_fondo=self.multiescala_fondo,
-                    sky_mask=proc_mask_3d[..., 0] if proc_mask_3d is not None else None
-                )
-
-            if allow_cache:
-                self._cache_starless_pre_key = cache_key_pre
-                self._cache_starless_pre_img = proc_starless.copy()
-
-        # 4. Efecto Orton y Resplandor de Polvo Galáctico sobre Fondo Nebular
-        if self.orton_strength > 1e-4:
-            proc_starless = apply_astronomical_orton(
-                proc_starless,
-                strength=self.orton_strength,
-                radius=self.orton_radius * (0.5 if is_draft else 1.0),
-                threshold=self.orton_threshold,
-                exponent=1.0,
-                tint_type=self.orton_tint_type,
-                custom_tint=getattr(self, 'orton_custom_tint', (1.0, 0.85, 0.55)),
-                tint_strength=self.orton_tint_strength,
-                blend_mode=self.orton_mode,
-                sky_mask=proc_mask_3d[..., 0] if proc_mask_3d is not None else None,
-                is_starless=True
-            )
-
-        if is_draft and proc_starless.shape[:2] != (orig_h, orig_w):
-            processed_starless = cv2.resize(proc_starless, (orig_w, orig_h), interpolation=cv2.INTER_LINEAR)
-        else:
-            processed_starless = proc_starless
-            if allow_cache:
-                self._cache_starless_key = cache_key_full
-                self._cache_starless_linear = processed_starless
+        if allow_cache and (not is_draft or max(orig_w, orig_h) <= 800):
+            self._cache_starless_key = cache_key_full
+            self._cache_starless_linear = processed_starless
 
         return processed_starless
 
-    def _compose_active_base(self, for_export: bool = False) -> tuple[np.ndarray, np.ndarray]:
+    def _select_base_inputs(
+        self,
+        for_export: bool = False,
+    ) -> Tuple[Optional[np.ndarray], Optional[np.ndarray], Optional[np.ndarray], Optional[np.ndarray], bool]:
         if for_export:
             starless, stars, base = self.image_starless, self.image_stars, self.image_32bit
             mask_3d = None
@@ -440,7 +366,7 @@ class RenderMixin:
             pad_margin = int(min(512, max(64, round(3.0 * active_radius)))) if active_radius > 0 else 64
             cw = min(w_f, max(100, self.canvas.width() + pad_margin * 2))
             ch = min(h_f, max(100, self.canvas.height() + pad_margin * 2))
-            
+
             rx, ry = self.zoom_rel_coords
             cx = int(rx * w_f)
             cy = int(ry * h_f)
@@ -542,7 +468,7 @@ class RenderMixin:
             self._zoom_crop_rect = None
 
         if base is None:
-            return None, None
+            return None, None, None, None, crop_active
 
         bh, bw = base.shape[:2]
         if starless is not None and starless.shape[:2] != (bh, bw):
@@ -558,8 +484,90 @@ class RenderMixin:
                 elif mask_3d.ndim == 3 and mask_3d.shape[2] == 1:
                     mask_3d = np.repeat(mask_3d, 3, axis=2)
 
+        return base, starless, stars, mask_3d, crop_active
+
+    def _mix_starless_with_stars(
+        self,
+        processed_starless: np.ndarray,
+        stars: np.ndarray,
+        has_img_layers: bool,
+    ) -> np.ndarray:
+        if has_img_layers:
+            return stars if self.view_layer_mode == 2 else processed_starless
+        if self.view_layer_mode == 0:
+            return np.clip(processed_starless + (stars * self.star_intensity), 0.0, 1.0)
+        if self.view_layer_mode == 1:
+            return processed_starless
+        return stars
+
+    def _build_async_starless_mix(
+        self,
+        base: np.ndarray,
+        starless: Optional[np.ndarray],
+        stars: Optional[np.ndarray],
+        mask_3d: Optional[np.ndarray],
+        *,
+        is_full_res: bool,
+        crop_rect: Optional[tuple[int, int, int, int]],
+    ) -> Tuple[np.ndarray, Optional[Dict[str, Any]], Any]:
+        """Prepara entrada para worker sin ejecutar filtros Starless pesados en el hilo UI."""
+        if starless is None or stars is None:
+            return base, None, None
+        if self.view_layer_mode == 2:
+            return stars, None, None
+
+        has_img_layers = hasattr(self, "mask_layers_widget") and self.mask_layers_widget.has_image_layers()
+        params = self._starless_filter_params()
+        if self._is_starless_neutral(params):
+            target = self._mix_starless_with_stars(starless, stars, has_img_layers)
+            ident = ("starless_neutral", id(starless), id(stars), round(float(self.star_intensity), 4), self.view_layer_mode, has_img_layers)
+            return target, None, ident
+
+        is_draft = not is_full_res and getattr(self, "_is_scrubbing_heavy_slider", False)
+        cache_key_full, cache_key_pre = self._build_starless_cache_keys(
+            starless, mask_3d, is_full_res, is_draft, crop_rect, params
+        )
+        ident = ("starless_composed", cache_key_full, round(float(self.star_intensity), 4), self.view_layer_mode, has_img_layers)
+        if self._cache_starless_key == cache_key_full and self._cache_starless_linear is not None:
+            target = self._mix_starless_with_stars(self._cache_starless_linear, stars, has_img_layers)
+            return target, None, ident
+
+        pre_img = None
+        if self._cache_starless_pre_key == cache_key_pre and self._cache_starless_pre_img is not None:
+            pre_img = self._cache_starless_pre_img
+
+        orig_h, orig_w = starless.shape[:2]
+        starless_job = {
+            "starless": starless,
+            "stars": stars,
+            "mask_3d": mask_3d,
+            "is_full_res": is_full_res,
+            "is_draft": is_draft,
+            "crop_rect": crop_rect,
+            "full_shape": self.image_32bit.shape[:2] if self.image_32bit is not None else None,
+            "cached_starless_ai": getattr(self, "_cache_starless_ai", None),
+            "starless_ai_enabled": bool(getattr(self, "starless_ai_denoise_enabled", False)),
+            "pre_starless_img": pre_img,
+            "params": params,
+            "cache_key_full": cache_key_full,
+            "cache_key_pre": cache_key_pre,
+            "allow_cache_full": (not is_draft or max(orig_w, orig_h) <= 800),
+            "star_intensity": float(self.star_intensity),
+            "view_layer_mode": int(self.view_layer_mode),
+            "has_img_layers": has_img_layers,
+        }
+        return base, starless_job, ident
+
+    def _compose_active_base(self, for_export: bool = False) -> tuple[np.ndarray, np.ndarray]:
+        base, starless, stars, mask_3d, crop_active = self._select_base_inputs(for_export=for_export)
+        if base is None:
+            return None, None
+
         if self.image_starless is None or starless is None or stars is None:
             return base, mask_3d
+
+        if self.view_layer_mode == 2:
+            return stars, mask_3d
 
         processed_starless = self._process_starless_base(
             starless,
@@ -573,18 +581,8 @@ class RenderMixin:
         # Si el gestor de capas contiene capas de imagen activas (StarNet / Suelo),
         # delegamos la composición completa al motor multicapa de apply_all_mask_layers
         # para respetar el orden visual de capas del usuario y evitar duplicar estrellas.
-        if hasattr(self, 'mask_layers_widget') and self.mask_layers_widget.has_image_layers():
-            if self.view_layer_mode == 2:
-                return stars, mask_3d
-            return processed_starless, mask_3d
-
-        if self.view_layer_mode == 0:
-            composed = np.clip(processed_starless + (stars * self.star_intensity), 0.0, 1.0)
-            return composed, mask_3d
-        elif self.view_layer_mode == 1:
-            return processed_starless, mask_3d
-        else:
-            return stars, mask_3d
+        has_img_layers = hasattr(self, 'mask_layers_widget') and self.mask_layers_widget.has_image_layers()
+        return self._mix_starless_with_stars(processed_starless, stars, has_img_layers), mask_3d
 
     def _apply_pipeline_on_image(
         self,
@@ -596,6 +594,8 @@ class RenderMixin:
         override_starless: Optional[np.ndarray] = None,
         override_stars: Optional[np.ndarray] = None,
         is_zoom_draft: bool = False,
+        starless_job: Optional[Dict[str, Any]] = None,
+        starless_identity: Any = None,
     ) -> Optional[np.ndarray]:
         if target_img is None:
             return None
@@ -614,7 +614,7 @@ class RenderMixin:
             for s in (getattr(self, "dust_spots", None) or ())
         )
         key_pre_lp = (
-            id(target_img),
+            starless_identity if starless_identity is not None else id(target_img),
             id(precomputed_mask),
             is_full_res,
             is_zoomed,
@@ -836,7 +836,7 @@ class RenderMixin:
         if asynchronous and getattr(self, 'async_pipeline', None) is not None:
             self._last_async_meta = (
                 key_pre_lp, key_linear, key_stretch, key_graded, key_spatial, key_stars,
-                is_zoomed, is_scrubbing, st_img, precomputed_mask, is_zoom_draft, crop_rect
+                is_zoomed, is_scrubbing, st_img, precomputed_mask, is_zoom_draft, crop_rect, starless_job
             )
             self._last_async_base = target_img
             self.async_pipeline.submit(
@@ -862,6 +862,7 @@ class RenderMixin:
                 is_dragging_deconv=getattr(self, '_is_dragging_deconv', False),
                 is_dragging_antihalo=is_dragging_antihalo,
                 global_stats=(getattr(self, '_cached_global_stats', None) if is_zoom_draft else None),
+                starless_job=starless_job,
             )
             return None
 
@@ -968,8 +969,11 @@ class RenderMixin:
         meta = getattr(self, '_last_async_meta', None)
         is_zoom_draft = False
         draft_rect = None
+        starless_job = None
         if meta is not None:
-            if len(meta) >= 12:
+            if len(meta) >= 13:
+                key_pre_lp, key_linear, key_stretch, key_graded, key_spatial, key_stars, is_zoomed, is_scrubbing, st_img, precomputed_mask, is_zoom_draft, draft_rect, starless_job = meta
+            elif len(meta) >= 12:
                 key_pre_lp, key_linear, key_stretch, key_graded, key_spatial, key_stars, is_zoomed, is_scrubbing, st_img, precomputed_mask, is_zoom_draft, draft_rect = meta
             else:
                 key_pre_lp, key_linear, key_stretch, key_graded, key_spatial, key_stars, is_zoomed, is_scrubbing, st_img, precomputed_mask = meta
@@ -981,6 +985,17 @@ class RenderMixin:
                 return
             if is_zoom_draft and draft_rect != getattr(self, '_zoom_crop_rect', None):
                 return
+            if starless_job is not None and "composed" in starless_job:
+                composed_target, proc_sl, new_pre, ai_invalidated = starless_job["composed"]
+                self._last_async_base = composed_target
+                if ai_invalidated:
+                    self._cache_starless_ai = None
+                if new_pre is not None:
+                    self._cache_starless_pre_key = starless_job["cache_key_pre"]
+                    self._cache_starless_pre_img = new_pre
+                if starless_job.get("allow_cache_full", False):
+                    self._cache_starless_key = starless_job["cache_key_full"]
+                    self._cache_starless_linear = proc_sl
             t_shape = final_img.shape[:2] if hasattr(final_img, 'shape') else ()
             if hasattr(self, 'buffer_cache') and t_shape:
                 sfx = "_draft" if is_scrubbing else ""
@@ -1066,7 +1081,7 @@ class RenderMixin:
     def _on_async_pipeline_failed(self, req_id: int, error_msg: str):
         logger.error(f"[Async Pipeline #{req_id} Error] {error_msg}")
 
-    def update_stretch_preview(self, immediate: bool = False):
+    def update_stretch_preview(self, immediate: bool = False, synchronous: Optional[bool] = None):
         if getattr(self, '_is_loading_project', False):
             return
         if self.is_zoomed_100 and not immediate:
@@ -1076,8 +1091,10 @@ class RenderMixin:
                 self._preview_throttle_timer.stop()
             if hasattr(self, '_refine_timer'):
                 self._refine_timer.stop()
-            self._do_update_stretch_preview(synchronous=True)
-            self._refresh_histograms_now()
+            sync_run = True if synchronous is None else bool(synchronous)
+            self._do_update_stretch_preview(synchronous=sync_run)
+            if sync_run or getattr(self, 'async_pipeline', None) is None:
+                self._refresh_histograms_now()
         else:
             if getattr(self, '_is_slider_pressed', False) and not getattr(self, '_is_scrubbing_lut_slider', False) and not getattr(self, '_is_scrubbing_layer_slider', False):
                 self._is_scrubbing_heavy_slider = True
@@ -1107,7 +1124,7 @@ class RenderMixin:
             if self.is_zoomed_100 and hasattr(self, 'tile_manager'):
                 self._request_zoom_100_tiles()
             else:
-                self.update_stretch_preview(immediate=True)
+                self.update_stretch_preview(immediate=True, synchronous=False)
 
     def _refresh_histograms_now(self):
         if getattr(self, '_hist_throttle_timer', None) is not None:
@@ -1259,6 +1276,33 @@ class RenderMixin:
                     self._request_zoom_100_tiles()
                 return
 
+            use_async = (not synchronous and getattr(self, 'async_pipeline', None) is not None and self.view_layer_mode != 2)
+            if use_async:
+                base, starless, stars, active_mask, crop_active = self._select_base_inputs(for_export=False)
+                if base is None:
+                    return
+                if self.image_starless is not None and starless is not None and stars is not None:
+                    base_to_render, starless_job, starless_identity = self._build_async_starless_mix(
+                        base,
+                        starless,
+                        stars,
+                        active_mask,
+                        is_full_res=crop_active,
+                        crop_rect=(self._zoom_crop_rect if self.is_zoomed_100 else None),
+                    )
+                else:
+                    base_to_render, starless_job, starless_identity = base, None, None
+                self._apply_pipeline_on_image(
+                    base_to_render,
+                    precomputed_mask=active_mask,
+                    asynchronous=True,
+                    override_starless=starless,
+                    override_stars=stars,
+                    starless_job=starless_job,
+                    starless_identity=starless_identity,
+                )
+                return
+
             base_to_render, active_mask = self._compose_active_base(for_export=False)
             if base_to_render is None:
                 return
@@ -1280,14 +1324,11 @@ class RenderMixin:
             else:
                 if synchronous and getattr(self, 'async_pipeline', None) is not None:
                     self.async_pipeline.cancel_pending()
-                use_async = (not synchronous and getattr(self, 'async_pipeline', None) is not None)
                 stretched = self._apply_pipeline_on_image(
                     base_to_render,
                     precomputed_mask=active_mask,
-                    asynchronous=use_async
+                    asynchronous=False
                 )
-                if use_async:
-                    return
 
             if stretched is not None:
                 self._last_rendered_preview = stretched
@@ -1646,20 +1687,18 @@ class RenderMixin:
             self._zoom_draft_crop_cache = (dc_key, (base_d, starless_d, stars_d, mask_d))
 
         if starless_d is not None and stars_d is not None:
-            proc_sl = self._process_starless_base(
-                starless_d, mask_3d=mask_d, is_full_res=False, crop_rect=rect, use_cache=True
-            )
-            has_img_layers = hasattr(self, 'mask_layers_widget') and self.mask_layers_widget.has_image_layers()
-            if has_img_layers:
-                target_img = stars_d if self.view_layer_mode == 2 else proc_sl
-            elif self.view_layer_mode == 0:
-                target_img = np.clip(proc_sl + (stars_d * self.star_intensity), 0.0, 1.0)
-            elif self.view_layer_mode == 1:
-                target_img = proc_sl
-            else:
+            if self.view_layer_mode == 2:
                 target_img = stars_d
+                starless_job = None
+                starless_identity = None
+            else:
+                target_img, starless_job, starless_identity = self._build_async_starless_mix(
+                    base_d, starless_d, stars_d, mask_d, is_full_res=False, crop_rect=rect
+                )
         else:
             target_img = base_d
+            starless_job = None
+            starless_identity = None
 
         if self.view_layer_mode == 2:
             if getattr(self, "stretch_mode", "mtf") == "ghs":
@@ -1688,6 +1727,8 @@ class RenderMixin:
             override_starless=starless_d,
             override_stars=stars_d,
             is_zoom_draft=True,
+            starless_job=starless_job,
+            starless_identity=starless_identity,
         )
 
     def _request_zoom_100_tiles(self, emit_incomplete: bool = False, force: bool = False) -> None:

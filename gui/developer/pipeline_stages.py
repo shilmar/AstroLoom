@@ -11,6 +11,9 @@ from core.stretch import (
     apply_curve_lut,
     apply_hue_luma_curves_fused,
     adjust_contrast,
+    apply_clarity,
+    apply_dehaze,
+    realce_multiescala_ondiculas,
 )
 from core.light_pollution import LP_PRESET_TINTS, apply_parametric_light_pollution
 from core.deconvolution import richardson_lucy_deconvolve
@@ -722,3 +725,167 @@ def run_composition_and_layers_stage(
         )
 
     return np.ascontiguousarray(stretched, dtype=np.float32), st_stretched, pre_layers_base, pre_layers_stars
+
+
+def process_starless_base_array(
+    starless: Optional[np.ndarray],
+    mask_3d: Optional[np.ndarray] = None,
+    *,
+    is_full_res: bool = True,
+    is_draft: bool = False,
+    crop_rect: Optional[Tuple[int, int, int, int]] = None,
+    full_shape: Optional[Tuple[int, int]] = None,
+    cached_starless_ai: Optional[np.ndarray] = None,
+    starless_ai_enabled: bool = False,
+    denoise_strength: float = 0.0,
+    denoise_color_strength: float = 0.5,
+    denoise_masking: float = 0.5,
+    clarity_starless_val: float = 0.0,
+    texture_clarity_starless_val: float = 0.0,
+    dehaze_starless_val: float = 0.0,
+    multiescala_estructura: float = 0.0,
+    multiescala_fondo: float = 0.0,
+    orton_strength: float = 0.0,
+    orton_radius: float = 40.0,
+    orton_threshold: float = 0.05,
+    orton_tint_type: str = "warm_gold",
+    orton_custom_tint: Tuple[float, float, float] = (1.0, 0.85, 0.55),
+    orton_tint_strength: float = 0.5,
+    orton_mode: str = "screen",
+    pre_starless_img: Optional[np.ndarray] = None,
+) -> Tuple[Optional[np.ndarray], Optional[np.ndarray], bool]:
+    """Thread-safe linear preprocessing on Starless base (Denoise, Clarity, Dehaze, Wavelets, Orton).
+
+    Returns (processed_starless, pre_orton_snapshot_or_None, ai_cache_ratio_invalidated).
+    """
+    if starless is None:
+        return None, None, False
+
+    is_neutral = (
+        denoise_strength <= 1e-4
+        and abs(clarity_starless_val) <= 1e-4
+        and abs(texture_clarity_starless_val) <= 1e-4
+        and abs(dehaze_starless_val) <= 1e-4
+        and abs(multiescala_estructura) <= 1e-4
+        and multiescala_fondo <= 1e-4
+        and orton_strength <= 1e-4
+    )
+    if is_neutral:
+        return starless, None, False
+
+    orig_h, orig_w = starless.shape[:2]
+    ai_invalidated = False
+    new_pre_snapshot: Optional[np.ndarray] = None
+
+    if pre_starless_img is not None:
+        proc_starless = pre_starless_img.copy()
+        proc_mask_3d = mask_3d
+    else:
+        if is_draft and max(orig_w, orig_h) > 800:
+            scale_d = 800.0 / float(max(orig_w, orig_h))
+            draft_w = max(32, int(orig_w * scale_d))
+            draft_h = max(32, int(orig_h * scale_d))
+            proc_starless = cv2.resize(starless, (draft_w, draft_h), interpolation=cv2.INTER_AREA)
+            proc_mask_3d = (
+                cv2.resize(mask_3d, (draft_w, draft_h), interpolation=cv2.INTER_AREA)
+                if mask_3d is not None
+                else None
+            )
+        else:
+            proc_starless = starless.copy()
+            proc_mask_3d = mask_3d
+
+        if denoise_strength > 1e-4:
+            use_ai = bool(starless_ai_enabled) and (cached_starless_ai is not None)
+            if use_ai:
+                h_f, w_f = full_shape if full_shape is not None else cached_starless_ai.shape[:2]
+                h_c, w_c = cached_starless_ai.shape[:2]
+                ratio_c = w_c / float(h_c) if h_c > 0 else 1.0
+                ratio_f = w_f / float(h_f) if h_f > 0 else 1.0
+                if abs(ratio_c - ratio_f) > 0.05 and crop_rect is None:
+                    ai_invalidated = True
+                    use_ai = False
+            if use_ai and cached_starless_ai is not None:
+                h_f, w_f = full_shape if full_shape is not None else cached_starless_ai.shape[:2]
+                h_c, w_c = cached_starless_ai.shape[:2]
+                if crop_rect is not None:
+                    x1, y1, x2, y2 = crop_rect
+                    sx = w_c / float(w_f)
+                    sy = h_c / float(h_f)
+                    sx1 = max(0, min(w_c, int(round(x1 * sx))))
+                    sy1 = max(0, min(h_c, int(round(y1 * sy))))
+                    sx2 = max(0, min(w_c, int(round(x2 * sx))))
+                    sy2 = max(0, min(h_c, int(round(y2 * sy))))
+                    ai_sub = cached_starless_ai[sy1:sy2, sx1:sx2]
+                    if ai_sub.shape[:2] != proc_starless.shape[:2]:
+                        ai_aligned = cv2.resize(ai_sub, (proc_starless.shape[1], proc_starless.shape[0]), interpolation=cv2.INTER_LINEAR)
+                    else:
+                        ai_aligned = ai_sub
+                elif cached_starless_ai.shape[:2] != proc_starless.shape[:2]:
+                    ai_aligned = cv2.resize(cached_starless_ai, (proc_starless.shape[1], proc_starless.shape[0]), interpolation=cv2.INTER_AREA)
+                else:
+                    ai_aligned = cached_starless_ai
+                k = float(np.clip(denoise_strength, 0.0, 1.0))
+                denoised = cv2.addWeighted(ai_aligned, k, proc_starless, 1.0 - k, 0.0)
+            else:
+                dn_color_ratio = denoise_color_strength / 0.5
+                dn_color = min(1.0, denoise_strength * dn_color_ratio)
+                from core.denoise import apply_astro_denoise
+                denoised = apply_astro_denoise(
+                    proc_starless,
+                    strength=denoise_strength,
+                    color_strength=dn_color,
+                    masking=denoise_masking,
+                    sky_mask=proc_mask_3d[..., 0] if proc_mask_3d is not None else None,
+                    is_draft=is_draft,
+                    is_full_res=(is_full_res and not is_draft),
+                )
+            if proc_mask_3d is not None:
+                proc_starless = (denoised * proc_mask_3d) + (proc_starless * (1.0 - proc_mask_3d))
+            else:
+                proc_starless = denoised
+
+        if abs(clarity_starless_val) > 1e-4:
+            clarified = apply_clarity(proc_starless, strength=clarity_starless_val)
+            proc_starless = (clarified * proc_mask_3d) + (proc_starless * (1.0 - proc_mask_3d)) if proc_mask_3d is not None else clarified
+
+        if abs(texture_clarity_starless_val) > 1e-4:
+            from core.sharpening import apply_texture_clarity
+            t_clarified = apply_texture_clarity(proc_starless, strength=texture_clarity_starless_val)
+            proc_starless = (t_clarified * proc_mask_3d) + (proc_starless * (1.0 - proc_mask_3d)) if proc_mask_3d is not None else t_clarified
+
+        if abs(dehaze_starless_val) > 1e-4:
+            dehazed = apply_dehaze(proc_starless, strength=dehaze_starless_val)
+            proc_starless = (dehazed * proc_mask_3d) + (proc_starless * (1.0 - proc_mask_3d)) if proc_mask_3d is not None else dehazed
+
+        if abs(multiescala_estructura) > 1e-4 or multiescala_fondo > 1e-4:
+            proc_starless = realce_multiescala_ondiculas(
+                proc_starless,
+                fuerza_estructura=multiescala_estructura,
+                reduccion_fondo=multiescala_fondo,
+                sky_mask=proc_mask_3d[..., 0] if proc_mask_3d is not None else None,
+            )
+
+        new_pre_snapshot = proc_starless.copy()
+
+    if orton_strength > 1e-4:
+        proc_starless = apply_astronomical_orton(
+            proc_starless,
+            strength=orton_strength,
+            radius=orton_radius * (0.5 if is_draft else 1.0),
+            threshold=orton_threshold,
+            exponent=1.0,
+            tint_type=orton_tint_type,
+            custom_tint=orton_custom_tint,
+            tint_strength=orton_tint_strength,
+            blend_mode=orton_mode,
+            sky_mask=proc_mask_3d[..., 0] if proc_mask_3d is not None else None,
+            is_starless=True,
+        )
+
+    if is_draft and proc_starless.shape[:2] != (orig_h, orig_w):
+        processed_starless = cv2.resize(proc_starless, (orig_w, orig_h), interpolation=cv2.INTER_LINEAR)
+    else:
+        processed_starless = proc_starless
+
+    return processed_starless, new_pre_snapshot, ai_invalidated

@@ -30,6 +30,7 @@ from core.stretch import (
 from core.ghs import estimate_ghs_params
 from core.ai_horizon import auto_detect_sky_mask
 from gui.worker import StarNetWorker, AIDenoiseWorker, ModelDownloadWorker
+from gui.developer.async_worker import CallableTaskWorker
 
 
 class AIWorkersMixin:
@@ -743,26 +744,31 @@ class AIWorkersMixin:
                 self.show_canvas_notice("Carga primero una imagen para estimar la PSF.")
             return
 
-        sky_mask_2d = None
-        if self.current_mask is not None:
-            sky_mask_2d = self.current_mask
+        if getattr(self, "_psf_worker", None) is not None and self._psf_worker.isRunning():
+            return
 
+        sky_mask_2d = self.current_mask if self.current_mask is not None else None
         self.lbl_psf_status.setText("Analizando estrellas aisladas...")
-        QApplication.processEvents()
+        if hasattr(self, "btn_auto_psf"):
+            self.btn_auto_psf.setEnabled(False)
 
-        try:
-            psf_kernel, stats = estimate_psf_from_stars(
-                img_target,
-                sky_mask=sky_mask_2d,
-                max_stars=60
-            )
+        img_ref = img_target
+        worker = CallableTaskWorker(
+            lambda: estimate_psf_from_stars(img_ref, sky_mask=sky_mask_2d, max_stars=60),
+            parent=self,
+        )
+        self._psf_worker = worker
 
+        def _on_done(result):
+            self._psf_worker = None
+            if hasattr(self, "btn_auto_psf"):
+                self.btn_auto_psf.setEnabled(True)
+            _, stats = result
             est_fwhm = stats.get("fwhm", 3.0)
             est_aspect = stats.get("aspect_ratio", 1.0)
             stars_sampled = stats.get("stars_sampled", 0)
             is_fallback = stats.get("fallback", False)
 
-            # Actualizar controles
             self.deconv_fwhm = float(est_fwhm)
             self.deconv_aspect_ratio = float(est_aspect)
             self._cached_psf = None
@@ -791,13 +797,21 @@ class AIWorkersMixin:
             )
 
             if self.deconv_iterations > 0:
-                self.update_stretch_preview()
+                self.update_stretch_preview(immediate=True, synchronous=False)
 
             self._commit_action()
 
-        except Exception as e:
-            self.log_message(f"[ERROR] Error al estimar PSF: {str(e)}")
+        def _on_err(err_msg: str):
+            self._psf_worker = None
+            if hasattr(self, "btn_auto_psf"):
+                self.btn_auto_psf.setEnabled(True)
+            self.log_message(f"[ERROR] Error al estimar PSF: {err_msg}")
             self.lbl_psf_status.setText("Error al estimar PSF")
+
+        worker.finished_success.connect(_on_done)
+        worker.error_occurred.connect(_on_err)
+        worker.finished.connect(worker.deleteLater)
+        worker.start()
 
 
     def _on_deconv_parameter_changed(self):
@@ -1029,8 +1043,67 @@ class AIWorkersMixin:
         pts = self.canvas.get_bg_samples()
         self.panel_lp.set_points_count(len(pts))
 
+    def _capture_bg_undo_item(self) -> Dict[str, Any]:
+        return {
+            "type": "bg_extract",
+            "image_32bit": self.image_32bit.copy(),
+            "image_starless": self.image_starless.copy() if self.image_starless is not None else None,
+            "raw_linear_starless": self.raw_linear_starless.copy() if getattr(self, "raw_linear_starless", None) is not None else None,
+            "starless_is_stretched": getattr(self, "starless_is_stretched", False),
+            "image_stars": self.image_stars.copy() if self.image_stars is not None else None,
+            "current_mask": self.current_mask.copy() if self.current_mask is not None else None,
+        }
+
+    def _run_bg_extraction_async(
+        self,
+        fn,
+        undo_item: Dict[str, Any],
+        progress_msg: str,
+        success_log: str,
+        error_prefix: str,
+        clear_samples: bool = False,
+    ) -> None:
+        if getattr(self, "_bg_worker", None) is not None and self._bg_worker.isRunning():
+            return
+
+        self._set_ai_processing_state(True)
+        if hasattr(self, "set_canvas_progress"):
+            self.set_canvas_progress(20, progress_msg)
+
+        worker = CallableTaskWorker(fn, parent=self)
+        self._bg_worker = worker
+
+        def _on_ok(corrected):
+            self._bg_worker = None
+            self.undo_stack.append(undo_item)
+            if len(self.undo_stack) > self.MAX_UNDO_STEPS:
+                self.undo_stack.pop(0)
+            self.redo_stack.clear()
+            self._update_undo_redo_buttons()
+
+            self.on_bg_extraction_success(corrected)
+            if clear_samples and hasattr(self, "canvas"):
+                self.canvas.set_bg_sample_mode(False)
+            if hasattr(self, "set_canvas_progress"):
+                self.set_canvas_progress(100, "Gradiente neutralizado")
+            self.log_message(success_log)
+
+        def _on_err(err_msg: str):
+            self._bg_worker = None
+            if hasattr(self, "hide_canvas_progress"):
+                self.hide_canvas_progress()
+            self.log_message(f"{error_prefix}: {err_msg}")
+            self.on_bg_extraction_error(err_msg)
+
+        worker.finished_success.connect(_on_ok)
+        worker.error_occurred.connect(_on_err)
+        worker.finished.connect(worker.deleteLater)
+        worker.start()
+
     def on_extract_background_clicked(self):
         if self.image_32bit is None:
+            return
+        if getattr(self, "_bg_worker", None) is not None and self._bg_worker.isRunning():
             return
 
         model_text = self.panel_lp.combo_poly_degree.currentText()
@@ -1048,71 +1121,49 @@ class AIWorkersMixin:
             box_size = getattr(self.panel_lp, 'rbf_box_size', 25)
             self.log_message(f"[FONDO] Extrayendo gradiente con modelo RBF ({len(pts)} puntos, modo {mode})...")
 
-            # Guardar instantánea para Deshacer
-            undo_item = {
-                "type": "bg_extract",
-                "image_32bit": self.image_32bit.copy(),
-                "image_starless": self.image_starless.copy() if self.image_starless is not None else None,
-                "raw_linear_starless": self.raw_linear_starless.copy() if getattr(self, "raw_linear_starless", None) is not None else None,
-                "starless_is_stretched": getattr(self, "starless_is_stretched", False),
-                "image_stars": self.image_stars.copy() if self.image_stars is not None else None,
-                "current_mask": self.current_mask.copy() if self.current_mask is not None else None,
-            }
-            self.undo_stack.append(undo_item)
-            if len(self.undo_stack) > self.MAX_UNDO_STEPS:
-                self.undo_stack.pop(0)
-            self.redo_stack.clear()
-            self._update_undo_redo_buttons()
+            undo_item = self._capture_bg_undo_item()
+            img_ref = self.image_32bit
+            sky_m = self.current_mask if self.current_mask is not None else getattr(self.canvas, 'last_mask_array', None)
+            pts_copy = list(pts)
 
-            try:
-                sky_m = self.current_mask if self.current_mask is not None else getattr(self.canvas, 'last_mask_array', None)
+            def _task():
                 corrected, _ = extract_background_rbf(
-                    self.image_32bit,
-                    sample_points=pts,
+                    img_ref,
+                    sample_points=pts_copy,
                     sky_mask=sky_m,
                     box_size=box_size,
                     mode=mode,
                     kernel="multiquadric",
                     smoothing=0.15,
-                    epsilon=1.0
+                    epsilon=1.0,
                 )
-                self.on_bg_extraction_success(corrected)
-                self.canvas.set_bg_sample_mode(False)
-                self.log_message(f"[FONDO] Gradiente RBF ({len(pts)} puntos) neutralizado con éxito. Usa Ctrl+Z para revertir.")
-            except Exception as e:
-                self.log_message(f"[ERROR FONDO] Fallo en interpolación RBF: {e}")
-                self.on_bg_extraction_error(str(e))
+                return corrected
+
+            self._run_bg_extraction_async(
+                _task,
+                undo_item,
+                progress_msg=f"Extrayendo gradiente RBF ({len(pts_copy)} puntos)...",
+                success_log=f"[FONDO] Gradiente RBF ({len(pts_copy)} puntos) neutralizado con éxito. Usa Ctrl+Z para revertir.",
+                error_prefix="[ERROR FONDO] Fallo en interpolación RBF",
+                clear_samples=True,
+            )
         else:
             degree = 1 if "Lineal" in model_text else 2
             deg_label = "Lineal (Grado 1)" if degree == 1 else "Cuadrático (Grado 2)"
             self.log_message(f"[FONDO] Extrayendo gradiente con modelo Polinómico {deg_label}...")
 
-            undo_item = {
-                "type": "bg_extract",
-                "image_32bit": self.image_32bit.copy(),
-                "image_starless": self.image_starless.copy() if self.image_starless is not None else None,
-                "raw_linear_starless": self.raw_linear_starless.copy() if getattr(self, "raw_linear_starless", None) is not None else None,
-                "starless_is_stretched": getattr(self, "starless_is_stretched", False),
-                "image_stars": self.image_stars.copy() if self.image_stars is not None else None,
-                "current_mask": self.current_mask.copy() if self.current_mask is not None else None,
-            }
-            self.undo_stack.append(undo_item)
-            if len(self.undo_stack) > self.MAX_UNDO_STEPS:
-                self.undo_stack.pop(0)
-            self.redo_stack.clear()
-            self._update_undo_redo_buttons()
+            undo_item = self._capture_bg_undo_item()
+            img_ref = self.image_32bit
+            sky_m = self.current_mask
 
-            try:
-                corrected = extract_background_polynomial(
-                    self.image_32bit, 
-                    sky_mask=self.current_mask, 
-                    degree=degree
-                )
-                self.on_bg_extraction_success(corrected)
-                self.log_message(f"[FONDO] Gradiente polinómico ({deg_label}) neutralizado con éxito. Usa Ctrl+Z para revertir.")
-            except Exception as e:
-                self.log_message(f"[ERROR FONDO] Fallo en cálculo polinómico: {e}")
-                self.on_bg_extraction_error(str(e))
+            self._run_bg_extraction_async(
+                lambda: extract_background_polynomial(img_ref, sky_mask=sky_m, degree=degree),
+                undo_item,
+                progress_msg=f"Extrayendo gradiente {deg_label}...",
+                success_log=f"[FONDO] Gradiente polinómico ({deg_label}) neutralizado con éxito. Usa Ctrl+Z para revertir.",
+                error_prefix="[ERROR FONDO] Fallo en cálculo polinómico",
+                clear_samples=False,
+            )
 
     def on_bg_extraction_success(self, corrected_img: np.ndarray):
         self._set_ai_processing_state(False)
@@ -1132,43 +1183,36 @@ class AIWorkersMixin:
         """Ejecuta la extracción automática de gradientes de fondo en 1-clic (ABE / Seti Astro)."""
         if self.image_32bit is None:
             return
+        if getattr(self, "_bg_worker", None) is not None and self._bg_worker.isRunning():
+            return
 
         mode = getattr(self.panel_lp, 'rbf_mode', 'subtraction')
         box_size = getattr(self.panel_lp, 'rbf_box_size', 25)
         self.log_message(f"[ABE 1-CLIC] Extrayendo gradiente de fondo de forma automática ({mode})...")
 
-        # Guardar instantánea para Deshacer
-        undo_item = {
-            "type": "bg_extract",
-            "image_32bit": self.image_32bit.copy(),
-            "image_starless": self.image_starless.copy() if self.image_starless is not None else None,
-            "raw_linear_starless": self.raw_linear_starless.copy() if getattr(self, "raw_linear_starless", None) is not None else None,
-            "starless_is_stretched": getattr(self, "starless_is_stretched", False),
-            "image_stars": self.image_stars.copy() if self.image_stars is not None else None,
-            "current_mask": self.current_mask.copy() if self.current_mask is not None else None,
-        }
-        self.undo_stack.append(undo_item)
-        if len(self.undo_stack) > self.MAX_UNDO_STEPS:
-            self.undo_stack.pop(0)
-        self.redo_stack.clear()
-        self._update_undo_redo_buttons()
+        undo_item = self._capture_bg_undo_item()
+        img_ref = self.image_32bit
+        sky_m = self.current_mask if self.current_mask is not None else getattr(self.canvas, 'last_mask_array', None)
 
-        try:
-            sky_m = self.current_mask if self.current_mask is not None else getattr(self.canvas, 'last_mask_array', None)
+        def _task():
             corrected, _ = auto_extract_background_sky(
-                self.image_32bit,
+                img_ref,
                 sky_mask=sky_m,
                 box_size=box_size,
                 mode=mode,
                 smoothing=0.15,
-                kernel="multiquadric"
+                kernel="multiquadric",
             )
-            self.on_bg_extraction_success(corrected)
-            self.canvas.set_bg_sample_mode(False)
-            self.log_message("[ABE 1-CLIC] ✓ Gradiente neutralizado con éxito. Usa Ctrl+Z para revertir.")
-        except Exception as e:
-            self.log_message(f"[ERROR ABE] {e}")
-            self.on_bg_extraction_error(str(e))
+            return corrected
+
+        self._run_bg_extraction_async(
+            _task,
+            undo_item,
+            progress_msg="Extrayendo fondo automático (ABE)...",
+            success_log="[ABE 1-CLIC] ✓ Gradiente neutralizado con éxito. Usa Ctrl+Z para revertir.",
+            error_prefix="[ERROR ABE]",
+            clear_samples=True,
+        )
 
     def on_bg_extraction_error(self, err_msg: str):
         self._set_ai_processing_state(False)

@@ -23,6 +23,7 @@ from gui.theme import (
 from gui.widgets.viewer_toolbar import CanvasFooterBar
 from gui.widgets.precision_slider import PrecisionSliderRow
 from gui.developer.panels.panel_crop import CropToolbar
+from gui.developer.async_worker import CallableTaskWorker
 from core.log_hub import log_hub
 from core.i18n import tr
 from core.config_manager import load_config
@@ -1000,6 +1001,8 @@ class CanvasToolsMixin:
         if self.image_32bit is None:
             self.show_canvas_notice("Abre primero una toma en el revelador.")
             return
+        if getattr(self, "_mask_worker", None) is not None and self._mask_worker.isRunning():
+            return
 
         scribbles = self.canvas.get_scribbles_matrix()
         if scribbles is None or not (np.any(scribbles == 1) and np.any(scribbles == 2)):
@@ -1008,49 +1011,55 @@ class CanvasToolsMixin:
 
         self.log_message("[MÁSCARA] Iniciando segmentación inteligente de cielo y suelo...")
         self.setCursor(Qt.WaitCursor)
-        QCoreApplication.processEvents()
+        if hasattr(self, "set_canvas_progress"):
+            self.set_canvas_progress(20, "Refinando máscara cielo/suelo...")
 
         old_m = self.current_mask.copy() if self.current_mask is not None else None
         t0 = time.perf_counter()
+        img_ref = self.image_32bit
+        h, w = img_ref.shape[:2]
+        sh, sw = scribbles.shape[:2]
+        scribbles_full = cv2.resize(scribbles, (w, h), interpolation=cv2.INTER_NEAREST) if (sh, sw) != (h, w) else scribbles.copy()
+        feather = self.spin_mask_feather.value()
+        iters = self.spin_mask_iters.value()
+        shift_edge = self.spin_mask_shift.value() if hasattr(self, 'spin_mask_shift') else 0
 
-        try:
-            h, w = self.image_32bit.shape[:2]
-            sh, sw = scribbles.shape[:2]
-            if (sh, sw) != (h, w):
-                scribbles_full = cv2.resize(scribbles, (w, h), interpolation=cv2.INTER_NEAREST)
-            else:
-                scribbles_full = scribbles
+        worker = CallableTaskWorker(
+            lambda: refine_mask_guided(img_ref, scribbles_full, feather_radius=feather, iterations=iters, shift_edge=shift_edge),
+            parent=self,
+        )
+        self._mask_worker = worker
 
-            feather = self.spin_mask_feather.value()
-            iters = self.spin_mask_iters.value()
-            shift_edge = self.spin_mask_shift.value() if hasattr(self, 'spin_mask_shift') else 0
-
-            new_mask = refine_mask_guided(
-                self.image_32bit,
-                scribbles_full,
-                feather_radius=feather,
-                iterations=iters,
-                shift_edge=shift_edge
-            )
-
+        def _on_ok(new_mask):
+            self._mask_worker = None
+            self.unsetCursor()
             self.current_mask = new_mask
             self._mask_source_name = "Trazos"
             self._generate_preview_proxy()
-            self.update_stretch_preview()
+            self.update_stretch_preview(immediate=True, synchronous=False)
             self.canvas.set_refined_mask(self.current_mask, mode="bicolor")
             self.canvas.set_scribbles_visible(False)
             self.canvas.set_mask_visible(True)
             self._set_mask_overlay_ui_state(True)
             self._update_mask_status_ui()
             self._record_mask_action(old_m, self.current_mask, "Generar Máscara")
-
+            if hasattr(self, "set_canvas_progress"):
+                self.set_canvas_progress(100, "Máscara generada")
             elapsed = time.perf_counter() - t0
             self.log_message(f"✓ [MÁSCARA FINALIZADA] Máscara cielo/suelo calculada en {elapsed:.2f} s ({w}x{h} px, Borde: {feather}px, Pasos: {iters}).")
-        except Exception as e:
-            self.log_message(f"[ERROR MÁSCARA] Fallo al generar la máscara: {e}")
-            QMessageBox.critical(self, "Error de Segmentación", f"No se pudo generar la máscara:\n{e}")
-        finally:
+
+        def _on_err(err_msg: str):
+            self._mask_worker = None
             self.unsetCursor()
+            if hasattr(self, "hide_canvas_progress"):
+                self.hide_canvas_progress()
+            self.log_message(f"[ERROR MÁSCARA] Fallo al generar la máscara: {err_msg}")
+            QMessageBox.critical(self, "Error de Segmentación", f"No se pudo generar la máscara:\n{err_msg}")
+
+        worker.finished_success.connect(_on_ok)
+        worker.error_occurred.connect(_on_err)
+        worker.finished.connect(worker.deleteLater)
+        worker.start()
 
     def _clear_scribbles(self) -> None:
         """Borra únicamente los trazos dibujados sin eliminar la máscara actual."""
@@ -1262,18 +1271,45 @@ class CanvasToolsMixin:
         self.download_worker.start()
 
     def _run_horizon_developer(self, force_algorithmic: bool = False):
+        if self.image_32bit is None:
+            return
+        if getattr(self, "_horizon_worker", None) is not None and self._horizon_worker.isRunning():
+            return
+
         self.setCursor(Qt.WaitCursor)
         self.log_message("[IA HORIZONTE] Ejecutando detección de cielo/suelo...")
-        QCoreApplication.processEvents()
-        try:
+        if hasattr(self, "set_canvas_progress"):
+            self.set_canvas_progress(20, "Detectando horizonte con IA...")
+
+        img_ref = self.image_32bit
+
+        def _task():
             from core.ai_horizon import auto_detect_sky_mask
-            mask, method = auto_detect_sky_mask(self.image_32bit, force_algorithmic=force_algorithmic)
-            self._apply_loaded_mask(mask, source_desc=f"Auto-Detección {method}")
-        except Exception as e:
-            self.log_message(f"[ERROR IA HORIZONTE] Falló la detección: {e}")
-            QMessageBox.critical(self, "Error Detección IA", f"No se pudo completar la segmentación automática:\n{e}")
-        finally:
+            return auto_detect_sky_mask(img_ref, force_algorithmic=force_algorithmic)
+
+        worker = CallableTaskWorker(_task, parent=self)
+        self._horizon_worker = worker
+
+        def _on_ok(res):
+            self._horizon_worker = None
             self.unsetCursor()
+            mask, method = res
+            self._apply_loaded_mask(mask, source_desc=f"Auto-Detección {method}")
+            if hasattr(self, "set_canvas_progress"):
+                self.set_canvas_progress(100, "Horizonte detectado")
+
+        def _on_err(err_msg: str):
+            self._horizon_worker = None
+            self.unsetCursor()
+            if hasattr(self, "hide_canvas_progress"):
+                self.hide_canvas_progress()
+            self.log_message(f"[ERROR IA HORIZONTE] Falló la detección: {err_msg}")
+            QMessageBox.critical(self, "Error Detección IA", f"No se pudo completar la segmentación automática:\n{err_msg}")
+
+        worker.finished_success.connect(_on_ok)
+        worker.error_occurred.connect(_on_err)
+        worker.finished.connect(worker.deleteLater)
+        worker.start()
 
     def _load_mask_from_file(self) -> None:
         """Abre un selector de archivo para cargar una máscara desde disco."""
@@ -1490,11 +1526,20 @@ class CanvasToolsMixin:
         bp_val = st_state.get("bp_val", 0.0)
         mtf_val = st_state.get("mtf_val", 0.15)
 
+        # Helper local para reducir antes de aplicar ajustes cuando se pide tamaño de histograma/miniatura
+        def _shrink_to_target(arr: Optional[np.ndarray], interp: int = cv2.INTER_AREA) -> Optional[np.ndarray]:
+            if arr is None or target_size is None:
+                return arr
+            tw, th = target_size
+            if arr.shape[0] > th or arr.shape[1] > tw:
+                return cv2.resize(arr, (tw, th), interpolation=interp)
+            return arr
+
         # 1. Capa de Estrellas (StarNet AI)
         if m_type == MASK_TYPE_IMAGE_STARS:
-            img = getattr(self, '_cached_stars_stretched', None)
+            img = _shrink_to_target(getattr(self, '_cached_stars_stretched', None))
             if img is None:
-                st_src = self.proxy_stars if self.proxy_stars is not None else self.image_stars
+                st_src = _shrink_to_target(self.proxy_stars if self.proxy_stars is not None else self.image_stars)
                 if st_src is not None:
                     if stretch_mode == "ghs":
                         img = np.clip(
@@ -1521,11 +1566,11 @@ class CanvasToolsMixin:
 
         # 2. Capa de Suelo / Terreno
         if m_type == MASK_TYPE_IMAGE_GROUND:
-            img = getattr(self, '_cached_base_stretched', None)
+            img = _shrink_to_target(getattr(self, '_cached_base_stretched', None))
             if img is None:
-                img = getattr(self, '_cached_rendered_image', None)
+                img = _shrink_to_target(getattr(self, '_cached_rendered_image', None))
             if img is None:
-                b_src = self.preview_proxy if self.preview_proxy is not None else self.image_32bit
+                b_src = _shrink_to_target(self.preview_proxy if self.preview_proxy is not None else self.image_32bit)
                 if b_src is not None:
                     if stretch_mode == "ghs":
                         img = apply_ghs_stretch(
@@ -1540,7 +1585,7 @@ class CanvasToolsMixin:
                         )
                     else:
                         img = manual_stretch(b_src, black_point=bp_val, midtone=mtf_val)
-            sky_m = self.proxy_mask if self.proxy_mask is not None else self.current_mask
+            sky_m = _shrink_to_target(self.proxy_mask if self.proxy_mask is not None else self.current_mask, cv2.INTER_LINEAR)
             gnd_m = np.clip(1.0 - sky_m, 0.0, 1.0) if sky_m is not None else None
             if img is not None:
                 if gnd_m is not None:
@@ -1554,11 +1599,11 @@ class CanvasToolsMixin:
 
         # 3. Capa de Fondo Nebular (Starless)
         if m_type == MASK_TYPE_IMAGE_STARLESS:
-            img = getattr(self, '_cached_base_stretched', None)
+            img = _shrink_to_target(getattr(self, '_cached_base_stretched', None))
             if img is None:
-                img = getattr(self, '_cached_rendered_image', None)
+                img = _shrink_to_target(getattr(self, '_cached_rendered_image', None))
             if img is None:
-                sl_src = self.proxy_starless if self.proxy_starless is not None else self.image_starless
+                sl_src = _shrink_to_target(self.proxy_starless if self.proxy_starless is not None else self.image_starless)
                 if sl_src is not None:
                     if getattr(self, 'starless_is_stretched', False):
                         img = sl_src.copy()
@@ -1584,14 +1629,14 @@ class CanvasToolsMixin:
                     getattr(l, 'mask_type', '') == MASK_TYPE_IMAGE_GROUND and getattr(l, 'enabled', True)
                     for l in self.mask_layers_widget.layers
                 )
-            sky_m = (self.proxy_mask if self.proxy_mask is not None else self.current_mask) if has_active_ground else None
+            sky_m = _shrink_to_target(self.proxy_mask if self.proxy_mask is not None else self.current_mask, cv2.INTER_LINEAR) if has_active_ground else None
             return img, sky_m, False
 
         # 4. Capa de Fondo Base
         if m_type == MASK_TYPE_IMAGE_BASE:
-            img = getattr(self, '_cached_base_stretched', None)
+            img = _shrink_to_target(getattr(self, '_cached_base_stretched', None))
             if img is None:
-                b_src = self.preview_proxy if self.preview_proxy is not None else self.image_32bit
+                b_src = _shrink_to_target(self.preview_proxy if self.preview_proxy is not None else self.image_32bit)
                 if b_src is not None:
                     if stretch_mode == "ghs":
                         img = apply_ghs_stretch(
@@ -1607,7 +1652,7 @@ class CanvasToolsMixin:
                     else:
                         img = manual_stretch(b_src, black_point=bp_val, midtone=mtf_val)
             if img is None:
-                img = getattr(self, '_cached_rendered_image', None)
+                img = _shrink_to_target(getattr(self, '_cached_rendered_image', None))
             if img is not None:
                 img = apply_pre_curve_adjustments(img, layer)
             return img, None, False
@@ -1679,7 +1724,8 @@ class CanvasToolsMixin:
 
         mask = None
         if img is not None:
-            sky_m = self.proxy_mask if self.proxy_mask is not None else self.current_mask
+            img = _shrink_to_target(img)
+            sky_m = _shrink_to_target(self.proxy_mask if self.proxy_mask is not None else self.current_mask, cv2.INTER_LINEAR)
             if sky_m is not None and sky_m.shape[:2] != img.shape[:2]:
                 sky_m = cv2.resize(sky_m, (img.shape[1], img.shape[0]), interpolation=cv2.INTER_LINEAR)
             mask = compute_effective_layer_mask(
@@ -2410,7 +2456,7 @@ class CanvasToolsMixin:
         if layer is not None and hasattr(self, 'mask_layers_widget'):
             self.mask_layers_widget.update_gradient_ui_from_layer(layer)
             self.mask_layers_widget.invalidate_layer_thumbnail(layer.id, rebuild_now=True)
-        self.update_stretch_preview(immediate=True)
+        self.update_stretch_preview(immediate=True, synchronous=False)
         self._commit_action()
 
     def _on_canvas_gradient_changed(self) -> None:

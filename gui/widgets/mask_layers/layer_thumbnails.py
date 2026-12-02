@@ -277,12 +277,28 @@ def get_layer_thumbnail_pixmap(
             base_img = image_reference_getter() if image_reference_getter else None
             if base_img is not None:
                 try:
+                    # Evaluar máscaras algorítmicas sobre muestra reducida en lugar del proxy completo
+                    thumb_eval_w = max(tw * 2, 96)
+                    thumb_eval_h = max(th * 2, 96)
+                    bh, bw = base_img.shape[:2]
+                    if bw > thumb_eval_w or bh > thumb_eval_h:
+                        eval_base = cv2.resize(base_img, (thumb_eval_w, thumb_eval_h), interpolation=cv2.INTER_AREA)
+                    else:
+                        eval_base = base_img
+
+                    def _fit_opt(arr: Optional[np.ndarray]) -> Optional[np.ndarray]:
+                        if arr is None:
+                            return None
+                        if arr.shape[:2] == eval_base.shape[:2]:
+                            return arr
+                        return cv2.resize(arr, (eval_base.shape[1], eval_base.shape[0]), interpolation=cv2.INTER_AREA)
+
                     m = compute_effective_layer_mask(
                         layer,
-                        base_img,
-                        master_sky_mask=master_mask_getter() if master_mask_getter else None,
-                        starless_image=starless_getter() if starless_getter else None,
-                        stars_image=stars_getter() if stars_getter else None
+                        eval_base,
+                        master_sky_mask=_fit_opt(master_mask_getter() if master_mask_getter else None),
+                        starless_image=_fit_opt(starless_getter() if starless_getter else None),
+                        stars_image=_fit_opt(stars_getter() if stars_getter else None),
                     )
                 except Exception:
                     m = None

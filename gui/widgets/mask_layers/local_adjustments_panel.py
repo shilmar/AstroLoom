@@ -6,7 +6,7 @@ Encapsula grp_local_adj.
 from typing import Optional, Callable, Any, Tuple, List
 import cv2
 import numpy as np
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, Signal, QTimer
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QPushButton, QLabel, QGroupBox, QApplication
 )
@@ -46,6 +46,9 @@ class LocalAdjustmentsPanel(QGroupBox):
         self._updating_ui: bool = False
         self._is_scrubbing: bool = False
         self._alt_scrubbing_sharp: bool = False
+        self._hist_debounce_timer = QTimer(self)
+        self._hist_debounce_timer.setSingleShot(True)
+        self._hist_debounce_timer.timeout.connect(self.update_active_layer_histogram)
 
         self._image_reference_getter: Optional[Callable[[], Any]] = None
         self._master_mask_getter: Optional[Callable[[], Any]] = None
@@ -339,7 +342,13 @@ class LocalAdjustmentsPanel(QGroupBox):
         self._updating_ui = False
         self.update_active_layer_histogram()
 
+    def _schedule_histogram_update(self, delay_ms: int = 80) -> None:
+        if hasattr(self, '_hist_debounce_timer'):
+            self._hist_debounce_timer.start(delay_ms)
+
     def update_active_layer_histogram(self) -> None:
+        if hasattr(self, '_hist_debounce_timer') and self._hist_debounce_timer.isActive():
+            self._hist_debounce_timer.stop()
         if self._is_scrubbing:
             return
         if not hasattr(self, 'layer_curve_widget') or not self.is_curve_expanded():
@@ -350,7 +359,10 @@ class LocalAdjustmentsPanel(QGroupBox):
             return
 
         if self._layer_image_provider is not None:
-            img, mask, is_stars = self._layer_image_provider(layer)
+            try:
+                img, mask, is_stars = self._layer_image_provider(layer, target_size=(256, 256))
+            except TypeError:
+                img, mask, is_stars = self._layer_image_provider(layer)
             self.layer_curve_widget.set_histogram_from_image(img, mask=mask, is_stars_layer=is_stars)
             return
 
@@ -374,7 +386,7 @@ class LocalAdjustmentsPanel(QGroupBox):
         if layer:
             layer.exposure = val / 100.0
             self.lbl_adj_ev.setText(f"{layer.exposure:+.2f} EV")
-            self.update_active_layer_histogram()
+            self._schedule_histogram_update()
             self.adjustments_changed.emit()
 
     def _on_adj_contrast_changed(self, val: int) -> None:
@@ -383,7 +395,7 @@ class LocalAdjustmentsPanel(QGroupBox):
         if layer:
             layer.contrast = val / 100.0
             self.lbl_adj_contrast.setText(f"{layer.contrast:+.2f}")
-            self.update_active_layer_histogram()
+            self._schedule_histogram_update()
             self.adjustments_changed.emit()
 
     def _on_adj_shadows_changed(self, val: int) -> None:
@@ -392,7 +404,7 @@ class LocalAdjustmentsPanel(QGroupBox):
         if layer:
             layer.shadows = val / 100.0
             self.lbl_adj_shadows.setText(f"{layer.shadows:+.2f}")
-            self.update_active_layer_histogram()
+            self._schedule_histogram_update()
             self.adjustments_changed.emit()
 
     def _on_adj_highlights_changed(self, val: int) -> None:
@@ -401,7 +413,7 @@ class LocalAdjustmentsPanel(QGroupBox):
         if layer:
             layer.highlights = val / 100.0
             self.lbl_adj_highlights.setText(f"{layer.highlights:+.2f}")
-            self.update_active_layer_histogram()
+            self._schedule_histogram_update()
             self.adjustments_changed.emit()
 
     def _on_adj_clarity_changed(self, val: int) -> None:
@@ -410,7 +422,7 @@ class LocalAdjustmentsPanel(QGroupBox):
         if layer:
             layer.clarity = val / 100.0
             self.lbl_adj_clarity.setText(f"{layer.clarity:+.2f}")
-            self.update_active_layer_histogram()
+            self._schedule_histogram_update()
             self.adjustments_changed.emit()
 
     def _on_adj_texture_clarity_changed(self, val: int) -> None:
@@ -419,7 +431,7 @@ class LocalAdjustmentsPanel(QGroupBox):
         if layer:
             layer.texture_clarity = val / 100.0
             self.lbl_adj_texture_clarity.setText(f"{layer.texture_clarity:+.2f}")
-            self.update_active_layer_histogram()
+            self._schedule_histogram_update()
             self.adjustments_changed.emit()
 
     def _on_adj_sat_changed(self, val: int) -> None:
@@ -428,7 +440,7 @@ class LocalAdjustmentsPanel(QGroupBox):
         if layer:
             layer.saturation = val / 100.0
             self.lbl_adj_sat.setText(f"{layer.saturation:.2f}x")
-            self.update_active_layer_histogram()
+            self._schedule_histogram_update()
             self.adjustments_changed.emit()
 
     def _on_slider_adj_temp_changed(self, val: int) -> None:
@@ -440,7 +452,7 @@ class LocalAdjustmentsPanel(QGroupBox):
         layer = self.get_selected_layer()
         if layer:
             layer.temp = float_val
-            self.update_active_layer_histogram()
+            self._schedule_histogram_update()
             self.adjustments_changed.emit()
 
     def _on_slider_adj_tint_changed(self, val: int) -> None:
@@ -452,7 +464,7 @@ class LocalAdjustmentsPanel(QGroupBox):
         layer = self.get_selected_layer()
         if layer:
             layer.tint = float_val
-            self.update_active_layer_histogram()
+            self._schedule_histogram_update()
             self.adjustments_changed.emit()
 
     def _on_layer_curve_changed(self) -> None:

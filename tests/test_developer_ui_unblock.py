@@ -1,0 +1,254 @@
+"""Pruebas unitarias e integración para el desbloqueo del hilo UI Qt en Revelado (Bloque 1)."""
+from __future__ import annotations
+
+import os
+import sys
+import threading
+from unittest.mock import patch
+
+import numpy as np
+import pytest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+
+from PySide6.QtWidgets import QApplication, QFileDialog
+from core.mask_layers import (
+    MaskLayer,
+    LAYER_KIND_IMAGE,
+    MASK_TYPE_LUMA,
+    MASK_TYPE_IMAGE_STARLESS,
+    MASK_TYPE_IMAGE_STARS,
+    MASK_TYPE_IMAGE_BASE,
+    MASK_TYPE_IMAGE_GROUND,
+)
+
+
+@pytest.fixture(scope="module")
+def qapp():
+    app = QApplication.instance()
+    if app is None:
+        app = QApplication([])
+    return app
+
+
+def _wait_until(qapp_inst: QApplication, predicate, timeout_ms: int = 5000) -> bool:
+    import time
+    deadline = time.perf_counter() + (timeout_ms / 1000.0)
+    while time.perf_counter() < deadline:
+        qapp_inst.processEvents()
+        if predicate():
+            return True
+        time.sleep(0.01)
+    qapp_inst.processEvents()
+    return bool(predicate())
+
+
+def test_subtask_1a_async_starless_runs_off_ui_thread_and_matches_sync(qapp):
+    from gui.tab_developer import DeveloperTab
+    import gui.developer.pipeline_stages as ps
+
+    tab = DeveloperTab()
+    h, w = 96, 128
+    rng = np.random.default_rng(7)
+    sl = rng.uniform(0.05, 0.35, (h, w, 3)).astype(np.float32)
+    st = rng.uniform(0.0, 0.2, (h, w, 3)).astype(np.float32)
+    tab.image_32bit = np.clip(sl + st, 0.0, 1.0).astype(np.float32)
+    tab.image_starless = sl
+    tab.image_stars = st
+    tab.clarity_starless_val = 0.25
+    tab._generate_preview_proxy()
+
+    # Referencia síncrona exacta
+    tab.update_stretch_preview(immediate=True, synchronous=True)
+    sync_ref = tab._last_rendered_preview.copy()
+
+    # Invalidar caché starless para forzar recálculo y verificar hilo distinto del UI
+    tab._invalidate_pipeline_caches()
+    main_tid = threading.get_ident()
+    worker_tids = []
+    orig_fn = ps.process_starless_base_array
+
+    def _spy_starless(*args, **kwargs):
+        worker_tids.append(threading.get_ident())
+        return orig_fn(*args, **kwargs)
+
+    with patch("gui.developer.async_worker.process_starless_base_array", side_effect=_spy_starless):
+        tab.update_stretch_preview(immediate=True, synchronous=False)
+        assert _wait_until(qapp, lambda: tab.async_pipeline._active_worker is None, timeout_ms=5000)
+
+    assert len(worker_tids) == 1
+    assert worker_tids[0] != main_tid
+    assert tab._cache_starless_linear is not None
+    assert np.allclose(tab._last_rendered_preview, sync_ref, atol=1e-5)
+
+
+def test_subtask_1a_view_layer_stars_skips_starless_processing(qapp):
+    from gui.tab_developer import DeveloperTab
+
+    tab = DeveloperTab()
+    tab.image_32bit = np.full((64, 64, 3), 0.3, dtype=np.float32)
+    tab.image_starless = np.full((64, 64, 3), 0.2, dtype=np.float32)
+    tab.image_stars = np.full((64, 64, 3), 0.1, dtype=np.float32)
+    tab.clarity_starless_val = 0.4
+    tab._generate_preview_proxy()
+    tab.view_layer_mode = 2
+
+    with patch.object(tab, "_process_starless_base", side_effect=AssertionError("No debe ejecutarse")):
+        base, _ = tab._compose_active_base(for_export=False)
+        assert np.allclose(base, tab.proxy_stars)
+
+
+def test_subtask_1b_slider_finish_and_commit_use_non_blocking_async(qapp):
+    from gui.tab_developer import DeveloperTab
+
+    tab = DeveloperTab()
+    tab.image_32bit = np.full((64, 64, 3), 0.3, dtype=np.float32)
+    tab._generate_preview_proxy()
+
+    calls = []
+    orig_update = tab.update_stretch_preview
+
+    def _spy_update(immediate=False, synchronous=None):
+        calls.append((immediate, synchronous))
+        return orig_update(immediate=immediate, synchronous=synchronous)
+
+    tab.update_stretch_preview = _spy_update
+    tab._on_slider_interaction_finished()
+    tab._on_control_committed()
+
+    assert (True, False) in calls
+    assert calls.count((True, False)) == 2
+    assert _wait_until(qapp, lambda: tab.async_pipeline._active_worker is None, timeout_ms=5000)
+
+
+def test_subtask_1c_local_histogram_debounced_and_thumbnails_downsampled(qapp):
+    from gui.tab_developer import DeveloperTab
+    from gui.widgets.mask_layers.layer_thumbnails import get_layer_thumbnail_pixmap
+
+    tab = DeveloperTab()
+    tab.image_32bit = np.full((320, 480, 3), 0.4, dtype=np.float32)
+    tab.image_starless = np.full((320, 480, 3), 0.3, dtype=np.float32)
+    tab.image_stars = np.full((320, 480, 3), 0.1, dtype=np.float32)
+    tab.current_mask = np.ones((320, 480), dtype=np.float32)
+    tab._generate_preview_proxy()
+    tab.update_stretch_preview(immediate=True)
+
+    l_adj = MaskLayer(name="Luma", mask_type=MASK_TYPE_LUMA, luma_min=0.2, luma_max=0.8)
+    for mtype in (MASK_TYPE_IMAGE_STARS, MASK_TYPE_IMAGE_GROUND, MASK_TYPE_IMAGE_STARLESS, MASK_TYPE_IMAGE_BASE):
+        layer_img = MaskLayer(name=mtype, layer_kind=LAYER_KIND_IMAGE, mask_type=mtype)
+        img_s, _, _ = tab._get_layer_image_for_histogram(layer_img, target_size=(128, 96))
+        assert img_s is not None and img_s.shape[:2] == (96, 128)
+
+    img_a, mask_a, _ = tab._get_layer_image_for_histogram(l_adj, target_size=(128, 96))
+    assert img_a is not None and img_a.shape[:2] == (96, 128)
+    assert mask_a is not None and mask_a.shape[:2] == (96, 128)
+
+    # Miniatura de máscara algorítmica evalúa sobre imagen reducida y no sobre preview completo
+    eval_shapes = []
+    import gui.widgets.mask_layers.layer_thumbnails as lt
+    orig_eval = lt.compute_effective_layer_mask
+
+    def _spy_mask(layer, base_img, **kwargs):
+        eval_shapes.append(base_img.shape[:2])
+        return orig_eval(layer, base_img, **kwargs)
+
+    with patch("gui.widgets.mask_layers.layer_thumbnails.compute_effective_layer_mask", side_effect=_spy_mask):
+        pix = get_layer_thumbnail_pixmap(
+            l_adj, "M", 56, 38,
+            image_reference_getter=lambda: tab.preview_proxy,
+            master_mask_getter=lambda: tab.current_mask,
+        )
+        assert not pix.isNull()
+    assert eval_shapes and max(eval_shapes[0]) < max(tab.preview_proxy.shape[:2])
+
+    # Slider local usa debounce y no llama síncronamente update_active_layer_histogram en el tick
+    panel = tab.mask_layers_widget.grp_local_adj
+    tab.mask_layers_widget.layers = [l_adj]
+    tab.mask_layers_widget._selected_layer_id = l_adj.id
+    with patch.object(panel, "update_active_layer_histogram") as mock_hist:
+        panel._on_adj_ev_changed(50)
+        panel._on_adj_contrast_changed(20)
+        assert mock_hist.call_count == 0
+        assert panel._hist_debounce_timer.isActive()
+    panel._hist_debounce_timer.stop()
+
+
+def test_subtask_1d_background_actions_and_export_and_presets(qapp, tmp_path):
+    from gui.tab_developer import DeveloperTab
+    from gui.dialog_presets import PresetManagerDialog
+
+    tab = DeveloperTab()
+    h, w = 96, 128
+    tab.image_32bit = np.full((h, w, 3), 0.25, dtype=np.float32)
+    tab.current_mask = np.ones((h, w), dtype=np.float32)
+    tab._generate_preview_proxy()
+
+    # 1. ABE en background thread
+    main_tid = threading.get_ident()
+    abe_tids = []
+
+    def _fake_abe(img, **kwargs):
+        abe_tids.append(threading.get_ident())
+        return np.full_like(img, 0.18), np.zeros_like(img)
+
+    with patch("gui.developer.ai_workers_controller.auto_extract_background_sky", side_effect=_fake_abe):
+        tab.on_auto_abe_clicked()
+        assert _wait_until(qapp, lambda: getattr(tab, "_bg_worker", None) is None, timeout_ms=5000)
+
+    assert len(abe_tids) == 1 and abe_tids[0] != main_tid
+    assert np.allclose(tab.image_32bit, 0.18)
+    assert len(tab.undo_stack) >= 1
+
+    # 2. PSF en background thread
+    psf_tids = []
+
+    def _fake_psf(img, **kwargs):
+        psf_tids.append(threading.get_ident())
+        return np.ones((5, 5), dtype=np.float32) / 25.0, {"fwhm": 2.4, "aspect_ratio": 1.1, "stars_sampled": 12}
+
+    with patch("gui.developer.ai_workers_controller.estimate_psf_from_stars", side_effect=_fake_psf):
+        tab.on_auto_detect_psf_clicked()
+        assert _wait_until(qapp, lambda: getattr(tab, "_psf_worker", None) is None, timeout_ms=5000)
+
+    assert len(psf_tids) == 1 and psf_tids[0] != main_tid
+    assert abs(tab.deconv_fwhm - 2.4) < 1e-4
+
+    # 3. Exportación PNG y PSD en background thread
+    out_png = str(tmp_path / "async_export.png")
+    with patch.object(QFileDialog, "getSaveFileName", return_value=(out_png, "PNG (*.png)")):
+        tab.export_image(force_format="png")
+        assert _wait_until(qapp, lambda: getattr(tab, "_export_worker", None) is None, timeout_ms=5000)
+
+    assert os.path.isfile(out_png) and os.path.getsize(out_png) > 0
+
+    out_psd = str(tmp_path / "async_export.psd")
+    with patch.object(QFileDialog, "getSaveFileName", return_value=(out_psd, "Photoshop por Capas (*.psd)")):
+        tab.export_image(force_format="psd")
+        assert _wait_until(qapp, lambda: getattr(tab, "_export_worker", None) is None, timeout_ms=5000)
+
+    assert os.path.isfile(out_psd) and os.path.getsize(out_psd) > 0
+
+    # 4. Horizonte IA y trazos en background thread
+    hor_tids = []
+
+    def _fake_horizon(img, **kwargs):
+        hor_tids.append(threading.get_ident())
+        return np.full(img.shape[:2], 0.8, dtype=np.float32), "MockIA"
+
+    with patch("core.ai_horizon.auto_detect_sky_mask", side_effect=_fake_horizon):
+        tab._run_horizon_developer(force_algorithmic=False)
+        assert _wait_until(qapp, lambda: getattr(tab, "_horizon_worker", None) is None, timeout_ms=5000)
+
+    assert len(hor_tids) == 1 and hor_tids[0] != main_tid
+    assert np.allclose(tab.current_mask, 0.8)
+
+    # 5. Galería de presets abre sin generar miniaturas síncronamente en __init__
+    with patch.object(PresetManagerDialog, "_generate_thumbnail_for_preset") as mock_thumb:
+        from PySide6.QtGui import QPixmap
+        mock_thumb.return_value = QPixmap(216, 115)
+        dlg = PresetManagerDialog(tab._capture_state(), tab)
+        assert mock_thumb.call_count == 0
+        dlg._thumb_gen_token += 1
+        dlg.close()
