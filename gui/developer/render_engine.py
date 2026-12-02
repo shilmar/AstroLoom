@@ -97,6 +97,7 @@ class RenderMixin:
         self._cache_ms_linear_key = None
         self._cache_ms_linear_img = None
         self._cache_ms_linear_u16 = None
+        self._cache_ms_linear_u16_key = None
         self._cache_ms_stars_u16 = None
         self._scrub_display_buf = None
         self._scrub_before_buf = None
@@ -517,17 +518,18 @@ class RenderMixin:
             return stars, None, None
 
         has_img_layers = hasattr(self, "mask_layers_widget") and self.mask_layers_widget.has_image_layers()
+        star_mix_key = round(float(self.star_intensity), 4) if (not has_img_layers and self.view_layer_mode == 0) else 0.0
         params = self._starless_filter_params()
         if self._is_starless_neutral(params):
             target = self._mix_starless_with_stars(starless, stars, has_img_layers)
-            ident = ("starless_neutral", id(starless), id(stars), round(float(self.star_intensity), 4), self.view_layer_mode, has_img_layers)
+            ident = ("starless_neutral", id(starless), id(stars), star_mix_key, self.view_layer_mode, has_img_layers)
             return target, None, ident
 
         is_draft = not is_full_res and getattr(self, "_is_scrubbing_heavy_slider", False)
         cache_key_full, cache_key_pre = self._build_starless_cache_keys(
             starless, mask_3d, is_full_res, is_draft, crop_rect, params
         )
-        ident = ("starless_composed", cache_key_full, round(float(self.star_intensity), 4), self.view_layer_mode, has_img_layers)
+        ident = ("starless_composed", cache_key_full, star_mix_key, self.view_layer_mode, has_img_layers)
         if self._cache_starless_key == cache_key_full and self._cache_starless_linear is not None:
             target = self._mix_starless_with_stars(self._cache_starless_linear, stars, has_img_layers)
             return target, None, ident
@@ -584,6 +586,37 @@ class RenderMixin:
         has_img_layers = hasattr(self, 'mask_layers_widget') and self.mask_layers_widget.has_image_layers()
         return self._mix_starless_with_stars(processed_starless, stars, has_img_layers), mask_3d
 
+    def _store_preview_milestones(
+        self,
+        *,
+        key_pre_lp: tuple,
+        key_linear: tuple,
+        key_stretch: tuple,
+        out_pre_lp: Optional[np.ndarray],
+        out_lin: Optional[np.ndarray],
+        out_str: Optional[np.ndarray],
+        out_spt: Optional[np.ndarray],
+        out_stars: Optional[np.ndarray],
+        final_img: Optional[np.ndarray],
+        precomputed_mask: Optional[np.ndarray],
+        is_zoomed: bool,
+    ) -> None:
+        """Actualiza solo las referencias de hitos activamente leídas evitando copias uint16 ansiosas y espejos redundantes."""
+        self._cache_ms_pre_lp_key = key_pre_lp
+        self._cache_ms_pre_lp_img = out_pre_lp
+        if getattr(self, '_cache_ms_linear_u16_key', None) != key_linear:
+            self._cache_ms_linear_u16 = None
+            self._cache_ms_linear_u16_key = None
+        self._cache_ms_linear_key = key_linear
+        self._cache_ms_linear_img = out_lin
+        self._cache_ms_stretch_key = key_stretch
+        self._cache_ms_stretch_img = out_str
+        if not is_zoomed:
+            self._cached_base_stretched = out_spt
+            self._cached_stars_stretched = out_stars
+            self._cached_sky_mask = precomputed_mask
+            self._cached_rendered_image = final_img
+
     def _apply_pipeline_on_image(
         self,
         target_img: np.ndarray,
@@ -607,6 +640,44 @@ class RenderMixin:
 
         curve_state = tuple((m, tuple(pts)) for m, pts in sorted(self.curve_widget.get_state().items())) if hasattr(self, 'curve_widget') else ()
 
+        has_img_layers = hasattr(self, "mask_layers_widget") and self.mask_layers_widget.has_image_layers()
+        if starless_identity is not None:
+            base_key = starless_identity
+        elif (
+            is_preview
+            and self.image_starless is not None
+            and self.image_stars is not None
+        ):
+            use_draft_arr = (not is_zoomed) and getattr(self, "_is_scrubbing_heavy_slider", False) and getattr(self, "draft_starless", None) is not None
+            sl_ref = override_starless if override_starless is not None else (
+                self.image_starless if is_zoomed else (self.draft_starless if use_draft_arr else (self.proxy_starless if getattr(self, "proxy_starless", None) is not None else self.image_starless))
+            )
+            st_ref = override_stars if override_stars is not None else (
+                self.image_stars if is_zoomed else (self.draft_stars if use_draft_arr else (self.proxy_stars if getattr(self, "proxy_stars", None) is not None else self.image_stars))
+            )
+            if self.view_layer_mode == 2:
+                base_key = ("view_stars", id(st_ref), crop_rect)
+            else:
+                star_mix_key = round(float(self.star_intensity), 4) if (not has_img_layers and self.view_layer_mode == 0) else 0.0
+                params_sl = self._starless_filter_params()
+                if self._is_starless_neutral(params_sl):
+                    base_key = ("starless_neutral", id(sl_ref), id(st_ref), star_mix_key, self.view_layer_mode, has_img_layers)
+                else:
+                    c_full, _ = self._build_starless_cache_keys(
+                        sl_ref, precomputed_mask, bool(is_zoomed), bool(use_draft_arr), crop_rect, params_sl
+                    )
+                    base_key = ("starless_composed", c_full, star_mix_key, self.view_layer_mode, has_img_layers)
+        elif is_zoomed and self.image_32bit is not None and target_img is not self.preview_proxy:
+            base_key = ("base_zoom", id(self.image_32bit), crop_rect, bool(is_zoom_draft), target_img.shape[:2], int(self.view_layer_mode))
+        else:
+            base_key = id(target_img)
+
+        mask_key = (
+            ("mask_zoom", id(self.current_mask), crop_rect, precomputed_mask.shape[:2])
+            if (precomputed_mask is not None and is_zoomed and self.current_mask is not None)
+            else id(precomputed_mask)
+        )
+
         # Hito 0a: Parámetros Pre-Polución (Polvo, Dual-Band, Corrección Estelar, PCC, Balance de blancos, Saturación, Vibrance)
         col_st = self.panel_color_wb.get_state() if hasattr(self, 'panel_color_wb') else {}
         dust_spots_key = tuple(
@@ -614,8 +685,8 @@ class RenderMixin:
             for s in (getattr(self, "dust_spots", None) or ())
         )
         key_pre_lp = (
-            starless_identity if starless_identity is not None else id(target_img),
-            id(precomputed_mask),
+            base_key,
+            mask_key,
             is_full_res,
             is_zoomed,
             crop_rect,
@@ -776,7 +847,7 @@ class RenderMixin:
 
         # Hito Estrellas: Estirado y Filtro Difusor de Estrellas
         key_stars = (
-            id(st_img),
+            ("stars_zoom", id(self.image_stars), crop_rect, st_img.shape[:2]) if (st_img is not None and is_zoomed) else id(st_img),
             key_stretch,
             round(float(getattr(self, 'star_intensity', 1.0)), 4),
             round(float(getattr(self, 'star_diff_strength', 0.0)), 4),
@@ -784,7 +855,7 @@ class RenderMixin:
             round(float(getattr(self, 'star_diff_threshold', 0.45)), 4),
             round(float(getattr(self, 'star_diff_color_boost', 0.50)), 4),
             getattr(self, 'star_diff_mode', 'screen'),
-            id(precomputed_mask),
+            mask_key,
             bool(mask_layers and len(mask_layers) > 0),
         )
 
@@ -901,31 +972,19 @@ class RenderMixin:
                 self.buffer_cache.put(f"spatial{sfx}", key_spatial, t_shape, out_spt)
                 self.buffer_cache.put("stars", key_stars, t_shape, out_stars)
             if not is_scrubbing:
-
-                self._cache_ms_pre_lp_key = key_pre_lp
-                self._cache_ms_pre_lp_img = out_pre_lp
-                self._cache_ms_linear_key = key_linear
-                self._cache_ms_linear_img = out_lin
-                if out_lin is not None and not is_zoomed:
-                    self._cache_ms_linear_u16 = np.clip(out_lin * 65535.0, 0, 65535).astype(np.uint16)
-                if st_img is not None and not is_zoomed:
-                    self._cache_ms_stars_u16 = np.clip(st_img * 65535.0, 0, 65535).astype(np.uint16)
-                self._cache_ms_stretch_key = key_stretch
-                self._cache_ms_stretch_img = out_str
-                self._cache_ms_graded_key = key_graded
-                self._cache_ms_graded_img = out_grd
-                self._cache_ms_spatial_key = key_spatial
-                self._cache_ms_spatial_img = out_spt
-                self._cache_ms_stars_key = key_stars
-                self._cache_ms_stars_img = out_stars
-                self._cache_pre_layers_key = (key_spatial, key_stars)
-                self._cache_pre_layers_stretched = out_spt
-                self._cache_pre_layers_stars = out_stars
-                if not is_zoomed:
-                    self._cached_base_stretched = out_spt
-                    self._cached_stars_stretched = out_stars
-                    self._cached_sky_mask = precomputed_mask
-                    self._cached_rendered_image = final_img
+                self._store_preview_milestones(
+                    key_pre_lp=key_pre_lp,
+                    key_linear=key_linear,
+                    key_stretch=key_stretch,
+                    out_pre_lp=out_pre_lp,
+                    out_lin=out_lin,
+                    out_str=out_str,
+                    out_spt=out_spt,
+                    out_stars=out_stars,
+                    final_img=final_img,
+                    precomputed_mask=precomputed_mask,
+                    is_zoomed=is_zoomed,
+                )
 
         return final_img
 
@@ -1025,31 +1084,19 @@ class RenderMixin:
                 return
 
             if not is_scrubbing:
-
-                self._cache_ms_pre_lp_key = key_pre_lp
-                self._cache_ms_pre_lp_img = out_pre_lp
-                self._cache_ms_linear_key = key_linear
-                self._cache_ms_linear_img = out_lin
-                if out_lin is not None and not is_zoomed:
-                    self._cache_ms_linear_u16 = np.clip(out_lin * 65535.0, 0, 65535).astype(np.uint16)
-                if st_img is not None and not is_zoomed:
-                    self._cache_ms_stars_u16 = np.clip(st_img * 65535.0, 0, 65535).astype(np.uint16)
-                self._cache_ms_stretch_key = key_stretch
-                self._cache_ms_stretch_img = out_str
-                self._cache_ms_graded_key = key_graded
-                self._cache_ms_graded_img = out_grd
-                self._cache_ms_spatial_key = key_spatial
-                self._cache_ms_spatial_img = out_spt
-                self._cache_ms_stars_key = key_stars
-                self._cache_ms_stars_img = out_stars
-                self._cache_pre_layers_key = (key_spatial, key_stars)
-                self._cache_pre_layers_stretched = out_spt
-                self._cache_pre_layers_stars = out_stars
-                if not is_zoomed:
-                    self._cached_base_stretched = out_spt
-                    self._cached_stars_stretched = out_stars
-                    self._cached_sky_mask = precomputed_mask
-                    self._cached_rendered_image = final_img
+                self._store_preview_milestones(
+                    key_pre_lp=key_pre_lp,
+                    key_linear=key_linear,
+                    key_stretch=key_stretch,
+                    out_pre_lp=out_pre_lp,
+                    out_lin=out_lin,
+                    out_str=out_str,
+                    out_spt=out_spt,
+                    out_stars=out_stars,
+                    final_img=final_img,
+                    precomputed_mask=precomputed_mask,
+                    is_zoomed=is_zoomed,
+                )
 
         self._last_rendered_preview = final_img
         base_to_render = getattr(self, '_last_async_base', None)
@@ -1165,9 +1212,15 @@ class RenderMixin:
             self._zoom_linear_u16_cache = assembled
             return assembled[2]
 
+        cur_lin_key = getattr(self, '_cache_ms_linear_key', None)
         src_u16 = getattr(self, '_cache_ms_linear_u16', None)
-        if src_u16 is None:
-            return None
+        if src_u16 is None or getattr(self, '_cache_ms_linear_u16_key', None) != cur_lin_key:
+            lin_img = getattr(self, '_cache_ms_linear_img', None)
+            if lin_img is None:
+                return None
+            src_u16 = np.clip(lin_img * 65535.0, 0, 65535).astype(np.uint16)
+            self._cache_ms_linear_u16 = src_u16
+            self._cache_ms_linear_u16_key = cur_lin_key
         if getattr(self, 'preview_proxy', None) is not None:
             if src_u16.shape[:2] != self.preview_proxy.shape[:2]:
                 return None
@@ -1475,7 +1528,7 @@ class RenderMixin:
             self._cached_global_stats = global_stats
 
         psf_kernel = self._get_current_deconv_psf() if hasattr(self, '_get_current_deconv_psf') else None
-        pad_margin = compute_tile_pad_margin(state, starless_params)
+        pad_margin = compute_tile_pad_margin(state, starless_params, mask_layers=mask_layers)
 
         # Claves de hitos por tesela para reutilizar linear/spatial/stars al editar capas o sliders tardíos
         sp_frozen = self._freeze_for_key(starless_params)
@@ -1524,10 +1577,11 @@ class RenderMixin:
             state.banding_val,
             state.banding_dir_idx,
             state.starless_is_stretched,
+            state.dust_visualize,
             self._freeze_for_key(state.dust_spots),
             pad_margin,
         )
-        spatial_key = (
+        stretch_key = (
             linear_key,
             state.stretch_mode,
             state.ghs_color_mode,
@@ -1540,9 +1594,18 @@ class RenderMixin:
             round(float(state.bp_val), 5),
             round(float(state.mtf_val), 5),
             round(float(state.mtf_hp_val), 4),
+        )
+        graded_key = (
+            stretch_key,
             curve_state,
             state.contrast_starless_val,
             state.contrast_val,
+            state.gnd_dn_val,
+            bool(getattr(self, 'gnd_ai_denoise_enabled', False)),
+            id(cached_gnd_ai),
+        )
+        spatial_key = (
+            graded_key,
             state.deconv_iterations,
             state.deconv_fwhm,
             state.deconv_deringing,
@@ -1612,6 +1675,8 @@ class RenderMixin:
             spatial_key=spatial_key,
             stars_key=stars_key,
             linear_key=linear_key,
+            stretch_key=stretch_key,
+            graded_key=graded_key,
             is_scrubbing=bool(
                 getattr(self, '_is_scrubbing_layer_slider', False)
                 or getattr(self, '_is_scrubbing_heavy_slider', False)

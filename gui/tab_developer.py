@@ -325,6 +325,7 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
         self._cache_ms_linear_key: Optional[tuple] = None
         self._cache_ms_linear_img: Optional[np.ndarray] = None
         self._cache_ms_linear_u16: Optional[np.ndarray] = None
+        self._cache_ms_linear_u16_key: Optional[tuple] = None
         self._cache_ms_stars_u16: Optional[np.ndarray] = None
         self._scrub_display_buf: Optional[np.ndarray] = None
         self._scrub_before_buf: Optional[np.ndarray] = None

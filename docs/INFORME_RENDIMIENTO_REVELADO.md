@@ -2,7 +2,7 @@
 
 **Fecha de auditoría:** 2026-12-02  
 **Alcance revisado:** `gui/tab_developer.py`, `gui/developer/*`, `gui/canvas.py`, `gui/widgets/mask_layers*`, `gui/dialog_presets.py`, `core/*` asociados al Revelado y kernels Rust `astroloom_rs/src/*`.  
-**Estado de progreso:** Bloque 1 (**Desbloqueo del hilo UI Qt**) implementado en su bloque principal (1A, 1B, 1C y núcleo no-bloqueante de 1D) con batería de pruebas automatizadas pasando.
+**Estado de progreso:** Bloque 1 (**Desbloqueo del hilo UI Qt**) completado en 1A, 1B, 1C, núcleo 1D, `_do_save_project` y `_detect_horizon_from_image` en capa ráster. **Bloque 2A** (caché estable, hitos `linear`/`graded` en teselas, `pad_margin` dinámico y eliminación de copias `uint16` ansiosas) completado y verificado.
 
 ---
 
@@ -167,3 +167,23 @@ Mediciones realizadas sin modificar el código de producción mediante script di
 2. En **Sección 9 (Capas)** con la **curva tonal desplegada**, arrastrar rápido Exposición/Contraste/Claridad locales y comprobar que los sliders no se traban y el histograma se actualiza al instante tras detenerse.
 3. Probar **ABE 1-clic / Extracción RBF**, **Auto-PSF**, **Detección de horizonte / Trazos**, **Detección de horizonte en capa Ráster**, **Guardar proyecto (`Ctrl+S`)** y **Exportar TIFF/PSD** observando que la ventana sigue respondiendo (sin "No responde"), actualiza la barra de progreso y al finalizar los resultados/undo son correctos.
 4. Abrir **Galería de Presets** y comprobar apertura instantánea e hidratación progresiva de miniaturas.
+
+---
+
+## 8. Plan de ataque y registro de cambios: Bloque 2 (Tiempo de ejecución y exactitud matemática)
+
+| Subbloque | Objetivo concreto | Archivos principales | Estado |
+|---|---|---|---|
+| **2A** | Estabilizar claves `key_pre_lp` / `key_stars` (sin invalidación espuria por `id(target_img)`), eliminar copia muerta `_cache_ms_stars_u16` y diferir `_cache_ms_linear_u16` a evaluación perezosa en `_get_lut_source_u16`, unificar actualización de hitos (`_store_preview_milestones`), añadir hitos `linear` y `graded` a `render_single_tile` / `_build_tile_context`, y ajustar `compute_tile_pad_margin` dinámico (`0..192 px`) | `gui/developer/render_engine.py`, `gui/developer/tile_engine.py`, `gui/tab_developer.py` | **Completado** |
+| **2B** | Alinear fórmula sigmoide de `compute_combined_stf_lut` (`core/display_transfer.py`) con `adjust_contrast`, corregir doble Orton cuando `mask_layers=None`, compartir luminancia 2D en `Spatial` y cachear `(luma - blurred)` en `visualize_dust_spots` | `core/display_transfer.py`, `gui/developer/pipeline_stages.py`, `core/dust.py` | **Pendiente (siguiente)** |
+| **2C** | Cancelación interna + TLS en deconvolución R-L Rust (`deconv.rs` / `core/deconvolution.py`), kernel Rust para contaminación lumínica (`core/light_pollution.py`) y optimización `select_nth_unstable` / fuera de GIL en PCC / filtros (`core/pcc.py`, `astroloom_rs`) | `astroloom_rs/src/*`, `core/deconvolution.py`, `core/light_pollution.py`, `core/pcc.py` | **Pendiente** |
+
+### Detalle de cambios aplicados en Subbloque 2A
+1. **`gui/developer/render_engine.py` & `gui/tab_developer.py`:**
+   - `_apply_pipeline_on_image` calcula `base_key` y `mask_key` estables para StarNet síncrono y recortes Zoom 1:1 en lugar de depender de `id(target_img)` de arrays temporales; además excluye `star_intensity` de `starless_identity` cuando hay capas de imagen activas.
+   - Se eliminó el cálculo ansioso de `_cache_ms_stars_u16` (sin lectores) y `_cache_ms_linear_u16` en cada render Fit; `_get_lut_source_u16()` convierte `_cache_ms_linear_img` a `uint16` bajo demanda únicamente cuando se arrastra un slider LUT y reutiliza la conversión mientras `_cache_ms_linear_key` coincide.
+   - `_store_preview_milestones()` centraliza el guardado sin retener copias redundantes en espejo ya alojadas en `PipelineBufferCache`.
+2. **`gui/developer/tile_engine.py` & `_build_tile_context`:**
+   - `TileContext` y `_build_tile_context` incorporan `stretch_key` y `graded_key` (incluyendo `dust_visualize`, `gnd_dn_val` e identidad AI de suelo) y `render_single_tile` reutiliza hitos `spatial`, `graded`, `stretch` y `linear` para omitir `run_linear_stage` y `run_tone_and_contrast_stage` al cambiar sliders tardíos.
+   - `compute_tile_pad_margin` escala dinámicamente desde `0 px` (renders puramente pixel-a-pixel), `32 px` (sharpen/claridad/deconv/denoise/capas locales con blur o claridad), `64 px` (dehaze/ondículas/dust_visualize) hasta `[48, 192] px` (`2.0 * radius`) para Orton/StarDiff.
+3. **Pruebas:** Nuevo archivo de pruebas `tests/test_developer_phase2a.py` (conversión perezosa LUT `uint16`, claves estables `key_pre_lp`, hitos `linear`/`graded` en teselas y `pad_margin` dinámico sin costuras).

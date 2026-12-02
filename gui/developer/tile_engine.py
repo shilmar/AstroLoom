@@ -180,11 +180,17 @@ class TileContext:
     spatial_key: Any = None
     stars_key: Any = None
     linear_key: Any = None
+    stretch_key: Any = None
+    graded_key: Any = None
     is_scrubbing: bool = False
 
 
-def compute_tile_pad_margin(state: DeveloperState, starless_params: Optional[Dict[str, Any]] = None) -> int:
-    """Compute spatial padding margin (64..256 px) needed for seamless tile borders."""
+def compute_tile_pad_margin(
+    state: DeveloperState,
+    starless_params: Optional[Dict[str, Any]] = None,
+    mask_layers: Optional[List[Any]] = None,
+) -> int:
+    """Compute minimal spatial padding margin (0..192 px) needed for seamless tile borders."""
     active_radius = 0.0
     orton_s = float(getattr(state, "orton_strength", 0))
     if starless_params:
@@ -194,11 +200,61 @@ def compute_tile_pad_margin(state: DeveloperState, starless_params: Optional[Dic
     if float(getattr(state, "star_diff_strength", 0)) > 1e-2:
         active_radius = max(active_radius, float(getattr(state, "star_diff_radius", 20)))
 
-    # 3-sigma halo clamped to [64, 256] so 512x512 tiles stay L3-cache friendly
-    # while eliminating border seams on large-radius Orton/StarDiff blurs.
+    # 2-sigma halo clamped to [48, 192] eliminates border seams on large-radius Orton/StarDiff blurs
+    # while bounding padded tile footprint under ~3.0x pixels instead of 4.0x.
     if active_radius > 0.0:
-        return int(min(256, max(64, round(2.5 * active_radius))))
-    return 64
+        return int(min(192, max(48, round(2.0 * active_radius))))
+
+    sp = starless_params or {}
+    margin = 0
+    # Wide multi-scale / morphological filters need up to 64 px context
+    if (
+        abs(float(sp.get("dehaze_starless_val", getattr(state, "dehaze_val", 0) / 100.0))) > 1e-4
+        or abs(float(sp.get("multiescala_estructura", getattr(state, "ond_struct_val", 0) / 100.0))) > 1e-4
+        or float(sp.get("multiescala_fondo", getattr(state, "ond_bg_val", 0) / 100.0)) > 1e-4
+        or bool(getattr(state, "dust_visualize", False))
+    ):
+        margin = 64
+    else:
+        deconv_iters = int(getattr(state, "deconv_iterations", 0))
+        if deconv_iters > 0:
+            fwhm = float(getattr(state, "deconv_fwhm", 30)) / 10.0
+            margin = max(margin, int(min(64, max(24, round(3.0 * fwhm + 12)))))
+
+        has_local_spatial = (
+            abs(float(sp.get("clarity_starless_val", 0.0))) > 1e-4
+            or abs(float(sp.get("texture_clarity_starless_val", 0.0))) > 1e-4
+            or float(sp.get("denoise_strength", 0.0)) > 1e-4
+            or abs(float(getattr(state, "clarity_val", 0))) > 1e-2
+            or abs(float(getattr(state, "texture_clarity_val", 0))) > 1e-2
+            or abs(float(getattr(state, "sharp_amount", 0))) > 1e-2
+            or float(getattr(state, "usm_amount", 0)) > 1e-2
+            or float(getattr(state, "denoise_val", 0)) > 1e-2
+            or float(getattr(state, "gnd_dn_val", 0)) > 1e-2
+            or float(getattr(state, "banding_val", 0)) > 1e-2
+            or float(getattr(state, "gnd_antihalo_val", 0)) > 1e-2
+            or bool(getattr(state, "dust_spots", None))
+        )
+        edge_shift = abs(int(getattr(state, "gnd_edge_shift_val", 0)))
+        if has_local_spatial:
+            margin = max(margin, 32)
+        elif edge_shift > 0:
+            margin = max(margin, min(64, max(16, edge_shift * 2)))
+
+        if margin < 32 and mask_layers:
+            for l in mask_layers:
+                if not getattr(l, "enabled", True):
+                    continue
+                if (
+                    abs(float(getattr(l, "clarity", 0.0))) > 1e-4
+                    or abs(float(getattr(l, "structure", 0.0))) > 1e-4
+                    or float(getattr(l, "mask_blur", 0.0)) > 1e-2
+                    or float(getattr(l, "feather", 0.0)) > 1e-2
+                ):
+                    margin = 32
+                    break
+
+    return margin
 
 
 def compute_global_pipeline_stats(
@@ -436,10 +492,19 @@ def render_single_tile(
     padded_rect = (px1, py1, px2, py2)
 
     pre_spatial: Optional[np.ndarray] = None
+    pre_graded: Optional[np.ndarray] = None
+    pre_stretched: Optional[np.ndarray] = None
+    pre_linear: Optional[np.ndarray] = None
     pre_stars: Optional[np.ndarray] = None
     if milestone_cache is not None and ctx.view_layer_mode != 2:
         if ctx.spatial_key is not None:
             pre_spatial = milestone_cache.get_milestone("spatial", tx, ty, ctx.spatial_key)
+        if pre_spatial is None and ctx.graded_key is not None:
+            pre_graded = milestone_cache.get_milestone("graded", tx, ty, ctx.graded_key)
+        if pre_spatial is None and pre_graded is None and ctx.stretch_key is not None:
+            pre_stretched = milestone_cache.get_milestone("stretch", tx, ty, ctx.stretch_key)
+        if pre_spatial is None and pre_graded is None and pre_stretched is None and ctx.linear_key is not None:
+            pre_linear = milestone_cache.get_milestone("linear", tx, ty, ctx.linear_key)
         if ctx.stars_key is not None:
             pre_stars = milestone_cache.get_milestone("stars", tx, ty, ctx.stars_key)
 
@@ -455,6 +520,12 @@ def render_single_tile(
     if abort_flag and abort_flag():
         return None
 
+    has_pre_base = (
+        pre_spatial is not None
+        or pre_graded is not None
+        or pre_stretched is not None
+        or pre_linear is not None
+    )
     starless = _crop_aligned_slice(ctx.image_starless, padded_rect, ctx.full_shape)
     need_stars_for_deconv = (
         pre_spatial is None
@@ -464,9 +535,13 @@ def render_single_tile(
     )
     stars = None if (pre_stars is not None and not need_stars_for_deconv) else _crop_aligned_slice(ctx.image_stars, padded_rect, ctx.full_shape)
 
-    # Skip heavy starless preproc completely when spatial milestone hits
-    if pre_spatial is not None:
-        target_img = pre_spatial
+    # Skip heavy starless & linear preprocessing completely when any linear+ milestone hits
+    if has_pre_base:
+        target_img = (
+            pre_spatial
+            if pre_spatial is not None
+            else (pre_graded if pre_graded is not None else (pre_stretched if pre_stretched is not None else pre_linear))
+        )
     else:
         base = _crop_aligned_slice(ctx.image_32bit, padded_rect, ctx.full_shape)
         if starless is not None and (stars is not None or pre_stars is not None):
@@ -510,8 +585,9 @@ def render_single_tile(
     else:
         want_ms = milestone_cache is not None and (
             (pre_spatial is None and ctx.spatial_key is not None)
+            or (pre_graded is None and ctx.graded_key is not None)
+            or (pre_linear is None and ctx.linear_key is not None)
             or (pre_stars is None and ctx.stars_key is not None)
-            or (ctx.linear_key is not None and pre_spatial is None)
         )
         res = apply_developer_pipeline(
             target_img=target_img,
@@ -527,6 +603,9 @@ def render_single_tile(
             crop_rect=padded_rect,
             full_shape=ctx.full_shape,
             cached_ground_ai=ctx.cached_ground_ai,
+            precomputed_linear_base=pre_linear,
+            precomputed_stretched_base=pre_stretched,
+            precomputed_graded_base=pre_graded,
             precomputed_spatial_base=pre_spatial,
             precomputed_stretched_stars=pre_stars,
             return_milestones=want_ms,
@@ -536,12 +615,16 @@ def render_single_tile(
         if res is None:
             return None
         if want_ms:
-            out_padded, _, out_lin, _, _, out_spt, out_stars = res
+            out_padded, _, out_lin, _, out_grd, out_spt, out_stars = res
+            if pre_linear is None and out_lin is not None and ctx.linear_key is not None:
+                milestone_cache.put_milestone("linear", tx, ty, ctx.linear_key, out_lin)
+            if pre_graded is None and out_grd is not None and ctx.graded_key is not None:
+                milestone_cache.put_milestone("graded", tx, ty, ctx.graded_key, out_grd)
             if pre_spatial is None and out_spt is not None and ctx.spatial_key is not None:
                 milestone_cache.put_milestone("spatial", tx, ty, ctx.spatial_key, out_spt)
             if pre_stars is None and out_stars is not None and ctx.stars_key is not None:
                 milestone_cache.put_milestone("stars", tx, ty, ctx.stars_key, out_stars)
-            if out_lin is not None and ctx.linear_key is not None:
+            if pre_linear is None and out_lin is not None and ctx.linear_key is not None:
                 inner_lin = out_lin[oy1:oy2, ox1:ox2]
                 inner_lin_u16 = np.clip(inner_lin * 65535.0, 0.0, 65535.0).astype(np.uint16)
                 milestone_cache.put_milestone(
