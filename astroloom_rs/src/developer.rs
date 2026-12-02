@@ -320,82 +320,86 @@ pub fn auto_stretch_adaptive_starless_rs<'py>(
     let mask_opt = sky_mask.as_ref().map(|m| m.as_array());
     let (h, w, c) = img_view.dim();
 
-    let (is_all_sky, n_sky) = if let Some(ref m) = mask_opt {
-        let mut count = 0usize;
-        for y in 0..h {
-            for x in 0..w {
-                if unsafe { *m.uget((y, x)) } > 0.5 {
-                    count += 1;
-                }
-            }
-        }
-        if count < 100 {
-            (true, h * w)
-        } else {
-            (false, count)
-        }
-    } else {
-        (true, h * w)
-    };
-
-    let stride = (n_sky / 500_000).max(1);
-
-    let params: [MtfParams; 3] = if unlinked {
-        let mut p_arr = Vec::with_capacity(3);
-        for ch in 0..3 {
-            let mut samples = Vec::with_capacity((n_sky / stride) + 1);
-            let mut sky_counter = 0usize;
-            for y in 0..h {
-                for x in 0..w {
-                    let is_sky =
-                        is_all_sky || unsafe { *mask_opt.as_ref().unwrap().uget((y, x)) } > 0.5;
-                    if is_sky {
-                        if sky_counter % stride == 0 {
-                            samples.push(unsafe { *img_view.uget((y, x, ch)) });
-                        }
-                        sky_counter += 1;
-                    }
-                }
-            }
-            p_arr.push(compute_channel_params(
-                &mut samples,
-                target_bg,
-                shadow_clip_sigma,
-            ));
-        }
-        [
-            p_arr.remove(0),
-            p_arr.remove(0),
-            p_arr.remove(0),
-        ]
-    } else {
-        let total_sky_items = n_sky * 3;
-        let linked_stride = (total_sky_items / 500_000).max(1);
-        let mut samples = Vec::with_capacity((total_sky_items / linked_stride) + 1);
-        let mut sky_counter = 0usize;
-        for ch in 0..3 {
-            for y in 0..h {
-                for x in 0..w {
-                    let is_sky =
-                        is_all_sky || unsafe { *mask_opt.as_ref().unwrap().uget((y, x)) } > 0.5;
-                    if is_sky {
-                        if sky_counter % linked_stride == 0 {
-                            samples.push(unsafe { *img_view.uget((y, x, ch)) });
-                        }
-                        sky_counter += 1;
-                    }
-                }
-            }
-        }
-        let common = compute_channel_params(&mut samples, target_bg, shadow_clip_sigma);
-        [
-            MtfParams { c0: common.c0, denom_norm: common.denom_norm, m: common.m },
-            MtfParams { c0: common.c0, denom_norm: common.denom_norm, m: common.m },
-            MtfParams { c0: common.c0, denom_norm: common.denom_norm, m: common.m },
-        ]
-    };
-
     let out_vec = py.allow_threads(|| {
+        let (is_all_sky, n_sky) = if let Some(ref m) = mask_opt {
+            let count: usize = (0..h)
+                .into_par_iter()
+                .map(|y| {
+                    let mut c_row = 0usize;
+                    for x in 0..w {
+                        if unsafe { *m.uget((y, x)) } > 0.5 {
+                            c_row += 1;
+                        }
+                    }
+                    c_row
+                })
+                .sum();
+            if count < 100 {
+                (true, h * w)
+            } else {
+                (false, count)
+            }
+        } else {
+            (true, h * w)
+        };
+
+        let stride = (n_sky / 500_000).max(1);
+
+        let params: [MtfParams; 3] = if unlinked {
+            let mut p_arr = Vec::with_capacity(3);
+            for ch in 0..3 {
+                let mut samples = Vec::with_capacity((n_sky / stride) + 1);
+                let mut sky_counter = 0usize;
+                for y in 0..h {
+                    for x in 0..w {
+                        let is_sky =
+                            is_all_sky || unsafe { *mask_opt.as_ref().unwrap().uget((y, x)) } > 0.5;
+                        if is_sky {
+                            if sky_counter % stride == 0 {
+                                samples.push(unsafe { *img_view.uget((y, x, ch)) });
+                            }
+                            sky_counter += 1;
+                        }
+                    }
+                }
+                p_arr.push(compute_channel_params(
+                    &mut samples,
+                    target_bg,
+                    shadow_clip_sigma,
+                ));
+            }
+            [
+                p_arr.remove(0),
+                p_arr.remove(0),
+                p_arr.remove(0),
+            ]
+        } else {
+            let total_sky_items = n_sky * 3;
+            let linked_stride = (total_sky_items / 500_000).max(1);
+            let mut samples = Vec::with_capacity((total_sky_items / linked_stride) + 1);
+            let mut sky_counter = 0usize;
+            for ch in 0..3 {
+                for y in 0..h {
+                    for x in 0..w {
+                        let is_sky =
+                            is_all_sky || unsafe { *mask_opt.as_ref().unwrap().uget((y, x)) } > 0.5;
+                        if is_sky {
+                            if sky_counter % linked_stride == 0 {
+                                samples.push(unsafe { *img_view.uget((y, x, ch)) });
+                            }
+                            sky_counter += 1;
+                        }
+                    }
+                }
+            }
+            let common = compute_channel_params(&mut samples, target_bg, shadow_clip_sigma);
+            [
+                MtfParams { c0: common.c0, denom_norm: common.denom_norm, m: common.m },
+                MtfParams { c0: common.c0, denom_norm: common.denom_norm, m: common.m },
+                MtfParams { c0: common.c0, denom_norm: common.denom_norm, m: common.m },
+            ]
+        };
+
         let row_stride = w * c;
         let mut buf = vec![0.0f32; h * row_stride];
 
@@ -1659,6 +1663,123 @@ pub fn eval_developer_proxy_fused_rs<'py>(
                 row_slice[idx] = r;
                 row_slice[idx + 1] = g;
                 row_slice[idx + 2] = b;
+            }
+        });
+
+        buf
+    });
+
+    let out_arr = Array3::from_shape_vec((h, w, c), out_vec).unwrap();
+    out_arr.into_pyarray(py)
+}
+
+#[pyfunction]
+#[pyo3(signature = (
+    img,
+    strength,
+    center_x,
+    center_y,
+    width,
+    height,
+    c_eff_r,
+    c_eff_g,
+    c_eff_b,
+    subtractive=false,
+    sky_mask=None,
+    crop_rect=None,
+    full_shape=None,
+    exponent=2.0
+))]
+pub fn apply_parametric_light_pollution_rs<'py>(
+    py: Python<'py>,
+    img: PyReadonlyArray3<'py, f32>,
+    strength: f32,
+    center_x: f32,
+    center_y: f32,
+    width: f32,
+    height: f32,
+    c_eff_r: f32,
+    c_eff_g: f32,
+    c_eff_b: f32,
+    subtractive: bool,
+    sky_mask: Option<PyReadonlyArray2<'py, f32>>,
+    crop_rect: Option<(usize, usize, usize, usize)>,
+    full_shape: Option<(usize, usize)>,
+    exponent: f32,
+) -> Bound<'py, PyArray3<f32>> {
+    let img_view = img.as_array();
+    let (h, w, c) = img_view.dim();
+    let mask_view = sky_mask.as_ref().map(|m| m.as_array());
+
+    let out_vec = py.allow_threads(|| {
+        let (x0, x1, y0, y1) =
+            if let (Some((cx1, cy1, cx2, cy2)), Some((fh, fw))) = (crop_rect, full_shape) {
+                if fh > 1 && fw > 1 {
+                    (
+                        cx1 as f32 / (fw - 1) as f32,
+                        (cx2 - 1) as f32 / (fw - 1) as f32,
+                        cy1 as f32 / (fh - 1) as f32,
+                        (cy2 - 1) as f32 / (fh - 1) as f32,
+                    )
+                } else {
+                    (0.0, 1.0, 0.0, 1.0)
+                }
+            } else {
+                (0.0, 1.0, 0.0, 1.0)
+            };
+
+        let x_step = if w > 1 { (x1 - x0) / ((w - 1) as f32) } else { 0.0 };
+        let y_step = if h > 1 { (y1 - y0) / ((h - 1) as f32) } else { 0.0 };
+        let inv_w = 1.0f32 / width.max(0.01);
+        let inv_h = 1.0f32 / height.max(0.01);
+        let is_quad = (exponent - 2.0).abs() < 1e-3;
+        let half_exp = exponent.max(0.5) * 0.5;
+        let ped_scale = 0.12f32 * strength;
+        let att_scale = strength * 0.75f32;
+
+        let mut dx_row = Vec::with_capacity(w);
+        for x in 0..w {
+            let xx = x0 + x_step * (x as f32);
+            let dx = (xx - center_x) * inv_w;
+            dx_row.push(dx * dx * 4.0);
+        }
+
+        let row_stride = w * c;
+        let mut buf = vec![0.0f32; h * row_stride];
+        buf.par_chunks_mut(row_stride).enumerate().for_each(|(y, row_slice)| {
+            let yy = y0 + y_step * (y as f32);
+            let dy_4 = if yy > center_y {
+                0.0
+            } else {
+                let dy = (yy - center_y) * inv_h;
+                dy * dy * 4.0
+            };
+
+            for x in 0..w {
+                let d4 = dx_row[x] + dy_4;
+                let mut dome = if is_quad {
+                    (-0.5 * d4).exp()
+                } else {
+                    (-0.5 * d4.powf(half_exp)).exp()
+                };
+                if let Some(ref m) = mask_view {
+                    dome *= unsafe { *m.uget((y, x)) };
+                }
+
+                let idx = x * 3;
+                let r = unsafe { *img_view.uget((y, x, 0)) };
+                let g = unsafe { *img_view.uget((y, x, 1)) };
+                let b = unsafe { *img_view.uget((y, x, 2)) };
+
+                if subtractive {
+                    row_slice[idx] = (r - dome * c_eff_r * ped_scale).clamp(0.0, 1.0);
+                    row_slice[idx + 1] = (g - dome * c_eff_g * ped_scale).clamp(0.0, 1.0);
+                    row_slice[idx + 2] = (b - dome * c_eff_b * ped_scale).clamp(0.0, 1.0);
+                } else {
+                    row_slice[idx] = (r * (1.0 - dome * c_eff_r * att_scale)).clamp(0.0, 1.0);
+                    row_slice[idx + 1] = (g * (1.0 - dome * c_eff_g * att_scale)).clamp(0.0, 1.0);
+                    row_slice[idx + 2] = (b * (1.0 - dome * c_eff_b * att_scale)).clamp(0.0, 1.0);
+                }
             }
         });
 

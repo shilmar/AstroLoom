@@ -9,6 +9,9 @@ selectiva (vapor de sodio, lámparas de mercurio, LED cálido/frío o color de m
 from typing import Optional, Tuple, Dict
 import numpy as np
 import cv2
+import astroloom_rs
+
+HAS_RUST = True
 
 # Preajustes cromáticos estándar de fuentes de iluminación urbana
 LP_PRESET_TINTS: Dict[str, Tuple[float, float, float]] = {
@@ -123,7 +126,45 @@ def apply_parametric_light_pollution(
         attenuated = img_rgb * (1.0 - weight_3d)
         return np.clip(attenuated, 0.0, 1.0).astype(np.float32)
 
-    # 1. Campo espacial 2D de la cúpula
+    # Vectorización de tinte cromático normalizado
+    t_arr = np.array(tint_rgb, dtype=np.float32)
+    max_t = max(1e-4, float(np.max(t_arr)))
+    t_norm = t_arr / max_t
+
+    # Ponderación entre neutralidad blanca (1, 1, 1) y tinte cromático
+    c_eff = (1.0 - tint_strength) * np.ones(3, dtype=np.float32) + tint_strength * t_norm
+    c_eff = c_eff / max(1e-4, float(np.max(c_eff)))
+
+    if (
+        HAS_RUST
+        and hasattr(astroloom_rs, "apply_parametric_light_pollution_rs")
+        and img_rgb.ndim == 3
+        and img_rgb.shape[2] == 3
+    ):
+        mask_2d = None
+        if sky_mask is not None:
+            mask_2d = np.squeeze(sky_mask).astype(np.float32)
+            if mask_2d.shape != (h, w):
+                mask_2d = cv2.resize(mask_2d, (w, h), interpolation=cv2.INTER_LINEAR)
+            mask_2d = np.ascontiguousarray(mask_2d, dtype=np.float32)
+        return astroloom_rs.apply_parametric_light_pollution_rs(
+            np.ascontiguousarray(img_rgb, dtype=np.float32),
+            float(strength),
+            float(center_x),
+            float(center_y),
+            float(width),
+            float(height),
+            float(c_eff[0]),
+            float(c_eff[1]),
+            float(c_eff[2]),
+            subtractive=(mode == "subtractive"),
+            sky_mask=mask_2d,
+            crop_rect=tuple(int(v) for v in crop_rect) if crop_rect is not None else None,
+            full_shape=tuple(int(v) for v in full_shape) if full_shape is not None else None,
+            exponent=2.0,
+        )
+
+    # 1. Campo espacial 2D de la cúpula (respaldo Python)
     dome_2d = compute_light_pollution_dome(
         h, w,
         center_x=center_x,
@@ -140,15 +181,6 @@ def apply_parametric_light_pollution(
         if m.shape != (h, w):
             m = cv2.resize(m, (w, h), interpolation=cv2.INTER_LINEAR)
         dome_2d = dome_2d * m
-
-    # 3. Vectorización de tinte cromático normalizado
-    t_arr = np.array(tint_rgb, dtype=np.float32)
-    max_t = max(1e-4, float(np.max(t_arr)))
-    t_norm = t_arr / max_t
-
-    # Ponderación entre neutralidad blanca (1, 1, 1) y tinte cromático
-    c_eff = (1.0 - tint_strength) * np.ones(3, dtype=np.float32) + tint_strength * t_norm
-    c_eff = c_eff / max(1e-4, float(np.max(c_eff)))
 
     # Campo ponderado 3D (H, W, 3)
     weight_3d = dome_2d[..., np.newaxis] * c_eff[np.newaxis, np.newaxis, :]

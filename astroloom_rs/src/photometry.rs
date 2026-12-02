@@ -705,3 +705,34 @@ pub fn apply_scnr_green_rs<'py>(
     let out_arr = Array3::from_shape_vec((h, w, c), out_vec).unwrap();
     out_arr.into_pyarray(py)
 }
+
+#[pyfunction]
+pub fn estimate_background_median_mad_rs<'py>(
+    py: Python<'py>,
+    channel: PyReadonlyArray2<'py, f32>,
+) -> (f32, f32) {
+    let view = channel.as_array();
+    let (h, w) = view.dim();
+    let total = h * w;
+    if total == 0 {
+        return (0.0, 0.0);
+    }
+
+    py.allow_threads(|| {
+        let step = (total / 500_000).max(1);
+        let mut samples = Vec::with_capacity((total / step) + 1);
+        let mut idx = 0usize;
+        while idx < total {
+            let y = idx / w;
+            let x = idx % w;
+            samples.push(unsafe { *view.uget((y, x)) });
+            idx += step;
+        }
+        let med = median_f32_vec(samples.clone());
+        for v in &mut samples {
+            *v = (*v - med).abs();
+        }
+        let mad = median_f32_vec(samples);
+        (med, 1.4826 * mad)
+    })
+}

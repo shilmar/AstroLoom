@@ -32,8 +32,11 @@ def detect_stars_photometry(
     # Use green channel for star detection (best SNR on Bayer sensors)
     green = img[..., 1]
 
-    bg_median = float(np.median(green))
-    bg_std = float(1.4826 * np.median(np.abs(green - bg_median)))
+    if HAS_RUST and hasattr(astroloom_rs, "estimate_background_median_mad_rs"):
+        bg_median, bg_std = astroloom_rs.estimate_background_median_mad_rs(green)
+    else:
+        bg_median = float(np.median(green))
+        bg_std = float(1.4826 * np.median(np.abs(green - bg_median)))
     thresh = bg_median + 4.0 * max(1e-4, bg_std)
 
     # Local maxima detection

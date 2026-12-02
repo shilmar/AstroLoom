@@ -19,10 +19,17 @@ class _GroupBoxResetPositioner(QObject):
         self._btn = btn
 
     def eventFilter(self, obj, event):
-        if obj is self._box and event.type() in (QEvent.Resize, QEvent.Show):
-            self._btn.move(max(0, self._box.width() - self._btn.width() - 10), 0)
-            self._btn.raise_()
-        return super().eventFilter(obj, event)
+        box = getattr(self, "_box", None)
+        btn = getattr(self, "_btn", None)
+        if box is None or btn is None:
+            return False
+        try:
+            if obj is box and event.type() in (QEvent.Resize, QEvent.Show):
+                btn.move(max(0, box.width() - btn.width() - 10), 0)
+                btn.raise_()
+            return super().eventFilter(obj, event)
+        except RuntimeError:
+            return False
 
 
 def attach_groupbox_reset_button(

@@ -276,35 +276,36 @@ impl Fft2dConvolver {
         self.freq_row
             .par_chunks_mut(pw_c)
             .zip(self.real_buf.par_chunks_mut(pw))
-            .for_each(|(out_r, in_r)| {
-                let mut scratch = r2c.make_scratch_vec();
-                let _ = r2c.process_with_scratch(in_r, out_r, &mut scratch);
+            .for_each_init(|| r2c.make_scratch_vec(), |scratch, (out_r, in_r)| {
+                let _ = r2c.process_with_scratch(in_r, out_r, scratch);
             });
 
         // 3. Transponer (ph, pw_c) -> (pw_c, ph), FFT columnas, producto espectral, IFFT columnas
         transpose_complex_blocked(&self.freq_row, &mut self.freq_col, ph, pw_c);
         let fft_col = &self.fft_col;
         let ifft_col = &self.ifft_col;
+        let col_scratch_len = fft_col
+            .get_inplace_scratch_len()
+            .max(ifft_col.get_inplace_scratch_len());
         self.freq_col
             .par_chunks_mut(ph)
             .zip(self.psf_spec.par_chunks(ph))
-            .for_each(|(col, k_col)| {
-                let scratch_len = fft_col
-                    .get_inplace_scratch_len()
-                    .max(ifft_col.get_inplace_scratch_len());
-                let mut scratch = vec![Complex::new(0.0f32, 0.0f32); scratch_len];
-                fft_col.process_with_scratch(col, &mut scratch);
-                if conjugate_psf {
-                    for (v, &kv) in col.iter_mut().zip(k_col.iter()) {
-                        *v *= kv.conj();
+            .for_each_init(
+                || vec![Complex::new(0.0f32, 0.0f32); col_scratch_len],
+                |scratch, (col, k_col)| {
+                    fft_col.process_with_scratch(col, scratch);
+                    if conjugate_psf {
+                        for (v, &kv) in col.iter_mut().zip(k_col.iter()) {
+                            *v *= kv.conj();
+                        }
+                    } else {
+                        for (v, &kv) in col.iter_mut().zip(k_col.iter()) {
+                            *v *= kv;
+                        }
                     }
-                } else {
-                    for (v, &kv) in col.iter_mut().zip(k_col.iter()) {
-                        *v *= kv;
-                    }
-                }
-                ifft_col.process_with_scratch(col, &mut scratch);
-            });
+                    ifft_col.process_with_scratch(col, scratch);
+                },
+            );
 
         // 4. Transponer (pw_c, ph) -> (ph, pw_c) y C2R por filas (forzando parte imaginaria 0 en DC/Nyquist)
         transpose_complex_blocked(&self.freq_col, &mut self.freq_row, pw_c, ph);
@@ -312,11 +313,10 @@ impl Fft2dConvolver {
         self.freq_row
             .par_chunks_mut(pw_c)
             .zip(self.real_buf.par_chunks_mut(pw))
-            .for_each(|(in_r, out_r)| {
+            .for_each_init(|| c2r.make_scratch_vec(), |scratch, (in_r, out_r)| {
                 in_r[0].im = 0.0;
                 in_r[pw_c - 1].im = 0.0;
-                let mut scratch = c2r.make_scratch_vec();
-                let _ = c2r.process_with_scratch(in_r, out_r, &mut scratch);
+                let _ = c2r.process_with_scratch(in_r, out_r, scratch);
             });
 
         // 5. Extraer región válida [pad..pad+h, pad..pad+w]
@@ -470,6 +470,17 @@ pub fn generate_gaussian_psf_rs<'py>(
     arr.into_pyarray(py)
 }
 
+#[inline]
+fn copy_view2_flat(view: &numpy::ndarray::ArrayView2<'_, f32>, h: usize, w: usize) -> Vec<f32> {
+    let mut buf = vec![0.0f32; h * w];
+    buf.par_chunks_mut(w).enumerate().for_each(|(y, row_out)| {
+        for x in 0..w {
+            row_out[x] = unsafe { *view.uget((y, x)) };
+        }
+    });
+    buf
+}
+
 #[pyfunction]
 #[pyo3(signature = (
     work_channel,
@@ -478,7 +489,9 @@ pub fn generate_gaussian_psf_rs<'py>(
     noise_threshold_sq=0.0,
     bright_star_mask=None,
     deringing_floor=None,
-    est_initial=None
+    est_initial=None,
+    step_callback=None,
+    callback_interval=2
 ))]
 pub fn richardson_lucy_deconv_rs<'py>(
     py: Python<'py>,
@@ -489,7 +502,9 @@ pub fn richardson_lucy_deconv_rs<'py>(
     bright_star_mask: Option<PyReadonlyArray2<'py, f32>>,
     deringing_floor: Option<PyReadonlyArray2<'py, f32>>,
     est_initial: Option<PyReadonlyArray2<'py, f32>>,
-) -> Bound<'py, PyArray2<f32>> {
+    step_callback: Option<PyObject>,
+    callback_interval: usize,
+) -> PyResult<Bound<'py, PyArray2<f32>>> {
     let work_view = work_channel.as_array();
     let (h, w) = work_view.dim();
     let total_pixels = h * w;
@@ -499,59 +514,28 @@ pub fn richardson_lucy_deconv_rs<'py>(
     assert_eq!(kh, kw, "PSF kernel must be square");
     let ksize = kh;
 
-    let mut psf_flat = Vec::with_capacity(ksize * ksize);
-    for y in 0..ksize {
-        for x in 0..ksize {
-            psf_flat.push(unsafe { *psf_view.uget((y, x)) });
-        }
-    }
-    let mut psf_flipped = psf_flat.clone();
-    psf_flipped.reverse();
+    let star_mask_view = bright_star_mask.as_ref().map(|sm| sm.as_array());
+    let floor_view = deringing_floor.as_ref().map(|df| df.as_array());
+    let init_view = est_initial.as_ref().map(|iv| iv.as_array());
 
-    let star_mask_flat = bright_star_mask.as_ref().map(|sm| {
-        let v = sm.as_array();
-        let mut buf = vec![0.0f32; total_pixels];
-        for y in 0..h {
-            for x in 0..w {
-                buf[y * w + x] = unsafe { *v.uget((y, x)) };
+    let out_vec = py.allow_threads(|| -> PyResult<Vec<f32>> {
+        let mut psf_flat = Vec::with_capacity(ksize * ksize);
+        for y in 0..ksize {
+            for x in 0..ksize {
+                psf_flat.push(unsafe { *psf_view.uget((y, x)) });
             }
         }
-        buf
-    });
+        let mut psf_flipped = psf_flat.clone();
+        psf_flipped.reverse();
 
-    let floor_flat = deringing_floor.as_ref().map(|df| {
-        let v = df.as_array();
-        let mut buf = vec![0.0f32; total_pixels];
-        for y in 0..h {
-            for x in 0..w {
-                buf[y * w + x] = unsafe { *v.uget((y, x)) };
-            }
-        }
-        buf
-    });
+        let star_mask_flat = star_mask_view.as_ref().map(|v| copy_view2_flat(v, h, w));
+        let floor_flat = floor_view.as_ref().map(|v| copy_view2_flat(v, h, w));
+        let work_flat = copy_view2_flat(&work_view, h, w);
+        let mut est_buf = match init_view {
+            Some(ref v) => copy_view2_flat(v, h, w),
+            None => work_flat.clone(),
+        };
 
-    let mut work_flat = vec![0.0f32; total_pixels];
-    for y in 0..h {
-        for x in 0..w {
-            work_flat[y * w + x] = unsafe { *work_view.uget((y, x)) };
-        }
-    }
-
-    let initial_est = if let Some(ref init) = est_initial {
-        let iv = init.as_array();
-        let mut buf = vec![0.0f32; total_pixels];
-        for y in 0..h {
-            for x in 0..w {
-                buf[y * w + x] = unsafe { *iv.uget((y, x)) };
-            }
-        }
-        buf
-    } else {
-        work_flat.clone()
-    };
-
-    let out_vec = py.allow_threads(|| {
-        let mut est_buf = initial_est;
         let mut conv_buf = vec![0.0f32; total_pixels];
         let mut b_proj_buf = vec![0.0f32; total_pixels];
 
@@ -564,7 +548,8 @@ pub fn richardson_lucy_deconv_rs<'py>(
             None
         };
 
-        for _it in 0..iterations {
+        let iv = callback_interval.max(1);
+        for it in 0..iterations {
             // 1. Convolución de est_buf con la PSF -> conv_buf
             if let Some(ref mut fc) = fft_conv {
                 fc.convolve(&est_buf, &mut conv_buf, false);
@@ -626,13 +611,23 @@ pub fn richardson_lucy_deconv_rs<'py>(
                         row_est[x] = new_est;
                     }
                 });
+
+            let done = it + 1;
+            if let Some(ref cb) = step_callback {
+                if done % iv == 0 || done == iterations {
+                    Python::with_gil(|py_cb| -> PyResult<()> {
+                        cb.call1(py_cb, (done, iterations))?;
+                        Ok(())
+                    })?;
+                }
+            }
         }
 
-        est_buf
-    });
+        Ok(est_buf)
+    })?;
 
     let arr = Array2::from_shape_vec((h, w), out_vec).unwrap();
-    arr.into_pyarray(py)
+    Ok(arr.into_pyarray(py))
 }
 
 #[pyfunction]

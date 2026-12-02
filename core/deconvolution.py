@@ -237,27 +237,28 @@ def richardson_lucy_deconvolve(
             sm_c = None
             df_c = None
 
-        step = 2 if (progress_callback or abort_flag) else iterations
-        done_it = 0
-        curr_est = None
-        while done_it < iterations:
+        if abort_flag and abort_flag():
+            raise InterruptedError("Deconvolución cancelada por el usuario.")
+
+        def _on_step(done_it: int, total_it: int):
             if abort_flag and abort_flag():
                 raise InterruptedError("Deconvolución cancelada por el usuario.")
-            chunk_it = min(step, iterations - done_it)
-            curr_est = astroloom_rs.richardson_lucy_deconv_rs(
-                work_c,
-                psf_c,
-                iterations=chunk_it,
-                noise_threshold_sq=float(noise_threshold_sq),
-                bright_star_mask=sm_c,
-                deringing_floor=df_c,
-                est_initial=curr_est,
-            )
-            done_it += chunk_it
-            if progress_callback and (done_it % 2 == 0 or done_it == iterations):
-                pct = int((done_it / float(iterations)) * 100.0)
-                progress_callback(pct, f"Deconvolución R-L FFT (Rust{ch_prefix}): iteración {done_it}/{iterations}")
-        return curr_est
+            if progress_callback and (done_it % 2 == 0 or done_it == total_it):
+                pct = int((done_it / float(total_it)) * 100.0)
+                progress_callback(pct, f"Deconvolución R-L FFT (Rust{ch_prefix}): iteración {done_it}/{total_it}")
+
+        step_cb = _on_step if (progress_callback or abort_flag) else None
+        return astroloom_rs.richardson_lucy_deconv_rs(
+            work_c,
+            psf_c,
+            iterations=iterations,
+            noise_threshold_sq=float(noise_threshold_sq),
+            bright_star_mask=sm_c,
+            deringing_floor=df_c,
+            est_initial=None,
+            step_callback=step_cb,
+            callback_interval=2,
+        )
 
     if work_channel.ndim == 3:
         est = np.empty_like(work_channel)

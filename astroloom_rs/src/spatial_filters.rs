@@ -211,28 +211,28 @@ pub fn suppress_cmos_banding_rs<'py>(
         let mut out = vec![0.0f32; total];
 
         let mask_flat: Option<Vec<f32>> = mask_opt.map(|m| {
-            let mut mf = Vec::with_capacity(h * w);
-            for y in 0..h {
+            let mut mf = vec![0.0f32; h * w];
+            mf.par_chunks_mut(w).enumerate().for_each(|(y, row_out)| {
                 for x in 0..w {
-                    mf.push(unsafe { *m.uget((y, x)) });
+                    row_out[x] = unsafe { *m.uget((y, x)) };
                 }
-            }
+            });
             mf
         });
 
         // Copy channel by channel and process
         for ch in 0..c {
             let mut ch_data = vec![0.0f32; h * w];
-            for y in 0..h {
+            ch_data.par_chunks_mut(w).enumerate().for_each(|(y, row_out)| {
                 for x in 0..w {
                     let val = if is_2d {
                         unsafe { *img_view.uget([y, x]) }
                     } else {
                         unsafe { *img_view.uget([y, x, ch]) }
                     };
-                    ch_data[y * w + x] = val;
+                    row_out[x] = val;
                 }
-            }
+            });
 
             if dir_lower == "horizontal" || dir_lower == "both" {
                 suppress_1d_banding_rows(
@@ -248,20 +248,20 @@ pub fn suppress_cmos_banding_rs<'py>(
             }
 
             if dir_lower == "vertical" || dir_lower == "both" {
-                // Transpose to apply row suppression on columns
+                // Transpose in parallel to apply row suppression on columns
                 let mut transposed = vec![0.0f32; w * h];
-                for y in 0..h {
-                    for x in 0..w {
-                        transposed[x * h + y] = ch_data[y * w + x];
+                transposed.par_chunks_mut(h).enumerate().for_each(|(x, col)| {
+                    for y in 0..h {
+                        col[y] = unsafe { *ch_data.get_unchecked(y * w + x) };
                     }
-                }
+                });
                 let mask_transposed: Option<Vec<f32>> = mask_flat.as_ref().map(|mf| {
                     let mut mt = vec![0.0f32; w * h];
-                    for y in 0..h {
-                        for x in 0..w {
-                            mt[x * h + y] = mf[y * w + x];
+                    mt.par_chunks_mut(h).enumerate().for_each(|(x, col)| {
+                        for y in 0..h {
+                            col[y] = unsafe { *mf.get_unchecked(y * w + x) };
                         }
-                    }
+                    });
                     mt
                 });
 
@@ -276,23 +276,24 @@ pub fn suppress_cmos_banding_rs<'py>(
                     4,
                 );
 
-                // Transpose back
-                for y in 0..h {
+                // Transpose back in parallel
+                ch_data.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
                     for x in 0..w {
-                        ch_data[y * w + x] = transposed[x * h + y];
+                        row[x] = unsafe { *transposed.get_unchecked(x * h + y) };
                     }
-                }
+                });
             }
 
             // Put into out
             if is_2d {
                 out.copy_from_slice(&ch_data);
             } else {
-                for y in 0..h {
+                out.par_chunks_mut(w * c).enumerate().for_each(|(y, out_row)| {
+                    let src_off = y * w;
                     for x in 0..w {
-                        out[(y * w + x) * c + ch] = ch_data[y * w + x];
+                        out_row[x * c + ch] = unsafe { *ch_data.get_unchecked(src_off + x) };
                     }
-                }
+                });
             }
         }
 

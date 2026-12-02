@@ -46,6 +46,7 @@ fn astroloom_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(developer::apply_hue_luma_curves_fused_rs, m)?)?;
     m.add_function(wrap_pyfunction!(developer::stamp_brush_stroke_rs, m)?)?;
     m.add_function(wrap_pyfunction!(developer::eval_developer_proxy_fused_rs, m)?)?;
+    m.add_function(wrap_pyfunction!(developer::apply_parametric_light_pollution_rs, m)?)?;
 
     // 4. Estirado Hiperbólico Generalizado y Efectos Ópticos - Prioridad 2 (core/ghs.py, core/orton.py, core/star_diffusion.py)
     m.add_function(wrap_pyfunction!(developer::compute_ghs_lut_rs, m)?)?;
@@ -99,6 +100,7 @@ fn astroloom_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
 
     // 9. Fotometría Gaia (PCC), Paletas Dual-Band y Reparación Estelar - Prioridad 7 (core/dualband.py y core/pcc.py)
     m.add_function(wrap_pyfunction!(photometry::fit_theil_sen_pcc_rs, m)?)?;
+    m.add_function(wrap_pyfunction!(photometry::estimate_background_median_mad_rs, m)?)?;
     m.add_function(wrap_pyfunction!(photometry::apply_pcc_gains_rs, m)?)?;
     m.add_function(wrap_pyfunction!(photometry::apply_dualband_palette_rs, m)?)?;
     m.add_function(wrap_pyfunction!(photometry::unpurple_rs, m)?)?;

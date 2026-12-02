@@ -2,7 +2,7 @@
 
 **Fecha de auditoría:** 2026-12-02  
 **Alcance revisado:** `gui/tab_developer.py`, `gui/developer/*`, `gui/canvas.py`, `gui/widgets/mask_layers*`, `gui/dialog_presets.py`, `core/*` asociados al Revelado y kernels Rust `astroloom_rs/src/*`.  
-**Estado de progreso:** Bloque 1 (**Desbloqueo del hilo UI Qt**) completado (1A–1D excepto 3 puntos diferidos). **Bloque 2A** y **Bloque 2B** completados y verificados; **Bloque 2C** (kernels Rust + deconvolución/LP/PCC) listo para abordar.
+**Estado de progreso:** Bloque 1 (**Desbloqueo del hilo UI Qt**) completado (1A–1D excepto 3 puntos diferidos). **Bloque 2 (2A, 2B y 2C)** completado y verificado; **Bloque 3 (Paralelización ONNX/PSD)** y **Bloque 4 (Consumo de RAM)** pendientes.
 
 ---
 
@@ -176,7 +176,7 @@ Mediciones realizadas sin modificar el código de producción mediante script di
 |---|---|---|---|
 | **2A** | Estabilizar claves `key_pre_lp` / `key_stars` (sin invalidación espuria por `id(target_img)`), eliminar copia muerta `_cache_ms_stars_u16` y diferir `_cache_ms_linear_u16` a evaluación perezosa en `_get_lut_source_u16`, unificar actualización de hitos (`_store_preview_milestones`), añadir hitos `linear` y `graded` a `render_single_tile` / `_build_tile_context`, y ajustar `compute_tile_pad_margin` dinámico (`0..192 px`) | `gui/developer/render_engine.py`, `gui/developer/tile_engine.py`, `gui/tab_developer.py` | **Completado** |
 | **2B** | Alinear fórmula sigmoide de `compute_combined_stf_lut` (`core/display_transfer.py`) con `adjust_contrast`, corregir doble Orton cuando `mask_layers=None`, compartir luminancia 2D en USM (`core/sharpening.py` + `pipeline_stages.py`) y cachear `(luma - blurred)` en `visualize_dust_spots` (`core/dust.py`) | `core/display_transfer.py`, `core/sharpening.py`, `gui/developer/pipeline_stages.py`, `core/dust.py` | **Completado** |
-| **2C** | Cancelación interna + TLS en deconvolución R-L Rust (`deconv.rs` / `core/deconvolution.py`), kernel Rust para contaminación lumínica (`core/light_pollution.py`) y optimización `select_nth_unstable` / fuera de GIL en PCC / filtros (`core/pcc.py`, `astroloom_rs`) | `astroloom_rs/src/*`, `core/deconvolution.py`, `core/light_pollution.py`, `core/pcc.py` | **Pendiente (siguiente)** |
+| **2C** | Cancelación interna + TLS por hilo en deconvolución R-L Rust (`deconv.rs` / `core/deconvolution.py`), kernel Rust fusionado para contaminación lumínica (`apply_parametric_light_pollution_rs` + `core/light_pollution.py`), `estimate_background_median_mad_rs` (`select_nth_unstable` en `photometry.rs` + `core/pcc.py`), muestreo sin GIL en `developer.rs` y copias/transposiciones paralelas en `spatial_filters.rs` + guarda teardown en `common.py` | `astroloom_rs/src/*`, `core/deconvolution.py`, `core/light_pollution.py`, `core/pcc.py`, `gui/widgets/mask_layers/common.py` | **Completado** |
 
 ### Detalle de cambios aplicados en Subbloque 2A
 1. **`gui/developer/render_engine.py` & `gui/tab_developer.py`:**
@@ -197,3 +197,15 @@ Mediciones realizadas sin modificar el código de producción mediante script di
 3. **`core/dust.py`:**
    - `visualize_dust_spots` cachea `|luma - blurred|` (LRU de 2 entradas protegido por `Lock` con hash blake2b submuestreado), evitando recalcular `_to_luma` y `GaussianBlur` al ajustar el umbral de inspección.
 4. **Pruebas:** Nuevo archivo de pruebas `tests/test_developer_phase2b.py`.
+
+### Detalle de cambios aplicados en Subbloque 2C (compilación `astroloom_rs 0.20.0`)
+1. **`astroloom_rs/src/deconv.rs` & `core/deconvolution.py`:**
+   - `Fft2dConvolver::convolve` pre-aloca buffers `scratch` por hilo (`for_each_init`) y `richardson_lucy_deconv_rs` ejecuta la copia inicial con Rayon dentro de `py.allow_threads` junto a `step_callback` opcional para progreso/cancelación (`InterruptedError`) sin recrear planes FFT cada 2 iteraciones (`1024x1024` 20 iters c/ `abort_flag`: **95.0 ms → 69.0 ms**).
+2. **`astroloom_rs/src/developer.rs` & `core/light_pollution.py`:**
+   - Añadido kernel fusionado Rayon `apply_parametric_light_pollution_rs` evaluado analíticamente sin matrices `meshgrid` ni temporales 3D (`24 MP`: **562.9 ms → 31.4 ms**, **~17.9x**).
+   - Movido el conteo y muestreo de píxeles en `auto_stretch_adaptive_starless_rs` dentro de `py.allow_threads`.
+3. **`astroloom_rs/src/photometry.rs`, `core/pcc.py`, `astroloom_rs/src/spatial_filters.rs` & `gui/widgets/mask_layers/common.py`:**
+   - Añadido `estimate_background_median_mad_rs` usando `select_nth_unstable` sin copiar `green` ni ordenar completo (`24 MP`: **243.3 ms → 13.1 ms**, **~18.6x**).
+   - Paralelizadas copias y transposiciones internas de `suppress_cmos_banding_rs` con Rayon.
+   - Protegido `_GroupBoxResetPositioner.eventFilter` frente a eventos tardíos durante destrucción Qt en `common.py`.
+4. **Pruebas:** Nuevo archivo de pruebas `tests/test_developer_phase2c.py`.
