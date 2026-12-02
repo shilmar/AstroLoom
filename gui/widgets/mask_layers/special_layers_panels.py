@@ -17,7 +17,8 @@ from PySide6.QtWidgets import (
 from core.mask_layers import MaskLayer
 from gui.icons import get_icon
 from gui.theme import (
-    STYLE_SECONDARY_BTN, STYLE_SPECIAL_ACTION_BTN, ACCENT_COBALT, BG_CARD_ALT, BORDER_BASE, TEXT_SECONDARY
+    STYLE_SECONDARY_BTN, STYLE_SPECIAL_ACTION_BTN, ACCENT_COBALT, BG_CARD_ALT, BORDER_BASE, TEXT_SECONDARY,
+    DOMAIN_AI, STATUS_SUCCESS
 )
 from gui.widgets.precision_slider import PrecisionSliderRow
 from gui.widgets.mask_layers.common import make_box_qss, attach_groupbox_reset_button
@@ -303,7 +304,8 @@ class GroundSpecialPanel(QGroupBox):
         self.slider_gnd_special_bp.sliderReleased.connect(self.slider_released.emit)
         gnd_spec_layout.addWidget(self.row_gnd_special_bp)
 
-        self.btn_gnd_ai_denoise = QPushButton("✨ IA")
+        self.btn_gnd_ai_denoise = QPushButton("IA")
+        self.btn_gnd_ai_denoise.setIcon(get_icon("sparkles", color=DOMAIN_AI, size=11))
         self.btn_gnd_ai_denoise.setCheckable(True)
         self.btn_gnd_ai_denoise.setChecked(False)
         self.btn_gnd_ai_denoise.setCursor(Qt.PointingHandCursor)
@@ -410,12 +412,14 @@ class GroundSpecialPanel(QGroupBox):
     def set_ai_denoise_active(self, active: bool) -> None:
         self.btn_gnd_ai_denoise.setChecked(active)
         if active:
-            self.btn_gnd_ai_denoise.setText("✓ IA")
+            self.btn_gnd_ai_denoise.setText("IA")
+            self.btn_gnd_ai_denoise.setIcon(get_icon("check", color="#ffffff", size=11))
             self.btn_gnd_ai_denoise.setStyleSheet("""
                 QPushButton { background-color: #8B5CF6; color: #ffffff; border: 1px solid #8B5CF6; border-radius: 3px; padding: 1px 6px; font-weight: bold; font-size: 10px; }
             """)
         else:
-            self.btn_gnd_ai_denoise.setText("✨ IA")
+            self.btn_gnd_ai_denoise.setText("IA")
+            self.btn_gnd_ai_denoise.setIcon(get_icon("sparkles", color=DOMAIN_AI, size=11))
             self.btn_gnd_ai_denoise.setStyleSheet("""
                 QPushButton { background-color: rgba(139, 92, 246, 0.12); color: #8B5CF6; border: 1px solid #8B5CF6; border-radius: 3px; padding: 1px 6px; font-weight: bold; font-size: 10px; }
                 QPushButton:hover { background-color: rgba(139, 92, 246, 0.22); border-color: #A78BFA; color: #ffffff; }
@@ -689,7 +693,8 @@ class StarlessSpecialPanel(QGroupBox):
             QPushButton:checked { background: #2f81f7; border: 1px solid #2f81f7; }
         """)
 
-        self.btn_sl_ai_denoise = QPushButton("✨ IA")
+        self.btn_sl_ai_denoise = QPushButton("IA")
+        self.btn_sl_ai_denoise.setIcon(get_icon("sparkles", color=DOMAIN_AI, size=11))
         self.btn_sl_ai_denoise.setCheckable(True)
         self.btn_sl_ai_denoise.setChecked(False)
         self.btn_sl_ai_denoise.setCursor(Qt.PointingHandCursor)
@@ -943,12 +948,14 @@ class StarlessSpecialPanel(QGroupBox):
     def set_ai_denoise_active(self, active: bool) -> None:
         self.btn_sl_ai_denoise.setChecked(active)
         if active:
-            self.btn_sl_ai_denoise.setText("✓ IA")
+            self.btn_sl_ai_denoise.setText("IA")
+            self.btn_sl_ai_denoise.setIcon(get_icon("check", color="#ffffff", size=11))
             self.btn_sl_ai_denoise.setStyleSheet("""
                 QPushButton { background-color: #8B5CF6; color: #ffffff; border: 1px solid #8B5CF6; border-radius: 3px; padding: 1px 6px; font-weight: bold; font-size: 10px; }
             """)
         else:
-            self.btn_sl_ai_denoise.setText("✨ IA")
+            self.btn_sl_ai_denoise.setText("IA")
+            self.btn_sl_ai_denoise.setIcon(get_icon("sparkles", color=DOMAIN_AI, size=11))
             self.btn_sl_ai_denoise.setStyleSheet("""
                 QPushButton { background-color: rgba(139, 92, 246, 0.12); color: #8B5CF6; border: 1px solid #8B5CF6; border-radius: 3px; padding: 1px 6px; font-weight: bold; font-size: 10px; }
                 QPushButton:hover { background-color: rgba(139, 92, 246, 0.22); border-color: #A78BFA; color: #ffffff; }

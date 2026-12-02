@@ -17,7 +17,7 @@ import concurrent.futures
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import List, Set, Dict, Any, Optional
 
-from PySide6.QtCore import Qt, Signal, QThread
+from PySide6.QtCore import Qt, Signal, QThread, QSize
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QProgressBar,
     QPushButton, QTableWidgetItem, QHeaderView, QAbstractItemView
@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 from PySide6.QtGui import QColor
 
 from gui.widgets.drop_widgets import DropTableWidget
+from gui.icons import get_icon
 from core.startrails import extract_shot_exif
 from gui.theme import (
     BG_CANVAS, BORDER_BASE, BG_PANEL, TEXT_PRIMARY, TEXT_SECONDARY,
@@ -349,20 +350,21 @@ class SeriesFilesTableWidget(QWidget):
         """)
         status_l.addWidget(self.progress_bar, 1)
 
-        btn_cancel = QPushButton("✕")
-        btn_cancel.setFixedSize(16, 16)
+        btn_cancel = QPushButton()
+        btn_cancel.setIcon(get_icon("x", color=TEXT_SECONDARY, size=11))
+        btn_cancel.setIconSize(QSize(11, 11))
+        btn_cancel.setFixedSize(18, 18)
         btn_cancel.setToolTip("Detener escaneo de metadatos")
-        btn_cancel.setStyleSheet("""
-            QPushButton {
+        btn_cancel.setStyleSheet(f"""
+            QPushButton {{
                 background: transparent;
-                color: #a1a1aa;
                 border: none;
-                font-size: 10px;
-                font-weight: bold;
-            }
-            QPushButton:hover {
-                color: #ef4444;
-            }
+                padding: 0px;
+                border-radius: 3px;
+            }}
+            QPushButton:hover {{
+                background-color: rgba(218, 54, 51, 0.22);
+            }}
         """)
         btn_cancel.clicked.connect(self.cancel_scan)
         status_l.addWidget(btn_cancel)

@@ -935,7 +935,8 @@ class BlinkDialog(QDialog):
 
         # Acciones de Cribado
         if self.mode == "eclipse":
-            self.btn_keep = QPushButton("✓ Al Collage (P)")
+            self.btn_keep = QPushButton("Al Collage (P)")
+            self.btn_keep.setIcon(get_icon("check", color=STATUS_INFO, size=13))
             self.btn_keep.setStyleSheet("""
                 QPushButton {
                     background-color: #082f49;
@@ -951,7 +952,8 @@ class BlinkDialog(QDialog):
             self.btn_keep.clicked.connect(self.keep_current_frame)
             row_ctrl.addWidget(self.btn_keep)
 
-            self.btn_discard = QPushButton("✕ Quitar (X)")
+            self.btn_discard = QPushButton("Quitar (X)")
+            self.btn_discard.setIcon(get_icon("x", color=TEXT_SECONDARY, size=13))
             self.btn_discard.setStyleSheet("""
                 QPushButton {
                     background-color: #1e293b;
@@ -967,7 +969,8 @@ class BlinkDialog(QDialog):
             self.btn_discard.clicked.connect(self.discard_current_frame)
             row_ctrl.addWidget(self.btn_discard)
         else:
-            self.btn_keep = QPushButton("✓ Conservar (P)")
+            self.btn_keep = QPushButton("Conservar (P)")
+            self.btn_keep.setIcon(get_icon("check", color=STATUS_SUCCESS, size=13))
             self.btn_keep.setStyleSheet("""
                 QPushButton {
                     background-color: #132b1e;
@@ -983,7 +986,8 @@ class BlinkDialog(QDialog):
             self.btn_keep.clicked.connect(self.keep_current_frame)
             row_ctrl.addWidget(self.btn_keep)
 
-            self.btn_discard = QPushButton("✗ Descartar (X)")
+            self.btn_discard = QPushButton("Descartar (X)")
+            self.btn_discard.setIcon(get_icon("x", color=STATUS_ERROR, size=13))
             self.btn_discard.setStyleSheet("""
                 QPushButton {
                     background-color: #2a1520;

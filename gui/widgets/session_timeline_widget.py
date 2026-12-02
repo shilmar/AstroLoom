@@ -1248,7 +1248,8 @@ class SessionTimelineWidget(QWidget):
         """)
 
         if self.mode == "eclipse":
-            act_tot = menu.addAction("🔍 Zoom a la Totalidad (C2 a C3)")
+            from gui.icons import get_icon
+            act_tot = menu.addAction(get_icon("zoom_in", color=DOMAIN_AI, size=13), "Zoom a la Totalidad (C2 a C3)")
             act_tot.triggered.connect(lambda: self.zoom_to_totality())
 
             sub_auto = menu.addMenu("Auto-seleccionar cada N min en tramo libre...")
@@ -1337,19 +1338,19 @@ class SessionTimelineWidget(QWidget):
             if t < c1:
                 tip = "<b>Antes de C1</b><br>Sesión previa al inicio del eclipse."
             elif c2 and c3 and c1 <= t < c2:
-                tip = "🟦 <b>Fase Parcial C1-C2 (Entrada)</b><br>La Luna cubre progresivamente el disco solar."
+                tip = f"<font color='{STATUS_INFO}'>●</font> <b>Fase Parcial C1-C2 (Entrada)</b><br>La Luna cubre progresivamente el disco solar."
             elif c2 and c3 and abs(t - c2) <= 15:
-                tip = "💎 <b>Segundo Contacto (C2)</b><br>Anillo de Diamante y Perlas de Baily de entrada."
+                tip = f"<font color='{STATUS_WARNING}'>●</font> <b>Segundo Contacto (C2)</b><br>Anillo de Diamante y Perlas de Baily de entrada."
             elif c2 and c3 and c2 <= t <= c3:
-                tip = "🟪 <b>Totalidad (C2 a C3)</b><br>Disco solar 100% oculto. Corona solar y cromosfera visibles."
+                tip = f"<font color='{DOMAIN_AI}'>●</font> <b>Totalidad (C2 a C3)</b><br>Disco solar 100% oculto. Corona solar y cromosfera visibles."
             elif c2 and c3 and abs(t - c3) <= 15:
-                tip = "💎 <b>Tercer Contacto (C3)</b><br>Perlas de Baily y Anillo de Diamante de salida."
+                tip = f"<font color='{STATUS_WARNING}'>●</font> <b>Tercer Contacto (C3)</b><br>Perlas de Baily y Anillo de Diamante de salida."
             elif c2 and c3 and c3 < t <= c4:
-                tip = "🟧 <b>Fase Parcial C3-C4 (Salida)</b><br>La Luna se retira progresivamente del disco solar."
+                tip = f"<font color='{DOMAIN_GROUND}'>●</font> <b>Fase Parcial C3-C4 (Salida)</b><br>La Luna se retira progresivamente del disco solar."
             elif not (c2 and c3) and t <= (c1 + c4) / 2.0:
-                tip = "🟦 <b>Fase Parcial C1-MAX (Entrada)</b><br>Creciente hacia el máximo del eclipse."
+                tip = f"<font color='{STATUS_INFO}'>●</font> <b>Fase Parcial C1-MAX (Entrada)</b><br>Creciente hacia el máximo del eclipse."
             elif not (c2 and c3) and t > (c1 + c4) / 2.0:
-                tip = "🟧 <b>Fase Parcial MAX-C4 (Salida)</b><br>Decreciente hacia el fin del eclipse."
+                tip = f"<font color='{DOMAIN_GROUND}'>●</font> <b>Fase Parcial MAX-C4 (Salida)</b><br>Decreciente hacia el fin del eclipse."
             else:
                 tip = "<b>Fin del eclipse (Post-C4)</b>"
             QToolTip.showText(event.globalPosition().toPoint(), tip, self)
@@ -1364,7 +1365,7 @@ class SessionTimelineWidget(QWidget):
                 f_from = os.path.basename(g["from_path"])
                 f_to = os.path.basename(g["to_path"])
                 tip = (
-                    f"⚠️ <b>Hueco de {g['gap_seconds']:.1f}s</b> ({mins:.1f} min)<br>"
+                    f"<font color='{STATUS_ERROR}'>●</font> <b>Hueco de {g['gap_seconds']:.1f}s</b> ({mins:.1f} min)<br>"
                     f"Entre: <i>{f_from}</i> y <i>{f_to}</i><br>"
                     f"Tomas faltantes estimadas: ~<b>{g['missing_frames_est']}</b><br>"
                     f"<i>Haz clic para saltar al fotograma previo al corte</i>"
@@ -1378,17 +1379,17 @@ class SessionTimelineWidget(QWidget):
             it = self._items[idx]
             fname = os.path.basename(it["path"])
             if self.mode == "eclipse":
-                status = "<font color=TEXT_SECONDARY>DISPONIBLE</font>" if it["is_excluded"] else "<font color=STATUS_INFO>EN COLLAGE</font>"
+                status = f"<font color='{TEXT_SECONDARY}'>DISPONIBLE</font>" if it["is_excluded"] else f"<font color='{STATUS_INFO}'>EN COLLAGE</font>"
                 p_text = it.get("phase_label")
                 phase_line = f"<br>Fase: <b>{p_text}</b>" if p_text and p_text != "Pendiente" else ""
             elif self.mode == "meteors":
-                status = "<font color='#64748b'>DESCARTADA</font>" if it["is_excluded"] else "<font color='#10b981'><b>METEORO / CONSERVAR</b></font>"
+                status = f"<font color='{TEXT_MUTED}'>DESCARTADA</font>" if it["is_excluded"] else f"<font color='{STATUS_SUCCESS}'><b>METEORO / CONSERVAR</b></font>"
                 phase_line = ""
             elif self.mode == "startrails":
-                status = "<font color='#f59e0b'>DESCARTADA (Discontinuidad)</font>" if it["is_excluded"] else "<font color=STATUS_INFO>INCLUIDA</font>"
+                status = f"<font color='{STATUS_WARNING}'>DESCARTADA (Discontinuidad)</font>" if it["is_excluded"] else f"<font color='{STATUS_INFO}'>INCLUIDA</font>"
                 phase_line = ""
             else:
-                status = "<font color='#ef4444'>DESCARTADA</font>" if it["is_excluded"] else "<font color=STATUS_SUCCESS>INCLUIDA</font>"
+                status = f"<font color='{STATUS_ERROR}'>DESCARTADA</font>" if it["is_excluded"] else f"<font color='{STATUS_SUCCESS}'>INCLUIDA</font>"
                 phase_line = ""
 
             exp_val = it.get("exp")
@@ -1406,7 +1407,7 @@ class SessionTimelineWidget(QWidget):
 
             hdr_line = ""
             if self.mode == "eclipse" and any(it["idx"] in b.get("indices", set()) for b in self._hdr_bursts):
-                hdr_line = "<br><font color='#818cf8'>⚡ Ráfaga HDR (Bracketing)</font>"
+                hdr_line = f"<br><font color='{DOMAIN_AI}'>● Ráfaga HDR (Bracketing)</font>"
 
             dt_label = it["datetime_str"] or it["time_str"]
             tip = (
