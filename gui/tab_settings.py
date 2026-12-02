@@ -20,7 +20,11 @@ from core import APP_VERSION
 from core.config_manager import load_config, save_config
 from core.i18n import tr, get_i18n
 from core.log_hub import get_logs_dir, is_debug_enabled, set_debug_enabled
-from gui.theme import STYLE_RUN_IDLE, BG_CARD, BG_INPUT, BORDER_BASE
+from gui.theme import (
+    STYLE_RUN_IDLE, STYLE_SECONDARY_BTN, STYLE_SPECIAL_ACTION_BTN,
+    BG_CANVAS, BG_PANEL, BG_CARD, BG_INPUT, BORDER_BASE,
+    ACCENT_COBALT, TEXT_PRIMARY, TEXT_SECONDARY, TEXT_MUTED
+)
 from gui.widgets.collapsible_section import CollapsibleSection
 from gui.widgets.precision_slider import PrecisionSliderRow, PrecisionSpinBox
 from gui.icons import (
@@ -55,7 +59,7 @@ class ShowcaseViewer(QWidget):
         h = self.height()
 
         # Fondo oscuro neutro
-        painter.fillRect(0, 0, w, h, QColor("#12141e"))
+        painter.fillRect(0, 0, w, h, QColor(BG_CANVAS))
 
         if self._pixmap and not self._pixmap.isNull():
             # Escalar manteniendo aspecto
@@ -126,11 +130,11 @@ class SettingsTab(QWidget):
         title_vbox = QVBoxLayout()
         title_vbox.setSpacing(2)
         lbl_title = QLabel("Configuración y Preferencias")
-        lbl_title.setStyleSheet("font-size: 15px; font-weight: bold; color: #ffffff;")
+        lbl_title.setStyleSheet(f"font-size: 15px; font-weight: bold; color: {TEXT_PRIMARY};")
         title_vbox.addWidget(lbl_title)
 
         lbl_subtitle = QLabel("Gestión de directorios del proyecto, aceleración AI y parámetros de hardware.")
-        lbl_subtitle.setStyleSheet("font-size: 11px; color: #94a3b8;")
+        lbl_subtitle.setStyleSheet(f"font-size: 11px; color: {TEXT_SECONDARY};")
         title_vbox.addWidget(lbl_subtitle)
         header_layout.addLayout(title_vbox)
         header_layout.addStretch()
@@ -149,36 +153,19 @@ class SettingsTab(QWidget):
             vbox = QVBoxLayout()
             vbox.setSpacing(3)
             lbl = QLabel(label_text)
-            lbl.setStyleSheet("color: #cbd5e1; font-size: 11px; font-weight: 500;")
+            lbl.setStyleSheet(f"color: {TEXT_PRIMARY}; font-size: 11px; font-weight: 500;")
             vbox.addWidget(lbl)
 
             row = QHBoxLayout()
             row.setSpacing(6)
             txt = QLineEdit(self.cfg.get(config_key, ""))
             txt.setReadOnly(True)
-            txt.setStyleSheet(
-                "background: #141722; border: 1px solid #232738; color: #e2e8f0; "
-                "border-radius: 4px; padding: 4px 8px; font-size: 11px;"
-            )
             row.addWidget(txt)
 
             btn = QPushButton("Examinar...")
-            btn.setIcon(get_icon("folder", color="#cbd5e1"))
-            btn.setStyleSheet("""
-                QPushButton {
-                    background: #1c202e;
-                    border: 1px solid #2e354a;
-                    color: #cbd5e1;
-                    border-radius: 4px;
-                    padding: 4px 10px;
-                    font-size: 11px;
-                }
-                QPushButton:hover {
-                    background: #252b3d;
-                    border-color: #38bdf8;
-                    color: #ffffff;
-                }
-            """)
+            btn.setIcon(get_icon("folder", color=TEXT_SECONDARY))
+            btn.setStyleSheet(STYLE_SECONDARY_BTN)
+            btn.setCursor(Qt.PointingHandCursor)
             btn.clicked.connect(lambda: self._browse_directory(txt, dialog_title))
             row.addWidget(btn)
             vbox.addLayout(row)
@@ -231,14 +218,14 @@ class SettingsTab(QWidget):
         # Panel de diagnóstico de Modelos de Inteligencia Artificial (ONNX)
         card_ai = QFrame()
         card_ai.setStyleSheet(
-            "background: #141722; border: 1px solid #232738; border-radius: 6px; padding: 4px;"
+            f"background: {BG_PANEL}; border: 1px solid {BORDER_BASE}; border-radius: 6px; padding: 4px;"
         )
         card_ai_layout = QVBoxLayout(card_ai)
         card_ai_layout.setContentsMargins(8, 8, 8, 8)
         card_ai_layout.setSpacing(6)
 
         lbl_ai_title = QLabel("Diagnóstico y Modelos de Inteligencia Artificial (ONNX):")
-        lbl_ai_title.setStyleSheet("color: #94a3b8; font-size: 11px; font-weight: 600;")
+        lbl_ai_title.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px; font-weight: 600;")
         card_ai_layout.addWidget(lbl_ai_title)
 
         self.lbl_sn_status = QLabel("")
@@ -257,30 +244,16 @@ class SettingsTab(QWidget):
         row_ai_btns.setSpacing(8)
 
         self.btn_check_models = QPushButton("Comprobar Integridad de Modelos IA")
-        self.btn_check_models.setIcon(get_icon("check", color="#38bdf8"))
-        self.btn_check_models.setStyleSheet("""
-            QPushButton {
-                background: #1c202e; border: 1px solid #2e354a; color: #38bdf8;
-                border-radius: 4px; padding: 5px 12px; font-size: 11px; font-weight: 600;
-            }
-            QPushButton:hover {
-                background: #252b3d; border-color: #38bdf8; color: #ffffff;
-            }
-        """)
+        self.btn_check_models.setIcon(get_icon("check", color=ACCENT_COBALT, hover_color="#ffffff"))
+        self.btn_check_models.setStyleSheet(STYLE_SPECIAL_ACTION_BTN)
+        self.btn_check_models.setCursor(Qt.PointingHandCursor)
         self.btn_check_models.clicked.connect(lambda: self._verify_all_ai_models(show_dialog=True))
         row_ai_btns.addWidget(self.btn_check_models)
 
         self.btn_open_models_dir = QPushButton("Abrir Carpeta models/")
-        self.btn_open_models_dir.setIcon(get_icon("folder", color="#cbd5e1"))
-        self.btn_open_models_dir.setStyleSheet("""
-            QPushButton {
-                background: #1c202e; border: 1px solid #2e354a; color: #cbd5e1;
-                border-radius: 4px; padding: 5px 12px; font-size: 11px;
-            }
-            QPushButton:hover {
-                background: #252b3d; border-color: #cbd5e1; color: #ffffff;
-            }
-        """)
+        self.btn_open_models_dir.setIcon(get_icon("folder", color=TEXT_SECONDARY))
+        self.btn_open_models_dir.setStyleSheet(STYLE_SECONDARY_BTN)
+        self.btn_open_models_dir.setCursor(Qt.PointingHandCursor)
         self.btn_open_models_dir.clicked.connect(self._open_models_directory)
         row_ai_btns.addWidget(self.btn_open_models_dir)
 
@@ -289,13 +262,13 @@ class SettingsTab(QWidget):
 
         # Nota de atribución y agradecimiento a Mikita Misiura (creador de StarNet)
         self.lbl_sn_credits = QLabel(
-            "Agradecimiento especial a <b>Mikita Misiura</b> por el desarrollo, diseño y entrenamiento de "
-            "la red neuronal <a href='https://www.starnetastro.com/' style='color: #38bdf8; text-decoration: none;'>StarNet v2</a>, "
+            f"Agradecimiento especial a <b>Mikita Misiura</b> por el desarrollo, diseño y entrenamiento de "
+            f"la red neuronal <a href='https://www.starnetastro.com/' style='color: {ACCENT_COBALT}; text-decoration: none;'>StarNet v2</a>, "
             "herramienta esencial en la astrofotografía moderna."
         )
         self.lbl_sn_credits.setOpenExternalLinks(True)
         self.lbl_sn_credits.setWordWrap(True)
-        self.lbl_sn_credits.setStyleSheet("color: #64748b; font-size: 10.5px; margin-top: 6px; line-height: 1.35;")
+        self.lbl_sn_credits.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 10.5px; margin-top: 6px; line-height: 1.35;")
         tools_layout.addWidget(self.lbl_sn_credits)
 
         self.sec_tools.setContentLayout(tools_layout)
@@ -513,24 +486,7 @@ class SettingsTab(QWidget):
         self.btn_save.setIcon(get_icon("save", color="#ffffff"))
         self.btn_save.setFixedHeight(40)
         self.btn_save.setCursor(Qt.PointingHandCursor)
-        self.btn_save.setStyleSheet("""
-            QPushButton#btn_save {
-                background-color: #0284c7;
-                border: 1px solid #38bdf8;
-                border-radius: 6px;
-                color: #ffffff;
-                font-size: 12px;
-                font-weight: bold;
-                padding: 6px 16px;
-            }
-            QPushButton#btn_save:hover {
-                background-color: #0369a1;
-                border-color: #00e5ff;
-            }
-            QPushButton#btn_save:pressed {
-                background-color: #075985;
-            }
-        """)
+        self.btn_save.setStyleSheet(STYLE_RUN_IDLE)
         self.btn_save.clicked.connect(self.save_settings)
 
         # Contenedor columna izquierda con scroll y botón Guardar fijo
@@ -561,17 +517,19 @@ class SettingsTab(QWidget):
         # Cabecera de la vitrina
         header_gallery = QHBoxLayout()
         lbl_gal_icon = QLabel()
-        lbl_gal_icon.setPixmap(get_svg_pixmap("image", color="#38bdf8", size=18))
+        lbl_gal_icon.setPixmap(get_svg_pixmap("image", color=ACCENT_COBALT, size=18))
         header_gallery.addWidget(lbl_gal_icon)
 
         lbl_gal_title = QLabel("Galería de Resultados — Motor AstroLoom")
-        lbl_gal_title.setStyleSheet("font-weight: bold; font-size: 13px; color: #90caf9;")
+        lbl_gal_title.setStyleSheet(f"font-weight: bold; font-size: 13px; color: {TEXT_PRIMARY};")
         header_gallery.addWidget(lbl_gal_title)
         header_gallery.addStretch()
 
         btn_open_full = QPushButton("Ver Imagen Completa")
         btn_open_full.setObjectName("btn_open_full")
-        btn_open_full.setIcon(get_icon("maximize", color="#cbd5e1"))
+        btn_open_full.setIcon(get_icon("maximize", color=TEXT_SECONDARY))
+        btn_open_full.setStyleSheet(STYLE_SECONDARY_BTN)
+        btn_open_full.setCursor(Qt.PointingHandCursor)
         btn_open_full.setToolTip("Abre la imagen a resolución original en el visor predeterminado del sistema")
         btn_open_full.clicked.connect(self._open_showcase_in_viewer)
         header_gallery.addWidget(btn_open_full)
@@ -663,19 +621,6 @@ class SettingsTab(QWidget):
                 background-color: {BG_INPUT};
                 border: 1px solid {BORDER_BASE};
                 border-radius: 6px;
-            }}
-            QPushButton#btn_open_full {{
-                background-color: #1e2230;
-                border: 1px solid #33384c;
-                font-size: 11px;
-                padding: 4px 8px;
-                border-radius: 4px;
-                color: #cbd5e1;
-            }}
-            QPushButton#btn_open_full:hover {{
-                background-color: #282e42;
-                border-color: #80d8ff;
-                color: #80d8ff;
             }}
         """)
 

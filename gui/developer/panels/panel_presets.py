@@ -11,6 +11,9 @@ from PySide6.QtCore import Signal
 
 from gui.widgets.collapsible_section import CollapsibleSection
 from gui.icons import get_icon
+from gui.theme import (
+    STYLE_SPECIAL_ACTION_BTN, STYLE_SECONDARY_BTN, ACCENT_COBALT, TEXT_SECONDARY
+)
 
 
 class PresetsPanel(QWidget):
@@ -37,47 +40,17 @@ class PresetsPanel(QWidget):
 
         # Botón 1: Galería Visual de Presets (Destacado)
         self.btn_manage_presets = QPushButton("Galería de Presets...")
-        self.btn_manage_presets.setIcon(get_icon("sparkles", color="#38bdf8", size=13))
+        self.btn_manage_presets.setIcon(get_icon("sparkles", color=ACCENT_COBALT, hover_color="#ffffff", size=13))
         self.btn_manage_presets.setToolTip("Abre la galería visual con miniaturas en vivo sobre tu imagen, modulación de intensidad y previsualización en tiempo real")
-        self.btn_manage_presets.setStyleSheet("""
-            QPushButton {
-                font-weight: 600;
-                color: #e2e8f0;
-                background-color: #161e2e;
-                border: 1px solid #2b3954;
-                border-radius: 5px;
-                padding: 6px 10px;
-                font-size: 11px;
-            }
-            QPushButton:hover {
-                border-color: #38bdf8;
-                color: #38bdf8;
-                background-color: #1a253a;
-            }
-        """)
+        self.btn_manage_presets.setStyleSheet(STYLE_SPECIAL_ACTION_BTN)
         self.btn_manage_presets.clicked.connect(self.manage_requested.emit)
         presets_layout.addWidget(self.btn_manage_presets, stretch=3)
 
         # Botón 2: Guardar Ajustes Actuales
         self.btn_save_preset = QPushButton("Guardar...")
-        self.btn_save_preset.setIcon(get_icon("save", color="#94a3b8", hover_color="#38bdf8", size=12))
+        self.btn_save_preset.setIcon(get_icon("save", color=TEXT_SECONDARY, hover_color="#ffffff", size=12))
         self.btn_save_preset.setToolTip("Guarda los ajustes y deslizadores actuales como un nuevo preset reutilizable")
-        self.btn_save_preset.setStyleSheet("""
-            QPushButton {
-                font-weight: 500;
-                color: #cbd5e1;
-                background-color: #121622;
-                border: 1px solid #222a3d;
-                border-radius: 5px;
-                padding: 6px 10px;
-                font-size: 11px;
-            }
-            QPushButton:hover {
-                border-color: #38bdf8;
-                color: #f8fafc;
-                background-color: #182030;
-            }
-        """)
+        self.btn_save_preset.setStyleSheet(STYLE_SECONDARY_BTN)
         self.btn_save_preset.clicked.connect(self.save_requested.emit)
         presets_layout.addWidget(self.btn_save_preset, stretch=2)
 

@@ -11,10 +11,12 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QListWidget, QTableWidget
 from PySide6.QtGui import QDragEnterEvent, QDragMoveEvent, QDragLeaveEvent, QDropEvent
 
+from gui.theme import ACCENT_COBALT, BG_CARD
+
 
 SUPPORTED_IMAGE_EXTENSIONS: Set[str] = {
     ".nef", ".cr2", ".cr3", ".arw", ".dng", ".raw", ".raf", ".orf", ".rw2",
-    ".tif", ".tiff", ".fits", ".fit", ".fts", ".jpg", ".jpeg", ".png",
+    ".tif", ".tiff", ".fits", ".fit", ".fts", ".xisf", ".jpg", ".jpeg", ".png",
     ".devloom", ".loom"
 }
 
@@ -103,7 +105,7 @@ class DropListWidget(QListWidget):
         if event.mimeData().hasUrls():
             event.acceptProposedAction()
             self._orig_style = self.styleSheet()
-            self.setStyleSheet(self._orig_style + "\nQListWidget { border: 2px dashed #80d8ff; background-color: #141c24; }")
+            self.setStyleSheet(self._orig_style + f"\nQListWidget {{ border: 2px dashed {ACCENT_COBALT}; background-color: {BG_CARD}; }}")
         else:
             event.ignore()
 
@@ -140,7 +142,7 @@ class DropTableWidget(QTableWidget):
         if event.mimeData().hasUrls():
             event.acceptProposedAction()
             self._orig_style = self.styleSheet()
-            self.setStyleSheet(self._orig_style + "\nQTableWidget { border: 2px dashed #80d8ff; background-color: #141c24; }")
+            self.setStyleSheet(self._orig_style + f"\nQTableWidget {{ border: 2px dashed {ACCENT_COBALT}; background-color: {BG_CARD}; }}")
         else:
             event.ignore()
 

@@ -452,7 +452,7 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
 
         self.btn_open_img = QPushButton("Abrir Imagen...")
         self.btn_open_img.setIcon(get_icon("folder", color="#e4e4e7", size=14))
-        self.btn_open_img.setToolTip("Abrir imagen (TIFF / FITS / RAW)...")
+        self.btn_open_img.setToolTip("Abrir imagen (TIFF / FITS / XISF / RAW)...")
         self.btn_open_img.setStyleSheet(STYLE_SECONDARY_BTN)
         self.btn_open_img.setFixedHeight(28)
         self.btn_open_img.setCursor(Qt.PointingHandCursor)
@@ -460,36 +460,12 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
         row_open_reveal.addWidget(self.btn_open_img, 1)
 
         # Botón de Arranque Rápido: 1-Click Start Astro-Reveal
-        self.btn_start_reveal = QPushButton("✨ Astro-Reveal")
-        self.btn_start_reveal.setIcon(get_icon("sparkles", color="#8B5CF6", hover_color="#A78BFA", size=14))
+        self.btn_start_reveal = QPushButton(" Astro-Reveal")
+        self.btn_start_reveal.setIcon(get_icon("sparkles", color=ACCENT_COBALT, hover_color="#ffffff", size=14))
         self.btn_start_reveal.setToolTip("1-Click Start Astro-Reveal: detecta horizonte por IA, neutraliza el fondo celestial, auto-estira el cielo y evalúa el suelo con Smart Ground Lift.")
         self.btn_start_reveal.setCursor(Qt.PointingHandCursor)
         self.btn_start_reveal.setFixedHeight(28)
-        self.btn_start_reveal.setStyleSheet("""
-            QPushButton {
-                font-weight: 600;
-                font-size: 11px;
-                background-color: #1E2433;
-                color: #E4E4E7;
-                border: 1px solid #3B82F6;
-                border-radius: 6px;
-                padding: 4px 10px;
-            }
-            QPushButton:hover {
-                background-color: #273147;
-                border-color: #60A5FA;
-                color: #FFFFFF;
-            }
-            QPushButton:pressed {
-                background-color: #161B26;
-                border-color: #2563EB;
-            }
-            QPushButton:disabled {
-                background-color: #1A1A1E;
-                color: #71717A;
-                border-color: #2E2E35;
-            }
-        """)
+        self.btn_start_reveal.setStyleSheet(STYLE_SPECIAL_ACTION_BTN)
         self.btn_start_reveal.clicked.connect(self.start_astro_reveal)
         row_open_reveal.addWidget(self.btn_start_reveal, 1)
         left_container_layout.addLayout(row_open_reveal, 0)
@@ -533,7 +509,7 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
         self.lens_widget.apply_requested.connect(self._on_apply_lens_correction)
         self.lens_widget.preview_toggled.connect(self._on_lens_preview_toggled)
         self.lens_widget.lock_state_changed.connect(
-            lambda locked, _name: self.sec_lens.set_status_badge("🔒 Bloqueado" if locked else "", "#90a4ae")
+            lambda locked, _name: self.sec_lens.set_status_badge("Bloqueado" if locked else "", TEXT_SECONDARY)
         )
         self.sec_lens.content_layout.setContentsMargins(10, 8, 10, 10)
         self.sec_lens.content_layout.addWidget(self.lens_widget)

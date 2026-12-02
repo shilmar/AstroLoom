@@ -13,7 +13,10 @@ from PySide6.QtWidgets import QMainWindow, QTabWidget, QLabel, QWidget, QHBoxLay
 
 from core import APP_VERSION
 from core.i18n import tr, get_i18n
-from gui.theme import STYLE_STATUS_PILL
+from gui.theme import (
+    STYLE_STATUS_PILL, BG_CARD, BG_INPUT, BORDER_BASE, BORDER_HOVER,
+    ACCENT_COBALT, ACCENT_RED, TEXT_PRIMARY
+)
 from gui.icons import get_icon
 from gui.tab_stacker import StackerTab
 
@@ -67,14 +70,17 @@ class MainWindow(QMainWindow):
         corner_layout.addWidget(self.lbl_engine_badge)
 
         # 2. Píldora de aviso de Fallback GPU -> CPU
-        self.lbl_gpu_fallback = QLabel("⚠️ Fallback CPU (VRAM)")
+        self.lbl_gpu_fallback = QPushButton(" Fallback CPU (VRAM)")
+        self.lbl_gpu_fallback.setIcon(get_icon("alert", color="#fbbf24", size=12))
         self.lbl_gpu_fallback.setStyleSheet(
-            "background-color: #2c2c32; border: 1px solid #d97706; border-radius: 4px; padding: 2px 8px; color: #fbbf24; font-weight: bold; font-size: 10px;"
+            f"QPushButton {{ background-color: {BG_INPUT}; border: 1px solid #d97706; border-radius: 4px;"
+            " padding: 2px 8px; color: #fbbf24; font-weight: bold; font-size: 10px; }"
+            f"QPushButton:hover {{ background-color: {BG_CARD}; border-color: #fbbf24; }}"
         )
         self.lbl_gpu_fallback.setToolTip("La GPU se quedó sin memoria (VRAM). Se continuó en CPU de forma segura.")
         self.lbl_gpu_fallback.setVisible(False)
         self.lbl_gpu_fallback.setCursor(Qt.PointingHandCursor)
-        self.lbl_gpu_fallback.mousePressEvent = lambda _: self.lbl_gpu_fallback.setVisible(False)
+        self.lbl_gpu_fallback.clicked.connect(lambda: self.lbl_gpu_fallback.setVisible(False))
         corner_layout.addWidget(self.lbl_gpu_fallback)
 
         # 3. Píldora de Monitor de Memoria RAM en tiempo real
@@ -86,16 +92,16 @@ class MainWindow(QMainWindow):
         self.btn_activity_log = QPushButton(tr("app.log_btn", " Registro"))
         self.btn_activity_log.setIcon(get_icon("activity", size=13))
         self.btn_activity_log.setStyleSheet(
-            "QPushButton {"
-            "  background-color: #2c2c32; border: 1px solid #2e2e35; border-radius: 4px;"
-            "  padding: 2px 8px; color: #e4e4e7; font-weight: bold; font-size: 10px;"
-            "}"
-            "QPushButton:hover {"
-            "  background-color: #383840; border-color: #2f81f7; color: #ffffff;"
-            "}"
-            "QPushButton:pressed {"
-            "  background-color: #222227;"
-            "}"
+            f"QPushButton {{"
+            f"  background-color: {BG_INPUT}; border: 1px solid {BORDER_BASE}; border-radius: 4px;"
+            f"  padding: 2px 8px; color: {TEXT_PRIMARY}; font-weight: bold; font-size: 10px;"
+            f"}}"
+            f"QPushButton:hover {{"
+            f"  background-color: {BG_CARD}; border-color: {ACCENT_COBALT}; color: #ffffff;"
+            f"}}"
+            f"QPushButton:pressed {{"
+            f"  background-color: {BG_CARD};"
+            f"}}"
         )
         self.btn_activity_log.setCursor(Qt.PointingHandCursor)
         self.btn_activity_log.setToolTip(tr("app.log_btn_tooltip", "Abrir Registro de Actividad y Telemetría"))
@@ -152,12 +158,10 @@ class MainWindow(QMainWindow):
             self.lbl_ram_monitor.setText(f"RAM: {pct:.0f}% ({used_gb:.1f} / {total_gb:.1f} GB)")
             if pct > 85:
                 self.lbl_ram_monitor.setStyleSheet(
-                    "background-color: #381a1a; border: 1px solid #c62828; border-radius: 4px; padding: 2px 8px; color: #ff8a80; font-weight: bold; font-size: 10px;"
+                    f"background-color: rgba(218, 54, 51, 0.22); border: 1px solid {ACCENT_RED}; border-radius: 4px; padding: 2px 8px; color: #fca5a5; font-weight: bold; font-size: 10px;"
                 )
             else:
-                self.lbl_ram_monitor.setStyleSheet(
-                    "background-color: #141724; border: 1px solid #232738; border-radius: 4px; padding: 2px 8px; color: #ffd54f; font-weight: bold; font-size: 10px;"
-                )
+                self.lbl_ram_monitor.setStyleSheet(STYLE_STATUS_PILL)
         except Exception:
             self.lbl_ram_monitor.setText("RAM: N/D")
 
