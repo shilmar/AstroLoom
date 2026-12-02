@@ -36,6 +36,7 @@ BG_CARD         = "#222226"  # Secciones modulares, bloques temáticos ("1. Sesi
 BG_CARD_HEADER  = "#18181b"  # Cabeceras de secciones y acordeones (relieve DaVinci Resolve)
 BG_CARD_ALT     = "#26262c"  # Sub-bloques y contenedores secundarios anidados
 BG_INPUT        = "#2c2c32"  # Cajas de texto, spinboxes, tablas, listas y controles comunes
+BG_HOVER        = "#383840"  # Superficie interactiva en hover sobre controles neutros
 
 # Bordes Neutros Ultrafinos
 BORDER_BASE     = "#2e2e35"  # Borde estructural neutral sutil (sin tonos de color)
@@ -57,10 +58,20 @@ ACCENT_GHOST_BG      = "rgba(47, 129, 247, 0.12)"  # Fondo translúcido para acc
 ACCENT_GHOST_HOVER   = "rgba(47, 129, 247, 0.22)"
 ACCENT_GHOST_PRESSED = "rgba(47, 129, 247, 0.32)"
 
-# Estados de Cancelación / Alerta
+# Estados de Cancelación / Alerta y Semántica UI
 ACCENT_RED          = "#da3633"  # Cancelación / Alerta en ejecución
 ACCENT_RED_HOVER    = "#f85149"
 ACCENT_RED_PRESSED  = "#b62324"
+
+STATUS_SUCCESS      = "#4ade80"  # Operación completada / Válido
+STATUS_WARNING      = "#fbbf24"  # Advertencia / Precaución
+STATUS_ERROR        = "#f87171"  # Error / Descarte / Crítico
+STATUS_INFO         = "#60a5fa"  # Valor modificado / Información (contraste >= 4.5:1 sobre BG_INPUT)
+
+# Micro-acentos semánticos por dominio fotográfico
+DOMAIN_SKY          = "#3b82f6"  # Cielo / Estrellas
+DOMAIN_GROUND       = "#d97706"  # Suelo / Paisaje / Corona
+DOMAIN_AI           = "#8b5cf6"  # Funciones IA (StarNet, NAFNet, Astro-Reveal)
 
 # Alias de compatibilidad retroactiva orientados a la nueva paleta neutra
 ACCENT_CYAN         = "#2f81f7"

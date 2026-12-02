@@ -26,7 +26,11 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt, Signal, QTimer, QSize, QPointF, QRectF, QRect, QModelIndex
 from PySide6.QtGui import QImage, QPixmap, QKeyEvent, QColor, QPainter, QPen, QWheelEvent, QMouseEvent, QFont, QPalette, QBrush
 
-from gui.theme import BG_CARD, BORDER_BASE, TEXT_MUTED, BG_CANVAS, BG_PANEL
+from gui.theme import (
+    BG_CARD, BG_INPUT, BORDER_BASE, TEXT_PRIMARY, TEXT_SECONDARY, TEXT_MUTED,
+    BG_CANVAS, BG_PANEL, ACCENT_COBALT,
+    STATUS_SUCCESS, STATUS_WARNING, STATUS_ERROR, STATUS_INFO, DOMAIN_AI
+)
 from gui.icons import get_icon
 
 
@@ -393,7 +397,7 @@ class BlinkTableDelegate(QStyledItemDelegate):
     """
     Delegado de renderizado de alto contraste y silencio visual para la tabla lateral Blink.
     - Filas seleccionadas (incluidas): tinte completo (#122336/#0F291E), barra de acento 3px en col 0,
-      etiqueta destacada en col 1 (★ COL / ✓ INCL), nombre de archivo en blanco puro negrita (#F8FAFC).
+      etiqueta destacada en col 1 (COL / INCL), nombre de archivo en blanco puro negrita (#F8FAFC).
     - Filas no seleccionadas (descartadas): fondo oscuro neutro (#14171D), silencio visual en col 1 (·),
       tipografía atenuada en gris (#7C8798).
     - Fila activa en el visor: fondo reforzado (#1E3A5F/#163E2E o #1C222C).
@@ -462,7 +466,7 @@ class BlinkTableDelegate(QStyledItemDelegate):
             # Fila seleccionada (incluida)
             if col == 1:
                 # Etiqueta compacta en negrita
-                col_text = "★ COL" if is_eclipse else "✓ INCL"
+                col_text = "COL" if is_eclipse else "INCL"
                 color = QColor("#38BDF8") if is_eclipse else QColor("#10B981")
                 opt.text = col_text
                 opt.displayAlignment = Qt.AlignCenter
@@ -843,7 +847,7 @@ class BlinkDialog(QDialog):
 
         self.btn_play = QPushButton("▶ Reproducir (Espacio)")
         self.btn_play.setIcon(get_icon("play", size=13))
-        self.btn_play.setStyleSheet("font-weight: bold; color: #38bdf8;")
+        self.btn_play.setStyleSheet(f"font-weight: bold; color: {STATUS_INFO};")
         self.btn_play.clicked.connect(self.toggle_play)
         row_ctrl.addWidget(self.btn_play)
 
@@ -863,7 +867,7 @@ class BlinkDialog(QDialog):
         # Filtro de reproducción y navegación por tomas incluidas
         filter_label = "Blink solo collage" if self.mode == "eclipse" else "Blink solo activas"
         self.chk_play_filtered = QCheckBox(filter_label)
-        self.chk_play_filtered.setStyleSheet("color: #94a3b8; font-size: 11px; margin-left: 6px;")
+        self.chk_play_filtered.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px; margin-left: 6px;")
         self.chk_play_filtered.setToolTip("Al reproducir o pasar fotos, salta únicamente entre tomas seleccionadas / en collage")
         row_ctrl.addWidget(self.chk_play_filtered)
 
@@ -872,14 +876,14 @@ class BlinkDialog(QDialog):
             self.btn_prev_meteor = QPushButton("◄ Meteoro")
             self.btn_prev_meteor.setIcon(get_icon("chevron-left", size=11))
             self.btn_prev_meteor.setToolTip("Saltar al fotograma anterior con meteoro conservado")
-            self.btn_prev_meteor.setStyleSheet("font-weight: bold; color: #10b981; border: 1px solid #059669; border-radius: 4px; padding: 4px 8px;")
+            self.btn_prev_meteor.setStyleSheet(f"font-weight: bold; color: {STATUS_SUCCESS}; border: 1px solid {STATUS_SUCCESS}; border-radius: 4px; padding: 4px 8px;")
             self.btn_prev_meteor.clicked.connect(self._on_jump_prev_meteor)
             row_ctrl.addWidget(self.btn_prev_meteor)
 
             self.btn_next_meteor = QPushButton("Meteoro ▶")
             self.btn_next_meteor.setIcon(get_icon("chevron-right", size=11))
             self.btn_next_meteor.setToolTip("Saltar al siguiente fotograma con meteoro conservado")
-            self.btn_next_meteor.setStyleSheet("font-weight: bold; color: #10b981; border: 1px solid #059669; border-radius: 4px; padding: 4px 8px;")
+            self.btn_next_meteor.setStyleSheet(f"font-weight: bold; color: {STATUS_SUCCESS}; border: 1px solid {STATUS_SUCCESS}; border-radius: 4px; padding: 4px 8px;")
             self.btn_next_meteor.clicked.connect(self._on_jump_next_meteor)
             row_ctrl.addWidget(self.btn_next_meteor)
 
@@ -897,30 +901,31 @@ class BlinkDialog(QDialog):
         row_ctrl.addWidget(self.btn_next_gap)
 
         gaps = self.timeline.get_gaps()
-        self.lbl_gaps_summary = QLabel(f"⚠️ {len(gaps)} gaps" if gaps else "")
-        self.lbl_gaps_summary.setStyleSheet("color: #f87171; font-size: 11px; font-weight: bold;")
+        self.lbl_gaps_summary = QLabel(f"{len(gaps)} gaps" if gaps else "")
+        self.lbl_gaps_summary.setStyleSheet(f"color: {STATUS_ERROR}; font-size: 12px; font-weight: bold;")
         self.lbl_gaps_summary.setVisible(len(gaps) > 0)
         row_ctrl.addWidget(self.lbl_gaps_summary)
 
         # Indicador de continuidad para Startrails
         if self.mode == "startrails":
             self.lbl_startrails_continuity = QLabel()
-            self.lbl_startrails_continuity.setStyleSheet("color: #38bdf8; font-size: 11px; font-weight: bold; margin-left: 4px;")
+            self.lbl_startrails_continuity.setStyleSheet(f"color: {STATUS_INFO}; font-size: 12px; font-weight: bold; margin-left: 4px;")
             row_ctrl.addWidget(self.lbl_startrails_continuity)
             self._update_startrails_continuity()
 
         # Atajo Zoom Totalidad (Modo eclipse)
         if self.mode == "eclipse":
-            self.btn_zoom_totality = QPushButton("🔍 Zoom Totalidad")
+            self.btn_zoom_totality = QPushButton("Zoom Totalidad")
+            self.btn_zoom_totality.setIcon(get_icon("zoom_in", color=DOMAIN_AI, size=13))
             self.btn_zoom_totality.setToolTip("Encuadra la ventana temporal en la fase de totalidad (C2 a C3)")
-            self.btn_zoom_totality.setStyleSheet("font-weight: bold; color: #c084fc; border: 1px solid #9333ea; border-radius: 4px; padding: 4px 8px;")
+            self.btn_zoom_totality.setStyleSheet(f"font-weight: bold; color: {DOMAIN_AI}; border: 1px solid {DOMAIN_AI}; border-radius: 4px; padding: 4px 8px;")
             self.btn_zoom_totality.clicked.connect(self.timeline.zoom_to_totality)
             row_ctrl.addWidget(self.btn_zoom_totality)
 
         # Botón Vista Completa (se muestra cuando hay zoom activo en el timeline)
         self.btn_full_view = QPushButton("Vista Completa")
         self.btn_full_view.setToolTip("Restaura la escala temporal completa del timeline (o clic derecho en la barra)")
-        self.btn_full_view.setStyleSheet("color: #38bdf8; font-weight: bold;")
+        self.btn_full_view.setStyleSheet(f"color: {STATUS_INFO}; font-weight: bold;")
         self.btn_full_view.clicked.connect(self.timeline.reset_zoom)
         self.btn_full_view.setVisible(False)
         self.timeline.zoom_changed.connect(self.btn_full_view.setVisible)
@@ -1306,7 +1311,7 @@ class BlinkDialog(QDialog):
         status_item = self.table_blink.item(row, 1)
         if status_item:
             if is_now_included:
-                status_item.setText("★ COL" if is_eclipse else "✓ INCL")
+                status_item.setText("COL" if is_eclipse else "INCL")
                 status_item.setForeground(QColor("#38bdf8") if is_eclipse else QColor("#10b981"))
                 status_item.setToolTip("En Collage (Clic para alternar)" if is_eclipse else "Incluida (Clic para alternar)")
             else:
@@ -1341,7 +1346,7 @@ class BlinkDialog(QDialog):
             status_item = self.table_blink.item(self.current_idx, 1)
             if status_item:
                 is_eclipse = (self.mode == "eclipse")
-                status_item.setText("★ COL" if is_eclipse else "✓ INCL")
+                status_item.setText("COL" if is_eclipse else "INCL")
                 status_item.setForeground(QColor("#38bdf8") if is_eclipse else QColor("#10b981"))
                 status_item.setToolTip("En Collage (Clic para alternar)" if is_eclipse else "Incluida (Clic para alternar)")
             self.table_blink.viewport().update()
@@ -1387,29 +1392,29 @@ class BlinkDialog(QDialog):
         if is_eclipse:
             if is_included:
                 self.btn_status_badge.setText("● EN COLLAGE [P]")
-                self.btn_status_badge.setStyleSheet("color: #38bdf8; background-color: #082f49; border: 1px solid #0284c7; border-radius: 11px; padding: 2px 10px; font-weight: bold; font-size: 11px;")
+                self.btn_status_badge.setStyleSheet(f"color: {STATUS_INFO}; background-color: rgba(47, 129, 247, 0.14); border: 1px solid {ACCENT_COBALT}; border-radius: 11px; padding: 2px 10px; font-weight: bold; font-size: 11px;")
             else:
                 self.btn_status_badge.setText("○ DISPONIBLE [P]")
-                self.btn_status_badge.setStyleSheet("color: #94a3b8; background-color: #1e293b; border: 1px solid #475569; border-radius: 11px; padding: 2px 10px; font-weight: bold; font-size: 11px;")
+                self.btn_status_badge.setStyleSheet(f"color: {TEXT_SECONDARY}; background-color: {BG_INPUT}; border: 1px solid {BORDER_BASE}; border-radius: 11px; padding: 2px 10px; font-weight: bold; font-size: 11px;")
         else:
             if is_included:
-                self.btn_status_badge.setText("✓ INCLUIDA [P]")
-                self.btn_status_badge.setStyleSheet("color: #4ade80; background-color: #132b1e; border: 1px solid #22c55e; border-radius: 11px; padding: 2px 10px; font-weight: bold; font-size: 11px;")
+                self.btn_status_badge.setText("INCLUIDA [P]")
+                self.btn_status_badge.setStyleSheet(f"color: {STATUS_SUCCESS}; background-color: rgba(74, 222, 128, 0.12); border: 1px solid {STATUS_SUCCESS}; border-radius: 11px; padding: 2px 10px; font-weight: bold; font-size: 11px;")
             else:
-                self.btn_status_badge.setText("✗ DESCARTADA [X]")
-                self.btn_status_badge.setStyleSheet("color: #f87171; background-color: #2a1520; border: 1px solid #ef4444; border-radius: 11px; padding: 2px 10px; font-weight: bold; font-size: 11px;")
+                self.btn_status_badge.setText("DESCARTADA [X]")
+                self.btn_status_badge.setStyleSheet(f"color: {STATUS_ERROR}; background-color: rgba(248, 113, 113, 0.12); border: 1px solid {STATUS_ERROR}; border-radius: 11px; padding: 2px 10px; font-weight: bold; font-size: 11px;")
 
         # Actualizar indicador en la tabla lateral
         if hasattr(self, 'table_blink') and self.table_blink.rowCount() > self.current_idx:
             status_item = self.table_blink.item(self.current_idx, 1)
             if status_item:
                 if is_eclipse:
-                    status_item.setText("★ COL" if is_included else "·")
-                    status_item.setForeground(QColor("#38bdf8") if is_included else QColor("#334155"))
+                    status_item.setText("COL" if is_included else "·")
+                    status_item.setForeground(QColor(STATUS_INFO) if is_included else QColor(TEXT_MUTED))
                     status_item.setToolTip("En Collage (Clic para alternar)" if is_included else "Disponible (Clic para alternar)")
                 else:
-                    status_item.setText("✓ INCL" if is_included else "·")
-                    status_item.setForeground(QColor("#10b981") if is_included else QColor("#334155"))
+                    status_item.setText("INCL" if is_included else "·")
+                    status_item.setForeground(QColor(STATUS_SUCCESS) if is_included else QColor(TEXT_MUTED))
                     status_item.setToolTip("Incluida (Clic para alternar)" if is_included else "Descartada (Clic para alternar)")
         if hasattr(self, 'lbl_blink_summary'):
             total = len(self.file_list)
@@ -1426,7 +1431,7 @@ class BlinkDialog(QDialog):
             score = meta.get("sharpness_score")
             if score is not None and score > 0:
                 is_trep = meta.get("is_trepidated", False)
-                trep_str = " · ⚠️ Trepidada" if is_trep else " · Estable"
+                trep_str = " · Trepidada" if is_trep else " · Estable"
                 obsc = meta.get("obscuration_pct")
                 obsc_str = f" · Ocultación: {obsc:.1f}%" if (obsc is not None and obsc >= 0) else ""
                 self.lbl_quality_badge.setText(f"Nitidez: {score:.0f}/100{trep_str}{obsc_str}")
@@ -1530,11 +1535,11 @@ class BlinkDialog(QDialog):
             idx_item.setForeground(QColor("#94a3b8"))
 
             if is_eclipse:
-                status_text = "★ COL" if is_inc else "·"
+                status_text = "COL" if is_inc else "·"
                 status_color = QColor("#38bdf8") if is_inc else QColor("#334155")
                 status_tip = "En Collage (Clic para alternar)" if is_inc else "Disponible (Clic para alternar)"
             else:
-                status_text = "✓ INCL" if is_inc else "·"
+                status_text = "INCL" if is_inc else "·"
                 status_color = QColor("#10b981") if is_inc else QColor("#334155")
                 status_tip = "Incluida (Clic para alternar)" if is_inc else "Descartada (Clic para alternar)"
 
@@ -1629,7 +1634,7 @@ class BlinkDialog(QDialog):
             gaps = self.timeline.get_gaps()
             if hasattr(self, 'lbl_gaps_summary'):
                 gap_count = len(gaps)
-                self.lbl_gaps_summary.setText(f"⚠️ {gap_count} gaps" if gap_count > 0 else "")
+                self.lbl_gaps_summary.setText(f"{gap_count} gaps" if gap_count > 0 else "")
                 self.lbl_gaps_summary.setVisible(gap_count > 0)
 
         if missing_paths:
@@ -1724,7 +1729,7 @@ class BlinkDialog(QDialog):
             gaps = self.timeline.get_gaps()
             if hasattr(self, 'lbl_gaps_summary'):
                 gap_count = len(gaps)
-                self.lbl_gaps_summary.setText(f"⚠️ {gap_count} gaps" if gap_count > 0 else "")
+                self.lbl_gaps_summary.setText(f"{gap_count} gaps" if gap_count > 0 else "")
                 self.lbl_gaps_summary.setVisible(gap_count > 0)
 
         if row == self.current_idx:

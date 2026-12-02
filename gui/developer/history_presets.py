@@ -331,14 +331,14 @@ class HistoryPresetsMixin:
                 self.panel_color_wb.sec_wb.content_area.setEnabled(not enabled)
                 self.panel_color_wb.sec_wb.btn_reset.setEnabled(not enabled)
                 if enabled:
-                    self.panel_color_wb.sec_wb.set_status_badge("🔒 Integrado", "#90a4ae")
+                    self.panel_color_wb.sec_wb.set_status_badge("Integrado", "#a1a1aa", icon_name="lock")
                 else:
                     self.panel_color_wb.sec_wb.set_status_badge("")
             if hasattr(self.panel_color_wb, "sec_color"):
                 self.panel_color_wb.sec_color.content_area.setEnabled(not enabled)
                 self.panel_color_wb.sec_color.btn_reset.setEnabled(not enabled)
                 if enabled:
-                    self.panel_color_wb.sec_color.set_status_badge("🔒 En capas", "#90a4ae")
+                    self.panel_color_wb.sec_color.set_status_badge("En capas", "#a1a1aa", icon_name="lock")
                 else:
                     self.panel_color_wb.sec_color.set_status_badge("")
 
@@ -347,7 +347,7 @@ class HistoryPresetsMixin:
                 self.panel_stretch.sec_stretch.content_area.setEnabled(not enabled)
                 self.panel_stretch.sec_stretch.btn_reset.setEnabled(not enabled)
                 if enabled:
-                    self.panel_stretch.sec_stretch.set_status_badge("🔒 Base fijada", "#90a4ae")
+                    self.panel_stretch.sec_stretch.set_status_badge("Base fijada", "#a1a1aa", icon_name="lock")
                 else:
                     self.panel_stretch.sec_stretch.set_status_badge("")
 

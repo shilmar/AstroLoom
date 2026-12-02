@@ -30,9 +30,13 @@ from core.stretch import calculate_mtf_params
 from gui.developer.developer_state import DeveloperState
 from gui.developer.pipeline import apply_developer_pipeline
 from gui.theme import (
-    STYLE_RUN_IDLE, STYLE_TRANSFER_BTN, STYLE_STATUS_PILL,
-    BG_WINDOW, BG_PANEL, BG_CARD, BG_INPUT, BORDER_BASE, BORDER_FOCUS,
-    TEXT_PRIMARY, TEXT_SECONDARY, TEXT_CYAN, ACCENT_GREEN, ACCENT_RED
+    STYLE_RUN_IDLE, STYLE_SECONDARY_BTN, STYLE_TRANSFER_BTN, STYLE_STATUS_PILL,
+    BG_CANVAS, BG_WINDOW, BG_PANEL, BG_CARD, BG_INPUT, BG_HOVER,
+    BORDER_BASE, BORDER_HOVER, BORDER_FOCUS,
+    TEXT_PRIMARY, TEXT_SECONDARY, TEXT_MUTED, TEXT_CYAN,
+    ACCENT_COBALT, ACCENT_COBALT_HOVER, ACCENT_GREEN, ACCENT_RED,
+    STATUS_SUCCESS, STATUS_WARNING, STATUS_ERROR, STATUS_INFO,
+    DOMAIN_AI, DOMAIN_GROUND, DOMAIN_SKY
 )
 from gui.icons import get_icon, get_svg_pixmap
 
@@ -65,26 +69,6 @@ class SavePresetDialog(QDialog):
         self.setWindowTitle("Guardar Ajustes Actuales como Preset")
         self.resize(540, 600)
         self.setModal(True)
-        self.setStyleSheet("""
-            QDialog {
-                background-color: #0f121d;
-                color: #e2e8f0;
-            }
-            QLabel {
-                color: #e2e8f0;
-            }
-            QLineEdit, QComboBox, QTextEdit {
-                background-color: #131724;
-                border: 1px solid #273044;
-                border-radius: 5px;
-                color: #f1f5f9;
-                padding: 6px 8px;
-                font-size: 12px;
-            }
-            QLineEdit:focus, QComboBox:focus, QTextEdit:focus {
-                border: 1px solid #38bdf8;
-            }
-        """)
         self._setup_ui()
 
     def _setup_ui(self):
@@ -96,15 +80,15 @@ class SavePresetDialog(QDialog):
         header_row = QHBoxLayout()
         header_row.setSpacing(10)
         lbl_icon = QLabel()
-        lbl_icon.setPixmap(get_svg_pixmap("save", color="#38bdf8", size=20))
+        lbl_icon.setPixmap(get_svg_pixmap("save", color=ACCENT_COBALT, size=20))
         header_row.addWidget(lbl_icon)
 
         title_box = QVBoxLayout()
         lbl_header = QLabel("Guardar Nuevo Ajuste Preestablecido")
-        lbl_header.setStyleSheet("font-size: 15px; font-weight: 700; color: #f8fafc;")
+        lbl_header.setStyleSheet(f"font-size: 15px; font-weight: 700; color: {TEXT_PRIMARY};")
         lbl_sub = QLabel("Guarda todos los deslizadores, curvas y parámetros actuales para aplicarlos en otras imágenes.")
         lbl_sub.setWordWrap(True)
-        lbl_sub.setStyleSheet("color: #94a3b8; font-size: 11px;")
+        lbl_sub.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
         title_box.addWidget(lbl_header)
         title_box.addWidget(lbl_sub)
         header_row.addLayout(title_box)
@@ -113,14 +97,14 @@ class SavePresetDialog(QDialog):
 
         # Formulario dentro de una tarjeta moderna
         form_card = QFrame()
-        form_card.setStyleSheet("QFrame { background-color: #141724; border: 1px solid #222738; border-radius: 8px; }")
+        form_card.setStyleSheet(f"QFrame {{ background-color: {BG_CARD}; border: 1px solid {BORDER_BASE}; border-radius: 8px; }}")
         form_layout = QVBoxLayout(form_card)
         form_layout.setContentsMargins(14, 14, 14, 14)
         form_layout.setSpacing(10)
 
         # Nombre
         lbl_n = QLabel("Nombre del Preset:*")
-        lbl_n.setStyleSheet("font-weight: 600; font-size: 11px; color: #cbd5e1;")
+        lbl_n.setStyleSheet(f"font-weight: 600; font-size: 12px; color: {TEXT_PRIMARY}; border: none; background: transparent;")
         form_layout.addWidget(lbl_n)
         self.txt_name = QLineEdit()
         self.txt_name.setPlaceholderText("Ej: Vía Láctea - Verano Contraste Alto")
@@ -128,7 +112,7 @@ class SavePresetDialog(QDialog):
 
         # Categoría
         lbl_c = QLabel("Categoría:")
-        lbl_c.setStyleSheet("font-weight: 600; font-size: 11px; color: #cbd5e1;")
+        lbl_c.setStyleSheet(f"font-weight: 600; font-size: 12px; color: {TEXT_PRIMARY}; border: none; background: transparent;")
         form_layout.addWidget(lbl_c)
         self.combo_category = QComboBox()
         self.combo_category.setEditable(True)
@@ -139,7 +123,7 @@ class SavePresetDialog(QDialog):
 
         # Autor
         lbl_a = QLabel("Autor:")
-        lbl_a.setStyleSheet("font-weight: 600; font-size: 11px; color: #cbd5e1;")
+        lbl_a.setStyleSheet(f"font-weight: 600; font-size: 12px; color: {TEXT_PRIMARY}; border: none; background: transparent;")
         form_layout.addWidget(lbl_a)
         self.txt_author = QLineEdit()
         self.txt_author.setPlaceholderText("Tu nombre o alias")
@@ -148,7 +132,7 @@ class SavePresetDialog(QDialog):
 
         # Descripción
         lbl_d = QLabel("Descripción / Notas (Opcional):")
-        lbl_d.setStyleSheet("font-weight: 600; font-size: 11px; color: #cbd5e1;")
+        lbl_d.setStyleSheet(f"font-weight: 600; font-size: 12px; color: {TEXT_PRIMARY}; border: none; background: transparent;")
         form_layout.addWidget(lbl_d)
         self.txt_desc = QTextEdit()
         self.txt_desc.setPlaceholderText("Describe el tipo de lente, cámara, cielo o propósito para el que está pensado este preset...")
@@ -159,13 +143,13 @@ class SavePresetDialog(QDialog):
 
         # Sección de contenido y capas preparadas (v1.2)
         content_card = QFrame()
-        content_card.setStyleSheet("QFrame { background-color: #141724; border: 1px solid #222738; border-radius: 8px; }")
+        content_card.setStyleSheet(f"QFrame {{ background-color: {BG_CARD}; border: 1px solid {BORDER_BASE}; border-radius: 8px; }}")
         content_layout = QVBoxLayout(content_card)
         content_layout.setContentsMargins(14, 12, 14, 12)
         content_layout.setSpacing(8)
 
         lbl_content = QLabel("Contenido a incluir en el preset:")
-        lbl_content.setStyleSheet("font-weight: 600; font-size: 11px; color: #cbd5e1;")
+        lbl_content.setStyleSheet(f"font-weight: 600; font-size: 12px; color: {TEXT_PRIMARY}; border: none; background: transparent;")
         content_layout.addWidget(lbl_content)
 
         blocks_row = QHBoxLayout()
@@ -176,7 +160,6 @@ class SavePresetDialog(QDialog):
         self.chk_scope_details = QCheckBox("Estrellas y Detalles")
         self.chk_scope_details.setChecked(True)
         for cb in (self.chk_scope_tone, self.chk_scope_color, self.chk_scope_details):
-            cb.setStyleSheet("color: #e2e8f0; font-size: 11px;")
             blocks_row.addWidget(cb)
         blocks_row.addStretch()
         content_layout.addLayout(blocks_row)
@@ -189,20 +172,19 @@ class SavePresetDialog(QDialog):
         self.chk_req_starnet = QCheckBox("Ejecutar StarNet++")
         self.chk_req_starnet.setChecked(self.has_starnet)
         for cb in (self.chk_auto_mtf, self.chk_req_sky, self.chk_req_starnet):
-            cb.setStyleSheet("color: #94a3b8; font-size: 11px;")
             flags_row.addWidget(cb)
         flags_row.addStretch()
         content_layout.addLayout(flags_row)
 
         if self._compatible_layers:
             lbl_layers = QLabel("Capas compatibles del proyecto (sin máscaras ráster de pincel):")
-            lbl_layers.setStyleSheet("font-weight: 600; font-size: 11px; color: #38bdf8; margin-top: 4px;")
+            lbl_layers.setStyleSheet(f"font-weight: 600; font-size: 12px; color: {STATUS_INFO}; margin-top: 4px; border: none; background: transparent;")
             content_layout.addWidget(lbl_layers)
 
             layers_scroll = QScrollArea()
             layers_scroll.setWidgetResizable(True)
             layers_scroll.setMaximumHeight(110)
-            layers_scroll.setStyleSheet("QScrollArea { border: 1px solid #222738; border-radius: 5px; background: #10131e; }")
+            layers_scroll.setStyleSheet(f"QScrollArea {{ border: 1px solid {BORDER_BASE}; border-radius: 5px; background: {BG_WINDOW}; }}")
             layers_host = QWidget()
             layers_vbox = QVBoxLayout(layers_host)
             layers_vbox.setContentsMargins(8, 6, 8, 6)
@@ -215,7 +197,6 @@ class SavePresetDialog(QDialog):
                 cb = QCheckBox(f"{l_name}  [{l_type} · {l_scope}]")
                 cb.setChecked(True)
                 cb.setProperty("layer_def", l_def)
-                cb.setStyleSheet("color: #e2e8f0; font-size: 11px;")
                 layers_vbox.addWidget(cb)
                 self._layer_checkboxes.append(cb)
             layers_vbox.addStretch()
@@ -223,7 +204,7 @@ class SavePresetDialog(QDialog):
             content_layout.addWidget(layers_scroll)
         else:
             lbl_no_layers = QLabel("No hay capas vectoriales o de IA compatibles en este proyecto.")
-            lbl_no_layers.setStyleSheet("color: #64748b; font-size: 11px; font-style: italic;")
+            lbl_no_layers.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px; font-style: italic; border: none; background: transparent;")
             content_layout.addWidget(lbl_no_layers)
 
         layout.addWidget(content_card)
@@ -235,40 +216,14 @@ class SavePresetDialog(QDialog):
 
         self.btn_cancel = QPushButton("Cancelar")
         self.btn_cancel.setCursor(Qt.PointingHandCursor)
-        self.btn_cancel.setStyleSheet("""
-            QPushButton {
-                background: transparent;
-                color: #94a3b8;
-                border: 1px solid #2b3245;
-                border-radius: 5px;
-                padding: 6px 14px;
-                font-size: 12px;
-            }
-            QPushButton:hover {
-                background: #1e2433;
-                color: #f1f5f9;
-            }
-        """)
+        self.btn_cancel.setStyleSheet(STYLE_SECONDARY_BTN)
         self.btn_cancel.clicked.connect(self.reject)
         btn_layout.addWidget(self.btn_cancel)
 
         self.btn_save = QPushButton("Guardar Preset")
         self.btn_save.setIcon(get_icon("save", color="#ffffff", size=14))
         self.btn_save.setCursor(Qt.PointingHandCursor)
-        self.btn_save.setStyleSheet("""
-            QPushButton {
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #0284c7, stop:1 #0ea5e9);
-                color: #ffffff;
-                border: 1px solid #38bdf8;
-                border-radius: 5px;
-                font-weight: 600;
-                padding: 6px 16px;
-                font-size: 12px;
-            }
-            QPushButton:hover {
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #0369a1, stop:1 #0284c7);
-            }
-        """)
+        self.btn_save.setStyleSheet(STYLE_RUN_IDLE)
         self.btn_save.clicked.connect(self._on_save_clicked)
         btn_layout.addWidget(self.btn_save)
 
@@ -383,7 +338,7 @@ class PresetCardWidget(QFrame):
         self.lbl_thumb = QLabel()
         self.lbl_thumb.setFixedHeight(115)
         self.lbl_thumb.setAlignment(Qt.AlignCenter)
-        self.lbl_thumb.setStyleSheet("background-color: #0c0f18; border-radius: 5px;")
+        self.lbl_thumb.setStyleSheet(f"background-color: {BG_CANVAS}; border-radius: 5px;")
         if thumb_pixmap and not thumb_pixmap.isNull():
             self.lbl_thumb.setPixmap(thumb_pixmap)
         else:
@@ -396,63 +351,63 @@ class PresetCardWidget(QFrame):
 
         lbl_req = QLabel()
         if getattr(self.preset, "requires_starnet", False):
-            lbl_req.setText("✨ StarNet")
-            lbl_req.setStyleSheet("""
+            lbl_req.setText("StarNet")
+            lbl_req.setStyleSheet(f"""
                 background-color: rgba(251, 191, 36, 0.12);
-                color: #fbbf24;
+                color: {STATUS_WARNING};
                 border: 1px solid rgba(251, 191, 36, 0.35);
                 border-radius: 3px;
-                padding: 1px 4px;
-                font-size: 9px;
+                padding: 1px 5px;
+                font-size: 10px;
                 font-weight: 700;
             """)
         elif getattr(self.preset, "requires_sky_mask", False):
-            lbl_req.setText("🌄 Auto-Suelo")
-            lbl_req.setStyleSheet("""
+            lbl_req.setText("Auto-Suelo")
+            lbl_req.setStyleSheet(f"""
                 background-color: rgba(74, 222, 128, 0.12);
-                color: #4ade80;
+                color: {STATUS_SUCCESS};
                 border: 1px solid rgba(74, 222, 128, 0.35);
                 border-radius: 3px;
-                padding: 1px 4px;
-                font-size: 9px;
+                padding: 1px 5px;
+                font-size: 10px;
                 font-weight: 700;
             """)
         else:
-            lbl_req.setText("⚡ Directo")
-            lbl_req.setStyleSheet("""
-                background-color: rgba(56, 189, 248, 0.12);
-                color: #38bdf8;
-                border: 1px solid rgba(56, 189, 248, 0.35);
+            lbl_req.setText("Directo")
+            lbl_req.setStyleSheet(f"""
+                background-color: rgba(47, 129, 247, 0.12);
+                color: {STATUS_INFO};
+                border: 1px solid rgba(47, 129, 247, 0.35);
                 border-radius: 3px;
-                padding: 1px 4px;
-                font-size: 9px;
+                padding: 1px 5px;
+                font-size: 10px;
                 font-weight: 700;
             """)
         row_badges.addWidget(lbl_req)
 
         prepared_layers = getattr(self.preset, "prepared_layers", None) or []
         if prepared_layers:
-            lbl_layers_badge = QLabel(f"▤ {len(prepared_layers)} {'capa' if len(prepared_layers) == 1 else 'capas'}")
-            lbl_layers_badge.setStyleSheet("""
-                background-color: rgba(168, 85, 247, 0.14);
-                color: #c084fc;
-                border: 1px solid rgba(168, 85, 247, 0.35);
+            lbl_layers_badge = QLabel(f"{len(prepared_layers)} {'capa' if len(prepared_layers) == 1 else 'capas'}")
+            lbl_layers_badge.setStyleSheet(f"""
+                background-color: rgba(139, 92, 246, 0.14);
+                color: {DOMAIN_AI};
+                border: 1px solid rgba(139, 92, 246, 0.35);
                 border-radius: 3px;
-                padding: 1px 4px;
-                font-size: 9px;
+                padding: 1px 5px;
+                font-size: 10px;
                 font-weight: 700;
             """)
             row_badges.addWidget(lbl_layers_badge)
 
         lbl_orig = QLabel("Fábrica" if self.preset.is_builtin else "Usuario")
-        orig_color = "#94a3b8" if self.preset.is_builtin else "#e879f9"
+        orig_color = TEXT_SECONDARY if self.preset.is_builtin else DOMAIN_AI
         lbl_orig.setStyleSheet(f"""
-            background-color: #111522;
+            background-color: {BG_PANEL};
             color: {orig_color};
-            border: 1px solid #22293d;
+            border: 1px solid {BORDER_BASE};
             border-radius: 3px;
-            padding: 1px 4px;
-            font-size: 9px;
+            padding: 1px 5px;
+            font-size: 10px;
             font-weight: 600;
         """)
         row_badges.addWidget(lbl_orig)
@@ -461,14 +416,14 @@ class PresetCardWidget(QFrame):
 
         # 3. Título del Preset
         self.lbl_title = QLabel(self.preset.name)
-        self.lbl_title.setStyleSheet("font-size: 11px; font-weight: 700; color: #f8fafc;")
+        self.lbl_title.setStyleSheet(f"font-size: 12px; font-weight: 700; color: {TEXT_PRIMARY};")
         self.lbl_title.setWordWrap(True)
         self.lbl_title.setMaximumHeight(34)
         layout.addWidget(self.lbl_title)
 
         # 4. Categoría
         lbl_cat = QLabel(self.preset.category)
-        lbl_cat.setStyleSheet("font-size: 10px; color: #64748b;")
+        lbl_cat.setStyleSheet(f"font-size: 11px; color: {TEXT_SECONDARY};")
         layout.addWidget(lbl_cat)
         layout.addStretch()
 
@@ -478,24 +433,24 @@ class PresetCardWidget(QFrame):
 
     def _update_style(self):
         if self._is_selected:
-            self.setStyleSheet("""
-                PresetCardWidget {
-                    background-color: #152238;
-                    border: 2px solid #38bdf8;
+            self.setStyleSheet(f"""
+                PresetCardWidget {{
+                    background-color: {BG_INPUT};
+                    border: 2px solid {ACCENT_COBALT};
                     border-radius: 8px;
-                }
+                }}
             """)
         else:
-            self.setStyleSheet("""
-                PresetCardWidget {
-                    background-color: #111422;
-                    border: 1px solid #20273a;
+            self.setStyleSheet(f"""
+                PresetCardWidget {{
+                    background-color: {BG_CARD};
+                    border: 1px solid {BORDER_BASE};
                     border-radius: 8px;
-                }
-                PresetCardWidget:hover {
-                    background-color: #161b2c;
-                    border: 1px solid #38bdf8;
-                }
+                }}
+                PresetCardWidget:hover {{
+                    background-color: {BG_HOVER};
+                    border: 1px solid {ACCENT_COBALT};
+                }}
             """)
 
     def mousePressEvent(self, event):
@@ -529,15 +484,6 @@ class PresetManagerDialog(QDialog):
         self.setWindowTitle("Galería y Gestor de Presets de Revelado")
         self.resize(1000, 660)
         self.setModal(True)
-        self.setStyleSheet("""
-            QDialog {
-                background-color: #0f121d;
-                color: #e2e8f0;
-            }
-            QLabel {
-                color: #e2e8f0;
-            }
-        """)
 
         # Preparación de datos de miniatura basados en la imagen real del usuario
         self.raw_thumb_base = None
@@ -630,14 +576,14 @@ class PresetManagerDialog(QDialog):
         header_layout = QHBoxLayout()
         header_layout.setSpacing(10)
         lbl_icon = QLabel()
-        lbl_icon.setPixmap(get_svg_pixmap("sparkles", color="#38bdf8", size=24))
+        lbl_icon.setPixmap(get_svg_pixmap("sparkles", color=ACCENT_COBALT, size=24))
         header_layout.addWidget(lbl_icon)
 
         title_box = QVBoxLayout()
         lbl_header = QLabel("Galería Visual y Gestor de Presets")
-        lbl_header.setStyleSheet("font-size: 16px; font-weight: 700; color: #f8fafc;")
+        lbl_header.setStyleSheet(f"font-size: 16px; font-weight: 700; color: {TEXT_PRIMARY};")
         lbl_sub = QLabel("Explora miniaturas sobre tu imagen, modula la intensidad del estilo y previsualiza en tiempo real")
-        lbl_sub.setStyleSheet("font-size: 11px; color: #94a3b8;")
+        lbl_sub.setStyleSheet(f"font-size: 12px; color: {TEXT_SECONDARY};")
         title_box.addWidget(lbl_header)
         title_box.addWidget(lbl_sub)
         header_layout.addLayout(title_box)
@@ -646,15 +592,6 @@ class PresetManagerDialog(QDialog):
 
         # Divisor principal horizontal
         splitter = QSplitter(Qt.Horizontal)
-        splitter.setStyleSheet("""
-            QSplitter::handle {
-                background-color: #1a1e2c;
-                width: 6px;
-            }
-            QSplitter::handle:hover {
-                background-color: #38bdf8;
-            }
-        """)
 
         # --- LADO IZQUIERDO: Catálogo y Vistas (Tarjetas / Tabla) ---
         left_widget = QWidget()
@@ -669,37 +606,11 @@ class PresetManagerDialog(QDialog):
         self.txt_filter = QLineEdit()
         self.txt_filter.setClearButtonEnabled(True)
         self.txt_filter.setPlaceholderText("Buscar preset por nombre...")
-        self.txt_filter.setStyleSheet("""
-            QLineEdit {
-                background-color: #131724;
-                border: 1px solid #242c3e;
-                border-radius: 6px;
-                padding: 6px 10px;
-                color: #f1f5f9;
-                font-size: 12px;
-            }
-            QLineEdit:focus {
-                border-color: #38bdf8;
-            }
-        """)
         self.txt_filter.textChanged.connect(self._apply_filter)
         filter_layout.addWidget(self.txt_filter, 1)
 
         self.combo_cat_filter = QComboBox()
         self.combo_cat_filter.addItem("Todas las categorías")
-        self.combo_cat_filter.setStyleSheet("""
-            QComboBox {
-                background-color: #131724;
-                border: 1px solid #242c3e;
-                border-radius: 6px;
-                padding: 6px 10px;
-                color: #f1f5f9;
-                font-size: 12px;
-            }
-            QComboBox:focus {
-                border-color: #38bdf8;
-            }
-        """)
         self.combo_cat_filter.currentTextChanged.connect(self._apply_filter)
         filter_layout.addWidget(self.combo_cat_filter)
 
@@ -708,12 +619,12 @@ class PresetManagerDialog(QDialog):
         # Galería de Tarjetas con Miniaturas
         self.scroll_cards = QScrollArea()
         self.scroll_cards.setWidgetResizable(True)
-        self.scroll_cards.setStyleSheet("""
-            QScrollArea {
-                background-color: #0b0e17;
-                border: 1px solid #1e2538;
+        self.scroll_cards.setStyleSheet(f"""
+            QScrollArea {{
+                background-color: {BG_WINDOW};
+                border: 1px solid {BORDER_BASE};
                 border-radius: 6px;
-            }
+            }}
         """)
         self.w_cards_container = QWidget()
         self.w_cards_container.setStyleSheet("background-color: transparent;")
@@ -727,63 +638,42 @@ class PresetManagerDialog(QDialog):
         tbl_btn_layout = QHBoxLayout()
         tbl_btn_layout.setSpacing(8)
 
-        btn_style = """
-            QPushButton {
-                background-color: #141724;
-                border: 1px solid #242c3e;
-                border-radius: 5px;
-                padding: 6px 12px;
-                color: #cbd5e1;
-                font-size: 12px;
-            }
-            QPushButton:hover {
-                background-color: #1e2434;
-                border-color: #38bdf8;
-                color: #f8fafc;
-            }
-            QPushButton:disabled {
-                background-color: transparent;
-                border-color: #1c2230;
-                color: #475569;
-            }
-        """
-
         self.btn_import = QPushButton("Importar...")
-        self.btn_import.setIcon(get_icon("upload", color="#94a3b8", hover_color="#38bdf8", size=13))
-        self.btn_import.setStyleSheet(btn_style)
+        self.btn_import.setIcon(get_icon("upload", color=TEXT_SECONDARY, hover_color=ACCENT_COBALT, size=13))
+        self.btn_import.setStyleSheet(STYLE_SECONDARY_BTN)
         self.btn_import.setToolTip("Carga un archivo .json de preset desde tu disco")
         self.btn_import.clicked.connect(self._on_import_clicked)
         tbl_btn_layout.addWidget(self.btn_import)
 
         self.btn_export = QPushButton("Exportar...")
-        self.btn_export.setIcon(get_icon("download", color="#94a3b8", hover_color="#38bdf8", size=13))
-        self.btn_export.setStyleSheet(btn_style)
+        self.btn_export.setIcon(get_icon("download", color=TEXT_SECONDARY, hover_color=ACCENT_COBALT, size=13))
+        self.btn_export.setStyleSheet(STYLE_SECONDARY_BTN)
         self.btn_export.setEnabled(False)
         self.btn_export.setToolTip("Exporta el preset seleccionado a un archivo .json para compartirlo")
         self.btn_export.clicked.connect(self._on_export_clicked)
         tbl_btn_layout.addWidget(self.btn_export)
 
         self.btn_delete = QPushButton("Eliminar")
-        self.btn_delete.setIcon(get_icon("trash", color="#f87171", size=13))
+        self.btn_delete.setIcon(get_icon("trash", color=STATUS_ERROR, size=13))
         self.btn_delete.setEnabled(False)
-        self.btn_delete.setStyleSheet("""
-            QPushButton {
-                background: rgba(248, 113, 113, 0.06);
-                border: 1px solid rgba(248, 113, 113, 0.25);
-                border-radius: 5px;
-                padding: 6px 12px;
-                color: #f87171;
+        self.btn_delete.setStyleSheet(f"""
+            QPushButton {{
+                background: rgba(218, 54, 51, 0.10);
+                border: 1px solid rgba(218, 54, 51, 0.35);
+                border-radius: 4px;
+                padding: 5px 12px;
+                color: {STATUS_ERROR};
                 font-size: 12px;
-            }
-            QPushButton:hover {
-                background: rgba(248, 113, 113, 0.16);
-                border-color: #f87171;
-            }
-            QPushButton:disabled {
+            }}
+            QPushButton:hover {{
+                background: rgba(218, 54, 51, 0.22);
+                border-color: {STATUS_ERROR};
+            }}
+            QPushButton:disabled {{
                 background: transparent;
-                border-color: #1c2230;
-                color: #475569;
-            }
+                border-color: {BORDER_BASE};
+                color: {TEXT_MUTED};
+            }}
         """)
         self.btn_delete.setToolTip("Elimina permanentemente el preset de usuario seleccionado")
         self.btn_delete.clicked.connect(self._on_delete_clicked)
@@ -800,59 +690,59 @@ class PresetManagerDialog(QDialog):
 
         # Tarjeta 1: Detalles del Preset
         card_detail = QFrame()
-        card_detail.setStyleSheet("QFrame { background-color: #141724; border: 1px solid #222738; border-radius: 8px; }")
+        card_detail.setStyleSheet(f"QFrame {{ background-color: {BG_CARD}; border: 1px solid {BORDER_BASE}; border-radius: 8px; }}")
         detail_layout = QVBoxLayout(card_detail)
         detail_layout.setContentsMargins(12, 12, 12, 12)
         detail_layout.setSpacing(8)
 
         lbl_sec_detail = QLabel("DETALLES DEL PRESET")
-        lbl_sec_detail.setStyleSheet("font-weight: 700; font-size: 10px; color: #80d8ff; letter-spacing: 0.6px;")
+        lbl_sec_detail.setStyleSheet(f"font-weight: 700; font-size: 11px; color: {TEXT_SECONDARY}; letter-spacing: 0.6px; border: none; background: transparent;")
         detail_layout.addWidget(lbl_sec_detail)
 
         self.lbl_detail_name = QLabel("Selecciona un preset")
-        self.lbl_detail_name.setStyleSheet("font-size: 14px; font-weight: 700; color: #f8fafc;")
+        self.lbl_detail_name.setStyleSheet(f"font-size: 14px; font-weight: 700; color: {TEXT_PRIMARY}; border: none; background: transparent;")
         self.lbl_detail_name.setWordWrap(True)
         detail_layout.addWidget(self.lbl_detail_name)
 
         self.lbl_detail_badge = QLabel("")
-        self.lbl_detail_badge.setStyleSheet("""
-            background-color: #101420;
-            border: 1px solid #242d40;
+        self.lbl_detail_badge.setStyleSheet(f"""
+            background-color: {BG_PANEL};
+            border: 1px solid {BORDER_BASE};
             border-radius: 4px;
             padding: 3px 8px;
-            font-size: 10px;
+            font-size: 11px;
             font-weight: 600;
-            color: #38bdf8;
+            color: {STATUS_INFO};
         """)
         detail_layout.addWidget(self.lbl_detail_badge)
 
         self.lbl_detail_desc = QLabel("Elige un preset de la lista para ver su descripción y modular su intensidad.")
-        self.lbl_detail_desc.setStyleSheet("color: #94a3b8; font-size: 11px; line-height: 1.3;")
+        self.lbl_detail_desc.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px; line-height: 1.3; border: none; background: transparent;")
         self.lbl_detail_desc.setWordWrap(True)
         detail_layout.addWidget(self.lbl_detail_desc)
 
         # Tarjeta 1b: Requisitos de Capas del Preset
         self.card_reqs = QFrame()
-        self.card_reqs.setStyleSheet("background-color: #0d101a; border: 1px solid #1c2233; border-radius: 6px; padding: 6px;")
+        self.card_reqs.setStyleSheet(f"background-color: {BG_PANEL}; border: 1px solid {BORDER_BASE}; border-radius: 6px; padding: 6px;")
         reqs_layout = QVBoxLayout(self.card_reqs)
         reqs_layout.setContentsMargins(6, 6, 6, 6)
         reqs_layout.setSpacing(4)
 
         lbl_reqs_title = QLabel("REQUISITOS DE CAPAS")
-        lbl_reqs_title.setStyleSheet("font-size: 9px; font-weight: 700; color: #64748b; letter-spacing: 0.5px;")
+        lbl_reqs_title.setStyleSheet(f"font-size: 10px; font-weight: 700; color: {TEXT_MUTED}; letter-spacing: 0.5px; border: none; background: transparent;")
         reqs_layout.addWidget(lbl_reqs_title)
 
         self.lbl_req_sky = QLabel("● Cielo/Suelo: No requerida")
-        self.lbl_req_sky.setStyleSheet("font-size: 11px; color: #94a3b8;")
+        self.lbl_req_sky.setStyleSheet(f"font-size: 12px; color: {TEXT_SECONDARY}; border: none; background: transparent;")
         reqs_layout.addWidget(self.lbl_req_sky)
 
         self.lbl_req_starnet = QLabel("● StarNet AI: No requerida")
-        self.lbl_req_starnet.setStyleSheet("font-size: 11px; color: #94a3b8;")
+        self.lbl_req_starnet.setStyleSheet(f"font-size: 12px; color: {TEXT_SECONDARY}; border: none; background: transparent;")
         reqs_layout.addWidget(self.lbl_req_starnet)
 
         self.lbl_req_layers = QLabel("● Capas Preparadas: Ninguna")
         self.lbl_req_layers.setWordWrap(True)
-        self.lbl_req_layers.setStyleSheet("font-size: 11px; color: #94a3b8;")
+        self.lbl_req_layers.setStyleSheet(f"font-size: 12px; color: {TEXT_SECONDARY}; border: none; background: transparent;")
         reqs_layout.addWidget(self.lbl_req_layers)
 
         detail_layout.addWidget(self.card_reqs)
@@ -860,41 +750,28 @@ class PresetManagerDialog(QDialog):
 
         # Tarjeta 2: Control de Intensidad del Preset
         card_intensity = QFrame()
-        card_intensity.setStyleSheet("QFrame { background-color: #141724; border: 1px solid #222738; border-radius: 8px; }")
+        card_intensity.setStyleSheet(f"QFrame {{ background-color: {BG_CARD}; border: 1px solid {BORDER_BASE}; border-radius: 8px; }}")
         int_layout = QVBoxLayout(card_intensity)
         int_layout.setContentsMargins(12, 10, 12, 10)
         int_layout.setSpacing(6)
 
         lbl_sec_int = QLabel("INTENSIDAD DEL PRESET")
-        lbl_sec_int.setStyleSheet("font-weight: 700; font-size: 10px; color: #80d8ff; letter-spacing: 0.6px;")
+        lbl_sec_int.setStyleSheet(f"font-weight: 700; font-size: 11px; color: {TEXT_SECONDARY}; letter-spacing: 0.6px; border: none; background: transparent;")
         int_layout.addWidget(lbl_sec_int)
 
         row_int_hdr = QHBoxLayout()
         lbl_int_title = QLabel("Escala Global:")
-        lbl_int_title.setStyleSheet("font-size: 11px; color: #cbd5e1;")
+        lbl_int_title.setStyleSheet(f"font-size: 12px; color: {TEXT_PRIMARY}; border: none; background: transparent;")
         row_int_hdr.addWidget(lbl_int_title)
 
         self.lbl_intensity_val = QLabel("100%")
-        self.lbl_intensity_val.setStyleSheet("font-size: 12px; font-weight: 700; color: #38bdf8;")
+        self.lbl_intensity_val.setStyleSheet(f"font-size: 12px; font-weight: 700; color: {STATUS_INFO}; border: none; background: transparent;")
         row_int_hdr.addWidget(self.lbl_intensity_val)
         row_int_hdr.addStretch()
 
         self.btn_reset_int = QPushButton("100%")
         self.btn_reset_int.setCursor(Qt.PointingHandCursor)
-        self.btn_reset_int.setStyleSheet("""
-            QPushButton {
-                background: #182030;
-                border: 1px solid #29354d;
-                border-radius: 3px;
-                color: #94a3b8;
-                font-size: 10px;
-                padding: 2px 6px;
-            }
-            QPushButton:hover {
-                color: #38bdf8;
-                border-color: #38bdf8;
-            }
-        """)
+        self.btn_reset_int.setStyleSheet(STYLE_SECONDARY_BTN)
         self.btn_reset_int.clicked.connect(lambda: self.slider_intensity.setValue(100))
         row_int_hdr.addWidget(self.btn_reset_int)
         int_layout.addLayout(row_int_hdr)
@@ -909,13 +786,13 @@ class PresetManagerDialog(QDialog):
 
         # Tarjeta 3: Modo de Aplicación
         card_scope = QFrame()
-        card_scope.setStyleSheet("QFrame { background-color: #141724; border: 1px solid #222738; border-radius: 8px; }")
+        card_scope.setStyleSheet(f"QFrame {{ background-color: {BG_CARD}; border: 1px solid {BORDER_BASE}; border-radius: 8px; }}")
         scope_layout = QVBoxLayout(card_scope)
         scope_layout.setContentsMargins(12, 10, 12, 10)
         scope_layout.setSpacing(5)
 
         lbl_sec_scope = QLabel("MODO DE APLICACIÓN")
-        lbl_sec_scope.setStyleSheet("font-weight: 700; font-size: 10px; color: #80d8ff; letter-spacing: 0.6px;")
+        lbl_sec_scope.setStyleSheet(f"font-weight: 700; font-size: 11px; color: {TEXT_SECONDARY}; letter-spacing: 0.6px; border: none; background: transparent;")
         scope_layout.addWidget(lbl_sec_scope)
 
         self.scope_group = QButtonGroup(self)
@@ -924,12 +801,6 @@ class PresetManagerDialog(QDialog):
         self.rad_tone = QRadioButton("Solo Contraste y Suelo (Contraste, EV y sombras)")
         self.rad_color = QRadioButton("Solo Color y WB (Temp, Tinte, Sat, Vibración)")
         self.rad_details = QRadioButton("Solo Estrellas y Detalles (Claridad, Dehaze, StarNet)")
-
-        radio_style = "QRadioButton { color: #cbd5e1; font-size: 11px; } QRadioButton:hover { color: #f8fafc; }"
-        self.rad_all.setStyleSheet(radio_style)
-        self.rad_tone.setStyleSheet(radio_style)
-        self.rad_color.setStyleSheet(radio_style)
-        self.rad_details.setStyleSheet(radio_style)
 
         self.scope_group.addButton(self.rad_all, 0)
         self.scope_group.addButton(self.rad_tone, 1)
@@ -947,7 +818,7 @@ class PresetManagerDialog(QDialog):
         # Checkbox de Previsualización en Vivo
         self.chk_live_preview = QCheckBox("Previsualizar en el lienzo principal en tiempo real")
         self.chk_live_preview.setChecked(True)
-        self.chk_live_preview.setStyleSheet("QCheckBox { color: #7dd3fc; font-size: 11px; font-weight: 600; }")
+        self.chk_live_preview.setStyleSheet(f"QCheckBox {{ color: {STATUS_INFO}; font-size: 12px; font-weight: 600; }}")
         self.chk_live_preview.toggled.connect(self._on_live_preview_toggled)
         right_layout.addWidget(self.chk_live_preview)
 
@@ -957,26 +828,7 @@ class PresetManagerDialog(QDialog):
         self.btn_apply.setEnabled(False)
         self.btn_apply.setFixedHeight(38)
         self.btn_apply.setCursor(Qt.PointingHandCursor)
-        self.btn_apply.setStyleSheet("""
-            QPushButton {
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #0284c7, stop:1 #0ea5e9);
-                color: #ffffff;
-                font-weight: 700;
-                font-size: 12px;
-                border: 1px solid #38bdf8;
-                border-radius: 6px;
-                padding: 6px 12px;
-            }
-            QPushButton:hover {
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #0369a1, stop:1 #0284c7);
-                border-color: #7dd3fc;
-            }
-            QPushButton:disabled {
-                background-color: #161c28;
-                color: #475569;
-                border-color: #242c3b;
-            }
-        """)
+        self.btn_apply.setStyleSheet(STYLE_RUN_IDLE)
         self.btn_apply.clicked.connect(self._on_apply_clicked)
         right_layout.addWidget(self.btn_apply)
 
@@ -989,21 +841,7 @@ class PresetManagerDialog(QDialog):
         close_layout.addStretch()
         self.btn_close = QPushButton("Cerrar / Cancelar")
         self.btn_close.setCursor(Qt.PointingHandCursor)
-        self.btn_close.setStyleSheet("""
-            QPushButton {
-                background-color: #141724;
-                border: 1px solid #273044;
-                border-radius: 5px;
-                padding: 6px 18px;
-                color: #94a3b8;
-                font-size: 12px;
-            }
-            QPushButton:hover {
-                background-color: #1e2433;
-                color: #f1f5f9;
-                border-color: #38bdf8;
-            }
-        """)
+        self.btn_close.setStyleSheet(STYLE_SECONDARY_BTN)
         self.btn_close.clicked.connect(self.reject)
         close_layout.addWidget(self.btn_close)
         layout.addLayout(close_layout)
@@ -1105,25 +943,25 @@ class PresetManagerDialog(QDialog):
 
         if getattr(preset, "requires_sky_mask", False):
             if has_ground_mask:
-                self.lbl_req_sky.setText("● Cielo/Suelo: Máscara activa detectada ✓")
-                self.lbl_req_sky.setStyleSheet("font-size: 11px; color: #4ade80; font-weight: 600;")
+                self.lbl_req_sky.setText("● Cielo/Suelo: Máscara activa detectada")
+                self.lbl_req_sky.setStyleSheet(f"font-size: 12px; color: {STATUS_SUCCESS}; font-weight: 600; border: none; background: transparent;")
             else:
-                self.lbl_req_sky.setText("● Cielo/Suelo: Se auto-detectará con IA (<0.5s) ⚡")
-                self.lbl_req_sky.setStyleSheet("font-size: 11px; color: #38bdf8; font-weight: 600;")
+                self.lbl_req_sky.setText("● Cielo/Suelo: Se auto-detectará con IA (<0.5s)")
+                self.lbl_req_sky.setStyleSheet(f"font-size: 12px; color: {STATUS_INFO}; font-weight: 600; border: none; background: transparent;")
         else:
             self.lbl_req_sky.setText("● Cielo/Suelo: No requerida")
-            self.lbl_req_sky.setStyleSheet("font-size: 11px; color: #64748b;")
+            self.lbl_req_sky.setStyleSheet(f"font-size: 12px; color: {TEXT_MUTED}; border: none; background: transparent;")
 
         if getattr(preset, "requires_starnet", False):
             if has_starnet:
-                self.lbl_req_starnet.setText("● StarNet AI: Capas listas ✓")
-                self.lbl_req_starnet.setStyleSheet("font-size: 11px; color: #4ade80; font-weight: 600;")
+                self.lbl_req_starnet.setText("● StarNet AI: Capas listas")
+                self.lbl_req_starnet.setStyleSheet(f"font-size: 12px; color: {STATUS_SUCCESS}; font-weight: 600; border: none; background: transparent;")
             else:
-                self.lbl_req_starnet.setText("● StarNet AI: Se ejecutará automáticamente (~15s) ⚡")
-                self.lbl_req_starnet.setStyleSheet("font-size: 11px; color: #fbbf24; font-weight: 600;")
+                self.lbl_req_starnet.setText("● StarNet AI: Se ejecutará automáticamente (~15s)")
+                self.lbl_req_starnet.setStyleSheet(f"font-size: 12px; color: {STATUS_WARNING}; font-weight: 600; border: none; background: transparent;")
         else:
             self.lbl_req_starnet.setText("● StarNet AI: No requerida")
-            self.lbl_req_starnet.setStyleSheet("font-size: 11px; color: #64748b;")
+            self.lbl_req_starnet.setStyleSheet(f"font-size: 12px; color: {TEXT_MUTED}; border: none; background: transparent;")
 
         prepared_layers = getattr(preset, "prepared_layers", None) or []
         if prepared_layers:
@@ -1134,10 +972,10 @@ class PresetManagerDialog(QDialog):
             extra = f" +{len(prepared_layers) - 3}" if len(prepared_layers) > 3 else ""
             mtf_note = " · Auto-MTF" if getattr(preset, "auto_mtf", False) else ""
             self.lbl_req_layers.setText(f"● Capas Preparadas ({len(prepared_layers)}{mtf_note}): {names}{extra}")
-            self.lbl_req_layers.setStyleSheet("font-size: 11px; color: #c084fc; font-weight: 600;")
+            self.lbl_req_layers.setStyleSheet(f"font-size: 12px; color: {DOMAIN_AI}; font-weight: 600; border: none; background: transparent;")
         else:
             self.lbl_req_layers.setText("● Capas Preparadas: Ninguna")
-            self.lbl_req_layers.setStyleSheet("font-size: 11px; color: #64748b;")
+            self.lbl_req_layers.setStyleSheet(f"font-size: 12px; color: {TEXT_MUTED}; border: none; background: transparent;")
 
         self.btn_export.setEnabled(True)
         self.btn_delete.setEnabled(not preset.is_builtin)

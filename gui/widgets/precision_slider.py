@@ -10,6 +10,10 @@ from PySide6.QtWidgets import (
     QWidget, QHBoxLayout, QLabel, QSlider, QDoubleSpinBox, QAbstractSpinBox
 )
 from PySide6.QtGui import QCursor
+from gui.theme import (
+    BG_INPUT, BG_HOVER, BORDER_BASE, BORDER_HOVER, ACCENT_COBALT, ACCENT_COBALT_HOVER,
+    TEXT_PRIMARY, TEXT_SECONDARY, STATUS_INFO
+)
 
 
 class PrecisionSpinBox(QDoubleSpinBox):
@@ -45,21 +49,21 @@ class PrecisionSpinBox(QDoubleSpinBox):
         if self._is_modified:
             self.setStyleSheet(f"""
                 QDoubleSpinBox {{
-                    background-color: #2c2c32;
-                    border: 1px solid #2f81f7;
+                    background-color: {BG_INPUT};
+                    border: 1px solid {ACCENT_COBALT};
                     border-radius: 4px;
-                    color: #2f81f7;
+                    color: {STATUS_INFO};
                     font-size: 11px;
                     font-weight: 600;
                     padding: 0px 4px;
                 }}
                 QDoubleSpinBox:hover {{
-                    border-color: #388bfd;
-                    background-color: #383840;
+                    border-color: {ACCENT_COBALT_HOVER};
+                    background-color: {BG_HOVER};
                 }}
                 QDoubleSpinBox:focus {{
-                    border-color: #2f81f7;
-                    background-color: #2c2c32;
+                    border-color: {ACCENT_COBALT};
+                    background-color: {BG_INPUT};
                     color: #ffffff;
                 }}
                 {btn_css}
@@ -67,22 +71,22 @@ class PrecisionSpinBox(QDoubleSpinBox):
         else:
             self.setStyleSheet(f"""
                 QDoubleSpinBox {{
-                    background-color: #2c2c32;
-                    border: 1px solid #2e2e35;
+                    background-color: {BG_INPUT};
+                    border: 1px solid {BORDER_BASE};
                     border-radius: 4px;
-                    color: #a1a1aa;
+                    color: {TEXT_SECONDARY};
                     font-size: 11px;
                     font-weight: 500;
                     padding: 0px 4px;
                 }}
                 QDoubleSpinBox:hover {{
-                    border-color: #3f3f46;
-                    background-color: #383840;
-                    color: #e4e4e7;
+                    border-color: {BORDER_HOVER};
+                    background-color: {BG_HOVER};
+                    color: {TEXT_PRIMARY};
                 }}
                 QDoubleSpinBox:focus {{
-                    border-color: #2f81f7;
-                    background-color: #2c2c32;
+                    border-color: {ACCENT_COBALT};
+                    background-color: {BG_INPUT};
                     color: #ffffff;
                 }}
                 {btn_css}

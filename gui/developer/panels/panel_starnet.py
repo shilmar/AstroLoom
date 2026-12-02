@@ -261,7 +261,8 @@ class StarNetPanel(QWidget):
         self.lbl_denoise.setStyleSheet("color: #2f81f7; font-weight: bold;")
         row_dn_lbl.addWidget(self.lbl_denoise)
 
-        self.btn_ai_denoise = QPushButton("✨ IA")
+        self.btn_ai_denoise = QPushButton("IA")
+        self.btn_ai_denoise.setIcon(get_icon("sparkles", color="#2f81f7", size=11))
         self.btn_ai_denoise.setCheckable(True)
         self.btn_ai_denoise.setChecked(False)
         self.btn_ai_denoise.setCursor(Qt.PointingHandCursor)
@@ -413,7 +414,8 @@ class StarNetPanel(QWidget):
             return
         self.btn_ai_denoise.setChecked(active)
         if active:
-            self.btn_ai_denoise.setText("✓ IA")
+            self.btn_ai_denoise.setText("IA")
+            self.btn_ai_denoise.setIcon(get_icon("check", color="#4ade80", size=11))
             self.btn_ai_denoise.setStyleSheet("""
                 QPushButton {
                     background-color: rgba(47, 129, 247, 0.25);
@@ -431,7 +433,8 @@ class StarNetPanel(QWidget):
             """)
             self.btn_ai_denoise.setToolTip("Reducción de ruido por IA calculada y activa. Desliza para graduar fuerza.")
         else:
-            self.btn_ai_denoise.setText("✨ IA")
+            self.btn_ai_denoise.setText("IA")
+            self.btn_ai_denoise.setIcon(get_icon("sparkles", color="#2f81f7", size=11))
             self.btn_ai_denoise.setStyleSheet("""
                 QPushButton {
                     background-color: rgba(47, 129, 247, 0.12);

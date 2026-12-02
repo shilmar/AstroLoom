@@ -60,7 +60,7 @@ class GroundSkyPanel(QWidget):
         gnd_tone_layout.addLayout(row_mask_status)
 
         # 2. Botón principal: Detección Automática con IA (Ghost / Outline Azul Cobalto)
-        self.btn_ai_mask = QPushButton("✨ Detectar Suelo con IA")
+        self.btn_ai_mask = QPushButton("Detectar Suelo con IA")
         self.btn_ai_mask.setIcon(get_icon("sparkles", color="#2f81f7", size=14))
         self.btn_ai_mask.setCursor(Qt.PointingHandCursor)
         self.btn_ai_mask.setFixedHeight(32)

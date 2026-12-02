@@ -358,8 +358,8 @@ class ColorWbPanel(QWidget):
         self.pcc_kb = float(kb)
         if hasattr(self, 'lbl_pcc_status'):
             if abs(self.pcc_kr - 1.0) > 1e-4 or abs(self.pcc_kb - 1.0) > 1e-4:
-                self.lbl_pcc_status.setText(f"✓ PCC Activo: R={self.pcc_kr:.3f}, B={self.pcc_kb:.3f}")
-                self.lbl_pcc_status.setStyleSheet("color: #2f81f7; font-size: 11px; font-weight: bold;")
+                self.lbl_pcc_status.setText(f"PCC Activo: R={self.pcc_kr:.3f}, B={self.pcc_kb:.3f}")
+                self.lbl_pcc_status.setStyleSheet("color: #4ade80; font-size: 11px; font-weight: bold;")
             else:
                 self.lbl_pcc_status.setText("PCC: Inactivo (Ganancias 1.000)")
                 self.lbl_pcc_status.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px;")

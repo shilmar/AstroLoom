@@ -19,7 +19,8 @@ from PySide6.QtWidgets import (
 from gui.icons import get_icon, get_svg_pixmap
 from gui.theme import (
     STYLE_RUN_IDLE, STYLE_TRANSFER_BTN, BG_PANEL, BORDER_BASE,
-    TEXT_PRIMARY, TEXT_SECONDARY, TEXT_MUTED, TEXT_CYAN, ACCENT_CYAN
+    TEXT_PRIMARY, TEXT_SECONDARY, TEXT_MUTED, TEXT_CYAN, ACCENT_CYAN,
+    ACCENT_COBALT, STATUS_INFO
 )
 from gui.widgets.viewer_toolbar import CanvasFooterBar
 from gui.widgets.precision_slider import PrecisionSliderRow
@@ -55,7 +56,7 @@ class CanvasToolsMixin:
 
         # 0. Botón Ocultar/Mostrar Panel Izquierdo ( F7 / [)
         self.btn_toggle_left_panel = QPushButton()
-        self.btn_toggle_left_panel.setIcon(get_icon("panel_left", color="#94a3b8", hover_color="#ffffff", active_color="#38bdf8", size=14))
+        self.btn_toggle_left_panel.setIcon(get_icon("panel_left", color=TEXT_SECONDARY, hover_color="#ffffff", active_color=ACCENT_COBALT, size=14))
         self.btn_toggle_left_panel.setCheckable(True)
         self.btn_toggle_left_panel.setChecked(True)
         self.btn_toggle_left_panel.setCursor(Qt.PointingHandCursor)
@@ -67,12 +68,12 @@ class CanvasToolsMixin:
         sep_left = QFrame()
         sep_left.setFrameShape(QFrame.VLine)
         sep_left.setFrameShadow(QFrame.Sunken)
-        sep_left.setStyleSheet("color: #3b4252; margin: 4px 2px;")
+        sep_left.setStyleSheet(f"color: {BORDER_BASE}; margin: 4px 2px;")
         tb_layout.addWidget(sep_left)
 
         # 0a. Botón Deshacer (Undo)
         self.btn_undo = QPushButton()
-        self.btn_undo.setIcon(get_icon("undo", color="#94a3b8", hover_color="#ffffff", active_color="#38bdf8", size=13))
+        self.btn_undo.setIcon(get_icon("undo", color=TEXT_SECONDARY, hover_color="#ffffff", active_color=ACCENT_COBALT, size=13))
         self.btn_undo.setCursor(Qt.PointingHandCursor)
         self.btn_undo.setEnabled(False)
         self.btn_undo.setToolTip("Deshace el último ajuste de revelado (Atajo: Ctrl+Z)")
@@ -81,7 +82,7 @@ class CanvasToolsMixin:
 
         # 0b. Botón Rehacer (Redo)
         self.btn_redo = QPushButton()
-        self.btn_redo.setIcon(get_icon("redo", color="#94a3b8", hover_color="#ffffff", active_color="#38bdf8", size=13))
+        self.btn_redo.setIcon(get_icon("redo", color=TEXT_SECONDARY, hover_color="#ffffff", active_color=ACCENT_COBALT, size=13))
         self.btn_redo.setCursor(Qt.PointingHandCursor)
         self.btn_redo.setEnabled(False)
         self.btn_redo.setToolTip("Rehace el ajuste deshecho (Atajo: Ctrl+Y o Ctrl+Shift+Z)")
@@ -92,12 +93,12 @@ class CanvasToolsMixin:
         sep_undo = QFrame()
         sep_undo.setFrameShape(QFrame.VLine)
         sep_undo.setFrameShadow(QFrame.Sunken)
-        sep_undo.setStyleSheet("color: #3b4252; margin: 4px 2px;")
+        sep_undo.setStyleSheet(f"color: {BORDER_BASE}; margin: 4px 2px;")
         tb_layout.addWidget(sep_undo)
 
         # 1. Botón Comparador Antes / Después
         self.btn_split_view = QPushButton("Comparar")
-        self.btn_split_view.setIcon(get_icon("split", color="#94a3b8", hover_color="#ffffff", active_color="#38bdf8", size=13))
+        self.btn_split_view.setIcon(get_icon("split", color=TEXT_SECONDARY, hover_color="#ffffff", active_color=ACCENT_COBALT, size=13))
         self.btn_split_view.setCheckable(True)
         self.btn_split_view.setCursor(Qt.PointingHandCursor)
         self.btn_split_view.setToolTip(
@@ -110,7 +111,7 @@ class CanvasToolsMixin:
 
         # 1b. Botón Orientación Cortina (Vertical / Horizontal)
         self.btn_split_orientation = QPushButton("Vertical")
-        self.btn_split_orientation.setIcon(get_icon("sliders", color="#94a3b8", hover_color="#ffffff", active_color="#38bdf8", size=13))
+        self.btn_split_orientation.setIcon(get_icon("sliders", color=TEXT_SECONDARY, hover_color="#ffffff", active_color=ACCENT_COBALT, size=13))
         self.btn_split_orientation.setCursor(Qt.PointingHandCursor)
         self.btn_split_orientation.setEnabled(False)
         self.btn_split_orientation.setToolTip(
@@ -124,7 +125,7 @@ class CanvasToolsMixin:
 
         # 2. Botón Fijar como Antes (Snapshot)
         self.btn_set_before = QPushButton("Fijar ref.")
-        self.btn_set_before.setIcon(get_icon("camera", color="#94a3b8", hover_color="#ffffff", active_color="#38bdf8", size=13))
+        self.btn_set_before.setIcon(get_icon("camera", color=TEXT_SECONDARY, hover_color="#ffffff", active_color=ACCENT_COBALT, size=13))
         self.btn_set_before.setCursor(Qt.PointingHandCursor)
         self.btn_set_before.setToolTip(
             "Congela el procesado actual como la nueva referencia de 'Antes'\n"
@@ -137,12 +138,12 @@ class CanvasToolsMixin:
         sep1 = QFrame()
         sep1.setFrameShape(QFrame.VLine)
         sep1.setFrameShadow(QFrame.Sunken)
-        sep1.setStyleSheet("color: #3b4252; margin: 4px 2px;")
+        sep1.setStyleSheet(f"color: {BORDER_BASE}; margin: 4px 2px;")
         tb_layout.addWidget(sep1)
 
         # 3. Botón Indicador de Recorte (Clipping)
         self.btn_toggle_clipping = QPushButton("Aviso recorte")
-        self.btn_toggle_clipping.setIcon(get_icon("alert", color="#94a3b8", hover_color="#ffffff", active_color="#f87171", size=13))
+        self.btn_toggle_clipping.setIcon(get_icon("alert", color=TEXT_SECONDARY, hover_color="#ffffff", active_color="#f87171", size=13))
         self.btn_toggle_clipping.setCheckable(True)
         self.btn_toggle_clipping.setCursor(Qt.PointingHandCursor)
         self.btn_toggle_clipping.setToolTip(
@@ -157,12 +158,12 @@ class CanvasToolsMixin:
         sep2 = QFrame()
         sep2.setFrameShape(QFrame.VLine)
         sep2.setFrameShadow(QFrame.Sunken)
-        sep2.setStyleSheet("color: #3b4252; margin: 4px 2px;")
+        sep2.setStyleSheet(f"color: {BORDER_BASE}; margin: 4px 2px;")
         tb_layout.addWidget(sep2)
 
         # 4. Botón Zoom 1:1
         self.btn_toggle_zoom = QPushButton("1:1")
-        self.btn_toggle_zoom.setIcon(get_icon("zoom_in", color="#94a3b8", hover_color="#ffffff", active_color="#38bdf8", size=13))
+        self.btn_toggle_zoom.setIcon(get_icon("zoom_in", color=TEXT_SECONDARY, hover_color="#ffffff", active_color=ACCENT_COBALT, size=13))
         self.btn_toggle_zoom.setCheckable(True)
         self.btn_toggle_zoom.setCursor(Qt.PointingHandCursor)
         self.btn_toggle_zoom.setToolTip(
@@ -177,12 +178,12 @@ class CanvasToolsMixin:
         sep3 = QFrame()
         sep3.setFrameShape(QFrame.VLine)
         sep3.setFrameShadow(QFrame.Sunken)
-        sep3.setStyleSheet("color: #3b4252; margin: 4px 2px;")
+        sep3.setStyleSheet(f"color: {BORDER_BASE}; margin: 4px 2px;")
         tb_layout.addWidget(sep3)
 
         # 5. Lupa de Inspección Flotante
         self.btn_magnifier = QPushButton()
-        self.btn_magnifier.setIcon(get_icon("search", color="#94a3b8", hover_color="#ffffff", active_color="#38bdf8", size=13))
+        self.btn_magnifier.setIcon(get_icon("search", color=TEXT_SECONDARY, hover_color="#ffffff", active_color=ACCENT_COBALT, size=13))
         self.btn_magnifier.setCheckable(True)
         self.btn_magnifier.setCursor(Qt.PointingHandCursor)
         self.btn_magnifier.setToolTip(
@@ -197,12 +198,12 @@ class CanvasToolsMixin:
         sep4 = QFrame()
         sep4.setFrameShape(QFrame.VLine)
         sep4.setFrameShadow(QFrame.Sunken)
-        sep4.setStyleSheet("color: #3b4252; margin: 4px 2px;")
+        sep4.setStyleSheet(f"color: {BORDER_BASE}; margin: 4px 2px;")
         tb_layout.addWidget(sep4)
 
         # 7. Botón Recorte Interactivo (Crop)
         self.btn_crop = QPushButton()
-        self.btn_crop.setIcon(get_icon("crop", color="#94a3b8", hover_color="#ffffff", active_color="#38bdf8", size=13))
+        self.btn_crop.setIcon(get_icon("crop", color=TEXT_SECONDARY, hover_color="#ffffff", active_color=ACCENT_COBALT, size=13))
         self.btn_crop.setCheckable(True)
         self.btn_crop.setCursor(Qt.PointingHandCursor)
         self.btn_crop.setToolTip(
@@ -217,12 +218,12 @@ class CanvasToolsMixin:
         sep5 = QFrame()
         sep5.setFrameShape(QFrame.VLine)
         sep5.setFrameShadow(QFrame.Sunken)
-        sep5.setStyleSheet("color: #3b4252; margin: 4px 2px;")
+        sep5.setStyleSheet(f"color: {BORDER_BASE}; margin: 4px 2px;")
         tb_layout.addWidget(sep5)
 
         # 8. Botón Máscara Suelo Interactivo
         self.btn_mask_tool = QPushButton("Máscara")
-        self.btn_mask_tool.setIcon(get_icon("brush", color="#94a3b8", hover_color="#ffffff", active_color="#38bdf8", size=13))
+        self.btn_mask_tool.setIcon(get_icon("brush", color=TEXT_SECONDARY, hover_color="#ffffff", active_color=ACCENT_COBALT, size=13))
         self.btn_mask_tool.setCheckable(True)
         self.btn_mask_tool.setCursor(Qt.PointingHandCursor)
         self.btn_mask_tool.setToolTip(
@@ -240,12 +241,12 @@ class CanvasToolsMixin:
         sep_right = QFrame()
         sep_right.setFrameShape(QFrame.VLine)
         sep_right.setFrameShadow(QFrame.Sunken)
-        sep_right.setStyleSheet("color: #3b4252; margin: 4px 2px;")
+        sep_right.setStyleSheet(f"color: {BORDER_BASE}; margin: 4px 2px;")
         tb_layout.addWidget(sep_right)
 
         # Botón Ocultar/Mostrar Panel Derecho ( F8 / ])
         self.btn_toggle_right_panel = QPushButton()
-        self.btn_toggle_right_panel.setIcon(get_icon("panel_right", color="#94a3b8", hover_color="#ffffff", active_color="#38bdf8", size=14))
+        self.btn_toggle_right_panel.setIcon(get_icon("panel_right", color=TEXT_SECONDARY, hover_color="#ffffff", active_color=ACCENT_COBALT, size=14))
         self.btn_toggle_right_panel.setCheckable(True)
         self.btn_toggle_right_panel.setChecked(True)
         self.btn_toggle_right_panel.setCursor(Qt.PointingHandCursor)
@@ -630,7 +631,7 @@ class CanvasToolsMixin:
 
         # 1. Título / Icono
         self.lbl_mask_tb_title = QLabel("Máscara:")
-        self.lbl_mask_tb_title.setStyleSheet("font-weight: bold; color: #80d8ff; font-size: 11px;")
+        self.lbl_mask_tb_title.setStyleSheet(f"font-weight: bold; color: {STATUS_INFO}; font-size: 12px;")
         tb_layout.addWidget(self.lbl_mask_tb_title)
 
         # 2. Selector de Clase de Pincel (Cielo vs Suelo)
@@ -689,12 +690,12 @@ class CanvasToolsMixin:
         sep1 = QFrame()
         sep1.setFrameShape(QFrame.VLine)
         sep1.setFrameShadow(QFrame.Sunken)
-        sep1.setStyleSheet("color: #3b4252; margin: 4px 2px;")
+        sep1.setStyleSheet(f"color: {BORDER_BASE}; margin: 4px 2px;")
         tb_layout.addWidget(sep1)
 
         # 3. Radio del pincel
         lbl_r = self._make_resettable_label(QLabel("Pincel:"), lambda: self.slider_mask_brush.setValue(20), "20 px")
-        lbl_r.setStyleSheet("color: #c0caf5; font-size: 11px;")
+        lbl_r.setStyleSheet(f"color: {TEXT_PRIMARY}; font-size: 12px;")
         tb_layout.addWidget(lbl_r)
 
         self.slider_mask_brush = QSlider(Qt.Horizontal)
@@ -706,19 +707,19 @@ class CanvasToolsMixin:
         tb_layout.addWidget(self.slider_mask_brush)
 
         self.lbl_mask_brush_val = QLabel("20 px")
-        self.lbl_mask_brush_val.setStyleSheet("color: #88c0d0; font-weight: bold; min-width: 38px; font-size: 11px;")
+        self.lbl_mask_brush_val.setStyleSheet(f"color: {STATUS_INFO}; font-weight: bold; min-width: 38px; font-size: 12px;")
         tb_layout.addWidget(self.lbl_mask_brush_val)
 
         # Separador vertical
         sep2 = QFrame()
         sep2.setFrameShape(QFrame.VLine)
         sep2.setFrameShadow(QFrame.Sunken)
-        sep2.setStyleSheet("color: #3b4252; margin: 4px 2px;")
+        sep2.setStyleSheet(f"color: {BORDER_BASE}; margin: 4px 2px;")
         tb_layout.addWidget(sep2)
 
         # 4. Parámetros de refinamiento (Feather e Iterations)
         lbl_f = QLabel("Borde:")
-        lbl_f.setStyleSheet("color: #c0caf5; font-size: 11px;")
+        lbl_f.setStyleSheet(f"color: {TEXT_PRIMARY}; font-size: 12px;")
         tb_layout.addWidget(lbl_f)
 
         self.spin_mask_feather = QSpinBox()
@@ -730,7 +731,7 @@ class CanvasToolsMixin:
         tb_layout.addWidget(self.spin_mask_feather)
 
         lbl_it = QLabel("Pasos:")
-        lbl_it.setStyleSheet("color: #c0caf5; font-size: 11px;")
+        lbl_it.setStyleSheet(f"color: {TEXT_PRIMARY}; font-size: 12px;")
         tb_layout.addWidget(lbl_it)
 
         self.spin_mask_iters = QSpinBox()
@@ -741,7 +742,7 @@ class CanvasToolsMixin:
         tb_layout.addWidget(self.spin_mask_iters)
 
         lbl_sh = QLabel("Desplazar:")
-        lbl_sh.setStyleSheet("color: #c0caf5; font-size: 11px;")
+        lbl_sh.setStyleSheet(f"color: {TEXT_PRIMARY}; font-size: 12px;")
         tb_layout.addWidget(lbl_sh)
 
         self.spin_mask_shift = QSpinBox()
@@ -756,7 +757,7 @@ class CanvasToolsMixin:
         sep3 = QFrame()
         sep3.setFrameShape(QFrame.VLine)
         sep3.setFrameShadow(QFrame.Sunken)
-        sep3.setStyleSheet("color: #3b4252; margin: 4px 2px;")
+        sep3.setStyleSheet(f"color: {BORDER_BASE}; margin: 4px 2px;")
         # 5a. Detección Automática con IA Ligera
         self.btn_ai_mask = QPushButton("Máscara IA")
         self.btn_ai_mask.setIcon(get_icon("sparkles", color="#ffffff", size=13))
@@ -837,7 +838,7 @@ class CanvasToolsMixin:
 
         # 6. Ver / Ocultar Máscara Overlay
         self.btn_mask_overlay_toggle = QPushButton("Ver")
-        self.btn_mask_overlay_toggle.setIcon(get_icon("eye", color="#94a3b8", active_color="#4ade80", size=13))
+        self.btn_mask_overlay_toggle.setIcon(get_icon("eye", color=TEXT_SECONDARY, active_color="#4ade80", size=13))
         self.btn_mask_overlay_toggle.setCheckable(True)
         self.btn_mask_overlay_toggle.setChecked(False)
         self.btn_mask_overlay_toggle.setEnabled(False)
@@ -868,7 +869,7 @@ class CanvasToolsMixin:
 
         # 7. Limpiar Trazos
         self.btn_clear_scribbles = QPushButton("Trazos")
-        self.btn_clear_scribbles.setIcon(get_icon("trash", color="#94a3b8", size=13))
+        self.btn_clear_scribbles.setIcon(get_icon("trash", color=TEXT_SECONDARY, size=13))
         self.btn_clear_scribbles.setCursor(Qt.PointingHandCursor)
         self.btn_clear_scribbles.setToolTip("Borra los trazos dibujados sin eliminar la máscara actual calculada")
         self.btn_clear_scribbles.clicked.connect(self._clear_scribbles)

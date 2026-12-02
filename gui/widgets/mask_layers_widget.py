@@ -32,7 +32,7 @@ from core.mask_layers import (
 
 from gui.theme import (
     BG_PANEL, BORDER_BASE, TEXT_PRIMARY, TEXT_SECONDARY, TEXT_MUTED,
-    TEXT_CYAN, ACCENT_CYAN
+    TEXT_CYAN, ACCENT_CYAN, STATUS_INFO
 )
 from gui.icons import get_icon, get_svg_pixmap
 from gui.widgets.mask_layers import (
@@ -461,12 +461,12 @@ class MaskLayersWidget(QWidget):
         row_header.setSpacing(4)
 
         lbl_pila = QLabel("Pila de Capas")
-        lbl_pila.setStyleSheet("font-size: 11px; font-weight: bold; color: #cbd5e1;")
+        lbl_pila.setStyleSheet(f"font-size: 12px; font-weight: bold; color: {TEXT_PRIMARY};")
         row_header.addWidget(lbl_pila)
         row_header.addStretch(1)
 
         lbl_vista = QLabel("Miniaturas:")
-        lbl_vista.setStyleSheet("font-size: 10px; color: #64748b;")
+        lbl_vista.setStyleSheet(f"font-size: 11px; color: {TEXT_MUTED};")
         row_header.addWidget(lbl_vista)
 
         self.btn_group_size = QButtonGroup(self)
@@ -598,7 +598,7 @@ class MaskLayersWidget(QWidget):
         row_op = QHBoxLayout()
         row_op.addWidget(make_resettable_label(QLabel("Opacidad:"), lambda: self.slider_opacity.setValue(100), "100%"))
         self.lbl_opacity = QLabel("100%")
-        self.lbl_opacity.setStyleSheet("color: #80d8ff; font-weight: bold;")
+        self.lbl_opacity.setStyleSheet(f"color: {STATUS_INFO}; font-weight: bold;")
         row_op.addWidget(self.lbl_opacity)
         self.slider_opacity = QSlider(Qt.Horizontal)
         self.slider_opacity.setRange(0, 100)

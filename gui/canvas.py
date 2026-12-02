@@ -3246,19 +3246,23 @@ class MaskCanvas(QWidget):
         painter.setBrush(QBrush(QColor(20, 35, 55, 130)))
         painter.drawRoundedRect(QRectF(self.rect()).adjusted(6, 6, -6, -6), 8.0, 8.0)
 
+        from gui.icons import get_svg_pixmap
         cw, ch = 270, 42
         cx = (self.width() - cw) / 2
         cy = (self.height() - ch) / 2
         pill_rect = QRectF(cx, cy, cw, ch)
-        painter.setPen(QPen(QColor("#80d8ff"), 1.5))
-        painter.setBrush(QBrush(QColor(16, 26, 38, 235)))
+        painter.setPen(QPen(QColor("#2f81f7"), 1.5))
+        painter.setBrush(QBrush(QColor(26, 26, 30, 235)))
         painter.drawRoundedRect(pill_rect, 6.0, 6.0)
+        icon_pix = get_svg_pixmap("upload", color="#60a5fa", size=16)
+        if not icon_pix.isNull():
+            painter.drawPixmap(int(cx + 14), int(cy + (ch - 16) / 2), icon_pix)
         painter.setPen(QColor("#ffffff"))
         f = painter.font()
         f.setBold(True)
         f.setPointSize(10)
         painter.setFont(f)
-        painter.drawText(pill_rect, Qt.AlignCenter, "📥 Soltar archivo(s) para cargar")
+        painter.drawText(pill_rect.adjusted(26, 0, 0, 0), Qt.AlignCenter, "Soltar archivo(s) para cargar")
         painter.restore()
 
     def dragEnterEvent(self, event) -> None:

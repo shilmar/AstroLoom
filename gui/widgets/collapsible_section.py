@@ -17,12 +17,17 @@ from PySide6.QtCore import Qt, Signal, QSize
 from PySide6.QtGui import QCursor, QFont
 
 from gui.icons import get_svg_pixmap, get_icon, ICON_COLOR_DEFAULT, ICON_COLOR_ACTIVE, ICON_COLOR_MUTED
+from gui.theme import (
+    BG_CARD, BG_CARD_HEADER, BG_INPUT, BG_HOVER, BORDER_BASE, BORDER_HOVER,
+    TEXT_PRIMARY, TEXT_SECONDARY, TEXT_MUTED, ACCENT_COBALT,
+    DOMAIN_SKY, DOMAIN_GROUND, DOMAIN_AI
+)
 
 # Micro-acentos semánticos por dominio fotográfico
-COLOR_DOMAIN_SKY     = "#3B82F6"  # Cielo / Estrellas
-COLOR_DOMAIN_GROUND  = "#D97706"  # Suelo / Paisaje
-COLOR_DOMAIN_AI      = "#8B5CF6"  # Funciones IA (StarNet, Astro-Reveal)
-COLOR_DOMAIN_NEUTRAL = "#A1A1AA"  # Neutro para herramientas fotográficas base
+COLOR_DOMAIN_SKY     = DOMAIN_SKY
+COLOR_DOMAIN_GROUND  = DOMAIN_GROUND
+COLOR_DOMAIN_AI      = DOMAIN_AI
+COLOR_DOMAIN_NEUTRAL = TEXT_SECONDARY
 
 # Mapeo inteligente de palabras clave del título a iconos vectoriales SVG
 SECTION_ICON_KEYWORDS = {
@@ -179,11 +184,17 @@ class CollapsibleSection(QWidget):
         header_layout.addStretch(1)
 
         # Badge / Indicador de estado flotante (ej: '● ON', '● Separadas')
+        self.lbl_badge_icon = QLabel("")
+        self.lbl_badge_icon.setFixedSize(12, 12)
+        self.lbl_badge_icon.setAlignment(Qt.AlignCenter)
+        self.lbl_badge_icon.setVisible(False)
+        header_layout.addWidget(self.lbl_badge_icon)
+
         self.lbl_badge = QLabel("")
         self.lbl_badge.setMaximumWidth(135)
         self.lbl_badge.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Preferred)
         self.lbl_badge.setStyleSheet(
-            f"background-color: #202026; border: 1px solid #2e2e35; border-radius: 4px; "
+            f"background-color: {BG_CARD_HEADER}; border: 1px solid {BORDER_BASE}; border-radius: 4px; "
             f"padding: 2px 6px; font-size: 11px; font-weight: bold; color: {self._domain_color}; margin-right: 4px;"
         )
         self.lbl_badge.setVisible(False)
@@ -360,20 +371,26 @@ class CollapsibleSection(QWidget):
             self.lbl_icon.setPixmap(get_svg_pixmap(detected_icon, color=self._domain_color, size=15))
             self.lbl_icon.setVisible(True)
 
-    def set_status_badge(self, text: str, color: Optional[str] = None) -> None:
+    def set_status_badge(self, text: str, color: Optional[str] = None, icon_name: Optional[str] = None) -> None:
         """Muestra u oculta una insignia de estado en la cabecera con micro-acento semántico."""
         if text:
             badge_color = color if color is not None else self._domain_color
+            if icon_name:
+                self.lbl_badge_icon.setPixmap(get_svg_pixmap(icon_name, color=badge_color, size=11))
+                self.lbl_badge_icon.setVisible(True)
+            else:
+                self.lbl_badge_icon.setVisible(False)
             fm = self.lbl_badge.fontMetrics()
             elided = fm.elidedText(text, Qt.ElideRight, 125)
             self.lbl_badge.setText(elided)
             self.lbl_badge.setToolTip(text)
             self.lbl_badge.setStyleSheet(
-                f"background-color: #202026; border: 1px solid #2e2e35; border-radius: 4px; "
+                f"background-color: {BG_CARD_HEADER}; border: 1px solid {BORDER_BASE}; border-radius: 4px; "
                 f"padding: 2px 6px; font-size: 11px; font-weight: bold; color: {badge_color}; margin-right: 4px;"
             )
             self.lbl_badge.setVisible(True)
         else:
+            self.lbl_badge_icon.setVisible(False)
             self.lbl_badge.setText("")
             self.lbl_badge.setToolTip("")
             self.lbl_badge.setVisible(False)

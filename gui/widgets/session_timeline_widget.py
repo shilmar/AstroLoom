@@ -649,10 +649,10 @@ class SessionTimelineWidget(QWidget):
                 dur_in_m = int(max(0.0, c2 - c1) / 60.0)
                 dur_in_str = f" ({dur_in_m}m)" if dur_in_m > 0 else ""
                 if w_in > 70:
-                    painter.setPen(QColor("#94a3b8"))
+                    painter.setPen(QColor(TEXT_SECONDARY))
                     painter.drawText(rect_in, Qt.AlignCenter, f"C1-C2 ENTRADA{dur_in_str}")
                 elif w_in > 40:
-                    painter.setPen(QColor("#94a3b8"))
+                    painter.setPen(QColor(TEXT_SECONDARY))
                     painter.drawText(rect_in, Qt.AlignCenter, "C1-C2")
 
                 # Contacto C2 (Diamante / Perlas C2) en Franja 1
@@ -683,10 +683,10 @@ class SessionTimelineWidget(QWidget):
                 dur_out_m = int(max(0.0, c4 - c3) / 60.0)
                 dur_out_str = f" ({dur_out_m}m)" if dur_out_m > 0 else ""
                 if w_out > 70:
-                    painter.setPen(QColor("#94a3b8"))
+                    painter.setPen(QColor(TEXT_SECONDARY))
                     painter.drawText(rect_out, Qt.AlignCenter, f"C3-C4 SALIDA{dur_out_str}")
                 elif w_out > 40:
-                    painter.setPen(QColor("#94a3b8"))
+                    painter.setPen(QColor(TEXT_SECONDARY))
                     painter.drawText(rect_out, Qt.AlignCenter, "C3-C4")
             else:
                 # Sin totalidad definida (eclipse parcial)
@@ -699,7 +699,7 @@ class SessionTimelineWidget(QWidget):
                 w_in = max(1.0, x_mid - x_c1)
                 painter.fillRect(QRectF(x_c1, y + h - 2.0, w_in, 2.0), QColor("#2d7ff9"))
                 if w_in > 40:
-                    painter.setPen(QColor("#94a3b8"))
+                    painter.setPen(QColor(TEXT_SECONDARY))
                     painter.drawText(QRectF(x_c1, y, w_in, h - 2.0), Qt.AlignCenter, "C1-MAX")
 
                 painter.fillRect(QRectF(x_mid - 1.0, y, 2.0, h), QColor("#facc15"))
@@ -707,7 +707,7 @@ class SessionTimelineWidget(QWidget):
                 w_out = max(1.0, x_c4 - x_mid)
                 painter.fillRect(QRectF(x_mid, y + h - 2.0, w_out, 2.0), QColor("#ea580c"))
                 if w_out > 40:
-                    painter.setPen(QColor("#94a3b8"))
+                    painter.setPen(QColor(TEXT_SECONDARY))
                     painter.drawText(QRectF(x_mid, y, w_out, h - 2.0), Qt.AlignCenter, "MAX-C4")
         else:
             # Modo Astrofotografía General / Startrails / Meteoros: Barra de Cobertura Nocturna
@@ -721,7 +721,7 @@ class SessionTimelineWidget(QWidget):
                 span_str = ""
 
             painter.setFont(QFont("Segoe UI", 7, QFont.Bold))
-            painter.setPen(QColor("#64748b"))
+            painter.setPen(QColor(TEXT_MUTED))
             title_text = "COBERTURA DE SESIÓN" + span_str
             painter.drawText(QRectF(margin + 6.0, y, usable_w - 12.0, h), Qt.AlignVCenter | Qt.AlignLeft, title_text)
 
@@ -772,7 +772,7 @@ class SessionTimelineWidget(QWidget):
 
         if self.mode == "startrails":
             # Línea base continua
-            painter.setPen(QPen(QColor("#334155"), 1.5))
+            painter.setPen(QPen(QColor(BORDER_BASE), 1.5))
             painter.drawLine(QPointF(margin, y), QPointF(w - margin, y))
 
             for it in self._items:
@@ -802,7 +802,7 @@ class SessionTimelineWidget(QWidget):
                     painter.drawRect(bar_rect)
                 else:
                     # Toma normal incluida: Cian / Cobalt
-                    painter.setBrush(QColor("#38bdf8"))
+                    painter.setBrush(QColor(ACCENT_COBALT))
                     painter.setPen(Qt.NoPen)
                     painter.drawRect(bar_rect)
 
@@ -813,7 +813,7 @@ class SessionTimelineWidget(QWidget):
 
         elif self.mode == "meteors":
             # Línea base continua
-            painter.setPen(QPen(QColor("#334155"), 1))
+            painter.setPen(QPen(QColor(BORDER_BASE), 1))
             painter.drawLine(QPointF(margin, y), QPointF(w - margin, y))
 
             for it in self._items:
@@ -899,7 +899,7 @@ class SessionTimelineWidget(QWidget):
             # =================================================================
             # 1.1. Tallos de 1px con Antialiasing = False (máxima nitidez pixel-perfect)
             painter.setRenderHint(QPainter.Antialiasing, False)
-            painter.setPen(QPen(QColor("#334155"), 1.0))
+            painter.setPen(QPen(QColor(BORDER_BASE), 1.0))
             for it, x, y_top in exc_items:
                 rx = round(x)
                 painter.drawLine(QPointF(rx, y_base), QPointF(rx, y_top))
@@ -907,7 +907,7 @@ class SessionTimelineWidget(QWidget):
             # 1.2. Cabezas circulares con Antialiasing = True (radio 2.2px, diámetro 4.4px)
             painter.setRenderHint(QPainter.Antialiasing, True)
             painter.setPen(Qt.NoPen)
-            painter.setBrush(QColor("#64748b"))
+            painter.setBrush(QColor(TEXT_MUTED))
             for it, x, y_top in exc_items:
                 painter.drawEllipse(QPointF(x, y_top), 2.2, 2.2)
 
@@ -958,7 +958,7 @@ class SessionTimelineWidget(QWidget):
                     painter.setBrush(QColor("#fbbf24"))
                 else:
                     painter.setPen(QPen(QColor("#0284c7"), 1.0))
-                    painter.setBrush(QColor("#38bdf8"))
+                    painter.setBrush(QColor(ACCENT_COBALT))
                 painter.drawEllipse(QPointF(x, y_top), 3.2, 3.2)
 
             # =================================================================
@@ -968,7 +968,7 @@ class SessionTimelineWidget(QWidget):
                 it, x, y_top = cur_item
                 # Tallo destacado de 1.5px
                 painter.setRenderHint(QPainter.Antialiasing, False)
-                painter.setPen(QPen(QColor("#38bdf8"), 1.5))
+                painter.setPen(QPen(QColor(ACCENT_COBALT), 1.5))
                 rx = round(x)
                 painter.drawLine(QPointF(rx, y_base), QPointF(rx, y_top))
 
@@ -978,7 +978,7 @@ class SessionTimelineWidget(QWidget):
                 painter.setBrush(QColor(56, 189, 248, 90))
                 painter.drawEllipse(QPointF(x, y_top), 7.0, 7.0)
 
-                painter.setPen(QPen(QColor("#38bdf8"), 1.5))
+                painter.setPen(QPen(QColor(ACCENT_COBALT), 1.5))
                 painter.setBrush(QColor("#ffffff"))
                 painter.drawEllipse(QPointF(x, y_top), 4.0, 4.0)
 
@@ -1015,7 +1015,7 @@ class SessionTimelineWidget(QWidget):
                     ])
                     painter.drawPolygon(poly)
                 else:
-                    color = QColor("#38bdf8") if not is_cur else QColor("#ffffff")
+                    color = QColor(ACCENT_COBALT) if not is_cur else QColor("#ffffff")
                     painter.setPen(color)
                     painter.setBrush(color)
                     painter.drawEllipse(QPointF(x, y), 2.5, 2.5)
@@ -1034,7 +1034,7 @@ class SessionTimelineWidget(QWidget):
             x = margin + (ratio * (w - 2 * margin))
 
             # Marcas de tiempo de 4px en #64748B
-            painter.setPen(QColor("#64748b"))
+            painter.setPen(QColor(TEXT_MUTED))
             painter.drawLine(QPointF(x, y), QPointF(x, y + 4.0))
 
             try:
@@ -1066,7 +1066,7 @@ class SessionTimelineWidget(QWidget):
 
             # Contactos C1 y C4 en la regla inferior
             if c1_x is not None:
-                painter.setPen(QColor("#38bdf8"))
+                painter.setPen(QColor(ACCENT_COBALT))
                 painter.drawText(QRectF(c1_x - 14.0, y + 3.0, 28.0, 11.0), Qt.AlignCenter, "C1")
             if c4_x is not None:
                 painter.setPen(QColor("#ea580c"))
@@ -1100,7 +1100,7 @@ class SessionTimelineWidget(QWidget):
         x = self._time_to_x(cur_t, w, margin)
 
         # Línea vertical de 2px en cian (#38BDF8) atravesando hasta la regla
-        painter.setPen(QPen(QColor("#38bdf8"), 2.0))
+        painter.setPen(QPen(QColor(ACCENT_COBALT), 2.0))
         painter.drawLine(QPointF(x, 0.0), QPointF(x, h - 3.0))
 
         # Tirador superior triangular de 10x8px en la parte superior de Franja 1
@@ -1109,7 +1109,7 @@ class SessionTimelineWidget(QWidget):
             QPointF(x + 5.0, 0.0),
             QPointF(x, 8.0)
         ])
-        painter.setBrush(QColor("#38bdf8"))
+        painter.setBrush(QColor(ACCENT_COBALT))
         painter.setPen(Qt.NoPen)
         painter.drawPolygon(tri)
 
@@ -1146,7 +1146,7 @@ class SessionTimelineWidget(QWidget):
         thumb_x = margin + (r1 * usable_w)
         thumb_w = max(6.0, (r2 - r1) * usable_w)
 
-        painter.fillRect(QRectF(thumb_x, y_bar, thumb_w, h_bar), QColor("#38bdf8"))
+        painter.fillRect(QRectF(thumb_x, y_bar, thumb_w, h_bar), QColor(ACCENT_COBALT))
 
     # =========================================================================
     # EVENTOS DE RATÓN E INTERACCIÓN

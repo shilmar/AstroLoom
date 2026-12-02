@@ -11,6 +11,11 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt
 from gui.icons import get_svg_pixmap, get_icon
+from gui.theme import (
+    BG_WINDOW, BG_PANEL, BG_CARD, BG_INPUT, BORDER_BASE, BORDER_HOVER,
+    TEXT_PRIMARY, TEXT_SECONDARY, TEXT_MUTED, ACCENT_COBALT,
+    STYLE_SECONDARY_BTN, STYLE_RUN_IDLE, DOMAIN_GROUND, STATUS_WARNING, STATUS_INFO
+)
 from core.mask_layers import (
     BLEND_MODE_NORMAL, BLEND_MODE_SCREEN, BLEND_MODE_LUMINOSITY,
     BLEND_MODE_SOFT_LIGHT, BLEND_MODE_OVERLAY, BLEND_MODE_MULTIPLY
@@ -110,35 +115,6 @@ class CoronalStackDialog(QDialog):
         self.setWindowTitle("Enviar Multicapa Coronal al Revelador")
         self.resize(580, 520)
         self.setModal(True)
-        self.setStyleSheet("""
-            QDialog {
-                background-color: #0f121d;
-                color: #e2e8f0;
-            }
-            QLabel {
-                color: #e2e8f0;
-            }
-            QComboBox, QSpinBox {
-                background-color: #131724;
-                border: 1px solid #273044;
-                border-radius: 4px;
-                color: #f1f5f9;
-                padding: 4px 6px;
-                font-size: 11px;
-            }
-            QComboBox:focus, QSpinBox:focus {
-                border: 1px solid #ffb74d;
-            }
-            QCheckBox {
-                color: #e2e8f0;
-                font-weight: bold;
-                font-size: 12px;
-            }
-            QCheckBox::indicator {
-                width: 16px;
-                height: 16px;
-            }
-        """)
 
         self._row_controls: List[Dict[str, Any]] = []
         self._setup_ui()
@@ -152,18 +128,18 @@ class CoronalStackDialog(QDialog):
         header_row = QHBoxLayout()
         header_row.setSpacing(10)
         lbl_icon = QLabel()
-        lbl_icon.setPixmap(get_svg_pixmap("layers", color="#ffb74d", size=24))
+        lbl_icon.setPixmap(get_svg_pixmap("layers", color=STATUS_WARNING, size=24))
         header_row.addWidget(lbl_icon)
 
         header_text = QVBoxLayout()
         header_text.setSpacing(2)
         lbl_title = QLabel("Composición Multicapa Coronal en el Revelador")
-        lbl_title.setStyleSheet("font-size: 14px; font-weight: bold; color: #ffb74d;")
+        lbl_title.setStyleSheet(f"font-size: 14px; font-weight: bold; color: {TEXT_PRIMARY};")
         lbl_sub = QLabel(
             "Selecciona qué filtros astronómicos calcular y transferir a la pila de capas ráster.\n"
             "La imagen Fondo HDR Base siempre se transfiere en la base con opacidad al 100%."
         )
-        lbl_sub.setStyleSheet("font-size: 11px; color: #94a3b8;")
+        lbl_sub.setStyleSheet(f"font-size: 12px; color: {TEXT_SECONDARY};")
         header_text.addWidget(lbl_title)
         header_text.addWidget(lbl_sub)
         header_row.addLayout(header_text, stretch=1)
@@ -174,19 +150,19 @@ class CoronalStackDialog(QDialog):
         row_quick.setSpacing(8)
         btn_rec = QPushButton("Selección Recomendada")
         btn_rec.setCursor(Qt.PointingHandCursor)
-        btn_rec.setStyleSheet("background: #1e293b; color: #ffb74d; border: 1px solid #334155; padding: 4px 8px; border-radius: 4px; font-size: 11px;")
+        btn_rec.setStyleSheet(STYLE_SECONDARY_BTN)
         btn_rec.clicked.connect(self._select_recommended)
         row_quick.addWidget(btn_rec)
 
         btn_all = QPushButton("Seleccionar Todo")
         btn_all.setCursor(Qt.PointingHandCursor)
-        btn_all.setStyleSheet("background: #1e293b; color: #94a3b8; border: 1px solid #334155; padding: 4px 8px; border-radius: 4px; font-size: 11px;")
+        btn_all.setStyleSheet(STYLE_SECONDARY_BTN)
         btn_all.clicked.connect(self._select_all)
         row_quick.addWidget(btn_all)
 
         btn_none = QPushButton("Desmarcar Todo")
         btn_none.setCursor(Qt.PointingHandCursor)
-        btn_none.setStyleSheet("background: #1e293b; color: #94a3b8; border: 1px solid #334155; padding: 4px 8px; border-radius: 4px; font-size: 11px;")
+        btn_none.setStyleSheet(STYLE_SECONDARY_BTN)
         btn_none.clicked.connect(self._select_none)
         row_quick.addWidget(btn_none)
         row_quick.addStretch()
@@ -195,7 +171,7 @@ class CoronalStackDialog(QDialog):
         # Contenedor con scroll para las capas
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
-        scroll.setStyleSheet("QScrollArea { border: 1px solid #1e293b; border-radius: 6px; background-color: #0b0e17; }")
+        scroll.setStyleSheet(f"QScrollArea {{ border: 1px solid {BORDER_BASE}; border-radius: 6px; background-color: {BG_WINDOW}; }}")
 
         scroll_widget = QWidget()
         scroll_layout = QVBoxLayout(scroll_widget)
@@ -205,13 +181,13 @@ class CoronalStackDialog(QDialog):
         # Crear filas de filtros
         for item in DEFAULT_CORONAL_FILTERS:
             row_frame = QFrame()
-            row_frame.setStyleSheet("""
-                QFrame {
-                    background-color: #131724;
-                    border: 1px solid #1e293b;
+            row_frame.setStyleSheet(f"""
+                QFrame {{
+                    background-color: {BG_CARD};
+                    border: 1px solid {BORDER_BASE};
                     border-radius: 5px;
                     padding: 4px;
-                }
+                }}
             """)
             r_lay = QHBoxLayout(row_frame)
             r_lay.setContentsMargins(8, 6, 8, 6)
@@ -225,7 +201,7 @@ class CoronalStackDialog(QDialog):
             info_col.setSpacing(2)
             info_col.addWidget(chk)
             lbl_desc = QLabel(item["desc"])
-            lbl_desc.setStyleSheet("color: #64748b; font-size: 10px; margin-left: 20px;")
+            lbl_desc.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px; margin-left: 20px; border: none; background: transparent;")
             lbl_desc.setWordWrap(True)
             info_col.addWidget(lbl_desc)
             r_lay.addLayout(info_col, stretch=1)
@@ -273,33 +249,21 @@ class CoronalStackDialog(QDialog):
         btn_box = QHBoxLayout()
         btn_box.setSpacing(10)
 
-        lbl_hint = QLabel("💡 En el Revelador podrás pintar máscaras con pincel en cada capa.")
-        lbl_hint.setStyleSheet("color: #80cbc4; font-size: 11px;")
+        lbl_hint = QLabel("En el Revelador podrás pintar máscaras con pincel en cada capa.")
+        lbl_hint.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
         btn_box.addWidget(lbl_hint)
         btn_box.addStretch()
 
         btn_cancel = QPushButton("Cancelar")
         btn_cancel.setCursor(Qt.PointingHandCursor)
-        btn_cancel.setStyleSheet("background: #1e293b; color: #94a3b8; border: 1px solid #334155; padding: 6px 14px; border-radius: 4px;")
+        btn_cancel.setStyleSheet(STYLE_SECONDARY_BTN)
         btn_cancel.clicked.connect(self.reject)
         btn_box.addWidget(btn_cancel)
 
         btn_accept = QPushButton("Enviar al Revelador")
         btn_accept.setIcon(get_icon("arrow_right", color="#ffffff"))
         btn_accept.setCursor(Qt.PointingHandCursor)
-        btn_accept.setStyleSheet("""
-            QPushButton {
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #d97706, stop:1 #f59e0b);
-                color: #ffffff;
-                font-weight: bold;
-                border: none;
-                padding: 6px 16px;
-                border-radius: 4px;
-            }
-            QPushButton:hover {
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #b45309, stop:1 #d97706);
-            }
-        """)
+        btn_accept.setStyleSheet(STYLE_RUN_IDLE)
         btn_accept.clicked.connect(self.accept)
         btn_box.addWidget(btn_accept)
 

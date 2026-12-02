@@ -368,7 +368,7 @@ class StackerTab(QWidget):
         row_cull_opts.setSpacing(6)
 
         lbl_cull_profile = QLabel("Perfil Óptico:")
-        lbl_cull_profile.setStyleSheet("color: #94a3b8; font-size: 11px; font-weight: 600;")
+        lbl_cull_profile.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px; font-weight: 600;")
         lbl_cull_profile.setToolTip(
             "Criterio óptico para evaluar la redondez y calidad estelar:\n"
             "• Gran Angular: Ignora la coma/aberración natural de las esquinas y mide trepidación en el centro.\n"
