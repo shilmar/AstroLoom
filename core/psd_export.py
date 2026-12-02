@@ -113,6 +113,7 @@ def export_developer_psd(
 
     # 1. Capa Base / Fondo Revelado (Fondo de la pila en Photoshop)
     source_base = base_image if base_image is not None else composite_image
+    base_rgb = _format_rgb(source_base)
     base_name = "01 - Imagen Base Revelada" if (starless_image is not None or clean_mask is not None) else "01 - Imagen Revelada"
     layer_records.append({
         "name": base_name,
@@ -120,59 +121,171 @@ def export_developer_psd(
         "blend_mode": "norm",
         "opacity": 255,
         "visible": True,
-        "rgb": _format_rgb(source_base)
+        "rgb": base_rgb
     })
 
-    # 2. Capa Fondo Nebular (Starless AI) si está disponible (con máscara de cielo nativa vinculada si existe)
-    if starless_image is not None:
-        layer_records.append({
-            "name": "02 - Fondo Starless",
-            "top": 0, "left": 0, "bottom": h, "right": w,
-            "blend_mode": "norm",
-            "opacity": 255,
-            "visible": True,
-            "rgb": _format_rgb(starless_image),
-            "mask": _format_mask(clean_mask)
-        })
+    _SYSTEM_IMG_TYPES = {"image_base", "image_starless", "image_stars", "image_ground"}
+    has_system_img_layers = bool(
+        adjustment_layers and any(getattr(l, "mask_type", None) in _SYSTEM_IMG_TYPES for l in adjustment_layers)
+    )
 
-    # 3. Capa de Estrellas (Stars) con modo Trama (Screen) y máscara de cielo nativa vinculada
-    if stars_image is not None:
-        layer_records.append({
-            "name": "03 - Estrellas (Trama / Screen)",
-            "top": 0, "left": 0, "bottom": h, "right": w,
-            "blend_mode": "scrn",
-            "opacity": 255,
-            "visible": True,
-            "rgb": _format_rgb(stars_image),
-            "mask": _format_mask(clean_mask)
-        })
+    running_canvas = base_rgb.copy()
+    ones_mask = np.ones((h, w), dtype=np.float32)
 
-    # 4. Capa Suelo / Terreno con Máscara de Capa nativa vinculada (Suelo=Blanco, Cielo=Negro)
-    if clean_mask is not None:
-        ground_source = ground_image if ground_image is not None else source_base
-        gnd_layer_name = "04 - Suelo / Paisaje" if starless_image is not None else "02 - Suelo / Paisaje"
-        ground_mask = np.clip(1.0 - clean_mask, 0.0, 1.0)
-        layer_records.append({
-            "name": gnd_layer_name,
-            "top": 0, "left": 0, "bottom": h, "right": w,
-            "blend_mode": "norm",
-            "opacity": 255,
-            "visible": True,
-            "rgb": _format_rgb(ground_source),
-            "mask": _format_mask(ground_mask)
-        })
+    if not has_system_img_layers:
+        # Modo legado/sin capas de sistema en la pila: bloque base fijo 02..04 + capas de usuario encima
+        if starless_image is not None:
+            sl_rgb = _format_rgb(starless_image)
+            sl_mask = _format_mask(clean_mask)
+            layer_records.append({
+                "name": "02 - Fondo Starless",
+                "top": 0, "left": 0, "bottom": h, "right": w,
+                "blend_mode": "norm",
+                "opacity": 255,
+                "visible": True,
+                "rgb": sl_rgb,
+                "mask": sl_mask
+            })
+            if sl_mask is not None:
+                m3 = sl_mask[..., np.newaxis]
+                running_canvas = sl_rgb * m3 + running_canvas * (1.0 - m3)
+            else:
+                running_canvas = sl_rgb.copy()
 
-    # 5. Capas de ajuste locales o capas ráster de usuario adicionales
+        if stars_image is not None:
+            st_rgb = _format_rgb(stars_image)
+            st_mask = _format_mask(clean_mask)
+            layer_records.append({
+                "name": "03 - Estrellas (Trama / Screen)",
+                "top": 0, "left": 0, "bottom": h, "right": w,
+                "blend_mode": "scrn",
+                "opacity": 255,
+                "visible": True,
+                "rgb": st_rgb,
+                "mask": st_mask
+            })
+            st_eff = st_rgb * st_mask[..., np.newaxis] if st_mask is not None else st_rgb
+            running_canvas = 1.0 - (1.0 - running_canvas) * (1.0 - st_eff)
+
+        if clean_mask is not None:
+            ground_source = ground_image if ground_image is not None else source_base
+            gnd_rgb = _format_rgb(ground_source)
+            gnd_layer_name = "04 - Suelo / Paisaje" if starless_image is not None else "02 - Suelo / Paisaje"
+            ground_mask = _format_mask(np.clip(1.0 - clean_mask, 0.0, 1.0))
+            layer_records.append({
+                "name": gnd_layer_name,
+                "top": 0, "left": 0, "bottom": h, "right": w,
+                "blend_mode": "norm",
+                "opacity": 255,
+                "visible": True,
+                "rgb": gnd_rgb,
+                "mask": ground_mask
+            })
+            if ground_mask is not None:
+                gm3 = ground_mask[..., np.newaxis]
+                running_canvas = gnd_rgb * gm3 + running_canvas * (1.0 - gm3)
+
+    # 5. Capas en orden real de pila (UI top-to-bottom -> PSD bottom-to-top)
     if adjustment_layers:
-        user_layers = [
-            l for l in adjustment_layers 
-            if not getattr(l, 'is_system_layer', False)
-        ]
-        n_user = len(user_layers)
+        stack_layers = (
+            list(reversed(adjustment_layers))
+            if has_system_img_layers
+            else [l for l in reversed(adjustment_layers) if not getattr(l, 'is_system_layer', False)]
+        )
+        n_stack = len(stack_layers)
 
-        def _build_adj_record(idx_adj):
-            idx, adj = idx_adj
-            is_raster = getattr(adj, 'mask_type', None) == 'image_raster' or getattr(adj, 'layer_kind', None) == 'image'
+        def _has_local_adj(layer_obj: Any) -> bool:
+            return (
+                abs(float(getattr(layer_obj, 'temp', 0.0))) > 1e-4
+                or abs(float(getattr(layer_obj, 'tint', 0.0))) > 1e-4
+                or abs(float(getattr(layer_obj, 'exposure', 0.0))) > 1e-3
+                or abs(float(getattr(layer_obj, 'contrast', 0.0))) > 1e-3
+                or abs(float(getattr(layer_obj, 'saturation', 1.0)) - 1.0) > 1e-3
+                or abs(float(getattr(layer_obj, 'shadows', 0.0))) > 1e-3
+                or abs(float(getattr(layer_obj, 'highlights', 0.0))) > 1e-3
+                or bool(getattr(layer_obj, 'has_curve', lambda: False)())
+            )
+
+        for finished_idx, adj in enumerate(stack_layers, start=1):
+            mtype = getattr(adj, 'mask_type', None)
+            enabled = bool(getattr(adj, 'enabled', True))
+            opacity = float(np.clip(getattr(adj, 'opacity', 1.0), 0.0, 1.0))
+            op_u8 = int(opacity * 255)
+            layer_name = getattr(adj, 'name', f'Capa {finished_idx}')
+            pct = 72 + int(15 * (finished_idx / max(1, n_stack)))
+            _progress(pct, f"Ajuste {finished_idx}/{n_stack}: {layer_name[:12]}")
+
+            if mtype == 'image_base':
+                continue
+            elif mtype == 'image_starless':
+                if starless_image is None:
+                    continue
+                sl_rgb = _format_rgb(starless_image)
+                if _has_local_adj(adj):
+                    try:
+                        from core.mask_layers import apply_local_adjustments_to_image
+                        sl_rgb = _format_rgb(apply_local_adjustments_to_image(sl_rgb, ones_mask, adj))
+                    except Exception:
+                        pass
+                sl_mask = _format_mask(clean_mask)
+                layer_records.append({
+                    "name": "02 - Fondo Starless",
+                    "top": 0, "left": 0, "bottom": h, "right": w,
+                    "blend_mode": "norm",
+                    "opacity": op_u8,
+                    "visible": enabled,
+                    "rgb": sl_rgb,
+                    "mask": sl_mask
+                })
+                if enabled and opacity > 1e-4:
+                    eff = (sl_mask * opacity)[..., np.newaxis] if sl_mask is not None else opacity
+                    running_canvas = sl_rgb * eff + running_canvas * (1.0 - eff)
+                continue
+            elif mtype == 'image_stars':
+                if stars_image is None:
+                    continue
+                st_rgb = _format_rgb(stars_image)
+                st_mask = _format_mask(clean_mask)
+                layer_records.append({
+                    "name": "03 - Estrellas (Trama / Screen)",
+                    "top": 0, "left": 0, "bottom": h, "right": w,
+                    "blend_mode": "scrn",
+                    "opacity": op_u8,
+                    "visible": enabled,
+                    "rgb": st_rgb,
+                    "mask": st_mask
+                })
+                if enabled and opacity > 1e-4:
+                    st_eff = st_rgb * (st_mask * opacity)[..., np.newaxis] if st_mask is not None else (st_rgb * opacity)
+                    running_canvas = 1.0 - (1.0 - running_canvas) * (1.0 - np.clip(st_eff, 0.0, 1.0))
+                continue
+            elif mtype == 'image_ground':
+                if clean_mask is None:
+                    continue
+                ground_source = ground_image if ground_image is not None else source_base
+                gnd_rgb = _format_rgb(ground_source)
+                if _has_local_adj(adj):
+                    try:
+                        from core.mask_layers import apply_local_adjustments_to_image
+                        gnd_rgb = _format_rgb(apply_local_adjustments_to_image(gnd_rgb, ones_mask, adj))
+                    except Exception:
+                        pass
+                ground_mask = _format_mask(np.clip(1.0 - clean_mask, 0.0, 1.0))
+                layer_records.append({
+                    "name": "04 - Suelo / Paisaje",
+                    "top": 0, "left": 0, "bottom": h, "right": w,
+                    "blend_mode": "norm",
+                    "opacity": op_u8,
+                    "visible": enabled,
+                    "rgb": gnd_rgb,
+                    "mask": ground_mask
+                })
+                if enabled and opacity > 1e-4 and ground_mask is not None:
+                    gm3 = (ground_mask * opacity)[..., np.newaxis]
+                    running_canvas = gnd_rgb * gm3 + running_canvas * (1.0 - gm3)
+                continue
+
+            is_raster = mtype == 'image_raster' or getattr(adj, 'layer_kind', None) == 'image'
             bmask = getattr(adj, 'brush_mask', None)
             if bmask is None:
                 bmask = getattr(adj, 'custom_mask', None)
@@ -186,7 +299,6 @@ def export_developer_psd(
                 if raw_img.shape[:2] != (h, w):
                     raw_img = cv2.resize(raw_img, (w, h), interpolation=cv2.INTER_AREA)
 
-                # Aplicar transformación espacial 2D (offset, escala X/Y, rotación) si no es identidad
                 if not getattr(adj, 'is_transform_identity', lambda: True)():
                     scale_x = max(0.01, float(getattr(adj, 'scale_x', getattr(adj, 'scale', 1.0))))
                     scale_y = max(0.01, float(getattr(adj, 'scale_y', getattr(adj, 'scale', 1.0))))
@@ -215,10 +327,7 @@ def export_developer_psd(
                     pts_dst = cv2.transform(pts.reshape(1, -1, 2), M).reshape(-1, 2)
                     valid_alpha = np.zeros((h, w), dtype=np.float32)
                     cv2.fillConvexPoly(valid_alpha, np.int32(np.round(pts_dst)), 1.0)
-                    if bmask is not None:
-                        bmask = bmask * valid_alpha
-                    else:
-                        bmask = valid_alpha
+                    bmask = bmask * valid_alpha if bmask is not None else valid_alpha
 
                 b_mode = getattr(adj, 'blend_mode', 'normal')
                 psd_mode = {
@@ -230,57 +339,55 @@ def export_developer_psd(
                     "multiply": "mul "
                 }.get(b_mode, "norm")
 
-                return idx, {
-                    "name": f"Ráster - {getattr(adj, 'name', f'Capa {idx+1}')}",
+                r_rgb = _format_rgb(raw_img)
+                r_mask = _format_mask(bmask) if bmask is not None else None
+                layer_records.append({
+                    "name": f"Ráster - {layer_name}",
                     "top": 0, "left": 0, "bottom": h, "right": w,
                     "blend_mode": psd_mode,
-                    "opacity": int(np.clip(getattr(adj, 'opacity', 1.0), 0.0, 1.0) * 255),
-                    "visible": getattr(adj, 'enabled', True),
-                    "rgb": _format_rgb(raw_img),
-                    "mask": _format_mask(bmask) if bmask is not None else None
-                }
-            elif not is_raster and bmask is not None:
-                adj_name = f"Ajuste - {getattr(adj, 'name', f'Capa {idx+1}')}"
+                    "opacity": op_u8,
+                    "visible": enabled,
+                    "rgb": r_rgb,
+                    "mask": r_mask
+                })
+                if enabled and opacity > 1e-4:
+                    eff = (r_mask * opacity)[..., np.newaxis] if r_mask is not None else opacity
+                    running_canvas = r_rgb * eff + running_canvas * (1.0 - eff)
+            elif not is_raster:
+                if bmask is None:
+                    try:
+                        from core.mask_layers import compute_effective_layer_mask
+                        bmask = compute_effective_layer_mask(
+                            adj,
+                            running_canvas,
+                            master_sky_mask=clean_mask,
+                            starless_image=starless_image,
+                            stars_image=stars_image,
+                        )
+                    except Exception:
+                        bmask = None
+                if bmask is None:
+                    continue
                 try:
                     from core.mask_layers import apply_local_adjustments_to_image
-                    ones_mask = np.ones((h, w), dtype=np.float32)
-                    adj_rgb = apply_local_adjustments_to_image(composite_image, ones_mask, adj)
+                    adj_rgb = apply_local_adjustments_to_image(running_canvas, ones_mask, adj)
                 except Exception:
-                    adj_rgb = composite_image
+                    adj_rgb = running_canvas
 
-                return idx, {
-                    "name": adj_name,
+                adj_rgb_fmt = _format_rgb(adj_rgb)
+                adj_mask_fmt = _format_mask(bmask)
+                layer_records.append({
+                    "name": f"Ajuste - {layer_name}",
                     "top": 0, "left": 0, "bottom": h, "right": w,
                     "blend_mode": "norm",
-                    "opacity": int(np.clip(getattr(adj, 'opacity', 1.0), 0.0, 1.0) * 255),
-                    "visible": getattr(adj, 'enabled', True),
-                    "rgb": _format_rgb(adj_rgb),
-                    "mask": _format_mask(bmask)
-                }
-            return idx, None
-
-        if n_user > 1:
-            max_workers = min(4, n_user)
-            with ThreadPoolExecutor(max_workers=max_workers) as executor:
-                futures = {executor.submit(_build_adj_record, (idx, adj)): (idx, adj) for idx, adj in enumerate(user_layers)}
-                finished = 0
-                results = []
-                for fut in as_completed(futures):
-                    finished += 1
-                    idx, rec = fut.result()
-                    if rec is not None:
-                        results.append((idx, rec))
-                    layer_name = getattr(futures[fut][1], 'name', f'Capa {idx+1}')
-                    pct = 72 + int(15 * (finished / max(1, n_user)))
-                    _progress(pct, f"Ajuste {finished}/{n_user}: {layer_name[:12]}")
-                results.sort(key=lambda x: x[0])
-                for _, rec in results:
-                    layer_records.append(rec)
-        else:
-            for idx, adj in enumerate(user_layers):
-                _, rec = _build_adj_record((idx, adj))
-                if rec is not None:
-                    layer_records.append(rec)
+                    "opacity": op_u8,
+                    "visible": enabled,
+                    "rgb": adj_rgb_fmt,
+                    "mask": adj_mask_fmt
+                })
+                if enabled and opacity > 1e-4 and adj_mask_fmt is not None:
+                    am3 = (adj_mask_fmt * opacity)[..., np.newaxis]
+                    running_canvas = adj_rgb_fmt * am3 + running_canvas * (1.0 - am3)
 
     # 6. Capa Cúspide de Referencia: Resultado Revelado Final AstroLoom (Compuesto)
     # Por defecto 'visible=False' para no alterar el revelado interactivo en Photoshop
