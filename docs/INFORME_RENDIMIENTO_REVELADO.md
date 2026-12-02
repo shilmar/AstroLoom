@@ -1,0 +1,136 @@
+# Informe Técnico de Rendimiento, Concurrencia y Memoria — Módulo de Revelado (AstroLoom)
+
+**Fecha de auditoría:** 2026-12-02  
+**Alcance revisado:** `gui/tab_developer.py`, `gui/developer/*`, `gui/canvas.py`, `gui/widgets/mask_layers*`, `gui/dialog_presets.py`, `core/*` asociados al Revelado y kernels Rust `astroloom_rs/src/*`.  
+**Estado de progreso:** Informe base generado previo a la implementación del **Bloque 1 (Desbloqueo del hilo UI Qt)**.
+
+---
+
+## 0. Decisiones de diseño acordadas con el usuario
+
+1. **Exactitud matemática vs fluidez interactiva:** Se permite una ligera variación matemática **únicamente durante el arrastre activo de deslizadores** (*scrubbing*); al soltar el deslizador, confirmar controles y en la exportación final se exige **exactitud matemática completa** (y corregir divergencias de diseño como la del contraste en el fast-path LUT frente al pipeline real).
+2. **Gestión de RAM del historial (`undo_stack`):** Se aprueba mantener una cola acotada en memoria (p. ej. **5–10 pasos recientes**) y **volcar a disco** los pasos pesados más antiguos (o bloques cada 5 pasos) en imágenes de alta resolución.
+3. **Caché de modelos ONNX:**
+   - **StarNet v2:** Mantener `use_cache=False` (descargar sesión tras cada ejecución para liberar VRAM inmediatamente).
+   - **NAFNet Denoise:** Mantener sesión cacheada en memoria (`use_cache=True`) para reutilización rápida entre ajustes de cielo/suelo.
+4. **Prioridad de ejecución:** Atacar primero el **Punto 1: Menor sensación de bloqueo al usuario (Desbloqueo del hilo UI Qt)**.
+
+---
+
+## 1. Línea base cuantitativa (Benchmark sintético 24 MP)
+
+Mediciones realizadas sin modificar el código de producción mediante script diagnóstico aislado (`bench_developer.py`) en CPU de **16 hilos lógicos**, imagen sintética **24 MP (`4000x6000x3`, float32)** y su **preview (`1067x1600x3`)**:
+
+| Escenario / Operación | Preview (`1067x1600`) | Full-Res 24 MP (`4000x6000`) | Notas |
+|---|---:|---:|---|
+| Construcción `ResolutionPyramid` (4 niveles) | — | **10.1 ms** | `303.6 MB` totales (`levels[3]` de `1.90 MB` sin uso) |
+| Pipeline básico (`MTF + WB + Sat + Clarity + Sharp`) | **63.6 ms** | **777.0 ms** | — |
+| Pipeline pesado (`LP + Deconv 16 + Wavelets + Orton + Denoise + Gnd + DustVis`) | **333.3 ms** | **5256.7 ms** | `linear=101.9 / 1281.3`, `stretch=1.3 / 14.0`, `tone=34.4 / 442.5`, `spatial=110.8 / 2153.5`, `comp/dust=84.9 / 1365.4 ms` |
+| Bloqueo síncrono Starless (`auto_stretch + clarity + dehaze + wavelets`) | **37.6 ms** | **471.5 ms** | Ejecutado en hilo UI antes del worker async |
+| Deconvolución R-L (20 iters, Moffat `23x23`, FFT) | **89.6 ms** (`step=20`) vs **164.4 ms** (`step=2`) | — | Tile `1024x1024`: **45.6 ms** vs **95.0 ms** (`2.09x` slowdown), **`max_abs_diff = 0.00e+00`** |
+| Zoom 1:1 (8 tiles `512x512`, `pad=100` → `712x712`, `1.93x` px) | — | **175.0 ms** (`workers=4, cv2=16`) | `workers=1`: **318.3 ms**; `workers=4, cv2=1`: **182.2 ms**; `workers=2, cv2=4`: **231.0 ms** |
+| Zoom 1:1 al cambiar `contrast_starless_val` (8 tiles) | — | **293.4 ms** | Falta de milestones `linear`/`stretch`/`graded` |
+| `apply_parametric_light_pollution` (NumPy puro) | — | **562.9 ms** | `meshgrid`, `exp`, temporales 3D |
+| `visualize_dust_spots` (`GaussianBlur` + `repeat`) | **39.9 ms** | **396.3 ms** | Se ejecuta en Etapa 16 en cada render |
+| PCC `np.median` + MAD en canal G completo | — | **243.3 ms** | Dos ordenaciones completas + copia |
+| 2 copias `uint16` por render de Preview (`_apply_pipeline_on_image`) | **22.36 ms** | — | Ejecutado tras cada render Fit no-scrubbing |
+| `compute_live_histogram` | **1.76 ms** | **1.25 ms** | Muestreo con `step` automático |
+| Guardado `.devloom` (`write_devloom_project_rs`, 4 arrays 24 MP) | — | **700.5 ms** | Archivo `244.0 MB`; **pico WorkingSet `4066.8 MB` (`+2900.0 MB` sobre `1166.8 MB`)** |
+| Lectura `.devloom` (`read_devloom_project_rs`, 4 arrays 24 MP) | — | **491.9 ms** | WorkingSet final `2085.2 MB` |
+| Compositor 5 capas c/ `LAYER_KIND_IMAGE` (24 MP) | — | **402.5 ms** | `_SUBCOMPOSITE_CACHE` retuvo **4 entradas = `1098.6 MB` (`+1464.9 MB` RSS)** |
+| `prepare_starnet_tiles_rs` (`tiles_4d`, 176 tiles `512x512x3`) | — | **73.0 ms** | RAM tensor `528.0 MB` (`upsample=True` 2x ≈ **`2112.0 MB`**) |
+| Divergencia LUT fast-path (`compute_combined_stf_lut`) vs pipeline real | `contrast=+30%`: **`max=0.1984`** | — | `contrast=+60%`: **`max=0.3943`**; `contrast=-40%`: **`max=0.1737`** |
+
+---
+
+## 2. Eje 1 (PRIORIDAD): Menor sensación de bloqueo al usuario (Desbloqueo del hilo UI Qt)
+
+### 2.1. Renderizado en segundo plano bloqueado parcialmente en UI
+- **Subtarea 1A — Composición Starless síncrona previa al envío al worker:**  
+  En `gui/developer/render_engine.py`:
+  - `_compose_active_base(for_export=False)` (líneas ~1262–1290) ejecuta `_process_starless_base` y mezcla estrellas **en el hilo principal de Qt** antes de llamar a `async_pipeline.submit(...)`.
+  - `_request_zoom_100_draft_scrub` (líneas ~1648–1691) también ejecuta `_process_starless_base` en el hilo UI antes de `_apply_pipeline_on_image(..., asynchronous=True)`.
+  - **Impacto:** Bloquea el hilo UI **37.6 ms** (Preview) hasta **471.5 ms** (si opera sobre base completa) en cada recálculo de estrella/starless, además de romper el caché por `id(target_img)`.
+  - **Solución:** Pasar la base cruda / starless / stars y parámetros Starless dentro del paquete del worker (`PipelineWorker`) o pre-componer dentro del hilo worker de `AsyncPipelineManager`, cacheando el resultado con clave de contenido estable y no bloqueando la entrada de eventos Qt.
+
+- **Subtarea 1B — Renders síncronos forzados (`immediate=True` → `synchronous=True`) en interacción de usuario:**  
+  En `gui/developer/render_engine.py` (líneas 1074–1080), `update_stretch_preview(immediate=True)` ejecuta `_do_update_stretch_preview(synchronous=True)` bloqueando la UI durante **63–333+ ms** (o más con deconvolución).  
+  Lugares donde es puramente interactivo y debería **refinar inmediatamente en segundo plano** (`async` sin esperar `throttle` ni bloquear Qt):
+  - `gui/developer/history_presets.py`: `_on_slider_interaction_finished` (línea 493) y `_on_control_committed` (línea 506).
+  - `gui/developer/canvas_tools.py`: `_on_canvas_gradient_drag_finished` (línea 2413).
+  - Controles de máscara / vista de capa / toggles rápidos que no requieren retorno síncrono bloqueante (a diferencia de exportaciones o tests unitarios que esperan el buffer síncronamente).
+
+### 2.2. Cálculos por tick en paneles de Máscaras y Miniaturas
+- **Subtarea 1C — Histograma y miniaturas locales de capa en hilo UI:**  
+  - `gui/widgets/mask_layers/local_adjustments_panel.py` (líneas 371–405): `_on_adj_ev_changed`, `_on_adj_contrast_changed`, `_on_adj_shadows_changed`, `_on_adj_highlights_changed` invocan síncronamente `self.update_active_layer_histogram()` → `_get_layer_image_for_histogram(layer)` (`gui/developer/canvas_tools.py:1656-1691`), ejecutando `get_canvas_below_layer` + `compute_effective_layer_mask` + `apply_pre_curve_adjustments` sobre `preview_proxy` (`1600 px`) en cada movimiento del slider antes siquiera de encolar el render del lienzo.
+  - `gui/widgets/mask_layers/layer_thumbnails.py` (líneas 277–286): `get_layer_thumbnail_pixmap` para capas de ajuste evalúa `compute_effective_layer_mask` a resolución de `preview_proxy` completa para terminar reduciendo la máscara a `42–75 px` (`THUMB_SPECS`).
+  - **Solución:** Para el histograma de capa (`compute_live_histogram` ya muestrea a ~65k píxeles), operar sobre una muestra reescalada máx `256–320 px` + pequeño debounce; para miniaturas de máscara algorítmicas (Luminancia, Color HSV, Gradientes, Suelo/Cielo), reducir primero las entradas al tamaño de miniatura (`2x` para nitidez) antes de llamar a `compute_effective_layer_mask`.
+
+### 2.3. Acciones pesadas full-res ejecutadas síncronamente en hilo UI
+- **Subtarea 1D — Desacoplamiento a `QRunnable` / `QThread` con progreso y cancelación:**
+  - **Horizonte IA / revelado rápido:** `start_astro_reveal` (`gui/developer/ai_workers_controller.py:857-952`), `_run_horizon_developer` (`gui/developer/canvas_tools.py:1264-1276`), `_detect_horizon_from_image` (`gui/widgets/mask_layers/mask_definition_panels.py:835-853`). Corren `detect_sky_mask_ai` (con `fast_guided_filter` y `_recover_fine_foliage` full-res) en el hilo UI.
+  - **Auto-Stretch Starless, PSF y ABE/RBF:** `on_auto_stretch_starless_requested` (`ai_workers_controller.py:668-676`), `on_auto_detect_psf_clicked` (`ai_workers_controller.py:754-758`), `on_extract_background_clicked` / `on_auto_abe_clicked` (`ai_workers_controller.py:1069-1165`).
+  - **Herramientas de lienzo full-res:** `_apply_crop` Lanczos4 multi-array (`canvas_tools.py:456-495`) y `_compute_mask_from_scribbles` (`canvas_tools.py:1028-1034`).
+  - **Exportación e IO de proyecto:** `export_image`, `export_psd`, `_do_save_project` y `load_project` (`gui/developer/io_project_manager.py:579-759, 899-1177`). Hoy usan `QCoreApplication.processEvents()`, congelando el hilo durante segundos cuando el pipeline full-res (`~5.2 s`) o `write_devloom_project_rs` (`~0.7 s`) se ejecuta.
+  - **Galería de Presets:** `PresetManagerDialog.__init__` (`gui/dialog_presets.py:495-566`) renderiza síncronamente todas las miniaturas al abrir el diálogo modal.
+
+---
+
+## 3. Eje 2: Tiempo de ejecución y exactitud matemática
+
+1. **Deconvolución R-L (`core/deconvolution.py:240-260`, `astroloom_rs/src/deconv.rs:179-318, 502-565`):**
+   - `abort_flag` fuerza `step=2`, recreando `Fft2dConvolver::new` (planes FFT + PSF FFT) 10 veces para 20 iteraciones (**1.84x–2.09x** más lento, diferencia **`0.00e+00`**).
+   - Copias de entrada en líneas 502–551 ocurren bajo Python GIL (`py.allow_threads` empieza en línea 553).
+   - Asignación de vectores `scratch` por fila/columna dentro de `for_each` en `Fft2dConvolver`.
+   - **Mejora:** Pasar un flag atómico / callback por lote dentro de Rust reutilizando un único `Fft2dConvolver` y pre-alocar `scratch` por hilo (`map_init` / TLS).
+
+2. **Invalidación por `id(target_img)` y milestones en Preview/Tiles:**
+   - `gui/developer/render_engine.py:616-617`: `key_pre_lp` usa `id(target_img)`. Cada ajuste de Starless o `stars_val` invalida todo el caché `PipelineBufferCache` aguas abajo.
+   - `gui/developer/render_engine.py:908-911, 1018-1021`: dos conversiones `uint16` completas en cada render Fit no-scrubbing (**22.36 ms**) además de duplicar buffers en 11 atributos espejo de instancia.
+   - `gui/developer/tile_engine.py:438-445`: `render_single_tile` solo consulta milestones `spatial` y `stars`; cambiar contraste, curvas o estirado en Zoom 1:1 recalcula todo desde `linear` (**293.4 ms** medidos para 8 tiles al mover contraste).
+   - `gui/developer/tile_engine.py:186-201`: `pad_margin` escala hasta `256 px`, convirtiendo un tile `512x512` en `1024x1024` (**4.00x** píxeles) y reduciendo la capacidad de `milestone_max_bytes` (`192 MB`) a ~15 tiles `spatial`.
+
+3. **Kernels pendientes de optimización en Python / Rust:**
+   - `core/light_pollution.py:80-169` (`562.9 ms` a 24 MP): evaluar un kernel Rust fusionado (o reuso de malla / evaluador en 1 pasada).
+   - `core/dust.py:436-465` (`396.3 ms` a 24 MP): `visualize_dust_spots` re-ejecuta un blur gaussiano enorme en cada evaluación; cachear `(luma - blurred)` independientemente del `threshold`.
+   - `core/pcc.py:35-40` (`243.3 ms` a 24 MP): reemplazar las dos medianas completas de todo el canal G por submuestreo estratificado o `select_nth_unstable` en Rust (para estimación de ruido de fondo en PCC).
+   - `gui/developer/pipeline_stages.py:503-575`: corregir doble aplicación de Orton cuando `mask_layers=None` (`apply_mask_layers=False` en exportación PSD `_render_starless`).
+   - `gui/developer/pipeline_stages.py:656-706`: compartir luminancia 2D entre `compute_edge_mask`, `apply_unsharp_mask` y `realce_multiescala_ondiculas`.
+   - `astroloom_rs/src/developer.rs:323-396` y `spatial_filters.rs:186-309`: paralelizar conteos/muestreos/transposiciones y mover fuera del GIL en `auto_stretch_adaptive_starless_rs`.
+
+4. **Corrección matemática en `core/display_transfer.py`:**
+   - Alinear `compute_combined_stf_lut` (que usa `np.tan` con pivote `0.5`) con la sigmoide normalizada con pivote `0.35` de `adjust_contrast_masked_rs` / `adjust_contrast`, eliminando el salto visual de hasta **`0.394`** al soltar el deslizador de contraste. (Durante el arrastre el usuario acepta ligera variación si se usa LUT 16-bit, pero usar la fórmula exacta en LUT 1D cuesta idéntico tiempo).
+
+---
+
+## 4. Eje 3: Paralelización (CPU, GPU/ONNX y Exportación)
+
+1. **Batching en ONNX (`core/starnet_onnx.py` y `core/ai_denoise.py`):** Evaluar inferencia por micro-lotes (si el grafo soporta `batch > 1`) o solapamiento de preparación/acumulación con inferencia DirectML para reducir sobrecoste de 176–704 llamadas síncronas `batch=1`.
+2. **Deconvolución RGB (`core/deconvolution.py:262-265`):** Paralelizar canales R/G/B si se reutiliza el plan FFT en Rust cuando `luminance_only=False`.
+3. **Exportación PSD (`gui/developer/io_project_manager.py:620-735`):** Evitar lanzar 4 pipelines full-res totalmente independientes sin caché compartida (`is_preview=False` desactiva `buffer_cache`), compartiendo las etapas comunes `linear`/`stretch`/`graded`.
+
+---
+
+## 5. Eje 4: Reducción del consumo de RAM
+
+1. **`_SUBCOMPOSITE_CACHE` y `_REFINED_MASK_CACHE` (`core/mask_layers.py:1337-1435`):**  
+   Añadir límite estricto en **bytes** (`LRU` con `move_to_end`) y clave segura (evitando `id(composite_image)` por colisión tras GC); desactivar o evictar inmediatamente al finalizar exportaciones full-res. (Evita retener **~1.1 GB** por cada render multicapa de 24 MP).
+2. **`undo_stack` híbrido RAM + Disco (`gui/developer/history_presets.py`):**  
+   Mantener **5–10 snapshots pesados recientes en RAM** y serializar/descargar a almacenamiento temporal los pasos anteriores para evitar crecimientos de 4–10+ GB en sesiones largas a 24–60 MP.
+3. **Streaming en `.devloom` (`astroloom_rs/src/project_codec.rs`):**  
+   Limitar concurrencia de codificación/decodificación PNG por lotes acotados (p. ej. 1–2 arrays en paralelo o streaming al `ZipWriter`) para eliminar el pico observado de **`+2900 MB`** al guardar 4 capas 24 MP.
+4. **Streaming de bloques en StarNet ONNX (`core/starnet_onnx.py`):**  
+   Evitar construir el tensor completo `tiles_4d` (`528 MB` a 24 MP 1x; **`~2.1 GB`** con `upsample=True` 2x) procesando ventanas en chunks de 8–16 teselas directo hacia el acumulador.
+5. **Máscaras 2D nativas y eliminación de copias:**  
+   Evitar expandir máscaras `(H, W)` a `(H, W, 3)` (`+183 MB` por copia a 24 MP), aplicar *copy-on-write* para `raw_linear_starless` hasta que se estire (`ai_workers_controller.py:162`), suprimir caches espejo redundantes en `render_engine.py`, y bajar `ResolutionPyramid` a `max_levels=3`.
+
+---
+
+## 6. Plan de ataque inmediato: Bloque 1 (Desbloqueo del hilo UI Qt)
+
+| Subtarea | Objetivo concreto | Archivos principales | Estado |
+|---|---|---|---|
+| **1A** | Mover `_process_starless_base` / composición base fuera del hilo UI dentro del worker asíncrono (`_do_update_stretch_preview(synchronous=False)` y scrub zoom) con clave estable | `gui/developer/render_engine.py`, `gui/developer/async_worker.py` | Pendiente |
+| **1B** | Sustituir renders síncronos (`immediate=True`) tras soltar sliders / confirmar gradientes o controles por refinamiento asíncrono sin retardo de throttle | `gui/developer/render_engine.py`, `gui/developer/history_presets.py`, `gui/developer/canvas_tools.py`, `gui/developer/layer_sync_bridge.py` | Pendiente |
+| **1C** | Desacoplar histograma activo de capa (`local_adjustments_panel` / `_get_layer_image_for_histogram`) usando muestra reducida + debounce, y generar miniaturas de máscaras algorítmicas sobre proxies reducidos | `gui/widgets/mask_layers/local_adjustments_panel.py`, `gui/widgets/mask_layers/layer_thumbnails.py`, `gui/developer/canvas_tools.py` | Pendiente |
+| **1D** | Mover acciones bloqueantes de UI (Horizonte IA, Auto-Stretch Starless, PSF, ABE/RBF, Escribbles/Crop, Export/Save/Load `.devloom`, miniaturas de `PresetManagerDialog`) a workers en segundo plano | `gui/developer/ai_workers_controller.py`, `gui/developer/io_project_manager.py`, `gui/developer/canvas_tools.py`, `gui/dialog_presets.py` | Pendiente |
