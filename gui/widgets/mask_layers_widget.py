@@ -135,6 +135,7 @@ class MaskLayersWidget(QWidget):
 
         self._setup_ui()
         self._connect_all_slider_interactions()
+        self._update_list_and_props_state()
 
     def set_getters(
         self,
