@@ -57,7 +57,7 @@ def test_subtask_1a_async_starless_runs_off_ui_thread_and_matches_sync(qapp):
     tab.image_32bit = np.clip(sl + st, 0.0, 1.0).astype(np.float32)
     tab.image_starless = sl
     tab.image_stars = st
-    tab.clarity_starless_val = 0.25
+    tab.texture_clarity_starless_val = 0.25
     tab._generate_preview_proxy()
 
     # Referencia síncrona exacta
@@ -91,7 +91,7 @@ def test_subtask_1a_view_layer_stars_skips_starless_processing(qapp):
     tab.image_32bit = np.full((64, 64, 3), 0.3, dtype=np.float32)
     tab.image_starless = np.full((64, 64, 3), 0.2, dtype=np.float32)
     tab.image_stars = np.full((64, 64, 3), 0.1, dtype=np.float32)
-    tab.clarity_starless_val = 0.4
+    tab.texture_clarity_starless_val = 0.4
     tab._generate_preview_proxy()
     tab.view_layer_mode = 2
 

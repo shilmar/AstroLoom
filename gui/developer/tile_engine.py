@@ -21,7 +21,6 @@ from PySide6.QtCore import QObject, QRunnable, QThread, QThreadPool, QTimer, Qt,
 
 from core.orton import apply_astronomical_orton
 from core.stretch import (
-    apply_clarity,
     apply_dehaze,
     apply_ghs_stretch,
     descomponer_ondiculas,
@@ -229,10 +228,8 @@ def compute_tile_pad_margin(
             margin = max(margin, int(min(64, max(24, round(3.0 * fwhm + 12)))))
 
         has_local_spatial = (
-            abs(float(sp.get("clarity_starless_val", 0.0))) > 1e-4
-            or abs(float(sp.get("texture_clarity_starless_val", 0.0))) > 1e-4
+            abs(float(sp.get("texture_clarity_starless_val", 0.0))) > 1e-4
             or float(sp.get("denoise_strength", 0.0)) > 1e-4
-            or abs(float(getattr(state, "clarity_val", 0))) > 1e-2
             or abs(float(getattr(state, "texture_clarity_val", 0))) > 1e-2
             or abs(float(getattr(state, "sharp_amount", 0))) > 1e-2
             or float(getattr(state, "usm_amount", 0)) > 1e-2
@@ -254,7 +251,7 @@ def compute_tile_pad_margin(
                 if not getattr(l, "enabled", True):
                     continue
                 if (
-                    abs(float(getattr(l, "clarity", 0.0))) > 1e-4
+                    abs(float(getattr(l, "texture_clarity", 0.0))) > 1e-4
                     or abs(float(getattr(l, "structure", 0.0))) > 1e-4
                     or float(getattr(l, "mask_blur", 0.0)) > 1e-2
                     or float(getattr(l, "feather", 0.0)) > 1e-2
@@ -462,7 +459,6 @@ def _process_starless_tile(
     """Thread-safe starless linear preprocessing on a single padded tile."""
     sp = ctx.starless_params
     denoise_s = float(sp.get("denoise_strength", 0.0))
-    clarity_v = float(sp.get("clarity_starless_val", 0.0))
     tex_clarity_v = float(sp.get("texture_clarity_starless_val", 0.0))
     dehaze_v = float(sp.get("dehaze_starless_val", 0.0))
     ond_est = float(sp.get("multiescala_estructura", 0.0))
@@ -471,7 +467,6 @@ def _process_starless_tile(
 
     if (
         denoise_s <= 1e-4
-        and abs(clarity_v) <= 1e-4
         and abs(tex_clarity_v) <= 1e-4
         and abs(dehaze_v) <= 1e-4
         and abs(ond_est) <= 1e-4
@@ -507,11 +502,7 @@ def _process_starless_tile(
             )
         proc = (denoised * mask_3d) + (proc * (1.0 - mask_3d)) if mask_3d is not None else denoised
 
-    # 2. Clarity, Texture Clarity, Dehaze (with global ref_dim & airlight for zero tile seams)
-    if abs(clarity_v) > 1e-4:
-        clarified = apply_clarity(proc, strength=clarity_v, ref_min_dim=ref_dim)
-        proc = (clarified * mask_3d) + (proc * (1.0 - mask_3d)) if mask_3d is not None else clarified
-
+    # 2. Texture Clarity & Dehaze (with global airlight for zero tile seams)
     from gui.developer.pipeline_stages import compute_scale_vs_fit
     tile_fit_scale = compute_scale_vs_fit(proc.shape[1], ctx.full_shape, crop_rect)
 

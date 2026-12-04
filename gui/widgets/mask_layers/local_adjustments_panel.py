@@ -120,15 +120,6 @@ class LocalAdjustmentsPanel(QGroupBox):
         self.row_adj_highlights.sliderReleased.connect(self.slider_released.emit)
         adj_layout.addWidget(self.row_adj_highlights)
 
-        # Claridad Clásica (Gauss)
-        self.row_adj_clarity = PrecisionSliderRow("Claridad (Gauss):", -200, 200, 0, scale=100.0, decimals=2, force_sign=True, label_width=115)
-        self.slider_adj_clarity = self.row_adj_clarity.slider
-        self.lbl_adj_clarity = self.row_adj_clarity.lbl_value
-        self.slider_adj_clarity.valueChanged.connect(self._on_adj_clarity_changed)
-        self.row_adj_clarity.sliderReleased.connect(self.slider_released.emit)
-        self.row_adj_clarity.setToolTip("Claridad clásica de frecuencias medias basada en paso alto gaussiano.")
-        adj_layout.addWidget(self.row_adj_clarity)
-
         # Claridad Textura (Seti Astro)
         self.row_adj_texture_clarity = PrecisionSliderRow("Claridad Textura:", -200, 200, 0, scale=100.0, decimals=2, force_sign=True, label_width=115)
         self.slider_adj_texture_clarity = self.row_adj_texture_clarity.slider
@@ -284,14 +275,10 @@ class LocalAdjustmentsPanel(QGroupBox):
         self.slider_adj_highlights.setValue(int(round(getattr(layer, 'highlights', 0.0) * 100)))
         self.lbl_adj_highlights.setText(f"{layer.highlights:+.2f}")
 
-        self.slider_adj_clarity.setValue(int(round(getattr(layer, 'clarity', 0.0) * 100)))
-        self.lbl_adj_clarity.setText(f"{getattr(layer, 'clarity', 0.0):+.2f}")
-
         self.slider_adj_texture_clarity.setValue(int(round(getattr(layer, 'texture_clarity', 0.0) * 100)))
         self.lbl_adj_texture_clarity.setText(f"{getattr(layer, 'texture_clarity', 0.0):+.2f}")
 
         hide_adj_clarity = (is_stars or is_starless)
-        self.row_adj_clarity.setVisible(not hide_adj_clarity)
         self.row_adj_texture_clarity.setVisible(not hide_adj_clarity)
 
         self.slider_adj_sat.setValue(int(round(getattr(layer, 'saturation', 1.0) * 100)))
@@ -413,15 +400,6 @@ class LocalAdjustmentsPanel(QGroupBox):
         if layer:
             layer.highlights = val / 100.0
             self.lbl_adj_highlights.setText(f"{layer.highlights:+.2f}")
-            self._schedule_histogram_update()
-            self.adjustments_changed.emit()
-
-    def _on_adj_clarity_changed(self, val: int) -> None:
-        if self._updating_ui: return
-        layer = self.get_selected_layer()
-        if layer:
-            layer.clarity = val / 100.0
-            self.lbl_adj_clarity.setText(f"{layer.clarity:+.2f}")
             self._schedule_histogram_update()
             self.adjustments_changed.emit()
 
@@ -634,7 +612,6 @@ class LocalAdjustmentsPanel(QGroupBox):
         layer.saturation = 1.0
         layer.temp = 0.0
         layer.tint = 0.0
-        layer.clarity = 0.0
         layer.texture_clarity = 0.0
         layer.sharp_amount = 0.0
         layer.sharp_radius = 1.0
@@ -655,8 +632,6 @@ class LocalAdjustmentsPanel(QGroupBox):
         self.lbl_adj_shadows.setText("+0.00")
         self.slider_adj_highlights.setValue(0)
         self.lbl_adj_highlights.setText("+0.00")
-        self.slider_adj_clarity.setValue(0)
-        self.lbl_adj_clarity.setText("+0.00")
         self.slider_adj_texture_clarity.setValue(0)
         self.lbl_adj_texture_clarity.setText("+0.00")
         self.slider_adj_sat.setValue(100)

@@ -51,7 +51,6 @@ from core.stretch import (
     extract_background_polynomial,
     adjust_vibrance, 
     adjust_contrast, 
-    apply_clarity,
     apply_dehaze,
     apply_curve_lut,
     apply_hue_vs_sat_curve,
@@ -211,7 +210,6 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
         self._cached_psf: Optional[np.ndarray] = None
         self._cached_psf_key: tuple = ()
 
-        self.clarity_starless_val = 0.0
         self.texture_clarity_starless_val = 0.0
         self.dehaze_starless_val = 0.0
         
@@ -786,8 +784,6 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
         self.combo_layer = self.panel_starnet.combo_layer
         self.slider_stars = self.panel_starnet.slider_stars
         self.lbl_stars = self.panel_starnet.lbl_stars
-        self.slider_clarity = self.panel_starnet.slider_clarity
-        self.lbl_clarity = self.panel_starnet.lbl_clarity
         self.slider_texture_clarity = self.panel_starnet.slider_texture_clarity
         self.lbl_texture_clarity = self.panel_starnet.lbl_texture_clarity
         self.slider_dehaze = self.panel_starnet.slider_dehaze
@@ -843,7 +839,6 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
         self.panel_starnet.run_ai_denoise_requested.connect(self.on_run_ai_denoise_requested)
         self.combo_layer.currentIndexChanged.connect(self.on_layer_mode_changed)
         self.slider_stars.valueChanged.connect(self.on_stars_slider_changed)
-        self.slider_clarity.valueChanged.connect(self.on_clarity_changed)
         self.slider_texture_clarity.valueChanged.connect(self.on_texture_clarity_changed)
         self.slider_dehaze.valueChanged.connect(self.on_dehaze_changed)
         self.slider_ond_est.valueChanged.connect(self.on_ond_estructura_changed)
@@ -964,7 +959,6 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
         self.mask_layers_widget.stars_diff_color_boost_changed.connect(self._on_mask_widget_stars_diff_color)
         self.mask_layers_widget.stars_diff_mode_changed.connect(self._on_mask_widget_stars_diff_mode)
         self.mask_layers_widget.stars_reset_requested.connect(self.reset_stars_intensity)
-        self.mask_layers_widget.starless_clarity_changed.connect(self._on_mask_widget_sl_clarity)
         self.mask_layers_widget.starless_texture_clarity_changed.connect(self._on_mask_widget_sl_texture_clarity)
         self.mask_layers_widget.starless_dehaze_changed.connect(self._on_mask_widget_sl_dehaze)
         self.mask_layers_widget.starless_ond_est_changed.connect(self._on_mask_widget_sl_ond_est)
@@ -991,7 +985,6 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
             diff_mode_idx=self.combo_star_diff_mode.currentIndex()
         )
         self.mask_layers_widget.set_starless_tone_values(
-            self.slider_clarity.value(),
             self.slider_dehaze.value(),
             self.slider_ond_est.value(),
             self.slider_ond_bg.value(),
@@ -1426,7 +1419,6 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
 
         if hasattr(self, 'mask_layers_widget'):
             self.mask_layers_widget.set_starless_tone_values(
-                self.slider_clarity.value(),
                 self.slider_dehaze.value(),
                 self.slider_ond_est.value(),
                 self.slider_ond_bg.value(),
@@ -1482,21 +1474,9 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
         self.lbl_contrast_starless.setText(f"{self.contrast_starless_val:+.2f}")
         if hasattr(self, 'mask_layers_widget'):
             self.mask_layers_widget.set_starless_tone_values(
-                self.slider_clarity.value(), self.slider_dehaze.value(),
+                self.slider_dehaze.value(),
                 self.slider_ond_est.value(), self.slider_ond_bg.value(),
                 val, self.slider_denoise.value()
-            )
-        self.update_stretch_preview()
-        
-    def on_clarity_changed(self, val: int):
-        self.clarity_starless_val = val / 100.0
-        self.lbl_clarity.setText(f"{self.clarity_starless_val:+.2f}")
-        if hasattr(self, 'mask_layers_widget'):
-            self.mask_layers_widget.set_starless_tone_values(
-                val, self.slider_dehaze.value(),
-                self.slider_ond_est.value(), self.slider_ond_bg.value(),
-                self.slider_contrast_starless.value(), self.slider_denoise.value(),
-                texture_clarity=self.slider_texture_clarity.value()
             )
         self.update_stretch_preview()
 
@@ -1505,7 +1485,7 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
         self.lbl_texture_clarity.setText(f"{self.texture_clarity_starless_val:+.2f}")
         if hasattr(self, 'mask_layers_widget'):
             self.mask_layers_widget.set_starless_tone_values(
-                self.slider_clarity.value(), self.slider_dehaze.value(),
+                self.slider_dehaze.value(),
                 self.slider_ond_est.value(), self.slider_ond_bg.value(),
                 self.slider_contrast_starless.value(), self.slider_denoise.value(),
                 texture_clarity=val
@@ -1517,7 +1497,7 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
         self.lbl_dehaze.setText(f"{self.dehaze_starless_val:+.2f}")
         if hasattr(self, 'mask_layers_widget'):
             self.mask_layers_widget.set_starless_tone_values(
-                self.slider_clarity.value(), val,
+                val,
                 self.slider_ond_est.value(), self.slider_ond_bg.value(),
                 self.slider_contrast_starless.value(), self.slider_denoise.value()
             )
@@ -1528,7 +1508,7 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
         self.lbl_denoise.setText(f"{val}%")
         if hasattr(self, 'mask_layers_widget'):
             self.mask_layers_widget.set_starless_tone_values(
-                self.slider_clarity.value(), self.slider_dehaze.value(),
+                self.slider_dehaze.value(),
                 self.slider_ond_est.value(), self.slider_ond_bg.value(),
                 self.slider_contrast_starless.value(), val,
                 self.slider_orton.value(), self.slider_orton_radius.value(), self.slider_orton_threshold.value(),
@@ -1545,7 +1525,7 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
             self.lbl_denoise_color.setText(f"{val}%")
         if hasattr(self, 'mask_layers_widget'):
             self.mask_layers_widget.set_starless_tone_values(
-                self.slider_clarity.value(), self.slider_dehaze.value(),
+                self.slider_dehaze.value(),
                 self.slider_ond_est.value(), self.slider_ond_bg.value(),
                 self.slider_contrast_starless.value(), self.slider_denoise.value(),
                 self.slider_orton.value(), self.slider_orton_radius.value(), self.slider_orton_threshold.value(),
@@ -1561,7 +1541,7 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
             self.lbl_denoise_mask.setText(f"{val}%")
         if hasattr(self, 'mask_layers_widget'):
             self.mask_layers_widget.set_starless_tone_values(
-                self.slider_clarity.value(), self.slider_dehaze.value(),
+                self.slider_dehaze.value(),
                 self.slider_ond_est.value(), self.slider_ond_bg.value(),
                 self.slider_contrast_starless.value(), self.slider_denoise.value(),
                 self.slider_orton.value(), self.slider_orton_radius.value(), self.slider_orton_threshold.value(),
@@ -1591,7 +1571,6 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
                 self.panel_sharpening.row_ond_est.slider.blockSignals(False)
         if hasattr(self, 'mask_layers_widget'):
             self.mask_layers_widget.set_starless_tone_values(
-                self.slider_clarity.value() if hasattr(self, 'slider_clarity') else 0,
                 self.slider_dehaze.value() if hasattr(self, 'slider_dehaze') else 0,
                 val,
                 self.slider_ond_bg.value() if hasattr(self, 'slider_ond_bg') else 0,
@@ -1615,7 +1594,6 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
                 self.panel_sharpening.row_ond_bg.slider.blockSignals(False)
         if hasattr(self, 'mask_layers_widget'):
             self.mask_layers_widget.set_starless_tone_values(
-                self.slider_clarity.value() if hasattr(self, 'slider_clarity') else 0,
                 self.slider_dehaze.value() if hasattr(self, 'slider_dehaze') else 0,
                 self.slider_ond_est.value() if hasattr(self, 'slider_ond_est') else 0,
                 val,

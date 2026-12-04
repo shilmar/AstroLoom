@@ -406,7 +406,6 @@ class MaskLayer:
     saturation: float = 1.0         # 0.00x a 2.50x
     temp: float = 0.0               # -1.0000 a +1.0000 (factor de balance cálido/frío)
     tint: float = 0.0               # -1.0000 a +1.0000 (factor de balance verde/magenta)
-    clarity: float = 0.0            # -2.00 a +2.00 (Claridad clásica basada en paso alto)
     texture_clarity: float = 0.0    # -2.00 a +2.00 (Claridad de textura bilateral Seti Astro)
 
     # Máscara de Enfoque y Nitidez (USM con detección de bordes)
@@ -438,9 +437,14 @@ class MaskLayer:
     custom_mask: Optional[np.ndarray] = None
 
     @property
+    def supports_layer_mask(self) -> bool:
+        """Indica si una capa de imagen admite máscara espacial opcional (doble miniatura y pincel)."""
+        return self.mask_type in (MASK_TYPE_IMAGE_RASTER, MASK_TYPE_IMAGE_STARS)
+
+    @property
     def supports_brush(self) -> bool:
         """Determina si la capa admite trazos de pincel interactivo para definir su máscara espacial."""
-        return self.mask_type in (MASK_TYPE_BRUSH, MASK_TYPE_IMAGE_RASTER)
+        return self.mask_type == MASK_TYPE_BRUSH or self.supports_layer_mask
 
     @property
     def is_raster_image(self) -> bool:
@@ -712,7 +716,7 @@ def compute_layer_mask(
     if layer.mask_type == MASK_TYPE_BRUSH:
         m = _eval_brush_mask(default_one=False)
 
-    elif layer.mask_type == MASK_TYPE_IMAGE_RASTER:
+    elif layer.mask_type in (MASK_TYPE_IMAGE_RASTER, MASK_TYPE_IMAGE_STARS):
         m = _eval_brush_mask(default_one=True)
 
     elif layer.mask_type == MASK_TYPE_GROUND:
@@ -1061,7 +1065,6 @@ def apply_local_adjustments_to_image(
                abs(layer.highlights) > 1e-3 or abs(layer.contrast) > 1e-3 or 
                abs(layer.saturation - 1.0) > 1e-3 or not layer.is_curve_identity() or
                getattr(layer, 'sharp_amount', 0.0) > 1e-4 or
-               abs(getattr(layer, 'clarity', 0.0)) > 1e-3 or
                abs(getattr(layer, 'texture_clarity', 0.0)) > 1e-3)
     if not has_adj:
         return image_rgb
@@ -1112,15 +1115,11 @@ def apply_local_adjustments_to_image(
             temp=float(layer.temp),
             tint=float(layer.tint)
         )
-        has_clarity = abs(getattr(layer, 'clarity', 0.0)) > 1e-3
         has_tex_clarity = abs(getattr(layer, 'texture_clarity', 0.0)) > 1e-3
         has_sharp = getattr(layer, 'sharp_amount', 0.0) > 1e-3
-        if has_clarity or has_tex_clarity or has_sharp:
+        if has_tex_clarity or has_sharp:
             eff_w = np.clip(mask_2d * layer.opacity, 0.0, 1.0)
-            ih, iw = res.shape[:2]
             pad_px = 0
-            if has_clarity:
-                pad_px = max(pad_px, int(max(9, (min(ih, iw) // 35) | 1)) + 4)
             if has_tex_clarity:
                 pad_px = max(pad_px, 12)
             if has_sharp:
@@ -1135,36 +1134,10 @@ def apply_local_adjustments_to_image(
                 work_img = res
                 work_w = eff_w
 
-            if has_clarity or has_tex_clarity:
-                c_res = work_img
-                if has_clarity:
-                    from core.stretch import apply_clarity_equivariant
-                    src_sub = orig_c[ry1:ry2, rx1:rx2] if roi is not None else orig_c
-                    src_key = (_array_cache_token(orig_c), roi)
-                    # Equivariancia log-luminancia: calcula y cachea el blur 2D sobre orig_c (pre-EV/tono)
-                    # y aplica el detalle en O(N) sobre work_img sin mezclar dos veces cuando solo hay clarity.
-                    if not has_tex_clarity:
-                        work_img = apply_clarity_equivariant(
-                            work_img,
-                            src_sub,
-                            strength=float(layer.clarity),
-                            source_key=src_key,
-                            mask=work_w,
-                            ref_min_dim=min(ih, iw),
-                        )
-                    else:
-                        c_res = apply_clarity_equivariant(
-                            c_res,
-                            src_sub,
-                            strength=float(layer.clarity),
-                            source_key=src_key,
-                            mask=None,
-                            ref_min_dim=min(ih, iw),
-                        )
-                if has_tex_clarity:
-                    from core.sharpening import apply_texture_clarity
-                    c_res = apply_texture_clarity(c_res, strength=float(layer.texture_clarity))
-                    work_img = apply_blend_mode(work_img, c_res, BLEND_MODE_NORMAL, work_w)
+            if has_tex_clarity:
+                from core.sharpening import apply_texture_clarity
+                c_res = apply_texture_clarity(work_img, strength=float(layer.texture_clarity))
+                work_img = apply_blend_mode(work_img, c_res, BLEND_MODE_NORMAL, work_w)
 
             if has_sharp:
                 from core.sharpening import compute_edge_mask, apply_unsharp_mask
@@ -1556,7 +1529,6 @@ def _compute_subcomposite_key(
             float(l.highlights),
             float(l.shadows),
             float(l.saturation),
-            float(getattr(l, "clarity", 0.0)),
             float(getattr(l, "texture_clarity", 0.0)),
             float(getattr(l, "sharp_amount", 0.0)),
             float(getattr(l, "sharp_radius", 1.0)),
@@ -1783,14 +1755,31 @@ def apply_all_mask_layers(
                     st_layer.tint = 0.0
                     st = apply_local_adjustments_to_image(st, np.ones((img_h, img_w), dtype=np.float32), st_layer, fast_draft=fast_draft)
 
-                # Mezcla Screen (Trama): 1 - (1 - canvas) * (1 - st * opacity)
-                # Garantiza que las estrellas no quemen núcleos y se fundan de forma natural
-                if HAS_RUST:
-                    st_c = np.ascontiguousarray(st, dtype=np.float32)
-                    canvas = astroloom_rs.screen_blend(canvas, st_c, float(layer.opacity))
+                has_spatial_mask = (
+                    getattr(layer, "has_brush_mask", layer.brush_mask is not None)
+                    or layer.inverted
+                    or getattr(layer, "limit_mask", LIMIT_MASK_NONE) != LIMIT_MASK_NONE
+                    or (getattr(layer, "refine_edges", False) and getattr(layer, "refine_strength", 0.0) > 1e-4)
+                )
+                if has_spatial_mask:
+                    m_stars = compute_layer_mask(
+                        layer,
+                        canvas,
+                        master_sky_mask=master_sky_mask,
+                        crop_rect=crop_rect,
+                        full_image_shape=full_image_shape,
+                    )
+                    eff_m = np.clip(m_stars * float(layer.opacity), 0.0, 1.0).astype(np.float32)
+                    canvas = apply_blend_mode(canvas, st, BLEND_MODE_SCREEN, eff_m)
                 else:
-                    st_weighted = np.clip(st * float(layer.opacity), 0.0, 1.0)
-                    canvas = 1.0 - (1.0 - canvas) * (1.0 - st_weighted)
+                    # Mezcla Screen (Trama): 1 - (1 - canvas) * (1 - st * opacity)
+                    # Garantiza que las estrellas no quemen núcleos y se fundan de forma natural
+                    if HAS_RUST:
+                        st_c = np.ascontiguousarray(st, dtype=np.float32)
+                        canvas = astroloom_rs.screen_blend(canvas, st_c, float(layer.opacity))
+                    else:
+                        st_weighted = np.clip(st * float(layer.opacity), 0.0, 1.0)
+                        canvas = 1.0 - (1.0 - canvas) * (1.0 - st_weighted)
 
         elif layer.mask_type == MASK_TYPE_IMAGE_RASTER:
             # Capa 🎨 Imagen Ráster Genérica (Filtros Eclipses, Composición Externa)
@@ -1931,16 +1920,10 @@ def apply_all_mask_layers(
                             lut_u8 = (np.clip(layer.curve_lut, 0.0, 1.0) * 255.0).astype(np.uint8)
                             flt_img = (cv2.LUT(u8, lut_u8).astype(np.float32) / 255.0)
 
-                # Claridad y textura de la capa ráster si está activa
-                has_clarity = abs(getattr(layer, 'clarity', 0.0)) > 1e-3
-                has_tex_clarity = abs(getattr(layer, 'texture_clarity', 0.0)) > 1e-3
-                if has_clarity or has_tex_clarity:
-                    if has_clarity:
-                        from core.stretch import apply_clarity
-                        flt_img = apply_clarity(flt_img, strength=float(layer.clarity))
-                    if has_tex_clarity:
-                        from core.sharpening import apply_texture_clarity
-                        flt_img = apply_texture_clarity(flt_img, strength=float(layer.texture_clarity))
+                # Claridad de textura de la capa ráster si está activa
+                if abs(getattr(layer, 'texture_clarity', 0.0)) > 1e-3:
+                    from core.sharpening import apply_texture_clarity
+                    flt_img = apply_texture_clarity(flt_img, strength=float(layer.texture_clarity))
 
                 # Máscara de Enfoque y Nitidez de la capa ráster si está activa
                 if getattr(layer, 'sharp_amount', 0.0) > 1e-3:

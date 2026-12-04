@@ -1470,10 +1470,10 @@ class CanvasToolsMixin:
             # Limpiar overlay del lienzo si no hay previsualización válida y activa de la capa
             sel_layer = self.mask_layers_widget.get_selected_layer() if hasattr(self, 'mask_layers_widget') else None
             is_preview_valid = (
-                sel_layer is not None and 
-                sel_layer.enabled and 
-                not sel_layer.is_system_layer and 
-                hasattr(self, 'mask_layers_widget') and 
+                sel_layer is not None and
+                sel_layer.enabled and
+                (not sel_layer.is_system_layer or getattr(sel_layer, 'supports_layer_mask', False)) and
+                hasattr(self, 'mask_layers_widget') and
                 self.mask_layers_widget.is_mask_preview_active()
             )
             if not is_preview_valid:
@@ -1491,7 +1491,7 @@ class CanvasToolsMixin:
     def _on_layer_brush_stroke_finished(self, stroke_mask: Any) -> None:
         """Manejador ejecutado al soltar el clic izquierdo tras pintar con el pincel de capa."""
         layer = self.mask_layers_widget.get_selected_layer()
-        if layer and (layer.mask_type == "brush" or layer.mask_type == MASK_TYPE_IMAGE_RASTER):
+        if layer and getattr(layer, 'supports_brush', False):
             cloned = stroke_mask.clone() if hasattr(stroke_mask, "clone") else stroke_mask.copy()
             if hasattr(layer, "set_brush_mask"):
                 layer.set_brush_mask(cloned)

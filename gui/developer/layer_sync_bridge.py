@@ -262,10 +262,6 @@ class LayerSyncMixin:
         self.update_stretch_preview()
         self._commit_action()
 
-    def _on_mask_widget_sl_clarity(self, val: int):
-        if self.slider_clarity.value() != val:
-            self.slider_clarity.setValue(val)
-
     def _on_mask_widget_sl_texture_clarity(self, val: int):
         if self.slider_texture_clarity.value() != val:
             self.slider_texture_clarity.setValue(val)

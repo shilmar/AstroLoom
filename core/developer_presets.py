@@ -26,7 +26,7 @@ SCOPE_COLOR = "color"
 SCOPE_DETAILS = "details"
 
 # Claves de estirado tonal o específicas de sesión/imagen que NO deben ser alteradas ni guardadas en presets
-KEYS_EXCLUDED_FROM_PRESETS = {"bp_val", "mtf_val", "mask_layers", "dust_spots"}
+KEYS_EXCLUDED_FROM_PRESETS = {"bp_val", "mtf_val", "mask_layers", "dust_spots", "clarity_val"}
 
 PARAM_KEYS_TONE = {
     "contrast_val", "gnd_ev_val", "gnd_sh_val", "gnd_bp_val", "gnd_antihalo_val", "gnd_edge_shift_val", "curves"
@@ -38,7 +38,7 @@ PARAM_KEYS_COLOR = {
 }
 
 PARAM_KEYS_DETAILS = {
-    "stars_val", "contrast_starless_val", "clarity_val", "texture_clarity_val", "dehaze_val",
+    "stars_val", "contrast_starless_val", "texture_clarity_val", "dehaze_val",
     "ond_est_val", "ond_bg_val", "denoise_val", "layer_idx", "lp_val",
     "sharp_amount", "sharp_radius", "sharp_detail", "sharp_masking", "sharp_scope_idx"
 }
@@ -58,7 +58,6 @@ PARAM_BOUNDS: Dict[str, Tuple[int, int]] = {
     "gnd_edge_shift_val": (-15, 15),
     "stars_val": (0, 200),
     "contrast_starless_val": (-100, 100),
-    "clarity_val": (-200, 200),
     "texture_clarity_val": (-200, 200),
     "dehaze_val": (-200, 200),
     "ond_est_val": (-100, 100),
@@ -86,7 +85,6 @@ DEFAULT_NEUTRAL_PARAMS: Dict[str, Any] = {
     "sharp_masking": 0,
     "sharp_scope_idx": 0,
     "contrast_starless_val": 0,
-    "clarity_val": 0,
     "texture_clarity_val": 0,
     "dehaze_val": 0,
     "ond_est_val": 0,
@@ -153,7 +151,6 @@ LAYER_PARAM_SPECS: Dict[str, Tuple[float, float, float]] = {
     "saturation": (1.0, 0.0, 2.5),
     "temp": (0.0, -1.0, 1.0),
     "tint": (0.0, -1.0, 1.0),
-    "clarity": (0.0, -2.0, 2.0),
     "texture_clarity": (0.0, -2.0, 2.0),
     "sharp_amount": (0.0, 0.0, 150.0),
     "sharp_radius": (1.0, 0.5, 3.0),
@@ -417,7 +414,6 @@ def get_builtin_presets() -> List[DeveloperPreset]:
                 "layer_idx": 0,
                 "stars_val": 100,
                 "contrast_starless_val": 0,
-                "clarity_val": 0,
                 "texture_clarity_val": 0,
                 "dehaze_val": 0,
                 "ond_est_val": 0,

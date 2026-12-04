@@ -81,7 +81,7 @@ def test_2a_stable_pre_lp_keys_across_sync_and_zoom_renders(qapp):
     tab.image_starless = sl
     tab.image_stars = st
     tab.current_mask = np.ones((h, w), dtype=np.float32)
-    tab.clarity_starless_val = 0.2
+    tab.texture_clarity_starless_val = 0.2
     tab._generate_preview_proxy()
 
     # Primer render síncrono puebla cache con clave estable
@@ -129,7 +129,7 @@ def test_2a_dynamic_pad_margin_and_tile_linear_graded_milestones():
     assert compute_tile_pad_margin(DeveloperState(dehaze_val=30)) == 64
     assert compute_tile_pad_margin(DeveloperState(orton_strength=35, orton_radius=40)) == 80
     assert compute_tile_pad_margin(DeveloperState(orton_strength=35, orton_radius=120)) == 192
-    l_clar = MaskLayer(name="LocalClar", mask_type=MASK_TYPE_LUMA, clarity=0.4)
+    l_clar = MaskLayer(name="LocalClar", mask_type=MASK_TYPE_LUMA, texture_clarity=0.4)
     assert compute_tile_pad_margin(DeveloperState(), mask_layers=[l_clar]) == 32
 
     # 2. Hitos linear / graded / spatial en render_single_tile + ausencia de costuras

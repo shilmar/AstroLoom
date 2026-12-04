@@ -622,8 +622,9 @@ class MaskDefinitionWidget(QGroupBox):
             self.setVisible(False)
             return
 
-        self.setVisible(not layer.is_system_layer)
-        if layer.is_system_layer:
+        can_have_mask = (not layer.is_system_layer) or getattr(layer, 'supports_layer_mask', False)
+        self.setVisible(can_have_mask)
+        if not can_have_mask:
             return
 
         self._updating_ui = True
@@ -631,7 +632,7 @@ class MaskDefinitionWidget(QGroupBox):
 
         # Visibilidad por tipo
         is_brush = getattr(layer, 'supports_brush', False) or (mtype == MASK_TYPE_BRUSH)
-        is_raster = (mtype == MASK_TYPE_IMAGE_RASTER)
+        is_opt_mask = getattr(layer, 'supports_layer_mask', False)
         self.panel_brush.setVisible(is_brush)
         self.panel_luma.setVisible(mtype == MASK_TYPE_LUMA)
         self.panel_color.setVisible(mtype == MASK_TYPE_COLOR)
@@ -640,9 +641,9 @@ class MaskDefinitionWidget(QGroupBox):
         self.panel_gradient.setVisible(is_grad)
         self.btn_reset_grad_geom.setVisible(is_grad)
 
-        # Acciones ráster
-        self.container_raster_mask_actions.setVisible(is_raster)
-        if is_raster:
+        # Acciones de máscara de capa opcional (Ráster / Estrellas)
+        self.container_raster_mask_actions.setVisible(is_opt_mask)
+        if is_opt_mask:
             has_mask = getattr(layer, "has_brush_mask", layer.brush_mask is not None)
             self.btn_raster_del_mask.setVisible(has_mask)
             self.btn_b_paint.setVisible(has_mask)
@@ -741,12 +742,16 @@ class MaskDefinitionWidget(QGroupBox):
                 layer.set_brush_mask(None)
             else:
                 layer.brush_mask = None
-            if layer.mask_type == MASK_TYPE_IMAGE_RASTER:
+            is_opt = getattr(layer, 'supports_layer_mask', False)
+            if is_opt:
                 layer.active_target = "image"
-            self.brush_tool_toggled.emit(True, layer)
+                self.update_for_layer(layer)
+            self.brush_tool_toggled.emit(not is_opt, layer)
             self.set_preview_active(False)
             self.preview_mask_requested.emit(None)
             self.mask_param_changed.emit()
+            if is_opt:
+                self.mask_structure_changed.emit()
             self.action_committed.emit()
 
     def set_brush_radius_from_canvas(self, radius: int) -> None:
@@ -802,7 +807,7 @@ class MaskDefinitionWidget(QGroupBox):
 
     def _add_raster_layer_mask_white(self) -> None:
         layer = self.get_selected_layer()
-        if not layer or layer.mask_type != MASK_TYPE_IMAGE_RASTER:
+        if not layer or not getattr(layer, 'supports_layer_mask', False):
             return
         h, w = self._get_layer_image_shape(layer)
         from core.tiled_mask import TiledMask256
@@ -819,7 +824,7 @@ class MaskDefinitionWidget(QGroupBox):
 
     def _add_raster_layer_mask_black(self) -> None:
         layer = self.get_selected_layer()
-        if not layer or layer.mask_type != MASK_TYPE_IMAGE_RASTER:
+        if not layer or not getattr(layer, 'supports_layer_mask', False):
             return
         h, w = self._get_layer_image_shape(layer)
         from core.tiled_mask import TiledMask256
@@ -914,7 +919,7 @@ class MaskDefinitionWidget(QGroupBox):
 
     def _apply_raster_horizon_mask(self, is_ground: bool = True, source_choice: Optional[str] = None) -> None:
         layer = self.get_selected_layer()
-        if not layer or layer.mask_type != MASK_TYPE_IMAGE_RASTER:
+        if not layer or not getattr(layer, 'supports_layer_mask', False):
             return
 
         existing_master = self._master_mask_getter() if self._master_mask_getter else None
@@ -1018,7 +1023,7 @@ class MaskDefinitionWidget(QGroupBox):
 
     def _remove_raster_layer_mask(self) -> None:
         layer = self.get_selected_layer()
-        if not layer or layer.mask_type != MASK_TYPE_IMAGE_RASTER:
+        if not layer or not getattr(layer, 'supports_layer_mask', False):
             return
         layer.set_brush_mask(None)
         layer.active_target = "image"
@@ -1272,7 +1277,7 @@ class MaskDefinitionWidget(QGroupBox):
 
     def _emit_mask_preview(self) -> None:
         layer = self.get_selected_layer()
-        if not layer or not layer.enabled or layer.is_system_layer or not self._image_reference_getter:
+        if not layer or not layer.enabled or (layer.is_system_layer and not getattr(layer, 'supports_layer_mask', False)) or not self._image_reference_getter:
             self.preview_mask_requested.emit(None)
             return
 

@@ -52,7 +52,6 @@ class DeveloperState:
     # Starless Adjustments
     stars_val: int = 100
     contrast_starless_val: int = 0
-    clarity_val: int = 0
     texture_clarity_val: int = 0
     dehaze_val: int = 0
     ond_est_val: int = 0

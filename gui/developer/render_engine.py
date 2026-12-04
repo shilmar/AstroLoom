@@ -25,7 +25,6 @@ from core.stretch import (
     extract_background_polynomial,
     adjust_vibrance,
     adjust_contrast,
-    apply_clarity,
     apply_dehaze,
     apply_curve_lut,
     apply_hue_vs_sat_curve,
@@ -234,7 +233,6 @@ class RenderMixin:
             "denoise_strength": float(getattr(self, "denoise_strength", 0.0)),
             "denoise_color_strength": float(getattr(self, "denoise_color_strength", 0.5)),
             "denoise_masking": float(getattr(self, "denoise_masking", 0.5)),
-            "clarity_starless_val": float(getattr(self, "clarity_starless_val", 0.0)),
             "texture_clarity_starless_val": float(getattr(self, "texture_clarity_starless_val", 0.0)),
             "dehaze_starless_val": float(getattr(self, "dehaze_starless_val", 0.0)),
             "multiescala_estructura": float(getattr(self, "multiescala_estructura", 0.0)),
@@ -267,7 +265,6 @@ class RenderMixin:
             round(params["denoise_strength"], 4),
             round(params["denoise_color_strength"], 4),
             round(params["denoise_masking"], 4),
-            round(params["clarity_starless_val"], 4),
             round(params["texture_clarity_starless_val"], 4),
             round(params["dehaze_starless_val"], 4),
             round(params["multiescala_estructura"], 4),
@@ -287,7 +284,6 @@ class RenderMixin:
     def _is_starless_neutral(self, params: Dict[str, Any]) -> bool:
         return (
             params["denoise_strength"] <= 1e-4
-            and abs(params["clarity_starless_val"]) <= 1e-4
             and abs(params["texture_clarity_starless_val"]) <= 1e-4
             and abs(params["dehaze_starless_val"]) <= 1e-4
             and abs(params["multiescala_estructura"]) <= 1e-4
@@ -1716,7 +1712,6 @@ class RenderMixin:
             "denoise_strength": round(float(getattr(self, 'denoise_strength', 0.0)), 4),
             "denoise_color_strength": round(float(getattr(self, 'denoise_color_strength', 0.5)), 4),
             "denoise_masking": round(float(getattr(self, 'denoise_masking', 0.5)), 4),
-            "clarity_starless_val": round(float(getattr(self, 'clarity_starless_val', 0.0)), 4),
             "texture_clarity_starless_val": round(float(getattr(self, 'texture_clarity_starless_val', 0.0)), 4),
             "dehaze_starless_val": round(float(getattr(self, 'dehaze_starless_val', 0.0)), 4),
             "multiescala_estructura": round(float(getattr(self, 'multiescala_estructura', 0.0)), 4),

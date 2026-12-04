@@ -11,7 +11,6 @@ from core.stretch import (
     apply_curve_lut,
     apply_hue_luma_curves_fused,
     adjust_contrast,
-    apply_clarity,
     apply_dehaze,
     realce_multiescala_ondiculas,
 )
@@ -797,7 +796,6 @@ def process_starless_base_array(
     denoise_strength: float = 0.0,
     denoise_color_strength: float = 0.5,
     denoise_masking: float = 0.5,
-    clarity_starless_val: float = 0.0,
     texture_clarity_starless_val: float = 0.0,
     dehaze_starless_val: float = 0.0,
     multiescala_estructura: float = 0.0,
@@ -820,7 +818,6 @@ def process_starless_base_array(
 
     is_neutral = (
         denoise_strength <= 1e-4
-        and abs(clarity_starless_val) <= 1e-4
         and abs(texture_clarity_starless_val) <= 1e-4
         and abs(dehaze_starless_val) <= 1e-4
         and abs(multiescala_estructura) <= 1e-4
@@ -901,17 +898,6 @@ def process_starless_base_array(
                 proc_starless = (denoised * proc_mask_3d) + (proc_starless * (1.0 - proc_mask_3d))
             else:
                 proc_starless = denoised
-
-        if abs(clarity_starless_val) > 1e-4:
-            from core.stretch import apply_clarity_equivariant
-            from core.mask_layers import _array_cache_token
-            clarified = apply_clarity_equivariant(
-                proc_starless,
-                proc_starless,
-                strength=clarity_starless_val,
-                source_key=("starless_clarity", _array_cache_token(proc_starless)),
-            )
-            proc_starless = (clarified * proc_mask_3d) + (proc_starless * (1.0 - proc_mask_3d)) if proc_mask_3d is not None else clarified
 
         sl_fit_scale = compute_scale_vs_fit(proc_starless.shape[1], full_shape, crop_rect)
 

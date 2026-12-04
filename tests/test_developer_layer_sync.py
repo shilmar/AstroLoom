@@ -30,8 +30,8 @@ def test_layer_sync_starless_tone(qapp):
     from gui.tab_developer import DeveloperTab
     tab = DeveloperTab()
 
-    tab._on_mask_widget_sl_clarity(25)
-    assert tab.slider_clarity.value() == 25
+    tab._on_mask_widget_sl_texture_clarity(25)
+    assert tab.slider_texture_clarity.value() == 25
 
     tab._on_mask_widget_sl_dehaze(15)
     assert tab.slider_dehaze.value() == 15
@@ -158,4 +158,61 @@ def test_layer_curve_isolation_between_layers(qapp):
     w.select_layer_by_id(stars_l.id)
     assert w.get_selected_layer().id == stars_l.id
     assert curve_w.points == custom_pts
+
+
+def test_stars_layer_mask_composition_and_ui(qapp):
+    import numpy as np
+    from core.mask_layers import (
+        MaskLayer, LAYER_KIND_IMAGE, MASK_TYPE_IMAGE_STARLESS, MASK_TYPE_IMAGE_STARS,
+        apply_all_mask_layers,
+    )
+    from gui.widgets.mask_layers_widget import MaskLayersWidget
+
+    # 1. Compositing test: left half masked out (0.0), right half visible (1.0)
+    h, w_px = 32, 32
+    bg = np.full((h, w_px, 3), 0.2, dtype=np.float32)
+    stars = np.full((h, w_px, 3), 0.5, dtype=np.float32)
+    mask = np.zeros((h, w_px), dtype=np.float32)
+    mask[:, w_px // 2:] = 1.0
+
+    starless_l = MaskLayer(name="Starless", layer_kind=LAYER_KIND_IMAGE, mask_type=MASK_TYPE_IMAGE_STARLESS, is_system_layer=True)
+    stars_l = MaskLayer(name="Estrellas", layer_kind=LAYER_KIND_IMAGE, mask_type=MASK_TYPE_IMAGE_STARS, is_system_layer=True)
+    assert stars_l.supports_layer_mask
+    assert stars_l.supports_brush
+    stars_l.set_brush_mask(mask)
+
+    out = apply_all_mask_layers(bg, [stars_l, starless_l], starless_image=bg, stars_image=stars, use_cache=False)
+    # Left half keeps background 0.2; right half is Screen(0.2, 0.5) = 1 - 0.8*0.5 = 0.6
+    assert np.allclose(out[:, :w_px // 2], 0.2, atol=1e-4)
+    assert np.allclose(out[:, w_px // 2:], 0.6, atol=1e-4)
+
+    # Inverted mask flips affected halves
+    stars_l.inverted = True
+    out_inv = apply_all_mask_layers(bg, [stars_l, starless_l], starless_image=bg, stars_image=stars, use_cache=False)
+    assert np.allclose(out_inv[:, :w_px // 2], 0.6, atol=1e-4)
+    assert np.allclose(out_inv[:, w_px // 2:], 0.2, atol=1e-4)
+
+    # 2. UI test: MaskLayersWidget + MaskDefinitionWidget actions on Stars layer
+    w = MaskLayersWidget()
+    w.set_getters(img_getter=lambda: bg, stars_getter=lambda: stars, starless_getter=lambda: bg)
+    w.ensure_starnet_layers(has_ground=False)
+    w.select_layer_by_id(w.layers[0].id)
+    sel = w.get_selected_layer()
+    assert sel.mask_type == MASK_TYPE_IMAGE_STARS
+
+    toggled_events = []
+    w.brush_tool_toggled.connect(lambda active, lyr: toggled_events.append((active, lyr.id if lyr else None)))
+
+    assert w.grp_mask_def.isVisibleTo(w) or not w.grp_mask_def.isHidden()
+    assert not w.grp_mask_def.container_raster_mask_actions.isHidden()
+    w._add_raster_layer_mask_white()
+    assert sel.has_brush_mask
+    assert sel.active_target == "mask"
+    assert toggled_events[-1] == (True, sel.id)
+
+    w._remove_raster_layer_mask()
+    assert not sel.has_brush_mask
+    assert sel.active_target == "image"
+    assert toggled_events[-1][0] is False
+
 

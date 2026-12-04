@@ -604,7 +604,6 @@ class StarsSpecialPanel(QGroupBox):
 
 class StarlessSpecialPanel(QGroupBox):
     """Panel de ajustes especiales de Fondo Nebular (Starless), Ondículas, Orton y Estirado."""
-    starless_clarity_changed = Signal(int)
     starless_texture_clarity_changed = Signal(int)
     starless_dehaze_changed = Signal(int)
     starless_ond_est_changed = Signal(int)
@@ -637,13 +636,6 @@ class StarlessSpecialPanel(QGroupBox):
         lbl_sl_notice = QLabel("Ajustes avanzados para resaltar estructuras nebulares y contraste galáctico.")
         lbl_sl_notice.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px; font-style: italic;")
         sl_layout.addWidget(lbl_sl_notice)
-
-        self.row_sl_clarity = PrecisionSliderRow("Claridad (Gauss):", -200, 200, 0, scale=100.0, decimals=2, force_sign=True, label_width=130)
-        self.slider_sl_clarity = self.row_sl_clarity.slider
-        self.lbl_sl_clarity = self.row_sl_clarity.lbl_value
-        self.slider_sl_clarity.valueChanged.connect(self._on_sl_clarity_changed)
-        self.slider_sl_clarity.sliderReleased.connect(self.slider_released.emit)
-        sl_layout.addWidget(self.row_sl_clarity)
 
         self.row_sl_texture_clarity = PrecisionSliderRow("Claridad Textura:", -200, 200, 0, scale=100.0, decimals=2, force_sign=True, label_width=130)
         self.slider_sl_texture_clarity = self.row_sl_texture_clarity.slider
@@ -876,11 +868,6 @@ class StarlessSpecialPanel(QGroupBox):
             self, "Restablecer Ajustes de Fondo", self.starless_reset_requested.emit
         )
 
-    def _on_sl_clarity_changed(self, val: int) -> None:
-        if self._updating_ui: return
-        self.lbl_sl_clarity.setText(f"{val / 100.0:+.2f}")
-        self.starless_clarity_changed.emit(val)
-
     def _on_sl_texture_clarity_changed(self, val: int) -> None:
         if self._updating_ui: return
         self.lbl_sl_texture_clarity.setText(f"{val / 100.0:+.2f}")
@@ -962,7 +949,6 @@ class StarlessSpecialPanel(QGroupBox):
 
     def set_starless_tone_values(
         self,
-        clarity: Optional[int] = None,
         dehaze: Optional[int] = None,
         ond_est: Optional[int] = None,
         ond_bg: Optional[int] = None,
@@ -977,7 +963,6 @@ class StarlessSpecialPanel(QGroupBox):
         **kwargs
     ) -> None:
         self._updating_ui = True
-        c = clarity if clarity is not None else kwargs.get('clarity_val', kwargs.get('clarity'))
         tc = kwargs.get('texture_clarity', kwargs.get('texture_clarity_val'))
         dh = dehaze if dehaze is not None else kwargs.get('dehaze_val', kwargs.get('dehaze'))
         oe = ond_est if ond_est is not None else kwargs.get('ond_est_val', kwargs.get('ond_est'))
@@ -992,9 +977,6 @@ class StarlessSpecialPanel(QGroupBox):
         otint = orton_tint if orton_tint is not None else kwargs.get('orton_tint_val', kwargs.get('orton_tint_idx', kwargs.get('orton_tint')))
         omode = orton_mode if orton_mode is not None else kwargs.get('orton_mode_val', kwargs.get('orton_mode_idx', kwargs.get('orton_mode')))
 
-        if c is not None and hasattr(self, 'slider_sl_clarity'):
-            self.slider_sl_clarity.setValue(c)
-            self.lbl_sl_clarity.setText(f"{c / 100.0:+.2f}")
         if tc is not None and hasattr(self, 'slider_sl_texture_clarity'):
             self.slider_sl_texture_clarity.setValue(tc)
             self.lbl_sl_texture_clarity.setText(f"{tc / 100.0:+.2f}")

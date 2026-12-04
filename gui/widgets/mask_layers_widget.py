@@ -87,7 +87,6 @@ class MaskLayersWidget(QWidget):
     stars_diff_mode_changed = Signal(str)        # "screen", "soft_light", "additive"
 
     # Sincronización contextual de Fondo Nebular (Starless)
-    starless_clarity_changed = Signal(int)       # (val -200 a 200)
     starless_texture_clarity_changed = Signal(int) # (val -200 a 200)
     starless_dehaze_changed = Signal(int)        # (val -200 a 200)
     starless_ond_est_changed = Signal(int)       # (val -100 a 100)
@@ -233,14 +232,6 @@ class MaskLayersWidget(QWidget):
         return self.grp_starless_special.slider_sl_denoise
 
     @property
-    def slider_sl_clarity(self):
-        return self.grp_starless_special.slider_sl_clarity
-
-    @property
-    def lbl_sl_clarity(self):
-        return self.grp_starless_special.lbl_sl_clarity
-
-    @property
     def slider_sl_texture_clarity(self):
         return self.grp_starless_special.slider_sl_texture_clarity
 
@@ -249,24 +240,12 @@ class MaskLayersWidget(QWidget):
         return self.grp_starless_special.lbl_sl_texture_clarity
 
     @property
-    def slider_adj_clarity(self):
-        return self.grp_local_adj.slider_adj_clarity
-
-    @property
     def slider_adj_texture_clarity(self):
         return self.grp_local_adj.slider_adj_texture_clarity
 
     @property
-    def lbl_adj_clarity(self):
-        return self.grp_local_adj.lbl_adj_clarity
-
-    @property
     def lbl_adj_texture_clarity(self):
         return self.grp_local_adj.lbl_adj_texture_clarity
-
-    @property
-    def row_adj_clarity(self):
-        return self.grp_local_adj.row_adj_clarity
 
     @property
     def row_adj_texture_clarity(self):
@@ -688,7 +667,6 @@ class MaskLayersWidget(QWidget):
 
         # 10. Ajustes Especiales de Fondo Nebular (Starless)
         self.grp_starless_special = StarlessSpecialPanel(self)
-        self.grp_starless_special.starless_clarity_changed.connect(self.starless_clarity_changed)
         self.grp_starless_special.starless_texture_clarity_changed.connect(self.starless_texture_clarity_changed)
         self.grp_starless_special.starless_dehaze_changed.connect(self.starless_dehaze_changed)
         self.grp_starless_special.starless_ond_est_changed.connect(self.starless_ond_est_changed)
@@ -1236,7 +1214,7 @@ class MaskLayersWidget(QWidget):
             def make_thumb_double_click_handler(l):
                 return lambda e: self._on_thumb_double_clicked(l)
 
-            if layer.mask_type == MASK_TYPE_IMAGE_RASTER:
+            if getattr(layer, 'supports_layer_mask', False):
                 pix_img = self._get_layer_thumbnail_pixmap(layer)
                 lbl_thumb_img = QLabel()
                 lbl_thumb_img.setFixedSize(tw + 2, th + 2)
@@ -1250,7 +1228,11 @@ class MaskLayersWidget(QWidget):
                 lbl_thumb_img.setAlignment(Qt.AlignCenter)
                 lbl_thumb_img.setPixmap(pix_img)
                 lbl_thumb_img.setCursor(Qt.PointingHandCursor)
-                lbl_thumb_img.setToolTip("Contenido de Imagen Ráster.\nHaz clic para seleccionarlo.")
+                lbl_thumb_img.setToolTip(
+                    "Contenido de Capa de Estrellas.\nHaz clic para seleccionarlo."
+                    if layer.mask_type == MASK_TYPE_IMAGE_STARS
+                    else "Contenido de Imagen Ráster.\nHaz clic para seleccionarlo."
+                )
                 row_layout.addWidget(lbl_thumb_img)
 
                 pix_mask = self._get_raster_mask_thumbnail_pixmap(layer)
@@ -1508,7 +1490,8 @@ class MaskLayersWidget(QWidget):
             self.txt_layer_name.setEnabled(not is_sys)
             self.chk_layer_enabled.setChecked(layer.enabled)
             self.chk_layer_invert.setChecked(layer.inverted)
-            self.chk_layer_invert.setEnabled(not is_sys)
+            can_invert = (not is_sys) or (getattr(layer, 'supports_layer_mask', False) and getattr(layer, 'has_brush_mask', False))
+            self.chk_layer_invert.setEnabled(can_invert)
 
             if is_raster:
                 b_idx = self.combo_blend_mode.findData(getattr(layer, 'blend_mode', 'normal'))
@@ -1521,7 +1504,7 @@ class MaskLayersWidget(QWidget):
         finally:
             self._updating_ui = False
 
-        if not layer.enabled or is_sys:
+        if not layer.enabled or (is_sys and not getattr(layer, 'supports_layer_mask', False)):
             self.brush_tool_toggled.emit(False, None)
             self.gradient_tool_toggled.emit(False, None)
             self.layer_move_tool_toggled.emit(False)
@@ -1536,8 +1519,8 @@ class MaskLayersWidget(QWidget):
                 self.preview_mask_requested.emit(None)
         elif getattr(layer, 'supports_brush', False):
             self.gradient_tool_toggled.emit(False, None)
-            if layer.mask_type == MASK_TYPE_IMAGE_RASTER:
-                is_mask_target = (getattr(layer, 'active_target', 'image') == "mask" and layer.brush_mask is not None)
+            if getattr(layer, 'supports_layer_mask', False):
+                is_mask_target = (getattr(layer, 'active_target', 'image') == "mask" and getattr(layer, 'has_brush_mask', layer.brush_mask is not None))
                 self.brush_tool_toggled.emit(is_mask_target, layer if is_mask_target else None)
                 if is_mask_target:
                     self.layer_move_tool_toggled.emit(False)
@@ -1581,7 +1564,7 @@ class MaskLayersWidget(QWidget):
         elif mtype == MASK_TYPE_IMAGE_STARS:
             title_c = ACCENT_COBALT  # Azul Cielo/Estrellas
             adj_title = "Ajustes de Capa de Estrellas"
-            mask_def_title = "Definición de Máscara"
+            mask_def_title = "Máscara Espacial de Estrellas (Pincel)"
         elif mtype == MASK_TYPE_BRUSH:
             title_c = DOMAIN_AI  # Violeta suave
             adj_title = "Ajustes Locales de Pincel"
@@ -1666,7 +1649,7 @@ class MaskLayersWidget(QWidget):
     def _on_layer_invert_toggled(self, checked: bool) -> None:
         if self._updating_ui: return
         layer = self.get_selected_layer()
-        if layer and not layer.is_system_layer:
+        if layer and (not layer.is_system_layer or (getattr(layer, 'supports_layer_mask', False) and getattr(layer, 'has_brush_mask', False))):
             layer.inverted = checked
             self.invalidate_layer_thumbnail(layer.id, rebuild_now=False)
             self.layers_changed.emit()

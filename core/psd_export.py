@@ -246,6 +246,20 @@ def export_developer_psd(
                     continue
                 st_rgb = _format_rgb(stars_image)
                 st_mask = _format_mask(clean_mask)
+                bmask = getattr(adj, 'brush_mask', None)
+                if bmask is None:
+                    bmask = getattr(adj, 'custom_mask', None)
+                st_layer_mask = _format_mask(bmask)
+                if bool(getattr(adj, 'inverted', False)):
+                    st_layer_mask = (
+                        np.clip(1.0 - st_layer_mask, 0.0, 1.0)
+                        if st_layer_mask is not None
+                        else np.zeros((h, w), dtype=np.float32)
+                    )
+                if st_mask is not None and st_layer_mask is not None:
+                    st_mask = np.clip(st_mask * st_layer_mask, 0.0, 1.0)
+                elif st_layer_mask is not None:
+                    st_mask = st_layer_mask
                 layer_records.append({
                     "name": "03 - Estrellas (Trama / Screen)",
                     "top": 0, "left": 0, "bottom": h, "right": w,

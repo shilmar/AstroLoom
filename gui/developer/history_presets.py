@@ -14,7 +14,6 @@ from core.developer_presets import (
 )
 from gui.dialog_presets import SavePresetDialog, PresetManagerDialog
 from gui.icons import get_icon
-from core.mask_layers import MASK_TYPE_IMAGE_RASTER
 from gui.theme import (
     DOMAIN_AI, OVERLAY_GUIDE, STATUS_INFO, STATUS_WARNING, TEXT_SECONDARY
 )
@@ -61,12 +60,12 @@ class HistoryPresetsMixin:
         """Restablece las herramientas de ajuste de fondo starless y efectos."""
         if hasattr(self, 'panel_starnet') and self.panel_starnet is not None:
             self.panel_starnet.set_state({
-                "clarity_val": 0, "texture_clarity_val": 0, "dehaze_val": 0, "ond_est_val": 0, "ond_bg_val": 0,
+                "texture_clarity_val": 0, "dehaze_val": 0, "ond_est_val": 0, "ond_bg_val": 0,
                 "contrast_starless_val": 0, "denoise_val": 0, "denoise_color_val": 50, "denoise_mask_val": 50
             })
         if hasattr(self, 'mask_layers_widget') and self.mask_layers_widget is not None:
             self.mask_layers_widget.set_starless_tone_values(
-                0, 0, 0, 0, 0, 0,
+                0, 0, 0, 0, 0,
                 orton_strength=0, orton_radius=40, orton_threshold=5,
                 orton_tint_idx=0, orton_mode_idx=0,
                 denoise_color=50, denoise_mask=50,
@@ -105,7 +104,6 @@ class HistoryPresetsMixin:
                 "layer_idx": 0,
                 "stars_val": 100,
                 "contrast_starless_val": 0,
-                "clarity_val": 0,
                 "texture_clarity_val": 0,
                 "dehaze_val": 0,
                 "ond_est_val": 0,
@@ -316,7 +314,7 @@ class HistoryPresetsMixin:
             getattr(self, "combo_layer", None),
             getattr(self, "slider_stars", None),
             getattr(self, "slider_contrast_starless", None),
-            getattr(self, "slider_clarity", None),
+            getattr(self, "slider_texture_clarity", None),
             getattr(self, "slider_dehaze", None),
             getattr(self, "slider_ond_est", None),
             getattr(self, "slider_ond_bg", None),
@@ -449,8 +447,7 @@ class HistoryPresetsMixin:
                 above = [l for l in layers[:idx] if l.enabled and l.opacity > 1e-4]
                 affected = above + [sel]
                 has_spatial = any(
-                    abs(getattr(l, 'clarity', 0.0)) > 1e-3
-                    or abs(getattr(l, 'texture_clarity', 0.0)) > 1e-3
+                    abs(getattr(l, 'texture_clarity', 0.0)) > 1e-3
                     or getattr(l, 'sharp_amount', 0.0) > 1e-3
                     or (getattr(l, 'refine_edges', False) and getattr(l, 'refine_strength', 0.0) > 1e-4)
                     for l in affected
@@ -864,7 +861,6 @@ class HistoryPresetsMixin:
             self.view_layer_mode = self.panel_starnet.combo_layer.currentIndex()
             self.star_intensity = self.panel_starnet.slider_stars.value() / 100.0
             self.contrast_starless_val = self.panel_starnet.slider_contrast_starless.value() / 100.0
-            self.clarity_starless_val = self.panel_starnet.slider_clarity.value() / 100.0
             self.texture_clarity_starless_val = self.panel_starnet.slider_texture_clarity.value() / 100.0
             self.dehaze_starless_val = self.panel_starnet.slider_dehaze.value() / 100.0
             self.multiescala_estructura = self.panel_starnet.slider_ond_est.value() / 100.0
@@ -930,7 +926,6 @@ class HistoryPresetsMixin:
                 diff_mode_idx=self.combo_star_diff_mode.currentIndex() if hasattr(self, 'combo_star_diff_mode') else 0
             )
             self.mask_layers_widget.set_starless_tone_values(
-                self.slider_clarity.value(),
                 self.slider_dehaze.value(),
                 self.slider_ond_est.value(),
                 self.slider_ond_bg.value(),
@@ -970,10 +965,16 @@ class HistoryPresetsMixin:
             sel_layer = self.mask_layers_widget.get_selected_layer()
             if sel_layer and getattr(sel_layer, 'is_gradient', False) and sel_layer.enabled:
                 self.canvas.set_active_gradient_layer(sel_layer)
-            elif sel_layer and (sel_layer.mask_type == "brush" or sel_layer.mask_type == MASK_TYPE_IMAGE_RASTER) and sel_layer.enabled:
+            elif sel_layer and getattr(sel_layer, 'supports_brush', False) and sel_layer.enabled:
                 self.canvas.set_active_gradient_layer(None)
                 show_overlay = self.mask_layers_widget.is_mask_preview_active()
-                self.canvas.set_active_layer_mask(sel_layer.brush_mask, show_overlay=show_overlay)
+                is_opt = getattr(sel_layer, 'supports_layer_mask', False)
+                is_mask_target = (not is_opt) or (getattr(sel_layer, 'active_target', 'image') == "mask" and sel_layer.has_brush_mask)
+                self.canvas.set_layer_brush_enabled(is_mask_target)
+                self.canvas.set_active_layer_mask(
+                    sel_layer.brush_tiled if (is_mask_target and sel_layer.has_brush_mask) else None,
+                    show_overlay=show_overlay,
+                )
             else:
                 self.canvas.set_active_gradient_layer(None)
                 if not self.mask_layers_widget.is_mask_preview_active():

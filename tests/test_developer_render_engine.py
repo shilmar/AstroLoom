@@ -96,7 +96,7 @@ def test_phase1_zoom_crop_and_draft_cache(qapp):
     tab.image_starless = np.full((300, 300, 3), 0.35, dtype=np.float32)
     tab.image_stars = np.full((300, 300, 3), 0.1, dtype=np.float32)
     tab.current_mask = np.ones((300, 300), dtype=np.float32)
-    tab.clarity_starless_val = 0.2
+    tab.texture_clarity_starless_val = 0.2
     tab._generate_preview_proxy()
 
     # 1. Zoom 1:1 reuses crop buffer identity and caches _process_starless_base
@@ -158,7 +158,7 @@ def test_phase3_refined_mask_cache_and_roi_spatial(qapp):
     assert np.array_equal(m1, m2)
 
     # 2. ROI spatial filter modifies inside ROI and leaves outside untouched
-    l_fx = MaskLayer(name="LocalFX", mask_type=MASK_TYPE_BRUSH, clarity=0.6, texture_clarity=0.4, sharp_amount=60.0)
+    l_fx = MaskLayer(name="LocalFX", mask_type=MASK_TYPE_BRUSH, texture_clarity=0.4, sharp_amount=60.0)
     out = apply_local_adjustments_to_image(img, mask, l_fx)
     assert np.array_equal(out[:20, :20], img[:20, :20])
     assert not np.allclose(out[90:130, 90:130], img[90:130, 90:130])
