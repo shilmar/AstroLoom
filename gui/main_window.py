@@ -421,6 +421,7 @@ class MainWindow(QMainWindow):
             os.path.join(base_temp, "starnet_run_*"),
             os.path.join(base_temp, "astroloom_pano_burst_*"),
             os.path.join(base_temp, "astroloom_temp_*"),
+            os.path.join(base_temp, "astroloom_spill_*"),
         ]
         for pattern in patterns:
             try:

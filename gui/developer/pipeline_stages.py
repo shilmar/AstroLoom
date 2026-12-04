@@ -858,7 +858,14 @@ def process_starless_base_array(
                 proc_starless = denoised
 
         if abs(clarity_starless_val) > 1e-4:
-            clarified = apply_clarity(proc_starless, strength=clarity_starless_val)
+            from core.stretch import apply_clarity_equivariant
+            from core.mask_layers import _array_cache_token
+            clarified = apply_clarity_equivariant(
+                proc_starless,
+                proc_starless,
+                strength=clarity_starless_val,
+                source_key=("starless_clarity", _array_cache_token(proc_starless)),
+            )
             proc_starless = (clarified * proc_mask_3d) + (proc_starless * (1.0 - proc_mask_3d)) if proc_mask_3d is not None else clarified
 
         if abs(texture_clarity_starless_val) > 1e-4:

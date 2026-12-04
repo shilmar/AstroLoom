@@ -1,5 +1,7 @@
 # core/stretch.py
-from typing import Tuple, Optional
+from collections import OrderedDict
+import threading
+from typing import Tuple, Optional, Any, Dict
 import numpy as np
 import cv2
 
@@ -490,6 +492,147 @@ def apply_clarity(img_rgb: np.ndarray, strength: float = 0.0, ref_min_dim: int |
         float(strength),
         int(ref_min_dim) if ref_min_dim is not None else None,
     )
+
+
+_LOG_DETAIL_CACHE_MAX_BYTES = 96 * 1024 * 1024
+_LOG_DETAIL_CACHE: OrderedDict = OrderedDict()
+_LOG_DETAIL_BYTES = 0
+_LOG_DETAIL_LOCK = threading.RLock()
+_LOG_DETAIL_STATS: Dict[str, int] = {"hits": 0, "misses": 0}
+
+
+def clear_log_detail_cache() -> None:
+    """Vacía la caché LRU de planos espaciales log-luminancia."""
+    global _LOG_DETAIL_BYTES
+    with _LOG_DETAIL_LOCK:
+        _LOG_DETAIL_CACHE.clear()
+        _LOG_DETAIL_BYTES = 0
+
+
+def get_log_detail_cache_stats() -> Dict[str, int]:
+    """Devuelve contadores de hits, misses y bytes retenidos en _LOG_DETAIL_CACHE."""
+    with _LOG_DETAIL_LOCK:
+        return {
+            "hits": int(_LOG_DETAIL_STATS["hits"]),
+            "misses": int(_LOG_DETAIL_STATS["misses"]),
+            "bytes": int(_LOG_DETAIL_BYTES),
+            "entries": len(_LOG_DETAIL_CACHE),
+        }
+
+
+def compute_log_luma_detail(img_rgb: np.ndarray, ref_min_dim: int | None = None) -> np.ndarray:
+    """
+    Extrae el detalle espacial en log-luminancia `ln(L) - blur(ln(L))` (equivariante a exposición).
+    Usa el kernel Rayon `astroloom_rs.compute_log_luma_detail_rs` cuando está disponible.
+    """
+    img_c = np.ascontiguousarray(img_rgb, dtype=np.float32)
+    if HAS_RUST and hasattr(astroloom_rs, "compute_log_luma_detail_rs"):
+        return np.asarray(
+            astroloom_rs.compute_log_luma_detail_rs(
+                img_c, int(ref_min_dim) if ref_min_dim is not None else None
+            ),
+            dtype=np.float32,
+        )
+
+    h, w = img_c.shape[:2]
+    lum = np.maximum(
+        1e-5,
+        0.2126 * img_c[..., 0] + 0.7152 * img_c[..., 1] + 0.0722 * img_c[..., 2],
+    ).astype(np.float32)
+    log_l = np.log(lum)
+    base_dim = int(ref_min_dim) if ref_min_dim is not None else min(h, w)
+    r = max(9, (base_dim // 35) | 1)
+    if r % 2 == 0:
+        r += 1
+    sigma = float(r) / 3.0
+    log_blur = cv2.GaussianBlur(log_l, (0, 0), sigmaX=sigma, borderType=cv2.BORDER_REPLICATE)
+    return (log_l - log_blur).astype(np.float32)
+
+
+def apply_log_luma_detail(
+    img_rgb: np.ndarray,
+    detail_log: np.ndarray,
+    strength: float = 0.0,
+    mask: Optional[np.ndarray] = None,
+) -> np.ndarray:
+    """
+    Aplica en una sola pasada O(N) un plano de detalle log-luminancia cacheado
+    sobre la imagen ya expuesta y tonalizada.
+    """
+    if abs(strength) < 1e-4:
+        return img_rgb
+
+    img_c = np.ascontiguousarray(img_rgb, dtype=np.float32)
+    det_c = np.ascontiguousarray(detail_log, dtype=np.float32)
+    mask_c = np.ascontiguousarray(mask, dtype=np.float32) if mask is not None else None
+
+    if HAS_RUST and hasattr(astroloom_rs, "apply_log_luma_detail_rs"):
+        return np.asarray(
+            astroloom_rs.apply_log_luma_detail_rs(img_c, det_c, float(strength), mask_c),
+            dtype=np.float32,
+        )
+
+    factor = float(strength) * 0.85
+    gain = np.exp(np.clip(det_c * factor, -2.0, 2.0))[..., np.newaxis]
+    adj = np.clip(img_c * gain, 0.0, 1.0).astype(np.float32)
+    if mask_c is not None:
+        w_m = np.clip(mask_c, 0.0, 1.0)[..., np.newaxis]
+        return np.clip(img_c * (1.0 - w_m) + adj * w_m, 0.0, 1.0).astype(np.float32)
+    return adj
+
+
+def get_cached_log_luma_detail(
+    detail_source_img: np.ndarray,
+    cache_key: Any,
+    ref_min_dim: int | None = None,
+) -> np.ndarray:
+    """
+    Recupera o calcula (con caché LRU acotada en RAM) el plano de detalle log-luminancia
+    para `detail_source_img`.
+    """
+    full_key = (cache_key, detail_source_img.shape[:2], int(ref_min_dim) if ref_min_dim is not None else None)
+    with _LOG_DETAIL_LOCK:
+        cached = _LOG_DETAIL_CACHE.get(full_key)
+        if cached is not None:
+            _LOG_DETAIL_CACHE.move_to_end(full_key)
+            _LOG_DETAIL_STATS["hits"] += 1
+            return cached
+        _LOG_DETAIL_STATS["misses"] += 1
+
+    detail = compute_log_luma_detail(detail_source_img, ref_min_dim=ref_min_dim)
+    item_bytes = int(detail.nbytes)
+
+    with _LOG_DETAIL_LOCK:
+        if item_bytes <= _LOG_DETAIL_CACHE_MAX_BYTES:
+            global _LOG_DETAIL_BYTES
+            if full_key in _LOG_DETAIL_CACHE:
+                _LOG_DETAIL_BYTES = max(0, _LOG_DETAIL_BYTES - _LOG_DETAIL_CACHE[full_key].nbytes)
+                del _LOG_DETAIL_CACHE[full_key]
+            while (_LOG_DETAIL_BYTES + item_bytes) > _LOG_DETAIL_CACHE_MAX_BYTES and _LOG_DETAIL_CACHE:
+                _, ev = _LOG_DETAIL_CACHE.popitem(last=False)
+                _LOG_DETAIL_BYTES = max(0, _LOG_DETAIL_BYTES - ev.nbytes)
+            _LOG_DETAIL_CACHE[full_key] = detail
+            _LOG_DETAIL_BYTES += item_bytes
+    return detail
+
+
+def apply_clarity_equivariant(
+    img_exposed: np.ndarray,
+    detail_source_img: np.ndarray,
+    strength: float,
+    source_key: Any,
+    mask: Optional[np.ndarray] = None,
+    ref_min_dim: int | None = None,
+) -> np.ndarray:
+    """
+    Aplica Claridad aprovechando equivariancia en log-luminancia: el filtro espacial 2D se
+    calcula y cachea sobre `detail_source_img` (pre-exposición/pre-tono) y se aplica en O(N)
+    sobre `img_exposed`.
+    """
+    if abs(strength) < 1e-4:
+        return img_exposed
+    detail = get_cached_log_luma_detail(detail_source_img, source_key, ref_min_dim=ref_min_dim)
+    return apply_log_luma_detail(img_exposed, detail, strength=strength, mask=mask)
 
 
 def apply_dehaze(

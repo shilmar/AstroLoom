@@ -117,6 +117,8 @@ fn astroloom_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(spatial_filters::suppress_horizon_halos_rs, m)?)?;
     m.add_function(wrap_pyfunction!(spatial_filters::atrous_wavelets_enhance_rs, m)?)?;
     m.add_function(wrap_pyfunction!(spatial_filters::apply_clarity_rs, m)?)?;
+    m.add_function(wrap_pyfunction!(spatial_filters::compute_log_luma_detail_rs, m)?)?;
+    m.add_function(wrap_pyfunction!(spatial_filters::apply_log_luma_detail_rs, m)?)?;
     m.add_function(wrap_pyfunction!(spatial_filters::apply_dehaze_rs, m)?)?;
     m.add_function(wrap_pyfunction!(spatial_filters::adjust_contrast_masked_rs, m)?)?;
     m.add_function(wrap_pyfunction!(spatial_filters::self_guided_filter_rs, m)?)?;

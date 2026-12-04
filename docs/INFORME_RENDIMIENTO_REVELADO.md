@@ -242,3 +242,6 @@ Mediciones realizadas sin modificar el código de producción mediante script di
    - `run_starnet_onnx` evita `base_work.copy()` cuando no hay `sky_mask` y sustituye `mask_3d = np.repeat(..., 3)` por broadcast `mask_2d[..., np.newaxis]`, extrayendo e invirtiendo MTF por lotes (`batch_size = 4` o `1` en fallback).
    - **Medición 24 MP (`176` teselas `512x512x3`):** tensor en RAM pasa de **`528.0 MB`** (`~2112.0 MB` en 2x upsample) a **`12.0 MB`** (`-97.7%` en 1x / `-99.4%` en 2x), con paridad matemática `< 1e-6` en **`277.2 ms`** totales de preparación+escritura.
 4. **Pruebas:** Nuevo archivo `tests/test_developer_phase4a.py` (**`170 passed in 23.26s`** junto con fases anteriores, IO `.devloom`, tiling IA y PSD).
+5. **Subbloque 4.5 parcial (`gui/developer/ai_workers_controller.py`, `io_project_manager.py`, `pipeline.py`, `render_engine.py`):**
+   - *Copy-on-Write* para `raw_linear_starless` (`None` tras `on_starnet_success` y al cargar `.devloom` sin estirar; se asigna únicamente al ejecutar `on_auto_stretch_starless_requested`, ahorrando **275–687 MB** hasta estirar y en snapshots `undo_stack`).
+   - `ResolutionPyramid(max_levels=3)` por defecto y en las 3 pirámides de `render_engine.py` (elimina `levels[3]` sin uso).

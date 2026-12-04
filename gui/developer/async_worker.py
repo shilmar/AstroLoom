@@ -4,8 +4,9 @@ gui/developer/async_worker.py - Gestor de renderizado asíncrono en segundo plan
 Permite ejecutar el pipeline de revelado en hilos del QThreadPool sin bloquear el hilo principal de la interfaz (UI).
 Incluye cancelación de solicitudes obsoletas y entrega ordenada por request_id.
 """
-from typing import Optional, Dict, Any, List, Callable
+from typing import Optional, Dict, Any, List, Callable, Tuple
 import logging
+import threading
 import numpy as np
 from PySide6.QtCore import QObject, Signal, QRunnable, QThreadPool, QThread
 
@@ -18,8 +19,8 @@ logger = logging.getLogger("AstroLoom.PipelineWorker")
 
 class PipelineSignals(QObject):
     """Señales emitidas por el worker de procesamiento en segundo plano."""
-    finished = Signal(int, object)  # (request_id, result_tuple)
-    error = Signal(int, str)        # (request_id, error_msg)
+    finished = Signal(str, int, object)  # (slot, request_id, result_tuple)
+    error = Signal(str, int, str)        # (slot, request_id, error_msg)
 
 
 class PipelineWorker(QRunnable):
@@ -54,9 +55,11 @@ class PipelineWorker(QRunnable):
         is_dragging_antihalo: bool = False,
         global_stats: Optional[Dict[str, float]] = None,
         starless_job: Optional[Dict[str, Any]] = None,
+        slot: str = "main",
     ):
         super().__init__()
         self.setAutoDelete(True)
+        self.slot = slot
         self.request_id = request_id
         self.target_img = target_img
         self.state = state
@@ -90,10 +93,11 @@ class PipelineWorker(QRunnable):
         self._is_aborted = True
 
     def run(self):
-        if self._is_aborted:
-            return
-
+        emitted = False
         try:
+            if self._is_aborted:
+                return
+
             target_img = self.target_img
             if self.starless_job is not None:
                 job = self.starless_job
@@ -156,17 +160,26 @@ class PipelineWorker(QRunnable):
             )
 
             if not self._is_aborted and res is not None:
-                self.signals.finished.emit(self.request_id, res)
+                emitted = True
+                self.signals.finished.emit(self.slot, self.request_id, res)
         except Exception as e:
             if not self._is_aborted:
                 logger.error(f"Error en PipelineWorker #{self.request_id}: {e}", exc_info=True)
-                self.signals.error.emit(self.request_id, str(e))
+                emitted = True
+                self.signals.error.emit(self.slot, self.request_id, str(e))
+        finally:
+            if not emitted:
+                # Garantiza liberar siempre el slot y despachar el trabajo pendiente más reciente
+                self.signals.finished.emit(self.slot, self.request_id, None)
 
 
 class AsyncPipelineManager(QObject):
     """
-    Coordinador de renderizado asíncrono. Asegura que sólo la solicitud más reciente
-    actualice la interfaz gráfica y descarta automáticamente resultados obsoletos.
+    Coordinador de renderizado asíncrono tipo JobPool (patrón LightCraft preview::JobPool).
+
+    Mantiene como máximo 1 trabajador en vuelo por *slot* (p.ej. 'main', 'fit', 'loupe'),
+    reemplazando encolamientos obsoletos en lugar de lanzar renders concurrentes que
+    compitan por CPU/GPU y dupliquen picos de memoria RAM durante el arrastre de sliders.
     """
     preview_ready = Signal(int, object)
     pipeline_failed = Signal(int, str)
@@ -174,16 +187,45 @@ class AsyncPipelineManager(QObject):
     def __init__(self, parent: Optional[QObject] = None, max_threads: int = 2):
         super().__init__(parent)
         self.thread_pool = QThreadPool(self)
-        self.thread_pool.setMaxThreadCount(max_threads)
+        self.thread_pool.setMaxThreadCount(max(1, int(max_threads)))
+        self._lock = threading.Lock()
         self._current_request_id: int = 0
-        self._active_worker: Optional[PipelineWorker] = None
+        self._running_slots: Dict[str, PipelineWorker] = {}
+        self._pending_slots: Dict[str, Tuple[int, Dict[str, Any]]] = {}
+        self._latest_req_ids: Dict[str, int] = {}
+        self._active_worker: Optional[PipelineWorker] = None  # Compatibilidad con introspección previa
 
-    def cancel_pending(self):
-        """Cancela el worker activo si existe e invalida solicitudes en vuelo."""
-        self._current_request_id += 1
-        if self._active_worker is not None:
-            self._active_worker.abort()
-            self._active_worker = None
+        # Métricas de observabilidad
+        self.coalesced_count: int = 0
+        self.max_concurrent_per_slot: int = 0
+
+    def cancel_pending(self, slot: Optional[str] = None):
+        """Cancela trabajadores activos e invalida solicitudes en vuelo (global o por slot)."""
+        with self._lock:
+            self._current_request_id += 1
+            if slot is None:
+                self._pending_slots.clear()
+                for s_name, w in list(self._running_slots.items()):
+                    w.abort()
+                    self._latest_req_ids[s_name] = self._current_request_id
+                self._active_worker = None
+            else:
+                self._pending_slots.pop(slot, None)
+                self._latest_req_ids[slot] = self._current_request_id
+                w = self._running_slots.get(slot)
+                if w is not None:
+                    w.abort()
+                if self._active_worker is w:
+                    self._active_worker = None
+
+    def _start_worker_locked(self, slot: str, req_id: int, kwargs: Dict[str, Any]) -> None:
+        worker = PipelineWorker(request_id=req_id, slot=slot, **kwargs)
+        self._running_slots[slot] = worker
+        self._active_worker = worker
+        self.max_concurrent_per_slot = max(self.max_concurrent_per_slot, 1)
+        worker.signals.finished.connect(self._on_worker_finished)
+        worker.signals.error.connect(self._on_worker_error)
+        self.thread_pool.start(worker)
 
     def submit(
         self,
@@ -210,55 +252,91 @@ class AsyncPipelineManager(QObject):
         is_dragging_antihalo: bool = False,
         global_stats: Optional[Dict[str, float]] = None,
         starless_job: Optional[Dict[str, Any]] = None,
+        slot: str = "main",
     ) -> int:
-        """Envía una nueva tarea de renderizado descartando las solicitudes anteriores."""
-        # Abortar worker anterior e invalidar solicitudes pendientes en vuelo
-        self.cancel_pending()
-        req_id = self._current_request_id
+        """
+        Envía una nueva tarea de renderizado para `slot`.
+        Si ya hay un worker ejecutándose en ese `slot`, solicita su aborto y sustituye
+        el trabajo pendiente (sin acumular cola ni ejecutar dos renders simultáneos).
+        """
+        job_kwargs: Dict[str, Any] = {
+            "target_img": target_img,
+            "state": state,
+            "precomputed_mask": precomputed_mask,
+            "image_stars": image_stars,
+            "image_starless": image_starless,
+            "mask_layers": mask_layers,
+            "curve_luts": curve_luts,
+            "psf_kernel": psf_kernel,
+            "is_preview": is_preview,
+            "is_scrubbing": is_scrubbing,
+            "crop_rect": crop_rect,
+            "full_shape": full_shape,
+            "precomputed_linear_base": precomputed_linear_base,
+            "precomputed_stretched_base": precomputed_stretched_base,
+            "precomputed_graded_base": precomputed_graded_base,
+            "precomputed_spatial_base": precomputed_spatial_base,
+            "precomputed_stretched_stars": precomputed_stretched_stars,
+            "cached_ground_ai": cached_ground_ai,
+            "precomputed_pre_lp_base": precomputed_pre_lp_base,
+            "is_dragging_deconv": is_dragging_deconv,
+            "is_dragging_antihalo": is_dragging_antihalo,
+            "global_stats": global_stats,
+            "starless_job": starless_job,
+        }
 
-        worker = PipelineWorker(
-            request_id=req_id,
-            target_img=target_img,
-            state=state,
-            precomputed_mask=precomputed_mask,
-            image_stars=image_stars,
-            image_starless=image_starless,
-            mask_layers=mask_layers,
-            curve_luts=curve_luts,
-            psf_kernel=psf_kernel,
-            is_preview=is_preview,
-            is_scrubbing=is_scrubbing,
-            crop_rect=crop_rect,
-            full_shape=full_shape,
-            precomputed_linear_base=precomputed_linear_base,
-            precomputed_stretched_base=precomputed_stretched_base,
-            precomputed_graded_base=precomputed_graded_base,
-            precomputed_spatial_base=precomputed_spatial_base,
-            precomputed_stretched_stars=precomputed_stretched_stars,
-            cached_ground_ai=cached_ground_ai,
-            precomputed_pre_lp_base=precomputed_pre_lp_base,
-            is_dragging_deconv=is_dragging_deconv,
-            is_dragging_antihalo=is_dragging_antihalo,
-            global_stats=global_stats,
-            starless_job=starless_job,
-        )
-        self._active_worker = worker
+        with self._lock:
+            self._current_request_id += 1
+            req_id = self._current_request_id
+            self._latest_req_ids[slot] = req_id
 
-        worker.signals.finished.connect(self._on_worker_finished)
-        worker.signals.error.connect(self._on_worker_error)
+            running = self._running_slots.get(slot)
+            if running is not None:
+                running.abort()
+                if slot in self._pending_slots:
+                    self.coalesced_count += 1
+                self._pending_slots[slot] = (req_id, job_kwargs)
+            else:
+                self._start_worker_locked(slot, req_id, job_kwargs)
 
-        self.thread_pool.start(worker)
         return req_id
 
-    def _on_worker_finished(self, req_id: int, result: Any):
-        # Descartar si una solicitud más nueva ya fue enviada
-        if req_id == self._current_request_id:
-            self._active_worker = None
+    def _on_worker_finished(self, slot: str, req_id: int, result: Any):
+        emit_result = False
+        with self._lock:
+            running = self._running_slots.get(slot)
+            if running is not None and running.request_id == req_id:
+                self._running_slots.pop(slot, None)
+                if self._active_worker is running:
+                    self._active_worker = None
+
+            pending = self._pending_slots.pop(slot, None)
+            if pending is not None:
+                p_req_id, p_kwargs = pending
+                self._start_worker_locked(slot, p_req_id, p_kwargs)
+            elif result is not None and req_id == self._latest_req_ids.get(slot):
+                emit_result = True
+
+        if emit_result:
             self.preview_ready.emit(req_id, result)
 
-    def _on_worker_error(self, req_id: int, error_msg: str):
-        if req_id == self._current_request_id:
-            self._active_worker = None
+    def _on_worker_error(self, slot: str, req_id: int, error_msg: str):
+        emit_error = False
+        with self._lock:
+            running = self._running_slots.get(slot)
+            if running is not None and running.request_id == req_id:
+                self._running_slots.pop(slot, None)
+                if self._active_worker is running:
+                    self._active_worker = None
+
+            pending = self._pending_slots.pop(slot, None)
+            if pending is not None:
+                p_req_id, p_kwargs = pending
+                self._start_worker_locked(slot, p_req_id, p_kwargs)
+            elif req_id == self._latest_req_ids.get(slot):
+                emit_error = True
+
+        if emit_error:
             self.pipeline_failed.emit(req_id, error_msg)
 
 

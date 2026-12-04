@@ -3,10 +3,11 @@
 gui/canvas.py - Lienzo interactivo acelerado para previsualización, zoom 100%
 y dibujo interactivo de trazos para la segmentación de cielo y suelo.
 """
-from typing import Optional, Tuple, Dict, Any, List
+from typing import Optional, Tuple, Dict, Any, List, Union
 import math
 import cv2
 import numpy as np
+from core.tiled_mask import TiledMask256
 from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QCursor, QFont, QImage, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import QSizePolicy, QVBoxLayout, QWidget
@@ -114,11 +115,11 @@ class MaskCanvas(QWidget):
         self.layer_brush_hardness: float = 0.5
         self.layer_brush_flow: float = 0.8
         self.layer_brush_mode: str = "paint"   # "paint" o "erase"
-        self.layer_brush_mask: Optional[np.ndarray] = None
+        self._layer_brush_tiled: Optional[TiledMask256] = None
         self._brush_drawing: bool = False
         self._brush_hover_pos: Optional[QPoint] = None
-        self._stroke_start_mask: Optional[np.ndarray] = None
-        self._stroke_buffer: Optional[np.ndarray] = None
+        self._stroke_start_tiled: Optional[TiledMask256] = None
+        self._stroke_buffer_tiled: Optional[TiledMask256] = None
 
         # Transformación espacial interactiva de capas ráster (Mover / Escalar)
         self.layer_move_active: bool = False
@@ -294,20 +295,41 @@ class MaskCanvas(QWidget):
         self.layer_brush_mode = "erase" if mode == "erase" else "paint"
         self.update()
 
-    def set_active_layer_mask(self, mask: Optional[np.ndarray], show_overlay: bool = False) -> None:
-        """Establece la máscara actual sobre la que pintará el pincel de capa."""
-        self._stroke_start_mask = None
-        self._stroke_buffer = None
+    @property
+    def layer_brush_mask(self) -> Optional[np.ndarray]:
+        """Vista densa bajo demanda de la máscara CoW activa del pincel (compatibilidad)."""
+        if self._layer_brush_tiled is None:
+            return None
+        return self._layer_brush_tiled.to_dense()
+
+    @layer_brush_mask.setter
+    def layer_brush_mask(self, value: Optional[Union[np.ndarray, TiledMask256]]) -> None:
+        if value is None:
+            self._layer_brush_tiled = None
+        elif isinstance(value, TiledMask256):
+            self._layer_brush_tiled = value.clone()
+        else:
+            self._layer_brush_tiled = TiledMask256.from_dense(value)
+
+    def set_active_layer_mask(
+        self, mask: Optional[Union[np.ndarray, TiledMask256]], show_overlay: bool = False
+    ) -> None:
+        """Establece la máscara actual (TiledMask256 CoW o array) sobre la que pintará el pincel."""
+        self._stroke_start_tiled = None
+        self._stroke_buffer_tiled = None
         if mask is not None:
-            self.layer_brush_mask = mask.copy()
+            if isinstance(mask, TiledMask256):
+                self._layer_brush_tiled = mask.clone()
+            else:
+                self._layer_brush_tiled = TiledMask256.from_dense(mask)
             if show_overlay:
-                self.set_refined_mask(self.layer_brush_mask, mode="ruby")
+                self.set_refined_mask(self._layer_brush_tiled, mode="ruby")
                 self.set_mask_visible(True)
             else:
                 self.set_refined_mask(None)
                 self.set_mask_visible(False)
         else:
-            self.layer_brush_mask = None
+            self._layer_brush_tiled = None
             self.set_refined_mask(None)
             self.set_mask_visible(False)
         self.update()
@@ -350,9 +372,9 @@ class MaskCanvas(QWidget):
         self.clear_scribbles()
         self._scribble_full_shape = None
         self.clear_mask()
-        self.layer_brush_mask = None
-        self._stroke_start_mask = None
-        self._stroke_buffer = None
+        self._layer_brush_tiled = None
+        self._stroke_start_tiled = None
+        self._stroke_buffer_tiled = None
 
     def clear_image(self) -> None:
         """Limpia la imagen del lienzo, liberando pixmaps y overlays asociados."""
@@ -1409,8 +1431,8 @@ class MaskCanvas(QWidget):
             if ipt and self.base_pixmap and not self.base_pixmap.isNull():
                 self._brush_drawing = True
 
-                # Inicializar layer_brush_mask únicamente si no existe
-                if self.layer_brush_mask is None:
+                # Inicializar _layer_brush_tiled únicamente si no existe (0 MB iniciales)
+                if self._layer_brush_tiled is None:
                     if self.is_zoomed and self.external_zoom_handler:
                         if self._zoom_background_pixmap and not self._zoom_background_pixmap.isNull():
                             w_m = self._zoom_background_pixmap.width()
@@ -1425,17 +1447,17 @@ class MaskCanvas(QWidget):
                     else:
                         w_m = self.base_pixmap.width()
                         h_m = self.base_pixmap.height()
-                    self.layer_brush_mask = np.zeros((h_m, w_m), dtype=np.float32)
+                    self._layer_brush_tiled = TiledMask256(h_m, w_m, 0.0)
 
-                h_m, w_m = self.layer_brush_mask.shape[:2]
-                self._stroke_start_mask = self.layer_brush_mask.copy()
-                self._stroke_buffer = np.zeros((h_m, w_m), dtype=np.float32)
+                h_m, w_m = self._layer_brush_tiled.shape
+                self._stroke_start_tiled = self._layer_brush_tiled.clone()
+                self._stroke_buffer_tiled = TiledMask256(h_m, w_m, 0.0)
 
                 mask_pt, mask_r = self._map_point_to_layer_mask(ipt, self.layer_brush_radius)
                 if mask_pt:
                     self._last_mask_pt = mask_pt
                     dirty = self._apply_brush_stamp(mask_pt, mask_r)
-                    self.set_refined_mask(self.layer_brush_mask, mode="ruby", dirty_rect=dirty)
+                    self.set_refined_mask(self._layer_brush_tiled, mode="ruby", dirty_rect=dirty)
                     self.set_mask_visible(True)
                     self.layer_brush_stroke_started.emit()
                     self.update()
@@ -1682,14 +1704,14 @@ class MaskCanvas(QWidget):
             else:
                 self.setCursor(Qt.ArrowCursor)
 
-            if self._brush_drawing and self.layer_brush_mask is not None:
+            if self._brush_drawing and self._layer_brush_tiled is not None:
                 ipt = self.widget_to_image_coords(pos)
                 if ipt and getattr(self, '_last_mask_pt', None):
                     mask_pt, mask_r = self._map_point_to_layer_mask(ipt, self.layer_brush_radius)
                     if mask_pt:
                         dirty = self._apply_brush_line(self._last_mask_pt, mask_pt, mask_r)
                         self._last_mask_pt = mask_pt
-                        self.set_refined_mask(self.layer_brush_mask, mode="ruby", dirty_rect=dirty)
+                        self.set_refined_mask(self._layer_brush_tiled, mode="ruby", dirty_rect=dirty)
             self.update()
             if self._brush_drawing:
                 event.accept()
@@ -1814,12 +1836,12 @@ class MaskCanvas(QWidget):
                 self._brush_drawing = False
                 self.last_img_pt = None
                 self._last_mask_pt = None
-                self._stroke_start_mask = None
-                self._stroke_buffer = None
-                if self.layer_brush_mask is not None:
+                self._stroke_start_tiled = None
+                self._stroke_buffer_tiled = None
+                if self._layer_brush_tiled is not None:
                     if self._mask_overlay_qimage is not None and not self._mask_overlay_qimage.isNull():
                         self.refined_overlay = QPixmap.fromImage(self._mask_overlay_qimage)
-                    self.layer_brush_stroke_finished.emit(self.layer_brush_mask.copy())
+                    self.layer_brush_stroke_finished.emit(self._layer_brush_tiled.clone())
                 self.update()
                 event.accept()
                 return
@@ -2030,11 +2052,11 @@ class MaskCanvas(QWidget):
         self.update()
 
     def _map_point_to_layer_mask(self, ipt: QPoint, screen_radius: int) -> Tuple[Optional[QPoint], int]:
-        """Transforma coordenadas de lienzo/recorte a coordenadas maestras del array layer_brush_mask."""
-        if not ipt or self.layer_brush_mask is None:
+        """Transforma coordenadas de lienzo/recorte a coordenadas maestras de la máscara CoW."""
+        if not ipt or self._layer_brush_tiled is None:
             return None, screen_radius
 
-        h_m, w_m = self.layer_brush_mask.shape[:2]
+        h_m, w_m = self._layer_brush_tiled.shape
 
         if self.is_zoomed and self.external_zoom_handler and self.external_crop_rect is not None and self.external_full_shape is not None:
             x1, y1, x2, y2 = self.external_crop_rect
@@ -2069,85 +2091,28 @@ class MaskCanvas(QWidget):
             return ipt, native_r
 
     def _apply_brush_line(self, p1: QPoint, p2: QPoint, native_radius: int) -> Optional[Tuple[int, int, int, int]]:
-        """Traza un segmento de pincel continuo evaluando la cápsula ROI (Rust si está disponible). Retorna el dirty_rect."""
-        if self.layer_brush_mask is None:
+        """Traza un segmento de pincel continuo sobre TiledMask256 CoW (Rust o fallback Python). Retorna el dirty_rect."""
+        if self._layer_brush_tiled is None:
             return None
 
-        h, w = self.layer_brush_mask.shape[:2]
-        if self._stroke_buffer is None or self._stroke_start_mask is None:
-            self._stroke_start_mask = self.layer_brush_mask.copy()
-            self._stroke_buffer = np.zeros((h, w), dtype=np.float32)
+        h, w = self._layer_brush_tiled.shape
+        if self._stroke_buffer_tiled is None or self._stroke_start_tiled is None:
+            self._stroke_start_tiled = self._layer_brush_tiled.clone()
+            self._stroke_buffer_tiled = TiledMask256(h, w, 0.0)
 
         erase = (self.layer_brush_mode != "paint")
         r = float(max(2, int(native_radius)))
 
-        if HAS_RUST_BRUSH and hasattr(astroloom_rs, 'stamp_brush_stroke_rs'):
-            try:
-                res = astroloom_rs.stamp_brush_stroke_rs(
-                    self.layer_brush_mask,
-                    (float(p1.x()), float(p1.y())),
-                    (float(p2.x()), float(p2.y())),
-                    r,
-                    float(self.layer_brush_hardness),
-                    float(self.layer_brush_flow),
-                    bool(erase),
-                    self._stroke_buffer,
-                    self._stroke_start_mask
-                )
-                if res is not None:
-                    return res
-            except Exception:
-                pass
-
-        # Fallback NumPy por ROI (cápsula continua)
-        x0 = max(0, int(min(p1.x(), p2.x()) - r))
-        x1 = min(w, int(max(p1.x(), p2.x()) + r + 1))
-        y0 = max(0, int(min(p1.y(), p2.y()) - r))
-        y1 = min(h, int(max(p1.y(), p2.y()) + r + 1))
-        if x0 >= x1 or y0 >= y1:
-            return None
-
-        vx = float(p2.x() - p1.x())
-        vy = float(p2.y() - p1.y())
-        v_sq = vx * vx + vy * vy
-        h_val = float(np.clip(self.layer_brush_hardness, 0.0, 0.999))
-        flow = float(np.clip(self.layer_brush_flow, 0.01, 1.0))
-
-        ys = np.arange(y0, y1, dtype=np.float32)[:, None] - p1.y()
-        xs = np.arange(x0, x1, dtype=np.float32)[None, :] - p1.x()
-
-        if v_sq > 1e-6:
-            proj_t = np.clip((xs * vx + ys * vy) / v_sq, 0.0, 1.0)
-        else:
-            proj_t = 0.0
-
-        dx = xs - proj_t * vx
-        dy = ys - proj_t * vy
-        dist_sq = dx * dx + dy * dy
-        r_sq = r * r
-
-        inside = dist_sq <= r_sq
-        if not np.any(inside):
-            return None
-
-        dist = np.sqrt(dist_sq) / r
-        weight = np.zeros_like(dist)
-        weight[dist <= h_val] = 1.0
-        fade = (dist > h_val) & inside
-        if np.any(fade):
-            t = (dist[fade] - h_val) / (1.0 - h_val)
-            weight[fade] = 1.0 - (3.0 * t * t - 2.0 * t * t * t)
-
-        sub_buf = self._stroke_buffer[y0:y1, x0:x1]
-        np.maximum(sub_buf, weight, out=sub_buf)
-        sub_orig = self._stroke_start_mask[y0:y1, x0:x1]
-
-        if not erase:
-            self.layer_brush_mask[y0:y1, x0:x1] = np.clip(sub_orig + (sub_buf * flow) * (1.0 - sub_orig), 0.0, 1.0)
-        else:
-            self.layer_brush_mask[y0:y1, x0:x1] = np.clip(sub_orig - (sub_buf * flow), 0.0, 1.0)
-
-        return (x0, y0, x1, y1)
+        return self._layer_brush_tiled.stamp_brush_stroke(
+            (float(p1.x()), float(p1.y())),
+            (float(p2.x()), float(p2.y())),
+            r,
+            float(self.layer_brush_hardness),
+            float(self.layer_brush_flow),
+            bool(erase),
+            stroke_buf=self._stroke_buffer_tiled,
+            stroke_orig=self._stroke_start_tiled,
+        )
 
     def _apply_brush_stamp(self, pt: QPoint, native_radius: int) -> Optional[Tuple[int, int, int, int]]:
         """Aplica una estampación radial sobre la máscara de capa activa delegando en el kernel ROI."""
@@ -3336,16 +3301,14 @@ class MaskCanvas(QWidget):
             self.set_refined_mask(self.last_mask_array, mode=getattr(self, '_mask_overlay_mode', 'bicolor'))
 
     def set_refined_mask(
-        self, 
-        mask_float: Optional[np.ndarray], 
+        self,
+        mask_float: Optional[Union[np.ndarray, TiledMask256]],
         mode: str = "bicolor",
         dirty_rect: Optional[Tuple[int, int, int, int]] = None
     ) -> None:
         """
         Genera el overlay semitransparente coloreado para la máscara calculada.
-        - mode 'bicolor': Rojo para suelo (0.0), Verde para cielo (1.0).
-        - mode 'ruby': Tinte rubí/carmesí con opacidad modulada por el peso de la máscara.
-        - dirty_rect: (x0, y0, x1, y1) región delimitada para actualización instantánea in-place sin reasignar memoria.
+        Soporta TiledMask256 CoW extrayendo únicamente el dirty_rect o la resolución de pantalla.
         """
         self._mask_overlay_mode = mode
         if mask_float is None:
@@ -3358,40 +3321,112 @@ class MaskCanvas(QWidget):
 
         self.last_mask_array = mask_float
 
-        if mask_float.ndim == 3:
-            mask_float = mask_float[..., 0]
+        if isinstance(mask_float, TiledMask256):
+            mh, mw = mask_float.shape
+            mx1, my1, mx2, my2 = 0, 0, mw, mh
+            if self.is_zoomed and self.external_crop_rect is not None and self.external_full_shape is not None:
+                x1, y1, x2, y2 = self.external_crop_rect
+                fh, fw = self.external_full_shape
+                if fh > 0 and fw > 0:
+                    sx_z = float(mw) / float(fw)
+                    sy_z = float(mh) / float(fh)
+                    cx1 = max(0, min(mw, int(round(x1 * sx_z))))
+                    cy1 = max(0, min(mh, int(round(y1 * sy_z))))
+                    cx2 = max(0, min(mw, int(round(x2 * sx_z))))
+                    cy2 = max(0, min(mh, int(round(y2 * sy_z))))
+                    if cx2 > cx1 and cy2 > cy1:
+                        mx1, my1, mx2, my2 = cx1, cy1, cx2, cy2
 
-        mask_f = mask_float.astype(np.float32)
-        if mask_f.max() > 1.05:
-            mask_f = mask_f / 255.0
-        mask_f = np.clip(mask_f, 0.0, 1.0)
+            src_w = max(1, mx2 - mx1)
+            src_h = max(1, my2 - my1)
+            w, h = src_w, src_h
+            if self.base_pixmap and not self.base_pixmap.isNull():
+                bw = self.base_pixmap.width()
+                bh = self.base_pixmap.height()
+                if bw > 0 and bh > 0:
+                    w, h = bw, bh
 
-        h, w = mask_f.shape
+            can_use_dirty = (
+                dirty_rect is not None and
+                self._mask_overlay_buf is not None and
+                self._mask_overlay_buf.shape[:2] == (h, w) and
+                self._mask_overlay_qimage is not None
+            )
+            if can_use_dirty:
+                dx0, dy0, dx1, dy1 = dirty_rect
+                # Convertir dirty_rect (coords de máscara) al subespacio visible (0..w, 0..h)
+                sx_d = float(w) / float(src_w)
+                sy_d = float(h) / float(src_h)
+                rx0 = max(0, min(w, int(math.floor((dx0 - mx1) * sx_d))))
+                ry0 = max(0, min(h, int(math.floor((dy0 - my1) * sy_d))))
+                rx1 = max(0, min(w, int(math.ceil((dx1 - mx1) * sx_d))))
+                ry1 = max(0, min(h, int(math.ceil((dy1 - my1) * sy_d))))
+                if rx0 < rx1 and ry0 < ry1:
+                    sx0 = max(mx1, min(mx2 - 1, int(math.floor(mx1 + rx0 / sx_d))))
+                    sy0 = max(my1, min(my2 - 1, int(math.floor(my1 + ry0 / sy_d))))
+                    sx1 = max(sx0 + 1, min(mx2, int(math.ceil(mx1 + rx1 / sx_d))))
+                    sy1 = max(sy0 + 1, min(my2, int(math.ceil(my1 + ry1 / sy_d))))
+                    sub_m = mask_float.extract_region(sy0, sx0, sy1, sx1, ry1 - ry0, rx1 - rx0)
+                    sub_b = self._mask_overlay_buf[ry0:ry1, rx0:rx1]
+                    if mode == "ruby":
+                        sub_b[..., 0] = 235
+                        sub_b[..., 1] = 40
+                        sub_b[..., 2] = 40
+                        sub_b[..., 3] = (np.clip(sub_m, 0.0, 1.0) * 135).astype(np.uint8)
+                    elif mode == "bw":
+                        val_sub = (np.clip(sub_m, 0.0, 1.0) * 255.0).astype(np.uint8)
+                        sub_b[..., 0] = val_sub
+                        sub_b[..., 1] = val_sub
+                        sub_b[..., 2] = val_sub
+                        sub_b[..., 3] = 255
+                    else:
+                        sub_b[..., 0] = ((1.0 - np.clip(sub_m, 0.0, 1.0)) * 220).astype(np.uint8)
+                        sub_b[..., 1] = (np.clip(sub_m, 0.0, 1.0) * 220).astype(np.uint8)
+                        sub_b[..., 2] = 30
+                        sub_b[..., 3] = 50
+                    self._mask_overlay_qimage = QImage(
+                        self._mask_overlay_buf.data, w, h, 4 * w, QImage.Format_RGBA8888
+                    )
+                self.update()
+                return
 
-        # Si el visor opera en modo Zoom 100% externo, recortar la ventana correspondiente
-        if self.is_zoomed and self.external_crop_rect is not None and self.external_full_shape is not None:
-            x1, y1, x2, y2 = self.external_crop_rect
-            fh, fw = self.external_full_shape
-            if fh > 0 and fw > 0:
-                sx = float(w) / float(fw)
-                sy = float(h) / float(fh)
-                mx1 = max(0, min(w, int(round(x1 * sx))))
-                my1 = max(0, min(h, int(round(y1 * sy))))
-                mx2 = max(0, min(w, int(round(x2 * sx))))
-                my2 = max(0, min(h, int(round(y2 * sy))))
-                if mx2 > mx1 and my2 > my1:
-                    mask_f = mask_f[my1:my2, mx1:mx2]
-                    h, w = mask_f.shape[:2]
+            mask_f = np.clip(mask_float.extract_region(my1, mx1, my2, mx2, h, w), 0.0, 1.0)
+            dirty_rect = None
+        else:
+            if mask_float.ndim == 3:
+                mask_float = mask_float[..., 0]
+
+            mask_f = mask_float.astype(np.float32)
+            if mask_f.max() > 1.05:
+                mask_f = mask_f / 255.0
+            mask_f = np.clip(mask_f, 0.0, 1.0)
+
+            h, w = mask_f.shape
+
+            # Si el visor opera en modo Zoom 100% externo, recortar la ventana correspondiente
+            if self.is_zoomed and self.external_crop_rect is not None and self.external_full_shape is not None:
+                x1, y1, x2, y2 = self.external_crop_rect
+                fh, fw = self.external_full_shape
+                if fh > 0 and fw > 0:
+                    sx = float(w) / float(fw)
+                    sy = float(h) / float(fh)
+                    mx1 = max(0, min(w, int(round(x1 * sx))))
+                    my1 = max(0, min(h, int(round(y1 * sy))))
+                    mx2 = max(0, min(w, int(round(x2 * sx))))
+                    my2 = max(0, min(h, int(round(y2 * sy))))
+                    if mx2 > mx1 and my2 > my1:
+                        mask_f = mask_f[my1:my2, mx1:mx2]
+                        h, w = mask_f.shape[:2]
+                        dirty_rect = None
+
+            # Si hay una imagen base en el canvas, asegurar coincidencia exacta de resolución
+            if self.base_pixmap and not self.base_pixmap.isNull():
+                bw = self.base_pixmap.width()
+                bh = self.base_pixmap.height()
+                if (w != bw or h != bh) and bw > 0 and bh > 0:
+                    mask_f = cv2.resize(mask_f, (bw, bh), interpolation=cv2.INTER_LINEAR)
+                    h, w = bh, bw
                     dirty_rect = None
-
-        # Si hay una imagen base en el canvas, asegurar coincidencia exacta de resolución
-        if self.base_pixmap and not self.base_pixmap.isNull():
-            bw = self.base_pixmap.width()
-            bh = self.base_pixmap.height()
-            if (w != bw or h != bh) and bw > 0 and bh > 0:
-                mask_f = cv2.resize(mask_f, (bw, bh), interpolation=cv2.INTER_LINEAR)
-                h, w = bh, bw
-                dirty_rect = None
 
         # Actualización ultrarrápida por Dirty Rect in-place sobre el buffer persistente
         can_use_dirty = (

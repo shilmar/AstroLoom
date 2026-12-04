@@ -231,3 +231,48 @@ def test_run_starnet_onnx_streaming_mock_and_sky_mask(tmp_path):
     # Zona de suelo (mask==0) debe quedar restaurada exactamente como img
     assert np.allclose(starless[300:, :, :], img[300:, :, :], atol=1e-6)
     assert float(np.max(np.abs(stars[300:, :, :]))) <= 1e-6
+
+
+def test_resolution_pyramid_defaults_to_3_levels():
+    from gui.developer.pipeline import ResolutionPyramid
+
+    img = np.zeros((2400, 3200, 3), dtype=np.float32)
+    pyr = ResolutionPyramid(img)
+    assert len(pyr.levels) == 3
+    assert pyr.preview.shape[:2] == (1200, 1600)
+    assert pyr.draft.shape[:2] == (748, 1000) or max(pyr.draft.shape[:2]) <= 1000
+
+
+def test_raw_linear_starless_copy_on_write_and_autostretch():
+    from PySide6.QtWidgets import QApplication
+    from gui.tab_developer import DeveloperTab
+
+    _app = QApplication.instance() or QApplication([])
+
+    tab = DeveloperTab()
+    base = np.full((128, 128, 3), 0.12, dtype=np.float32)
+    sl = np.full((128, 128, 3), 0.05, dtype=np.float32)
+    st = np.full((128, 128, 3), 0.07, dtype=np.float32)
+    tab.image_32bit = base.copy()
+
+    # Al separar StarNet, raw_linear_starless no debe duplicarse hasta estirar
+    tab.on_starnet_success(sl, st)
+    assert tab.image_starless is not None
+    assert tab.raw_linear_starless is None
+    assert tab.starless_is_stretched is False
+
+    # Al activar auto-stretch (evitando diálogo de confirmación), se conserva raw_linear_starless
+    with patch("gui.developer.ai_workers_controller.QMessageBox.question") as mock_q:
+        tab.on_auto_stretch_starless_requested()
+        mock_q.assert_not_called()
+
+    assert tab.starless_is_stretched is True
+    assert tab.raw_linear_starless is not None
+    assert np.allclose(tab.raw_linear_starless, sl, atol=1e-6)
+    assert float(tab.image_starless.mean()) > float(tab.raw_linear_starless.mean())
+
+    # Undo revierte image_starless y starless_is_stretched
+    tab.undo()
+    assert tab.starless_is_stretched is False
+    assert np.allclose(tab.image_starless, sl, atol=1e-6)
+

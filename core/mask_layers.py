@@ -1138,12 +1138,33 @@ def apply_local_adjustments_to_image(
             if has_clarity or has_tex_clarity:
                 c_res = work_img
                 if has_clarity:
-                    from core.stretch import apply_clarity
-                    c_res = apply_clarity(c_res, strength=float(layer.clarity))
+                    from core.stretch import apply_clarity_equivariant
+                    src_sub = orig_c[ry1:ry2, rx1:rx2] if roi is not None else orig_c
+                    src_key = (_array_cache_token(orig_c), roi)
+                    # Equivariancia log-luminancia: calcula y cachea el blur 2D sobre orig_c (pre-EV/tono)
+                    # y aplica el detalle en O(N) sobre work_img sin mezclar dos veces cuando solo hay clarity.
+                    if not has_tex_clarity:
+                        work_img = apply_clarity_equivariant(
+                            work_img,
+                            src_sub,
+                            strength=float(layer.clarity),
+                            source_key=src_key,
+                            mask=work_w,
+                            ref_min_dim=min(ih, iw),
+                        )
+                    else:
+                        c_res = apply_clarity_equivariant(
+                            c_res,
+                            src_sub,
+                            strength=float(layer.clarity),
+                            source_key=src_key,
+                            mask=None,
+                            ref_min_dim=min(ih, iw),
+                        )
                 if has_tex_clarity:
                     from core.sharpening import apply_texture_clarity
                     c_res = apply_texture_clarity(c_res, strength=float(layer.texture_clarity))
-                work_img = apply_blend_mode(work_img, c_res, BLEND_MODE_NORMAL, work_w)
+                    work_img = apply_blend_mode(work_img, c_res, BLEND_MODE_NORMAL, work_w)
 
             if has_sharp:
                 from core.sharpening import compute_edge_mask, apply_unsharp_mask
@@ -1500,12 +1521,17 @@ def _compute_mask_roi(mask_2d: np.ndarray, pad: int) -> Optional[Tuple[int, int,
 
 
 def clear_subcomposite_cache() -> None:
-    """Vacía la caché de composiciones parciales de capas y máscaras refinadas."""
+    """Vacía la caché de composiciones parciales de capas, máscaras refinadas y detalle log-luminancia."""
     with _MASK_CACHE_LOCK:
         _SUBCOMPOSITE_CACHE.clear()
         _REFINED_MASK_CACHE.clear()
         _CACHE_BYTES["sub"] = 0
         _CACHE_BYTES["ref"] = 0
+    try:
+        from core.stretch import clear_log_detail_cache
+        clear_log_detail_cache()
+    except Exception:
+        pass
 
 def _compute_subcomposite_key(
     composite_image: np.ndarray,

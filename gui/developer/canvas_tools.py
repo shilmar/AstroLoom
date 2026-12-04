@@ -1452,11 +1452,14 @@ class CanvasToolsMixin:
                 hasattr(self, 'mask_layers_widget') and 
                 self.mask_layers_widget.is_mask_preview_active()
             )
-            if layer.brush_mask is not None and self.image_32bit is not None:
+            if layer.has_brush_mask and self.image_32bit is not None:
                 h_f, w_f = self.image_32bit.shape[:2]
-                if layer.brush_mask.shape[:2] != (h_f, w_f):
+                if layer.brush_mask_shape != (h_f, w_f):
                     layer.brush_mask = cv2.resize(layer.brush_mask, (w_f, h_f), interpolation=cv2.INTER_LINEAR)
-            self.canvas.set_active_layer_mask(layer.brush_mask, show_overlay=show_overlay)
+            self.canvas.set_active_layer_mask(
+                layer.brush_tiled if layer.has_brush_mask else None,
+                show_overlay=show_overlay,
+            )
             if not show_overlay:
                 self.canvas.set_refined_mask(None)
                 self.canvas.set_mask_visible(False)
@@ -1485,14 +1488,15 @@ class CanvasToolsMixin:
         """Actualiza los parámetros interactivos de trazo en el lienzo."""
         self.canvas.set_layer_brush_params(radius, hardness, flow, mode)
 
-    def _on_layer_brush_stroke_finished(self, stroke_mask: np.ndarray) -> None:
+    def _on_layer_brush_stroke_finished(self, stroke_mask: Any) -> None:
         """Manejador ejecutado al soltar el clic izquierdo tras pintar con el pincel de capa."""
         layer = self.mask_layers_widget.get_selected_layer()
         if layer and (layer.mask_type == "brush" or layer.mask_type == MASK_TYPE_IMAGE_RASTER):
+            cloned = stroke_mask.clone() if hasattr(stroke_mask, "clone") else stroke_mask.copy()
             if hasattr(layer, "set_brush_mask"):
-                layer.set_brush_mask(stroke_mask.copy())
+                layer.set_brush_mask(cloned)
             else:
-                layer.brush_mask = stroke_mask.copy()
+                layer.brush_mask = cloned
             if hasattr(self, 'mask_layers_widget'):
                 self.mask_layers_widget.invalidate_layer_thumbnail(layer.id)
             # Si el botón de previsualización NO está activado expresamente, retirar el overlay temporal

@@ -1,5 +1,5 @@
-use numpy::ndarray::{Array3, ArrayD, IxDyn};
-use numpy::{IntoPyArray, PyArray3, PyArrayDyn, PyReadonlyArray2, PyReadonlyArray3, PyReadonlyArrayDyn, PyReadwriteArray3};
+use numpy::ndarray::{Array2, Array3, ArrayD, IxDyn};
+use numpy::{IntoPyArray, PyArray2, PyArray3, PyArrayDyn, PyReadonlyArray2, PyReadonlyArray3, PyReadonlyArrayDyn, PyReadwriteArray3};
 use pyo3::prelude::*;
 use rayon::prelude::*;
 
@@ -1086,6 +1086,146 @@ pub fn apply_clarity_rs<'py>(
     });
 
     Array3::from_shape_vec((h, w, c), out_vec).unwrap().into_pyarray(py)
+}
+
+/// Extrae el plano de detalle espacial en espacio log-luminancia: `ln(L) - blur(ln(L))`.
+/// Por equivariancia al desplazamiento (`ln(g*L) = ln(g) + ln(L)`), este plano es
+/// invariante a la ganancia de exposición y permite cachearlo entre cambios de EV/tono.
+#[pyfunction]
+#[pyo3(signature = (img_rgb, ref_min_dim=None))]
+pub fn compute_log_luma_detail_rs<'py>(
+    py: Python<'py>,
+    img_rgb: PyReadonlyArray3<'py, f32>,
+    ref_min_dim: Option<usize>,
+) -> PyResult<Bound<'py, PyArray2<f32>>> {
+    let img_view = img_rgb.as_array();
+    let (h, w, c) = img_view.dim();
+    if h == 0 || w == 0 || c < 3 {
+        return Err(pyo3::exceptions::PyValueError::new_err(
+            "img_rgb must be non-empty (H, W, 3)",
+        ));
+    }
+    let img_slice = img_view.as_slice().ok_or_else(|| {
+        pyo3::exceptions::PyValueError::new_err("img_rgb must be C-contiguous")
+    })?;
+
+    let detail_vec = py.allow_threads(|| {
+        let npix = h * w;
+        let mut log_l = vec![0.0f32; npix];
+        log_l.par_chunks_exact_mut(w).enumerate().for_each(|(y, row)| {
+            let base = y * w * c;
+            for x in 0..w {
+                let i = base + x * c;
+                let lum = (0.2126 * img_slice[i]
+                    + 0.7152 * img_slice[i + 1]
+                    + 0.0722 * img_slice[i + 2])
+                    .max(1e-5f32);
+                row[x] = lum.ln();
+            }
+        });
+
+        let base_dim = ref_min_dim.unwrap_or_else(|| h.min(w));
+        let mut r = ((base_dim / 35) | 1).max(9);
+        if r % 2 == 0 {
+            r += 1;
+        }
+        let sigma = (r as f32) / 3.0;
+        let log_blur = fast_gaussian_blur_2d(&log_l, h, w, sigma);
+
+        let mut detail = vec![0.0f32; npix];
+        detail
+            .par_iter_mut()
+            .zip(log_l.par_iter().zip(log_blur.par_iter()))
+            .for_each(|(d, (&l, &b))| {
+                *d = l - b;
+            });
+        detail
+    });
+
+    Ok(Array2::from_shape_vec((h, w), detail_vec)
+        .unwrap()
+        .into_pyarray(py))
+}
+
+/// Aplica en una sola pasada O(N) un plano de detalle log-luminancia precalculado
+/// sobre la imagen ya expuesta/tonalizada: `RGB_out = RGB_in * exp(strength * 0.85 * detail)`.
+#[pyfunction]
+#[pyo3(signature = (img_rgb, detail_log, strength=0.0, mask=None))]
+pub fn apply_log_luma_detail_rs<'py>(
+    py: Python<'py>,
+    img_rgb: PyReadonlyArray3<'py, f32>,
+    detail_log: PyReadonlyArray2<'py, f32>,
+    strength: f32,
+    mask: Option<PyReadonlyArray2<'py, f32>>,
+) -> PyResult<Bound<'py, PyArray3<f32>>> {
+    let img_view = img_rgb.as_array();
+    let (h, w, c) = img_view.dim();
+    let (dh, dw) = detail_log.as_array().dim();
+    if dh != h || dw != w || c < 3 {
+        return Err(pyo3::exceptions::PyValueError::new_err(
+            "detail_log dimensions must match img_rgb (H, W)",
+        ));
+    }
+    let img_slice = img_view.as_slice().ok_or_else(|| {
+        pyo3::exceptions::PyValueError::new_err("img_rgb must be C-contiguous")
+    })?;
+    let det_view = detail_log.as_array();
+    let det_slice = det_view.as_slice().ok_or_else(|| {
+        pyo3::exceptions::PyValueError::new_err("detail_log must be C-contiguous")
+    })?;
+    let mask_slice_opt = match mask {
+        Some(ref m) => {
+            let (mh, mw) = m.as_array().dim();
+            if mh != h || mw != w {
+                return Err(pyo3::exceptions::PyValueError::new_err(
+                    "mask dimensions must match img_rgb (H, W)",
+                ));
+            }
+            Some(m.as_slice().map_err(|e| {
+                pyo3::exceptions::PyValueError::new_err(format!("mask must be C-contiguous: {:?}", e))
+            })?)
+        }
+        None => None,
+    };
+
+    let factor = strength * 0.85;
+    let out_vec = py.allow_threads(|| {
+        let mut out = vec![0.0f32; h * w * c];
+        out.par_chunks_exact_mut(w * c)
+            .enumerate()
+            .for_each(|(y, out_row)| {
+                let row_pix = y * w;
+                let row_rgb = row_pix * c;
+                for x in 0..w {
+                    let p = row_pix + x;
+                    let i = row_rgb + x * c;
+                    let o = x * c;
+                    let r_in = img_slice[i];
+                    let g_in = img_slice[i + 1];
+                    let b_in = img_slice[i + 2];
+                    let gain = (det_slice[p] * factor).clamp(-2.0, 2.0).exp();
+                    let r_adj = (r_in * gain).clamp(0.0, 1.0);
+                    let g_adj = (g_in * gain).clamp(0.0, 1.0);
+                    let b_adj = (b_in * gain).clamp(0.0, 1.0);
+                    if let Some(ms) = mask_slice_opt {
+                        let w_m = ms[p].clamp(0.0, 1.0);
+                        let inv_m = 1.0 - w_m;
+                        out_row[o] = r_in * inv_m + r_adj * w_m;
+                        out_row[o + 1] = g_in * inv_m + g_adj * w_m;
+                        out_row[o + 2] = b_in * inv_m + b_adj * w_m;
+                    } else {
+                        out_row[o] = r_adj;
+                        out_row[o + 1] = g_adj;
+                        out_row[o + 2] = b_adj;
+                    }
+                }
+            });
+        out
+    });
+
+    Ok(Array3::from_shape_vec((h, w, c), out_vec)
+        .unwrap()
+        .into_pyarray(py))
 }
 
 /// Borrar Neblina (Dehaze) en Rust con desenfoque O(1) del canal oscuro y compensación fusionada.

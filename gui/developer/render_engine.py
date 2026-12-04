@@ -934,6 +934,7 @@ class RenderMixin:
                 is_dragging_antihalo=is_dragging_antihalo,
                 global_stats=(getattr(self, '_cached_global_stats', None) if is_zoom_draft else None),
                 starless_job=starless_job,
+                slot=("zoom" if is_zoomed else "fit"),
             )
             return None
 

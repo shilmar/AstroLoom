@@ -500,7 +500,7 @@ impl LensRemapGrid {
 
         let arr = Array3::from_shape_vec((h, w, 3), out_vec)
             .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))?;
-        Ok(arr.into_pyarray_bound(py))
+        Ok(arr.into_pyarray(py))
     }
 
     pub fn remap_mask_f32<'py>(
@@ -531,6 +531,6 @@ impl LensRemapGrid {
 
         let arr = Array2::from_shape_vec((h, w), out_vec)
             .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))?;
-        Ok(arr.into_pyarray_bound(py))
+        Ok(arr.into_pyarray(py))
     }
 }
