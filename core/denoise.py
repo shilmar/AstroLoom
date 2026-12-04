@@ -59,6 +59,19 @@ def compute_denoise_mask(
     return np.clip(combined, 0.0, 1.0).astype(np.float32)
 
 
+def _can_use_wgpu_denoise(h: int, w: int, nbytes: int) -> bool:
+    if min(h, w) < 64 or (h * w) < 1_048_576:
+        return False
+    try:
+        from core.gpu_backend import is_wgpu_available, get_wgpu_info
+        if not is_wgpu_available():
+            return False
+        max_bind = int(get_wgpu_info().get("max_storage_buffer_binding_size", 0))
+        return nbytes <= max_bind
+    except Exception:
+        return False
+
+
 def apply_astro_denoise(
     img_rgb: np.ndarray,
     strength: float = 0.0,
@@ -66,7 +79,8 @@ def apply_astro_denoise(
     masking: float = 0.5,
     sky_mask: Optional[np.ndarray] = None,
     is_draft: bool = False,
-    is_full_res: bool = False
+    is_full_res: bool = False,
+    use_gpu: bool = True,
 ) -> np.ndarray:
     """
     Aplica reducción de ruido astronómica desacoplada (Color + Luminancia + Máscara).
@@ -93,8 +107,23 @@ def apply_astro_denoise(
             if sm.shape[:2] != (h, w):
                 sm = cv2.resize(sm.astype(np.float32), (w, h), interpolation=cv2.INTER_LINEAR)
             m_c = np.ascontiguousarray(sm, dtype=np.float32)
+        img_c = np.ascontiguousarray(img_rgb, dtype=np.float32)
+        if use_gpu and hasattr(astroloom_rs, "astro_denoise_wgpu_rs") and _can_use_wgpu_denoise(h, w, img_c.nbytes):
+            try:
+                return astroloom_rs.astro_denoise_wgpu_rs(
+                    img_c,
+                    float(strength),
+                    float(color_strength),
+                    float(masking),
+                    m_c,
+                    bool(is_draft),
+                    bool(is_full_res),
+                )
+            except Exception as gpu_err:
+                from core.gpu_backend import disable_wgpu_runtime
+                disable_wgpu_runtime(str(gpu_err))
         return astroloom_rs.astro_denoise_rs(
-            np.ascontiguousarray(img_rgb, dtype=np.float32),
+            img_c,
             float(strength),
             float(color_strength),
             float(masking),

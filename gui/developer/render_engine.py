@@ -87,6 +87,16 @@ class RenderMixin:
             self.buffer_cache.clear()
         if hasattr(self, 'tile_manager'):
             self.tile_manager.clear_cache()
+        if getattr(self, "_wgpu_resident_id", None) is not None:
+            try:
+                from core.gpu_backend import get_wgpu_session
+                sess = get_wgpu_session()
+                if sess is not None:
+                    sess.release_image(self._wgpu_resident_id)
+            except Exception:
+                pass
+        self._wgpu_resident_id = None
+        self._wgpu_resident_key = None
         if getattr(self, "image_32bit", None) is None:
             try:
                 from core.gpu_backend import clear_wgpu_pool
@@ -1017,6 +1027,17 @@ class RenderMixin:
             )
             return None
 
+        if (
+            not is_preview
+            and not is_zoomed
+            and precomputed_spatial_base is None
+            and not (apply_mask_layers and hasattr(self, 'mask_layers_widget') and self.mask_layers_widget.layers)
+        ):
+            m2_wgpu = precomputed_mask[..., 0] if (precomputed_mask is not None and precomputed_mask.ndim == 3) else precomputed_mask
+            wgpu_export = self._try_wgpu_resident_chain(target_img, m2_wgpu, state, curve_luts, preview_max_dim=None)
+            if wgpu_export is not None:
+                return wgpu_export
+
         final_img, out_pre_lp, out_lin, out_str, out_grd, out_spt, out_stars = apply_developer_pipeline(
             target_img=target_img,
             state=state,
@@ -1324,6 +1345,110 @@ class RenderMixin:
                 return None
         return src_u16
 
+    def _try_wgpu_resident_chain(
+        self,
+        img: np.ndarray,
+        sky_mask_2d: Optional[np.ndarray],
+        state: DeveloperState,
+        curve_luts: Optional[Dict[str, np.ndarray]] = None,
+        preview_max_dim: Optional[int] = None,
+    ) -> Optional[np.ndarray]:
+        """Ejecuta cadena residente en VRAM (WgpuSessionRs) cuando los parámetros activos coinciden 1:1."""
+        if img is None or img.ndim != 3 or img.shape[2] != 3:
+            return None
+        if self.image_starless is not None or int(getattr(self, "view_layer_mode", 0)) == 2:
+            return None
+        if curve_luts:
+            return None
+        if getattr(state, "dust_spots", None) or getattr(state, "dust_visualize", False):
+            return None
+        if getattr(state, "dualband_mode", "none") != "none" or getattr(state, "unclip_stars_val", 0) != 0:
+            return None
+        if abs(getattr(state, "pcc_kr", 1.0) - 1.0) > 1e-4 or abs(getattr(state, "pcc_kb", 1.0) - 1.0) > 1e-4:
+            return None
+        if (
+            getattr(state, "lp_val", 0) != 0
+            or getattr(state, "gnd_ev_val", 0) != 0
+            or getattr(state, "gnd_sh_val", 0) != 0
+            or getattr(state, "gnd_bp_val", 0) != 0
+            or getattr(state, "gnd_dn_val", 0) != 0
+            or getattr(state, "gnd_antihalo_val", 0) != 0
+            or getattr(state, "denoise_val", 0) != 0
+            or getattr(state, "banding_val", 0) != 0
+        ):
+            return None
+        if getattr(state, "stretch_mode", "mtf") != "mtf":
+            return None
+        if getattr(state, "contrast_starless_val", 0) != 0 or getattr(state, "contrast_val", 0) != 0:
+            return None
+        if (
+            getattr(state, "deconv_iterations", 0) != 0
+            or getattr(state, "orton_strength", 0) != 0
+            or getattr(state, "star_diff_strength", 0) != 0
+            or getattr(state, "sharp_amount", 0) != 0
+            or getattr(state, "sharp_mask_preview", False)
+            or getattr(state, "ond_bg_val", 0) != 0
+        ):
+            return None
+        ond_est = float(getattr(state, "ond_est_val", 0)) / 100.0
+        if abs(ond_est) > 1e-4 and sky_mask_2d is not None and int(getattr(state, "sharp_scope_idx", 0)) != 1:
+            return None
+
+        try:
+            from core.gpu_backend import get_wgpu_session, get_wgpu_info, disable_wgpu_runtime
+            sess = get_wgpu_session()
+            if sess is None:
+                return None
+            max_bind = int(get_wgpu_info().get("max_storage_buffer_binding_size", 0))
+            if (img.shape[0] * img.shape[1] * 12) > max_bind:
+                return None
+
+            m_c = None
+            if sky_mask_2d is not None:
+                m2 = sky_mask_2d[..., 0] if sky_mask_2d.ndim == 3 else sky_mask_2d
+                if m2.shape[:2] != img.shape[:2]:
+                    m2 = cv2.resize(m2.astype(np.float32), (img.shape[1], img.shape[0]), interpolation=cv2.INTER_LINEAR)
+                if m2.dtype == np.uint8:
+                    m2 = m2.astype(np.float32) * (1.0 / 255.0)
+                elif m2.max() > 1.05:
+                    m2 = m2.astype(np.float32) * (1.0 / 255.0)
+                m_c = np.ascontiguousarray(m2, dtype=np.float32)
+
+            res_key = (id(img), img.shape, id(sky_mask_2d), m_c.shape if m_c is not None else None)
+            if getattr(self, "_wgpu_resident_key", None) != res_key or getattr(self, "_wgpu_resident_id", None) is None:
+                old_id = getattr(self, "_wgpu_resident_id", None)
+                if old_id is not None:
+                    sess.release_image(old_id)
+                img_c = np.ascontiguousarray(img, dtype=np.float32)
+                self._wgpu_resident_id = sess.upload_rgb(img_c, m_c)
+                self._wgpu_resident_key = res_key
+
+            fit_scale = max(1.0, float(max(img.shape[:2])) / 1600.0) if preview_max_dim is None else 1.0
+            step_scale = max(1, min(3, int(round(fit_scale))))
+            return sess.run_developer_chain(
+                self._wgpu_resident_id,
+                temp_val=float(state.temp_val / 1000.0),
+                tint_val=float(state.tint_val / 1000.0),
+                scnr_amount=float(getattr(state, "scnr_green_val", 0) / 100.0),
+                unpurple_amount=float(getattr(state, "unpurple_val", 0) / 100.0),
+                sat_sky=float(state.sat_sky_val / 100.0),
+                sat_gnd=float(state.sat_gnd_val / 100.0),
+                vibrance=float(state.vibrance_val / 100.0),
+                black_point=float(state.bp_val),
+                midtone=float(state.mtf_val),
+                highlight_protection=float(getattr(state, "mtf_hp_val", 0.0)),
+                clarity_strength=0.0,
+                atrous_structure=float(ond_est),
+                atrous_step_scale=int(step_scale),
+                preview_max_dim=preview_max_dim,
+            )
+        except Exception as gpu_err:
+            from core.gpu_backend import disable_wgpu_runtime
+            disable_wgpu_runtime(str(gpu_err))
+            self._wgpu_resident_id = None
+            self._wgpu_resident_key = None
+            return None
+
     def _is_lut_preview_applicable(self) -> bool:
         """Determina si la previsualización directa por LUT 1D es segura y matemáticamente idéntica."""
         if not getattr(self, '_is_scrubbing_lut_slider', False):
@@ -1426,6 +1551,33 @@ class RenderMixin:
                 else:
                     self._request_zoom_100_tiles()
                 return
+
+            is_scrub_fit = (
+                (not self.is_zoomed_100)
+                and (not synchronous)
+                and self.image_32bit is not None
+                and self.image_starless is None
+                and self.view_layer_mode != 2
+                and (getattr(self, '_is_slider_pressed', False) or getattr(self, '_is_scrubbing_heavy_slider', False))
+                and (not hasattr(self, 'mask_layers_widget') or len(getattr(self.mask_layers_widget, 'layers', [])) == 0)
+                and (self.image_32bit.shape[0] * self.image_32bit.shape[1]) >= 1_048_576
+            )
+            if is_scrub_fit:
+                state_wgpu = DeveloperState.from_dict(self._capture_state(include_mask_layers=False))
+                c_luts = {}
+                if hasattr(self, 'curve_widget'):
+                    for ck in ("rgb", "hue_sat", "luma_sat"):
+                        if not self.curve_widget.is_identity(ck):
+                            c_luts[ck] = True
+                wgpu_fit = self._try_wgpu_resident_chain(
+                    self.image_32bit, getattr(self, 'current_mask', None), state_wgpu, c_luts or None, preview_max_dim=1600
+                )
+                if wgpu_fit is not None:
+                    self._last_rendered_preview = wgpu_fit
+                    self.canvas.set_external_crop(None, self.image_32bit.shape[:2])
+                    self.canvas.load_image(self.image_32bit, display_stretched=wgpu_fit)
+                    self._update_canvas_info_label()
+                    return
 
             use_async = (not synchronous and getattr(self, 'async_pipeline', None) is not None and self.view_layer_mode != 2)
             if use_async:

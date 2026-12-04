@@ -305,7 +305,8 @@ pub fn richardson_lucy_deconv_rgb_wgpu_rs<'py>(
 }
 
 #[pyfunction]
-#[pyo3(signature = (img_rgb, fuerza_estructura=0.0, reduccion_fondo=0.0, sky_mask=None, global_pedestal=None))]
+#[pyo3(signature = (img_rgb, fuerza_estructura=0.0, reduccion_fondo=0.0, sky_mask=None, global_pedestal=None, step_scale=1))]
+#[allow(clippy::too_many_arguments)]
 pub fn atrous_wavelets_enhance_wgpu_rs<'py>(
     py: Python<'py>,
     img_rgb: PyReadonlyArray3<'py, f32>,
@@ -313,6 +314,7 @@ pub fn atrous_wavelets_enhance_wgpu_rs<'py>(
     reduccion_fondo: f32,
     sky_mask: Option<PyReadonlyArray2<'py, f32>>,
     global_pedestal: Option<f32>,
+    step_scale: usize,
 ) -> PyResult<Bound<'py, PyArray3<f32>>> {
     let view = img_rgb.as_array();
     let (h, w, c) = view.dim();
@@ -345,6 +347,62 @@ pub fn atrous_wavelets_enhance_wgpu_rs<'py>(
                 reduccion_fondo,
                 mask_slice,
                 global_pedestal,
+                step_scale,
+            )
+        })
+        .map_err(PyRuntimeError::new_err)?;
+
+    Ok(Array3::from_shape_vec((h, w, c), out_vec)
+        .unwrap()
+        .into_pyarray(py))
+}
+
+#[pyfunction]
+#[pyo3(signature = (img_rgb, strength=0.0, color_strength=0.5, masking=0.5, sky_mask=None, is_draft=false, is_full_res=false))]
+#[allow(clippy::too_many_arguments)]
+pub fn astro_denoise_wgpu_rs<'py>(
+    py: Python<'py>,
+    img_rgb: PyReadonlyArray3<'py, f32>,
+    strength: f32,
+    color_strength: f32,
+    masking: f32,
+    sky_mask: Option<PyReadonlyArray2<'py, f32>>,
+    is_draft: bool,
+    is_full_res: bool,
+) -> PyResult<Bound<'py, PyArray3<f32>>> {
+    let view = img_rgb.as_array();
+    let (h, w, c) = view.dim();
+    let img_slice = view
+        .as_slice()
+        .ok_or_else(|| PyValueError::new_err("img_rgb must be C-contiguous"))?;
+    let eng = get_existing_engine().map_err(PyRuntimeError::new_err)?;
+    let mask_view = sky_mask.as_ref().map(|m| m.as_array());
+    let mask_owned;
+    let mask_slice = match mask_view.as_ref() {
+        Some(mv) => {
+            if let Some(s) = mv.as_slice() {
+                Some(s)
+            } else {
+                mask_owned = mv.iter().copied().collect::<Vec<f32>>();
+                Some(mask_owned.as_slice())
+            }
+        }
+        None => None,
+    };
+
+    let out_vec = py
+        .allow_threads(|| {
+            eng.run_astro_denoise_oneshot(
+                img_slice,
+                h,
+                w,
+                c,
+                strength,
+                color_strength,
+                masking,
+                mask_slice,
+                is_draft,
+                is_full_res,
             )
         })
         .map_err(PyRuntimeError::new_err)?;
@@ -369,7 +427,12 @@ impl WgpuSessionRs {
         Ok(Self { engine })
     }
 
-    fn upload_rgb(&self, img_rgb: PyReadonlyArray3<'_, f32>) -> PyResult<u64> {
+    #[pyo3(signature = (img_rgb, sky_mask=None))]
+    fn upload_rgb(
+        &self,
+        img_rgb: PyReadonlyArray3<'_, f32>,
+        sky_mask: Option<PyReadonlyArray2<'_, f32>>,
+    ) -> PyResult<u64> {
         let view = img_rgb.as_array();
         let (h, w, c) = view.dim();
         if c != 3 {
@@ -378,8 +441,24 @@ impl WgpuSessionRs {
         let slice = view
             .as_slice()
             .ok_or_else(|| PyValueError::new_err("img_rgb must be C-contiguous"))?;
+        let mask_view = sky_mask.as_ref().map(|m| m.as_array());
+        let mask_owned;
+        let mask_slice = match mask_view.as_ref() {
+            Some(mv) => {
+                if mv.dim() != (h, w) {
+                    return Err(PyValueError::new_err("sky_mask shape mismatch"));
+                }
+                if let Some(s) = mv.as_slice() {
+                    Some(s)
+                } else {
+                    mask_owned = mv.iter().copied().collect::<Vec<f32>>();
+                    Some(mask_owned.as_slice())
+                }
+            }
+            None => None,
+        };
         self.engine
-            .upload_resident_rgb(slice, h, w, c)
+            .upload_resident_rgb(slice, h, w, c, mask_slice)
             .map_err(PyRuntimeError::new_err)
     }
 
@@ -405,6 +484,7 @@ impl WgpuSessionRs {
         highlight_protection=0.0,
         clarity_strength=0.0,
         atrous_structure=0.0,
+        atrous_step_scale=1,
         preview_max_dim=None
     ))]
     #[allow(clippy::too_many_arguments)]
@@ -424,6 +504,7 @@ impl WgpuSessionRs {
         highlight_protection: f32,
         clarity_strength: f32,
         atrous_structure: f32,
+        atrous_step_scale: usize,
         preview_max_dim: Option<usize>,
     ) -> PyResult<Bound<'py, PyArray3<f32>>> {
         let (out_vec, oh, ow, oc) = py
@@ -442,6 +523,7 @@ impl WgpuSessionRs {
                     highlight_protection,
                     clarity_strength,
                     atrous_structure,
+                    atrous_step_scale,
                     preview_max_dim,
                 )
             })

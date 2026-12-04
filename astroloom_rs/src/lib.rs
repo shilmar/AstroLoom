@@ -188,6 +188,7 @@ fn astroloom_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(gpu::richardson_lucy_deconv_wgpu_rs, m)?)?;
     m.add_function(wrap_pyfunction!(gpu::richardson_lucy_deconv_rgb_wgpu_rs, m)?)?;
     m.add_function(wrap_pyfunction!(gpu::atrous_wavelets_enhance_wgpu_rs, m)?)?;
+    m.add_function(wrap_pyfunction!(gpu::astro_denoise_wgpu_rs, m)?)?;
     m.add_class::<gpu::WgpuSessionRs>()?;
 
     Ok(())

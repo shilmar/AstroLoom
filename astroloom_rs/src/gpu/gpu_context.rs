@@ -138,7 +138,8 @@ impl GpuContext {
 
         let faulted = Arc::new(AtomicBool::new(false));
         let faulted_cb = Arc::clone(&faulted);
-        device.on_uncaptured_error(Box::new(move |_err| {
+        device.on_uncaptured_error(Box::new(move |err| {
+            eprintln!("[astroloom_wgpu uncaptured error] {err:?}");
             faulted_cb.store(true, Ordering::Release);
         }));
 
