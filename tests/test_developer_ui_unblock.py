@@ -224,7 +224,7 @@ def test_subtask_1d_background_actions_and_export_and_presets(qapp, tmp_path):
     assert os.path.isfile(out_png) and os.path.getsize(out_png) > 0
 
     out_psd = str(tmp_path / "async_export.psd")
-    with patch.object(QFileDialog, "getSaveFileName", return_value=(out_psd, "Photoshop por Capas (*.psd)")):
+    with patch.object(QFileDialog, "getSaveFileName", return_value=(out_psd, "PSD Multicapa (*.psd)")):
         tab.export_image(force_format="psd")
         assert _wait_until(qapp, lambda: getattr(tab, "_export_worker", None) is None, timeout_ms=5000)
 

@@ -85,7 +85,7 @@ pub fn compute_mgn_diff_sq_rs<'py>(
 /// Fusión matemática y acumulación in-place en Rayon de la banda gaussiana:
 /// calcula varianza local, normaliza el contraste por sigma local con piso de ruido relativo,
 /// aplica la transformación arctan(k * c) y acumula en acc sin crear matrices temporales.
-/// Invariante de unidades (AEL 1.3.6 / PR #8): adapta nf_sq y min_sd proporcionalmente a data_scale.
+/// Invariante de unidades: adapta nf_sq y min_sd proporcionalmente a data_scale.
 #[pyfunction]
 #[pyo3(signature = (acc, lum, num, den, num_v, m_bool, k=0.70, noise_floor=0.003, data_scale=None))]
 pub fn combine_mgn_scales_rs<'py>(

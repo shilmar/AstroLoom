@@ -563,7 +563,7 @@ class PanoramaTab(QWidget):
         self.chk_wave_correction.setChecked(True)
         geo_layout.addWidget(self.chk_wave_correction)
 
-        # Orientación 3D de la esfera de proyección (estilo PTGui / Hugin)
+        # Orientación 3D de la esfera de proyección
         self.slider_pitch = PrecisionSliderRow(
             title="Inclinación 3D (Pitch)",
             min_val=-45.0,
@@ -574,7 +574,7 @@ class PanoramaTab(QWidget):
             label_width=140,
         )
         self.slider_pitch.setToolTip(
-            "Inclina la esfera de proyección antes del warp (como en PTGui/Hugin).\n"
+            "Inclina la esfera de proyección antes del warp.\n"
             "Ajusta la curvatura del horizonte y la altura del arco de la Vía Láctea sin pérdida de nitidez."
         )
         geo_layout.addWidget(self.slider_pitch)
@@ -834,7 +834,7 @@ class PanoramaTab(QWidget):
         )
         self.btn_save_tiff.setup_standard_menu(
             on_format_export=lambda fmt: self._on_save_tiff(force_format=fmt),
-            psd_label="Guardar Photoshop (PSD)..."
+            psd_label="Guardar *.PSD..."
         )
         self.btn_save_tiff.setFixedHeight(36)
         self.btn_save_tiff.setEnabled(False)

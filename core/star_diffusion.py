@@ -2,7 +2,7 @@
 """
 Módulo de Realce Espectral de Estrellas y Filtro Difusor Digital (Digital Star Diffusion / Mist Filter).
 Emula de forma analítica y digital los prestigiosos filtros ópticos físicos de difusión estelar
-(como Kenko Pro1D Pro Softon-A, Kase Star Diffusion o Lee Soft Mist) y la función "Enhance Star Light" de Sequator:
+(como Kenko Pro1D Pro Softon-A, Kase Star Diffusion o Lee Soft Mist) y realce espectral estelar:
 
 1. Aislamiento selectivo de estrellas prominentes (magnitudes 1ª a 4ª) mediante análisis morfológico
    de picos de alta frecuencia (Top-Hat) o a través de la capa de estrellas desacoplada con StarNet++.

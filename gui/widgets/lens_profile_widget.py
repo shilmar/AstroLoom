@@ -473,7 +473,7 @@ class LensProfileWidget(QWidget):
             self,
             "Importar perfil de lente (.lcp)",
             "",
-            "Adobe Lens Profile (*.lcp);;Todos (*.*)",
+            "Lens Profile (*.lcp);;Todos (*.*)",
         )
         if not path:
             return

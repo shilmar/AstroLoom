@@ -2725,7 +2725,7 @@ class MaskCanvas(QWidget):
         painter.restore()
 
     def _draw_bg_samples_overlay(self, painter: QPainter) -> None:
-        """Renderiza las cajas de muestreo interactivo de fondo en el lienzo con estética DBE / GraXpert."""
+        """Renderiza las cajas de muestreo interactivo de fondo en el lienzo con estética DBE."""
         if not self.bg_samples or not self.base_pixmap or self.base_pixmap.isNull():
             return
         target_rect, source_rect, scale = self.get_render_geometry()

@@ -1,7 +1,6 @@
 # core/background_extraction.py
 """
 Módulo de Extracción de Gradientes de Fondo por Muestreo Interactivo (DBE / RBF).
-Inspirado en PixInsight DynamicBackgroundExtraction (DBE) y GraXpert.
 Permite modelar y sustraer gradientes espaciales complejos de polución lumínica mediante
 interpolación multiescala 2D con Radial Basis Functions (RBF), preservando estructuras astronómicas
 y excluyendo el suelo terrestre mediante máscaras de horizonte.
@@ -223,7 +222,7 @@ def auto_extract_background_sky(
     kernel: str = "multiquadric"
 ) -> Tuple[np.ndarray, np.ndarray]:
     """
-    Extracción de fondo automática (ABE 1-Clic / Seti Astro abe.py) para cielo nocturno y astropaisaje.
+    Extracción de fondo automática (ABE 1-Clic) para cielo nocturno y astropaisaje.
     Genera automáticamente una rejilla de muestras en el cielo libre de estrellas y suelo,
     y computa la superficie RBF de gradiente eliminándola de forma no destructiva.
     """

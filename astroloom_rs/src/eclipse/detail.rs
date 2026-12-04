@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use super::{median_f32, reflect101};
 
 /// 10. display_detail_rings_rs:
-/// Mapeo de detalle con nivel y dispersión medidos anillo por anillo en torno al centro solar (AEL 1.3.4 / Issue #9).
+/// Mapeo de detalle con nivel y dispersión medidos anillo por anillo en torno al centro solar.
 /// Calcula mediana y 1.4826*MAD en anillos de ancho width_px con Rayon, suaviza en 1D e interpola
 /// de forma continua sin efecto de escalonamiento. Mapeo: 0.5 + 0.5 * tanh((detail - level) / (2.5 * spread)).
 pub(crate) fn display_detail_rings_raw(
@@ -281,7 +281,7 @@ pub(crate) fn display_detail_rings_raw(
 }
 
 /// 10. display_detail_rings_rs:
-/// Mapeo de detalle con nivel y dispersión medidos anillo por anillo en torno al centro solar (AEL 1.3.4 / Issue #9).
+/// Mapeo de detalle con nivel y dispersión medidos anillo por anillo en torno al centro solar.
 /// Calcula mediana y 1.4826*MAD en anillos de ancho width_px con Rayon, suaviza en 1D e interpola
 /// de forma continua sin efecto de escalonamiento. Mapeo: 0.5 + 0.5 * tanh((detail - level) / (2.5 * spread)).
 #[pyfunction]
@@ -574,7 +574,7 @@ pub fn polar_circular_median_filter_rs<'py>(
 }
 
 /// 14. compute_red_excess_mask_rs:
-/// Detecta protuberancias H-alfa midiendo el exceso de cociente R/G anillo por anillo (AEL 1.4.2).
+/// Detecta protuberancias H-alfa midiendo el exceso de cociente R/G anillo por anillo.
 /// Marca píxeles en [r_min, r_max] con R/G > threshold_factor * median_ring(R/G).
 #[pyfunction]
 #[pyo3(signature = (rgb, center_x, center_y, radius_min, radius_max, threshold_factor=1.12))]

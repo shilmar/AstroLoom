@@ -117,11 +117,11 @@ class MaskDefinitionWidget(QGroupBox):
         # 5. Sub-panel Gradiente Lineal y Radial
         self._setup_gradient_panel()
 
-        # 6. Fila Refinar Bordes (Guided Cross / LightCraft)
+        # 6. Fila Refinar Bordes (Guided Cross)
         row_refine = QHBoxLayout()
         self.chk_layer_refine = QCheckBox("Refinar Bordes (Guided Cross)")
         self.chk_layer_refine.setToolTip(
-            "Imanta los bordes de la máscara a las aristas reales de la escena usando el Filtro Guiado Cruzado de LightCraft"
+            "Imanta los bordes de la máscara a las aristas reales de la escena usando el Filtro Guiado Cruzado"
         )
         self.chk_layer_refine.toggled.connect(self._on_layer_refine_toggled)
         row_refine.addWidget(self.chk_layer_refine)
@@ -652,6 +652,11 @@ class MaskDefinitionWidget(QGroupBox):
             self.btn_b_clear.setVisible(has_mask)
             self.row_rma_basic.setVisible(not has_mask)
             self.row_rma_horizon.setVisible(not has_mask)
+        else:
+            self.btn_b_paint.setVisible(True)
+            self.btn_b_erase.setVisible(True)
+            self.btn_b_invert.setVisible(True)
+            self.btn_b_clear.setVisible(True)
 
         # Actualizar valores de controles según el tipo
         if is_brush:

@@ -185,7 +185,7 @@ def apply_texture_clarity(
     fit_scale: float = 1.0,
 ) -> np.ndarray:
     """
-    Realza el micro-contraste y la textura local (Seti Astro texture_clarity)
+    Realza el micro-contraste y la textura local (claridad de textura)
     mediante filtro bilateral edge-preserving modulado por una máscara tonal de medios tonos 4L(1-L).
     Protege los núcleos estelares contra halos y las sombras contra la amplificación de ruido.
     """

@@ -5,7 +5,7 @@ gui/widgets/collapsible_section.py - Sección Plegable (Acordeón) Pro para Astr
 Proporciona un contenedor colapsable reutilizable con cabecera interactiva,
 iconografía vectorial SVG integrada (chevron, icono temático de sección y reset),
 título limpio de alta legibilidad, badge de estado flotante tipo píldora
-y superficies de tarjeta elevadas acordes a AstroLoom Studio Pro (estilo DaVinci Resolve / Blender).
+y superficies de tarjeta elevadas acordes a AstroLoom Studio Pro.
 """
 
 import re
@@ -278,7 +278,7 @@ class CollapsibleSection(QWidget):
             self.lbl_arrow.setPixmap(get_svg_pixmap("chevron_right", color=TEXT_MUTED, size=11))
 
     def _update_styles(self) -> None:
-        """Aplica estilos con profundidad y relieve visual estilo DaVinci Resolve / Blender."""
+        """Aplica estilos con profundidad y relieve visual."""
         header_bg = BG_CARD_HEADER
         card_body_bg = BG_CARD
         border_col = BORDER_BASE

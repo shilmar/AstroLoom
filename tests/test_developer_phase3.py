@@ -84,7 +84,7 @@ def test_3_psd_export_shares_starless_and_spatial_milestone(tmp_path):
     job = {
         "path": psd_path,
         "ext": ".psd",
-        "selected_filter": "Photoshop por Capas (*.psd)",
+        "selected_filter": "PSD Multicapa (*.psd)",
         "image_32bit": base,
         "image_starless": sl,
         "image_stars": st,

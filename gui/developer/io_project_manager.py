@@ -122,7 +122,7 @@ def _execute_export_job(job: Dict[str, Any], emit_progress) -> tuple[str, str, L
     icc_labels = {"srgb": "sRGB", "adobe": "Adobe RGB (1998)", "prophoto": "ProPhoto RGB"}
     icc_desc_str = icc_labels.get(target_cs, "sRGB")
 
-    is_psd = (ext == '.psd') or ("Photoshop" in selected_filter and ext not in ['.tif', '.tiff', '.jpg', '.jpeg'])
+    is_psd = (ext == '.psd') or ("PSD" in selected_filter and ext not in ['.tif', '.tiff', '.jpg', '.jpeg'])
     shared_spatial = None
     if is_psd:
         processed, _, _, _, _, shared_spatial, _ = _run_pipe(full_base, full_mask, True, return_milestones=True)
@@ -785,12 +785,12 @@ class ProjectIOMixin:
         filtros = (
             "TIFF 16-bit (*.tif *.tiff);;"
             "TIFF 32-bit Float (*.tif *.tiff);;"
-            "Photoshop por Capas (*.psd);;"
+            "PSD Multicapa (*.psd);;"
             "PNG (*.png);;"
             "JPEG (*.jpg *.jpeg)"
         )
         if force_format == "psd":
-            filtro_por_defecto = "Photoshop por Capas (*.psd)"
+            filtro_por_defecto = "PSD Multicapa (*.psd)"
             default_filename = "revelado_capas.psd"
         elif force_format == "tiff32":
             filtro_por_defecto = "TIFF 32-bit Float (*.tif *.tiff)"
@@ -812,7 +812,7 @@ class ProjectIOMixin:
 
         p, selected_filter = QFileDialog.getSaveFileName(
             self, 
-            "Exportar a Photoshop por Capas" if force_format == "psd" else "Exportar Revelado", 
+            "Exportar PSD Multicapa" if force_format == "psd" else "Exportar Revelado", 
             default_path, 
             filtros, 
             selectedFilter=filtro_por_defecto
@@ -825,7 +825,7 @@ class ProjectIOMixin:
         # Asegurar extensión adecuada según lo introducido por el usuario o el filtro seleccionado
         ext = os.path.splitext(p)[1].lower()
         if not ext:
-            if "Photoshop" in selected_filter or "*.psd" in selected_filter:
+            if "PSD" in selected_filter or "*.psd" in selected_filter:
                 ext = ".psd"
             elif "PNG" in selected_filter or "*.png" in selected_filter:
                 ext = ".png"
@@ -919,7 +919,7 @@ class ProjectIOMixin:
             desc, icc_desc_str, logs = result
             for msg in logs:
                 self.log_message(msg)
-            if (ext == '.psd') or ("Photoshop" in selected_filter and ext not in ['.tif', '.tiff', '.jpg', '.jpeg']):
+            if (ext == '.psd') or ("PSD" in selected_filter and ext not in ['.tif', '.tiff', '.jpg', '.jpeg']):
                 self.log_message(f"Imagen PSD guardada en: {os.path.basename(p)} ({desc})")
                 self.set_canvas_progress(100, f"PSD guardado: {os.path.basename(p)}")
             else:

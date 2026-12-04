@@ -176,10 +176,10 @@ fn astroloom_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(plate_solver::detect_plate_stars_rs, m)?)?;
     m.add_function(wrap_pyfunction!(plate_solver::plate_solve_stars_rs, m)?)?;
 
-    // 18. Máscaras CoW por Tiles 256x256 (patrón PhotoCraft)
+    // 18. Máscaras CoW por Tiles 256x256
     m.add_class::<tiled_mask::TiledMask256Rs>()?;
 
-    // 19. Compute Kernels wgpu + Pool VRAM Reciclado (Paso 7 LightCraft/PhotoCraft)
+    // 19. Compute Kernels wgpu + Pool VRAM Reciclado
     m.add_function(wrap_pyfunction!(gpu::probe_wgpu_adapters_rs, m)?)?;
     m.add_function(wrap_pyfunction!(gpu::init_wgpu_rs, m)?)?;
     m.add_function(wrap_pyfunction!(gpu::wgpu_pool_stats_rs, m)?)?;

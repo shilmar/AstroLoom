@@ -1,6 +1,6 @@
 # core/work_gate.py
 """
-core/work_gate.py - Semáforo ponderado por bytes en vuelo (patrón WorkGate de LightCraft).
+core/work_gate.py - Semáforo ponderado por bytes en vuelo (WorkGate).
 
 Limita dinámicamente la concurrencia de decodificación, calibración y alineación en función
 de la memoria RAM física disponible y del tamaño real de los fotogramas, evitando picos OOM

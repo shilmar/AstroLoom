@@ -902,9 +902,17 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
         self.sec_masks = CollapsibleSection("Máscaras y Capas de Ajuste Local", is_expanded=False, icon_name="layers")
         self.mask_layers_widget = MaskLayersWidget()
         self.mask_layers_widget.set_getters(
-            img_getter=lambda: self.preview_proxy if self.preview_proxy is not None else self.image_32bit,
+            img_getter=lambda: (
+                getattr(self, '_cached_base_stretched', None)
+                if getattr(self, '_cached_base_stretched', None) is not None
+                else (self.preview_proxy if self.preview_proxy is not None else self.image_32bit)
+            ),
             mask_getter=lambda: self.current_mask,
-            stars_getter=lambda: self.proxy_stars if self.proxy_stars is not None else self.image_stars,
+            stars_getter=lambda: (
+                getattr(self, '_cached_stars_stretched', None)
+                if getattr(self, '_cached_stars_stretched', None) is not None
+                else (self.proxy_stars if self.proxy_stars is not None else self.image_stars)
+            ),
             starless_getter=lambda: self.proxy_starless if self.proxy_starless is not None else self.image_starless,
             layer_image_provider=self._get_layer_image_for_histogram
         )
@@ -1026,7 +1034,7 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
         )
         self.btn_export.setup_standard_menu(
             on_format_export=lambda fmt: self.export_image(force_format=fmt),
-            psd_label="Guardar Photoshop por Capas (PSD)..."
+            psd_label="Guardar Multicapa (PSD)..."
         )
         self.btn_export.setFixedHeight(40)
         self.btn_export.setToolTip(

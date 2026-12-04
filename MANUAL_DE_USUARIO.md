@@ -82,7 +82,7 @@ A partir de las versiones **v0.14.0** a **v0.20.1**, AstroLoom incorpora un moto
 * **Máscaras de Rango de Color y Luminancia Compiladas (v0.15.0):** Segmentación instantánea por tono angular y luminancia (`generate_luminance_range_mask_rs`, `generate_color_range_mask_rs`) acelerada en Rust.
 * **Filtrado Coronal Multihilo Científico (Eclipses):** Kernels dedicados en Rust con Rayon para segundas derivadas orientables por tensor de estructura (`steerable_g2_rs`), convolución rotacional de Keys ($a = -0.5$, `compute_larson_sekanina_rs`), mediana circular polar (`polar_circular_median_filter_rs`), pasos à-trous B3 guiados (`paired_b3_step_rs`), máscaras de protuberancias (`compute_red_excess_mask_rs`) y mapeo anular concéntrico (`display_detail_rings_rs`).
 * **Ahorro Masivo de Memoria RAM:** La calibración de tomas RAW (Darks, Bias, Flats) opera *in-place* sobre la matriz nativa de fotodiodos sin copias en coma flotante (0 bytes de RAM adicional), y la extracción de gradientes RBF ahorra más de 1.3 GB de memoria en imágenes de 24 a 60 MP.
-* **Poda Integral de Dependencias Externas:** Eliminadas las dependencias pesadas de `pytoshop`, `astropy` y `psutil`. AstroLoom ahora incluye lectores/escritores nativos en Rust para FITS (`fits_io`), PSD multicapa de 16 bits (`psd_writer`) y monitoreo de memoria del sistema operativo (`system_info`).
+* **Poda Integral de Dependencias Externas:** Eliminadas dependencias externas pesadas como `astropy` y `psutil`. AstroLoom ahora incluye lectores/escritores nativos en Rust para FITS (`fits_io`), PSD multicapa de 16 bits (`psd_writer`) y monitoreo de memoria del sistema operativo (`system_info`).
 * **Ingesta Concurrente de Lotes:** Escaneo multihilo en paralelo de metadatos EXIF, dimensiones y niveles negros de cientos de archivos RAW en décimas de segundo al arrastrar carpetas al Apilador o Startrails.
 * **Tiling ONNX y Filtro Guiado O(1):** Pre y post-procesado acelerado para StarNet++ v2 y NAFNet con ventanas 2D de Hann continuas, y refinado de bordes de horizonte con imágenes integrales (SAT) en ~21 ms.
 * **Resiliencia Automática (*Drop-in Fallback*):** Si en algún entorno el módulo binario no estuviera presente, AstroLoom conmuta de forma transparente y automática a su motor de reserva en Python/NumPy sin que el usuario experimente errores.
@@ -225,7 +225,7 @@ La atmósfera, la luna y los núcleos urbanos generan gradientes y cúpulas de l
 Permite modelar con precisión matemática la superficie del fondo cósmico y sustraerla o dividirla para lograr un cielo homogéneo, plano y libre de dominantes:
 
 * **Modelos Disponibles:**
-  * **Muestreo RBF (Puntos 2D) (Recomendado):** Interpolación multiescala bidimensional ejecutada de forma nativa en Rust (`fit_and_eval_rbf_proxy` y `apply_bg_model_fused`), similar a PixInsight DBE o GraXpert. Procesa imágenes Full-Frame de 24 MP en apenas 37 ms ($15.2\times$ más rápido que SciPy) y reduce en más de 1.3 GB el consumo de memoria RAM, modelando gradientes caóticos, asimétricos o con múltiples cúpulas urbanas.
+  * **Muestreo RBF (Puntos 2D) (Recomendado):** Interpolación multiescala bidimensional ejecutada de forma nativa en Rust (`fit_and_eval_rbf_proxy` y `apply_bg_model_fused`) mediante muestreo interactivo DBE. Procesa imágenes Full-Frame de 24 MP en apenas 37 ms ($15.2\times$ más rápido que SciPy) y reduce en más de 1.3 GB el consumo de memoria RAM, modelando gradientes caóticos, asimétricos o con múltiples cúpulas urbanas.
   * **Cuadrático (Grado 2):** Ajusta una superficie parabólica analítica suave para corregir viñeteo residual o resplandores amplios.
   * **Lineal (Grado 1):** Ajusta un plano inclinado bidimensional para rampas luminosas en una dirección fija.
 * **Herramientas de Muestreo Interactivo (Modo RBF):**
@@ -239,7 +239,7 @@ Permite modelar con precisión matemática la superficie del fondo cósmico y su
     * *Sustracción:* Para resplandores aditivos de luz (contaminación lumínica, claridad crepuscular o brillo lunar).
     * *División:* Para gradientes ópticos multiplicativos (viñeteo o transmisión óptica desigual).
 * **Botón "Auto Gradiente 1-Clic (ABE)" (Novedad v0.17.0):**
-  * Inspirado en el módulo ABE (*Automatic Background Extraction*) de Seti Astro.
+  * Extracción automática de fondo (*Automatic Background Extraction*).
   * Realiza un muestreo no supervisado instantáneo en el cielo libre de estrellas y suelo, genera una rejilla inteligente de muestras y extrae la superficie de gradiente RBF con un solo clic, sin necesidad de definir puntos manuales.
 * **Botón "Eliminar Gradientes":** Aplica la neutralización analítica sobre el fondo del cielo protegiendo el 100% de la silueta del terreno terrestre. La operación se integra por completo en el historial de **Deshacer (`Ctrl+Z`) y Rehacer (`Ctrl+Y`)**.
 
@@ -340,7 +340,7 @@ Esta sección permite separar la fotografía en dos realidades independientes: e
 
 #### Controles de Textura de Polvo Galáctico
 * **Claridad (Gauss):** Realza el micro-contraste local en los bordes de los filamentos oscuros de polvo mediante filtro de paso alto gaussiano clásico.
-* **Claridad Textura (Seti Astro, Novedad v0.17.0):** Realce avanzado de textura y micro-estructuras finas mediante filtro bilateral con preservación de bordes, modulado por una máscara analítica en campana de medios tonos $4L(1-L)$ para no levantar grano en fondos oscuros ni crear halos en altas luces.
+* **Claridad Textura (Novedad v0.17.0):** Realce avanzado de textura y micro-estructuras finas mediante filtro bilateral con preservación de bordes, modulado por una máscara analítica en campana de medios tonos $4L(1-L)$ para no levantar grano en fondos oscuros ni crear halos en altas luces.
 * **Dehaze (Anti-Niebla):** Retira la bruma atmosférica aumentando la profundidad visual.
 * **Ondículas (Estructura):** Aumenta el relieve y la tridimensionalidad de las nubes moleculares galácticas.
 * **Ondículas (Fondo):** Suaviza el grano y el ruido de alta frecuencia del fondo del cielo.
@@ -374,7 +374,7 @@ Crea un halo de luz celestial suave y etéreo alrededor de las partes más lumin
   * *Aditivo:* Resplandor directo de gran energía para efectos dramáticos.
 
 #### 🌟 Filtro Difusor Digital y Realce de Constelaciones (Star Mist Filter)
-Emula los prestigiosos filtros físicos de difusión estelar (como *Kenko Pro1D Pro Softon-A*, *Kase Star Diffusion* o *Lee Soft Mist*) y la función *Enhance Star Light* de Sequator de forma matemática y no destructiva:
+Emula los filtros físicos de difusión estelar (como *Kenko Pro1D Pro Softon-A*, *Kase Star Diffusion* o *Lee Soft Mist*) y el realce espectral estelar de forma matemática y no destructiva:
 * **Intensidad Difusor (%):** Cantidad de difusión estelar aplicada. Al 0% permanece desactivado.
 * **Radio (Halo):** Diámetro óptico del halo difuso que envuelve a las estrellas (5 a 60 px).
 * **Umbral de Magnitud:** Controla qué estrellas reciben el halo difusor:
@@ -407,7 +407,7 @@ Restaura la resolución óptica y nitidez perdida debido a la difracción de la 
 ---
 
 ### Sección 5c: Máscara de Enfoque, Nitidez y Ondículas Multiescala (USM / Wavelets, Novedades v0.16.0 / v0.17.0)
-Diseñada con un flujo de trabajo profesional idéntico al motor de detalle de Lightroom/Camera Raw y complementada con descomposición frecuencial de ondículas (B3-Spline Wavelets), esta sección restituye microcontraste y acentuación espacial en texturas del suelo (rocas, árboles, montañas) y estructuras astronómicas contrastadas:
+Diseñada con un flujo de trabajo profesional de detalle y complementada con descomposición frecuencial de ondículas (B3-Spline Wavelets), esta sección restituye microcontraste y acentuación espacial en texturas del suelo (rocas, árboles, montañas) y estructuras astronómicas contrastadas:
 
 * **Cantidad (Amount, 0% a 150%):** Determina la fuerza del afilado aplicado sobre las altas frecuencias espaciales. Al `0%` el módulo permanece desactivado (`0 (Off)`).
 * **Radio (Radius, 0.5 a 3.0 px):** Controla el grosor en píxeles del halo de acentuación de bordes. Para fotografía de paisaje nocturno se recomiendan valores entre `0.8 px` y `1.2 px` para obtener definición nítida sin engrosar la textura.
@@ -469,7 +469,7 @@ Cuando realizamos una fotografía de paisaje nocturno, el suelo terrestre suele 
 ---
 
 ### Sección 9: Gestor de Capas, Máscaras IA y Exportación PSD
-El compositor multicapa de AstroLoom funciona de manera análoga a Adobe Photoshop o PixInsight, pero automatizado para astrofotografía.
+El compositor multicapa de AstroLoom ofrece un flujo de composición por capas no destructivo automatizado para astrofotografía.
 
 * **Control y Visualización Rápida de Máscara:**
   * **Botón `👁️ Ver Máscara` en la Barra Superior:** Ubicado directamente junto a `🧠 Máscara IA` y `🖌️ Máscara Suelo (M)`. Permite activar u ocultar la superposición en cualquier momento con un solo clic, sin necesidad de desplegar menús ni sub-barras.
@@ -533,7 +533,7 @@ El compositor multicapa de AstroLoom funciona de manera análoga a Adobe Photosh
     - Arrastra con el ratón para desplazar la capa (`offset_x`, `offset_y`).
     - Usa la rueda del ratón sobre la capa para ampliar o reducir su escala en incrementos suaves (`scale_x`, `scale_y`).
     - Ajusta numéricamente la rotación angular libre (-180° a +180°) desde el panel de la capa.
-  - **Miniatura Dual Interactiva (Estilo Photoshop):**
+  - **Miniatura Dual Interactiva:**
     - Las capas ráster presentan dos miniaturas diferenciadas: la miniatura de la **Imagen** (izquierda) y la miniatura de la **Máscara de Capa** (derecha).
     - Haz clic en la miniatura de la imagen para ajustar parámetros tonales, curvas, traslación y escala.
     - Haz clic en la miniatura de la máscara para pintar con el pincel espacial, invertirla o asociarle un degradado vectorial.
@@ -569,7 +569,7 @@ El compositor multicapa de AstroLoom funciona de manera análoga a Adobe Photosh
 * **Capas de Ajuste Personalizadas:** Crea capas locales para iluminar un árbol, apagar una farola o dar volumen a una nube.
 * **Exportación Profesional y Redes Sociales (Novedad v0.18.0):**
   - **Botón de Exportación Unificado (`ExportButton`):** Disponible de manera consistente en todos los módulos creativos (Revelador, Eclipses HDR, Eclipses Collage, Startrails, Meteoros y Panorámicas). Al pulsar sobre el icono principal ejecuta la exportación por defecto, y mediante su flecha desplegable permite elegir entre:
-    - *Exportación Maestra:* Archivo TIFF de 16 bits sin pérdidas o proyecto Adobe Photoshop PSD multicapa con máscaras reales editables.
+    - *Exportación Maestra:* Archivo TIFF de 16 bits sin pérdidas o proyecto PSD multicapa con máscaras reales editables.
     - *Exportar para Web y Redes Sociales...:* Abre el nuevo diálogo optimizador interactivo (`WebExportDialog`).
   - **Diálogo de Exportación Web y Redes Sociales (`WebExportDialog`, Novedad v0.18.0):**
     - **Plantillas Predefinidas de Aspecto y Resolución:** Ajusta al instante la imagen a los estándares de publicación sin deformar el encuadre:
@@ -584,7 +584,7 @@ El compositor multicapa de AstroLoom funciona de manera análoga a Adobe Photosh
     - **Firmas y Marcas de Agua:** Permite estampar texto de copyright o un logotipo PNG transparente con posicionamiento en 9 cuadrantes (esquinas, centros y bordes), control de escala porcentual y deslizador de opacidad (transparencia).
     - **Control Fino de Compresión JPEG / WebP:** Deslizador de calidad porcentual que calcula y muestra en tiempo real una estimación exacta del peso del archivo en disco (KB/MB) antes de guardarlo.
   - **TIFF 16-bit:** Para impresión o archivo maestro de máxima calidad.
-  - **PSD Multicapa (Photoshop):** Exporta el proyecto completo conservando cada capa separada (Cielo, Suelo, Estrellas, Fondo Nebular, Capas Ráster con transformaciones afines espaciales 2D y Capas de Ajuste) y **con sus máscaras de capa reales y editables**, listas para continuar trabajando en Photoshop sin perder nada.
+  - **PSD Multicapa:** Exporta el proyecto completo conservando cada capa separada (Cielo, Suelo, Estrellas, Fondo Nebular, Capas Ráster con transformaciones afines espaciales 2D y Capas de Ajuste) y **con sus máscaras de capa reales y editables**, listas para continuar trabajando en cualquier editor compatible con PSD sin perder nada.
 
 ---
 
@@ -635,7 +635,7 @@ Durante un eclipse total de sol o de luna, el rango dinámico de la corona y el 
    * **Filtro SWAP / Misión PROBA2 de la ESA (Seaton et al. 2023):** Filtrado polar de mediana móvil ($\pm 15^\circ$) y compresión de potencia $I / (F + t_0)^{c_0}$ con reescalado por raíz cuarta en $[0.5, 2.0]$. **Genera una imagen solar autónoma completa**, revelando al mismo tiempo la estructura interna brillante y los filamentos externos tenues sin requerir mezclas adicionales.
      - *Ventana angular:* Sector azimutal de suavizado de fondo (por defecto $15.0^\circ$).
      - *Factor $c_0$:* Grado de compresión radial de la corona (por defecto $0.75$).
-   * **WOW Bilateral Guiado Edge-Aware (AEL 1.3.5 / Nativo en Rust en v0.17.1):** Descomposición à-trous con spline B3 normalizado, pares simétricos y pesos de rango calculados a partir de una guía sin bilateral, erradicando la inversión de signo en filamentos tenues y acelerado nativamente en Rust Rayon con filtrado gaussiano recursivo IIR.
+   * **WOW Bilateral Guiado Edge-Aware (Nativo en Rust en v0.17.1):** Descomposición à-trous con spline B3 normalizado, pares simétricos y pesos de rango calculados a partir de una guía sin bilateral, erradicando la inversión de signo en filamentos tenues y acelerado nativamente en Rust Rayon con filtrado gaussiano recursivo IIR.
      - *Escalas:* Número de niveles de descomposición de ondículas (por defecto 5).
      - *Casilla "Pesos de rango guiados":* Garantiza que el detalle fino mantenga siempre su signo fotométrico positivo y elimina halos en el limbo.
    * **NAFE (Noise Adaptive Fuzzy Equalization - Miloslav Druckmüller 2013 / Nativo en Rust en v0.17.1):** Ecualización difusa con vecindario de 129 px (12 componentes gaussianas), convoluciones FFT 2D nativas con `realfft` y compuerta de ruido adaptativa en el eje de intensidad ($12\times$ el ruido medido en la corona lejana), ejecutada en paralelo con Rust Rayon.
@@ -660,9 +660,8 @@ Durante un eclipse total de sol o de luna, el rango dinámico de la corona y el 
    * Mientras ajustas deslizadores y parámetros, el cálculo se evalúa instantáneamente sobre un proxy reactivo al 50% de resolución, reduciendo el tiempo de respuesta a décimas de segundo.
    * Al pulsar el botón de exportación o confirmar el procesado, AstroLoom ejecuta automáticamente el renderizado a máxima fidelidad 1:1 a resolución completa nativa.
 
-6. **Exportación Nativa a Photoshop PSD Multicapa (16 Bits):**
-   * Pulsa el botón **"Exportar PSD Multicapa"** para generar automáticamente un proyecto `.psd` de 16 bits por canal listo para Photoshop, GIMP o PixInsight.
-   * Incluye todas las capas maestras estandarizadas (`Fondo HDR Base`, `01 NRGF`, `02 WOW Edge-Aware`, `09 NAFE`, `11 Steerable G2`, `15 Larson-Sekanina`, `16 SWAP`) con sus modos de mezcla nativos (`Normal`, `Overlay`), permitiendo ajustar la opacidad de cada filtro de forma no destructiva.
+6. **Exportación Nativa a PSD Multicapa (16 Bits):**
+   * Pulsa el botón **"Exportar PSD Multicapa"** para generar automáticamente un proyecto `.psd` de 16 bits por canal listo para editores externos compatibles con PSD, estructurado en capas maestras estandarizadas (`Fondo HDR Base`, `01 NRGF`, `02 WOW Edge-Aware`, `09 NAFE`, `11 Steerable G2`, `15 Larson-Sekanina`, `16 SWAP`) con sus modos de mezcla nativos (`Normal`, `Overlay`), permitiendo ajustar la opacidad de cada filtro de forma no destructiva.
 
 7. **Transferencia Directa de la Pila Coronal al Revelador:**
    * Pulsa el botón **«Transferir Pila Coronal al Revelador»** en la barra de acciones de la pestaña de Eclipses.
@@ -786,9 +785,9 @@ La tabla de culling es la herramienta central de supervisión del fotógrafo:
 #### Paso 7: Exportación y Sesión
 * **💾 Guardar Compuesto:** Exporta la imagen final fusionada en formato TIFF de 16 o 32 bits de alta profundidad.
 * **🚀 Enviar al Revelador:** Transfiere el resultado directamente a la pestaña *Editor / Revelador* para aplicar estirado GHS, curvas tonales o realce de color sin salir de AstroLoom.
-* **📑 Exportar PSD Multicapa:** Genera un archivo nativo de Adobe Photoshop (`.psd`) a 16 bits donde:
+* **📑 Exportar PSD Multicapa:** Genera un archivo `.psd` multicapa a 16 bits donde:
   * La capa base contiene la toma de referencia o suelo apilado.
-  * Cada meteoro se exporta en una **capa independiente** configurada en modo de fusión *Aclarar*, recortada estrictamente a su recuadro de delimitación (*bounding box*) para optimizar el peso del archivo a unos pocos cientos de megabytes. Esto te permite ajustar la opacidad, borrar imperfecciones o aplicar máscaras individuales en Photoshop.
+  * Cada meteoro se exporta en una **capa independiente** configurada en modo de fusión *Aclarar*, recortada estrictamente a su recuadro de delimitación (*bounding box*) para optimizar el peso del archivo a unos pocos cientos de megabytes. Esto te permite ajustar la opacidad, borrar imperfecciones o aplicar máscaras individuales en editores compatibles con PSD.
 * **💾 Guardar / Cargar Sesión (`.astrometeor`):** Permite guardar el estado completo del proyecto (rutas, clasificaciones y selecciones de la tabla de culling) para continuar el trabajo o re-exportar en cualquier momento futuro.
 
 ---
@@ -925,7 +924,7 @@ Durante un eclipse total de Sol, el brillo superficial de la corona decae más d
        con $\ell = \ln L$. El muestreo subpíxel rotado se realiza con convolución cúbica de Keys ($a = -0.5$). Incorpora un detector automático de protuberancias solares ($R/G > 1.12 \times \text{mediana}$ cromosférica) que las excluye del cálculo para impedir la generación de sombras fantasma a $\pm\Delta\theta$.
   3. **Filtro SWAP (Misión PROBA2 / ESA, Seaton et al. 2023):**
      * Normaliza la imagen dividiéndola por un fondo de mediana móvil polar a lo largo de un sector angular de $\pm 15^\circ$: $I / (F + t_0)^{c_0}$ (con $c_0 = 0.75$). Aplica compresión por raíz cuarta en el rango $[0.5, 2.0]$, generando una imagen de contraste equilibrado lista para visualización directa que desvela tanto la corona interna como las eyecciones lejanas.
-  4. **WOW Edge-Aware Guiado (Auchère et al. 2023 / AEL 1.3.5):**
+  4. **WOW Edge-Aware Guiado (Auchère et al. 2023):**
      * Descomposición por blanqueamiento optimizado de ondículas (*Wavelet-Optimised Whitening*). Utiliza pesos de rango obtenidos a partir de una guía sin componente bilateral para evitar la inversión de signo fotométrico en filamentos tenues y suprimir halos espurios en el limbo lunar.
   5. **NAFE - Noise Adaptive Fuzzy Equalization (Druckmüller 2013):**
      * Ecualización difusa no lineal calculada mediante convoluciones FFT en un vecindario extendido de 129 px (suma de 12 funciones gaussianas). La comparación de intensidades está regulada por una compuerta de ruido gaussiana de $12\sigma$ calibrada sobre el ruido residual de la corona exterior ($>4 \, R_\odot$).

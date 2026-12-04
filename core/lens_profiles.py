@@ -3,10 +3,10 @@ core/lens_profiles.py - Gestión, parseo y resolución en cascada de perfiles de
 
 Etapa 1:
 - Extracción ligera de metadatos EXIF ópticos (tifffile + Pillow + rawpy thumb fallback).
-- Parseo de archivos Adobe .lcp (XML RDF: PerspectiveModel, FisheyeModel, TCA, VignetteModel).
+- Parseo de archivos .lcp (XML RDF: PerspectiveModel, FisheyeModel, TCA, VignetteModel).
 - Resolución en cascada:
     Nivel 2: ~/.astroloom/lens_profiles/
-    Nivel 3: Rutas estándar Adobe Camera Raw / DNG Converter (solo lectura)
+    Nivel 3: Rutas estándar del sistema de perfiles de cámara/lente (solo lectura)
   (Nivel 1 RAW embebido y Nivel 4 Lensfun XML quedan diferidos a etapas posteriores).
 """
 
@@ -59,7 +59,7 @@ class LensCorrectionProfile:
     # Centro óptico normalizado (0.5, 0.5 por defecto)
     optical_center_x: float = 0.5
     optical_center_y: float = 0.5
-    # Modelo Brown-Conrady / Adobe PerspectiveModel
+    # Modelo Brown-Conrady / PerspectiveModel
     focal_length_norm_x: float = 1.0
     focal_length_norm_y: float = 1.0
     k1: float = 0.0
@@ -261,7 +261,7 @@ def parse_lcp_file(
     source: Literal["lcp_local", "lcp_acr", "custom"] = "lcp_local",
 ) -> list[LensCorrectionProfile]:
     """
-    Parsea un archivo Adobe .lcp (XML RDF) devolviendo todas las entradas con modelo geométrico válido.
+    Parsea un archivo .lcp (XML RDF) devolviendo todas las entradas con modelo geométrico válido.
     Soporta tanto `<rdf:Description>` como `<rdf:li rdf:parseType="Resource">`.
     """
     tree = ET.parse(filepath)
@@ -600,7 +600,7 @@ def default_lensfun_dir() -> Path:
 
 
 def default_acr_profile_dirs() -> list[Path]:
-    """Rutas estándar de Adobe Camera Raw / DNG Converter según SO (solo lectura)."""
+    """Rutas estándar del sistema de perfiles de lente según SO (solo lectura)."""
     dirs: list[Path] = []
     if sys.platform == "win32":
         dirs.append(Path(r"C:\ProgramData\Adobe\CameraRaw\LensProfiles\1.0"))

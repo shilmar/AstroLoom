@@ -36,7 +36,7 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/
 
 ### Añadido
 * **Corrección Óptica de Lente con Perfiles `.lcp` y Lensfun (`core/lens_profiles.py`, `astroloom_rs/src/lens_correction.rs`, `gui/widgets/lens_profile_widget.py`):**
-  - Parser de perfiles Adobe `.lcp` y base de datos XML de **Lensfun** (con descarga integrada `↓ Lensfun` y soporte `ptlens`/`poly3` TCA), lectura EXIF óptica, resolución en cascada, caché ACR, filtro por marca real de lente (53 marcas ACR) e integración transversal en Apilador, Revelador (con soporte Undo/Redo completo), Panorámicas, Startrails, Meteoros, Eclipses HDR y Collage.
+  - Parser de perfiles `.lcp` y base de datos XML de **Lensfun** (con descarga integrada `↓ Lensfun` y soporte `ptlens`/`poly3` TCA), lectura EXIF óptica, resolución en cascada, caché ACR, filtro por marca real de lente (53 marcas ACR) e integración transversal en Apilador, Revelador (con soporte Undo/Redo completo), Panorámicas, Startrails, Meteoros, Eclipses HDR y Collage.
   - Motor nativo en Rust (`LensRemapGrid`) con remapeo Lanczos-3, corrección de aberración cromática transversal (TCA con `ScaleFactor`), viñeteo (`VignetteModel` anidado) y Auto-Crop, además de bloqueo de Master Flat en el Apilador y rectificación previa de miniaturas panorámicas antes de máscara IA, borrador y ajuste astrométrico (`k1`/`k2` en BA).
 * **Viewport GPU OpenGL (GLSL 330) y Superficies Desacopladas (`gui/canvas_viewport.py`, `gui/canvas.py`):**
   - Desacoplamiento del lienzo en superficies CPU/GPU con fallback automático a CPU en plataformas `offscreen` o entornos sin soporte OpenGL.
@@ -294,7 +294,7 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/
   - **Procesamiento Multiescala a 50%:** Reducción previa a media resolución exacta para acelerar drásticamente el escaneo manteniendo una calibración de sensibilidad óptima para trazas tenues.
   - **Evaluación Monocanal:** Análisis sobre canal de luminancia / canal verde que minimiza el consumo de memoria y maximiza la velocidad de cálculo en series densas de cientos de tomas.
 
-* **Integración de Tecnologías Seti Astro en el Revelador (`core/stretch.py`, `core/sharpening.py`, `core/background_extraction.py`, `core/mask_layers.py`, `gui/developer/`):**
+* **Integración de Herramientas Estadísticas y de Contraste en el Revelador (`core/stretch.py`, `core/sharpening.py`, `core/background_extraction.py`, `core/mask_layers.py`, `gui/developer/`):**
   - **Estirado Estadístico Adaptativo (*Statistical Stretch*):** Normalización de fondo con detección robusta de mediana y desviación absoluta de la mediana (MAD), estirando el rango dinámico de objetos astronómicos sin sobreexponer estrellas ni saturar núcleos brillantes.
   - **Claridad de Textura y Micro-contraste (*Texture Clarity*):** Realce de micro-estructuras de polvo cósmico y filamentos nebulares mediante filtrado guiado laplaciano de alta fidelidad.
   - **Extracción Automática de Fondo (*Automatic Background Extraction - ABE*):** Modelado polinomial multivariante de superficie 2D para supresión uniforme de gradientes complejos de contaminación lumínica y viñeteo residual.
@@ -343,7 +343,7 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/
 ### Añadido
 * **Módulo y Panel de Máscara de Enfoque y Nitidez (*Sharpening / USM*, `core/sharpening.py`, `gui/developer/panels/panel_sharpening.py`, `gui/developer/pipeline.py`):**
   - **Motor Matemático de Realce de Altas Frecuencias:** Implementación de *Unsharp Masking* clásico y multiescala para restituir microcontraste en texturas del terreno, polvo interestelar y estructuras de cielo profundo sin generar halos agresivos.
-  - **Controles de Precisión Estilo Lightroom:** Deslizadores de *Cantidad* (0% a 150%), *Radio* (0.5 a 3.0 px) y *Detalle* (0% a 100% con supresión adaptativa de sobreimpulso y ruido).
+  - **Controles de Precisión de Enfoque:** Deslizadores de *Cantidad* (0% a 150%), *Radio* (0.5 a 3.0 px) y *Detalle* (0% a 100% con supresión adaptativa de sobreimpulso y ruido).
   - **Máscara de Bordes con Previsualización Interactiva Monocroma:** Deslizador de *Máscara* (0% a 100%) que restringe el afilado exclusivamente a contornos y bordes contrastados; incluye botón de inspección visual en blanco y negro y soporte ergonómico para visualizar la máscara en tiempo real manteniendo pulsada la tecla `Alt` mientras se arrastra el deslizador.
   - **Selector de Ámbito Espacial:** Posibilidad de confinar el enfoque a `Solo Suelo (Recomendado)` mediante la máscara semántica de IA, `Cielo sin Estrellas` (protegiendo los centros estelares) o `Todo el Fotograma (Global)`.
   - **Integración No Destructiva en Pipeline:** Incorporado al árbol de renderizado reactivo del Revelador y serializado automáticamente en proyectos `.devloom`.
@@ -442,8 +442,8 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/
 * **Transformación Espacial 2D y Gestión Avanzada de Capas Ráster (`core/mask_layers.py`, `gui/canvas.py`, `gui/widgets/mask_layers_widget.py`, `core/psd_export.py`):**
   - **Herramienta de Mover e Interacción 2D en Pantalla:** Desplazamiento interactivo (`offset_x`, `offset_y`), escalado proporcional mediante rueda del ratón o numérico (`scale_x`, `scale_y`) y rotación angular libre (`angle`) para capas ráster importadas.
   - **Importación de Capas Ráster Externas:** Botón dedicado para cargar archivos externos (TIFF, FITS, PNG, JPG) directamente a la pila de capas del Revelador.
-  - **Miniatura Dual Interactiva (Estilo Photoshop):** Doble miniatura independiente en cada capa (miniatura de imagen a la izquierda y miniatura de máscara a la derecha) para alternar el foco de edición entre píxeles ráster y máscaras espaciales/vectoriales.
-  - **Exportación PSD Multicapa Completa:** Exportación nativa a Photoshop PSD de 16 bits preservando transformaciones afines espaciales (traslación, escala, rotación), modos de fusión nativos de Photoshop (`norm`, `scrn`, `lum `, `sLit`, `over`, `mul `), opacidades y máscaras recortadas.
+  - **Miniatura Dual Interactiva:** Doble miniatura independiente en cada capa (miniatura de imagen a la izquierda y miniatura de máscara a la derecha) para alternar el foco de edición entre píxeles ráster y máscaras espaciales/vectoriales.
+  - **Exportación PSD Multicapa Completa:** Exportación nativa a PSD de 16 bits preservando transformaciones afines espaciales (traslación, escala, rotación), modos de fusión estándar (`norm`, `scrn`, `lum `, `sLit`, `over`, `mul `), opacidades y máscaras recortadas.
 
 * **Gestor Avanzado de Presets de Revelado (`core/developer_presets.py`, `gui/dialog_presets.py`, `gui/developer/panels/panel_presets.py`):**
   - **Control de Intensidad Porcentual (0% a 150%):** Deslizador de modulación continua mediante interpolación lineal (*lerp*) que escala los parámetros del preset respetando estrictamente los límites físicos de los controles.
@@ -499,16 +499,16 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/
 ## [0.14.2] - 2026-11-11
 
 ### Añadido
-* **Arsenal Completo de Filtros Coronales Científicos para Eclipses (AEL v1.3.2 – v1.4.2) (`core/eclipse.py`, `gui/tab_eclipse.py`):**
+* **Arsenal Completo de Filtros Coronales Científicos para Eclipses (`core/eclipse.py`, `gui/tab_eclipse.py`):**
   - **Filtro Steerable G2 de Segunda Derivada Orientable (`apply_steerable_g2`, `accumulate_steerable_g2_rs`):** Basado en Freeman & Adelson (1991) y validado sobre el eclipse de 2026. Calcula el tensor de estructura local suavizado para alinear analíticamente la respuesta direccional a lo largo del ángulo local de los arcos magnéticos y bucles cerrados cerca del limbo, logrando el mismo nivel de microcontraste que los filtros tangenciales pero con **más del 50% de reducción de grano aleatorio**.
   - **Gradiente Rotacional de Larson–Sekanina con Protección Cromática (`apply_larson_sekanina`, `compute_larson_sekanina_rs`):** Implementación de la formulación astrofísica (Larson & Sekanina 1984) con rotación continua por interpolación cúbica de Keys ($a = -0.5$) libre de artefactos periódicos. Incorpora detección y enmascaramiento automático de excesos de emisión cromosférica $H\alpha$ (`compute_red_excess_mask_rs`, ratio $R/G > 1.12 \times \text{mediana}$), erradicando las réplicas oscuras "fantasma" a $\pm\Delta\theta$ generadas por protuberancias solares intensas.
   - **Filtro SWAP / Misión PROBA2 de la ESA (`apply_swap_filter`, `polar_circular_median_filter_rs`):** Adaptación del algoritmo desarrollado para el telescopio espacial SWAP (Seaton et al. 2023). Realiza un filtrado de mediana circular polar en ventana angular de $\pm 15^\circ$, compresión radial suave $I / (F + t_0)^{c_0}$ ($c_0 = 0.75$) y normalización por raíz cuarta en $[0.5, 2.0]$. Genera una imagen autónoma de rango dinámico homogéneo que exhibe simultáneamente bucles magnéticos interiores y streamers gigantes exteriores sin necesidad de capas adicionales.
-  - **Filtro WOW Bilateral Guiado Edge-Aware (`apply_wow_edge_aware`, `paired_b3_step_rs`, `b3_normalized_rs`):** Descomposición multiescala à-trous con spline B3 normalizado, ponderación de rango con pares simétricos y cálculo guiado de pesos (AEL 1.3.5 / Issue #4), erradicando la inversión de signo en filamentos tenues y halos en el limbo lunar, acelerado **819×** en Rust.
+  - **Filtro WOW Bilateral Guiado Edge-Aware (`apply_wow_edge_aware`, `paired_b3_step_rs`, `b3_normalized_rs`):** Descomposición multiescala à-trous con spline B3 normalizado, ponderación de rango con pares simétricos y cálculo guiado de pesos, erradicando la inversión de signo en filamentos tenues y halos en el limbo lunar, acelerado **819×** en Rust.
   - **Filtro NAFE (Noise Adaptive Fuzzy Equalization) (`apply_nafe`, `nafe_neighbourhood`):** Ecualización difusa según la formulación de Miloslav Druckmüller (2013) con vecindario de 129 px compuesto por 12 gaussianas diádicas ($\sigma_m = 2^{m/2}$), aceleración mediante convoluciones FFT bidimensionales y compuerta adaptativa de ruido en el eje de intensidad ($12\times$ el ruido medido en corona externa).
   - **Normalización de Detalle por Anillos Concéntricos (`display_detail_rings`, `display_detail_rings_rs`):** Mapeo de microcontraste anillo por anillo en pasos de 2 px radiales en torno al centro solar (mediana y $1.4826 \cdot \text{MAD}$) con suavizado continuo 1D e interpolación sigmoidal $\tanh$. Previene la saturación en blanco o empaste en negro en el limbo solar brillante preservando texturas en toda la corona.
   - **Encadenamiento Angular de Anillos Parciales en NRGF (`partial_annuli='chain'`):** Evaluación de perfiles radiales restringida a sectores angulares mutuamente compartidos por anillos contiguos, eliminando saltos de densidad en tomas con Luna descentrada o recortada por el borde del sensor.
   - **Fusión HDR con Traspaso Gradual de Exposición (`gradual_handover=True`):** Modulación de los pesos de saturación proporcionalmente a la relación de tiempos $t_i / t_{i-1}$, mitigando la duplicación abrupta de varianza de ruido local y eliminando al 100% los falsos contornos o anillos anulares a lo largo de las isófotas de bracketing.
-  - **Exportación Nativa a Photoshop PSD Multicapa de 16 Bits (`export_coronal_layers_psd`):** Generación automática de proyectos PSD de 16 bits por canal listos para retoque fino en Photoshop, GIMP o PixInsight, estructurados en capas estandarizadas (`Fondo HDR Base`, `01 NRGF`, `02 WOW Edge-Aware`, `09 NAFE`, `11 Steerable G2`, `15 Larson-Sekanina`, `16 SWAP`) con sus correspondientes modos de fusión (`Normal`, `Overlay`).
+  - **Exportación Nativa a PSD Multicapa de 16 Bits (`export_coronal_layers_psd`):** Generación automática de proyectos PSD de 16 bits por canal listos para retoque fino en editores externos compatibles, estructurados en capas estandarizadas (`Fondo HDR Base`, `01 NRGF`, `02 WOW Edge-Aware`, `09 NAFE`, `11 Steerable G2`, `15 Larson-Sekanina`, `16 SWAP`) con sus correspondientes modos de fusión (`Normal`, `Overlay`).
 
 * **Aceleración en Rust Rayon de Filtros Coronales (`astroloom_rs/src/eclipse.rs`, `astroloom_rs/src/lib.rs`):**
   - Kernels nativos de alta velocidad añadidos al módulo de extensión:
@@ -531,7 +531,7 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/
   - Acumulación in-place y reutilización de búferes contiguos en Rust, manteniendo el procesamiento de fotogramas de 24–60 MP por debajo del umbral de memoria física.
 
 ### Pruebas
-* **Suite de Validación Científica Automatizada (`tests/test_ael_phase1.py`, `tests/test_ael_phase2.py`, `tests/test_ael_phase3.py`):**
+* **Suite de Validación Científica Automatizada (`tests/test_eclipse_coronal_phase1.py`, `tests/test_eclipse_coronal_phase2.py`, `tests/test_eclipse_coronal_phase3.py`):**
   - 15 nuevas pruebas automatizadas que verifican la paridad matemática de los filtros, la ausencia de artefactos y la integridad de los archivos PSD generados. Cobertura global de la suite ampliada a **122 pruebas pasando al 100%**.
 
 ## [0.14.1] - 2026-11-10
@@ -545,7 +545,7 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/
   - Integración fluida en `MaskCanvas` (`gui/canvas.py`) y sincronización inmediata en `gui/tab_developer.py`.
 
 * **Poda Integral de Dependencias Externas y Módulos Nativos en Rust:**
-  - **Eliminación Total de `pytoshop` (`src/psd_writer.rs`, `core/psd_export.py`):** Escritor nativo multicapa PSD/PSB de 16 y 8 bits en Rust con compresión RLE PackBits paralela por canal y máscaras de capa nativas de Photoshop vinculadas. Exportación PSD entre **$8\times$ y $15\times$ más rápida** y sin dependencias externas.
+  - **Motor Nativo de Exportación PSD en Rust (`src/psd_writer.rs`, `core/psd_export.py`):** Escritor nativo multicapa PSD/PSB de 16 y 8 bits en Rust con compresión RLE PackBits paralela por canal y máscaras de capa nativas vinculadas. Exportación PSD entre **$8\times$ y $15\times$ más rápida** y sin dependencias externas.
   - **Eliminación Total de `astropy` (`src/fits_io.rs`, `core/fits_io.py`):** Lector y decodificador FITS nativo en Rust con lectura SIMD/Rayon de bloques estándar de 2880 bytes e inversión de endianness Little-Endian ultra-rápida (**<15 ms en 60 MP**). Módulo puente en Python `core/fits_io.py` con fallback autónomo en Python puro + NumPy.
   - **Eliminación Total de `psutil` (`src/system_info.rs`, `core/system_info.py`):** Monitorización directa de memoria RAM física del sistema operativo vía `GlobalMemoryStatusEx` en Windows y `/proc/meminfo` en Linux.
 
@@ -680,7 +680,7 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/
 ## [0.13.0] - 2026-11-02
 
 ### Añadido
-* **Extracción y Neutralización de Gradientes de Fondo por Muestreo Interactivo (RBF 2D / DBE / GraXpert):**
+* **Extracción y Neutralización de Gradientes de Fondo por Muestreo Interactivo (RBF 2D / DBE):**
   - Implementación en `core/background_extraction.py` del motor de interpolación multiescala 2D con `scipy.interpolate.RBFInterpolator` (base multicuádrica inversa `inverse_multiquadric` con regularización de curvatura `epsilon=1.0`).
   - Detección y generación automática de malla de puntos de ancla en el cielo (`generate_sky_sample_points`) con exclusión morfológica estricta del terreno terrestre (`sky_mask` con erosión perimétrica de seguridad de 5 px).
   - Inmunidad estelar completa en el muestreo de fondo mediante estimación de baja intensidad por percentil 15 (`np.percentile(patch, 15)`) dentro de cada ventana local (`box_size`).
@@ -805,8 +805,8 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/
     - Selección de usuario como verdad absoluta (`is_meteor`) respetada estrictamente en la composición.
     - Botón de alternancia de visualización `[Ver Compuesto]` / `[Ver Toma]` para comparar el compuesto final contra tomas individuales sin perder el resultado.
     - Retículas de resalte vectorial individuales y modo colectivo `[👁️ Resaltar Todas]`, con centrado y zoom 1:1 en el lienzo.
-  - **Exportación Multicapa PSD (Photoshop 16-bit):**
-    - Generación nativa de archivos PSD de 16 bits (`pytoshop`) con cada meteoro en su propia capa independiente en modo `Lighten` sobre fondo transparente.
+  - **Exportación Multicapa PSD (16-bit):**
+    - Generación nativa de archivos PSD de 16 bits con cada meteoro en su propia capa independiente en modo `Lighten` sobre fondo transparente.
     - Optimización por caja delimitadora (*Bounding Box*): recorte espacial de cada capa al área activa del bólido, reduciendo el tamaño del archivo PSD de más de 2 GB a ~150 MB.
     - Inclusión de vista previa compuesta previa (`ImageData`) para miniaturas en exploradores.
   - **Persistencia de Sesión Completa (`.astrometeor`):**
@@ -1000,7 +1000,7 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/
 * **Fusión Anti-Ghosting Continua por Signed Distance Function (SDF):**
   - Reescritura del algoritmo en `core/stacking.py` (`compose_sky_ground_with_anti_ghosting`) sustituyendo la dilatación morfológica discreta por SDF (`dist_to_gnd - dist_to_sky`) con transición óptica suave de 2.5 px de radio (5 px de ancho total), eliminando halos translúcidos difusos.
   - **Protección Automática de Follaje Fino:** Blindaje fotométrico en la franja de seguridad del horizonte que detecta ramas y estructuras oscuras del suelo y les otorga prioridad absoluta y opaca sobre el cielo en movimiento, erradicando ramas fantasma y sangrado estelar.
-* **Exclusión de Píxeles Inválidos de Suelo en Kernels Numba (Estilo Sequator):**
+* **Exclusión de Píxeles Inválidos de Suelo en Kernels Numba:**
   - Adaptación de los kernels LLVM multihilo (`_kappa_sigma_kernel_numba`, `_percentile_kernel_numba`, `_median_kernel_numba`) para omitir dinámicamente valores negativos (`< 0.0`), permitiendo descartar el terreno desplazado durante el apilado del cielo sin sesgos hacia el negro.
 * **Resguardo del Suelo de Referencia Puro:**
   - En el flujo de apilado dual, el fotograma de suelo de referencia se preserva íntegro antes de cualquier sustracción o procesado de contaminación lumínica del cielo, garantizando el 100% de su rango dinámico y textura.
@@ -1062,9 +1062,9 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/
   - Preservación exacta de la fidelidad tonal y rango dinámico durante operaciones de zoom y previsualización.
 
 ### Eliminado
-* **Retiro Completo de GraXpert:**
-  - Eliminado el puente externo `core/graxpert_bridge.py` y la clase `GraXpertWorker` en `gui/worker.py`.
-  - Retirada la configuración obsoleta `graxpert_smoothing` de `config.json`, `config.default.json` y `core/config_manager.py`.
+* **Retiro Completo del Puente Externo de Extracción de Fondo:**
+  - Eliminado el puente externo heredado y su worker en `gui/worker.py`.
+  - Retirada la configuración obsoleta de suavizado de `config.json`, `config.default.json` y `core/config_manager.py`.
   - Eliminadas dependencias de ejecutables externos para extracción de fondo.
 
 ### Corregido
@@ -1079,7 +1079,7 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/
 
 ### Añadido
 * **Rediseño Integral AstroLoom Studio Pro (Tema Pro Creative Suite - Fases 1 a 3):**
-  - **Nueva Identidad Visual Profesional:** Estética sobria y cinematográfica inspirada en *Adobe Lightroom Classic*, *DaVinci Resolve* y *Capture One*.
+  - **Nueva Identidad Visual Profesional:** Estética sobria y cinematográfica orientada a flujo de estudio profesional.
   - **Paleta de Color "Cosmic Pro Dark":** Fondos pizarra oscuros (`#0b0d13`), tarjetas de herramientas `#12151e`, bordes sutiles de precisión `#1e2538`, acentos en cian celestial (`#38bdf8`) y ámbar estelar (`#f59e0b`).
   - **Iconografía Vectorial Monocromática:** Eliminación de emojis informales en encabezados y botones, reemplazados por una colección nativa de iconos vectoriales SVG de alta definición (`gui/icons.py`).
   - **Homogeneización Global:** Consistencia visual y jerarquía tipográfica uniforme en los 7 módulos (Apilador, Revelador, Eclipses HDR, Eclipses Collage, Startrails, Panorámicas y Ajustes).
@@ -1170,7 +1170,7 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/
   - **Protección de Paisaje Terrestre:** Integración con la máscara de cielo para anular la propagación de halos hacia el relieve, árboles o arquitectura.
   - **Integración UI Contextual y Exportación:**
     - Panel dedicado en la capa **⭐ Estrellas** del Gestor de Capas y en el revelador con controles de *Intensidad*, *Radio*, *Umbral*, *Color Espectral* y *Modo de Fusión*.
-    - Integración en el pipeline principal, previsualización en vivo, histórico Deshacer/Rehacer (Ctrl+Z / Ctrl+Y) y exportación de capas nativas en Photoshop PSD.
+    - Integración en el pipeline principal, previsualización en vivo, histórico Deshacer/Rehacer (Ctrl+Z / Ctrl+Y) y exportación de capas nativas en PSD.
 * **Manual de Usuario Completo (`MANUAL_DE_USUARIO.md`):**
   - Documento exhaustivo en español explicando de manera accesible y visual cada módulo de AstroLoom (Apilador, Revelador, Startrails, Eclipses, Gestor de Capas).
   - Guía detallada slider por slider de todos los controles del módulo Revelador (estirado MTF/GHS, curvas, StarNet, texturas de polvo, Orton, polución lumínica, balance de blancos, máscaras IA, exportación PSD).
@@ -1223,7 +1223,7 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/
 ## [0.8.2] - 2026-10-15
 
 ### Añadido
-* **Gestor Avanzado de Capas y Máscaras de Ajuste Local (Estilo Photoshop / Lightroom):**
+* **Gestor Avanzado de Capas y Máscaras de Ajuste Local:**
   - **Capas Especiales de Imagen:** Integración de capas dedicadas para *Fondo Base*, *Fondo Starless (Nebular)*, *Estrellas* y *Suelo Terrestre*.
   - **Orden Natural de la Pila (Bottom-Up):** Las capas y máscaras de ajuste afectan al contenido subyacente según su posición física en la lista, eliminando la ambigüedad del antiguo selector de ámbito.
   - **Desacoplamiento Estricto de Parámetros:** La intensidad y densidad de estrellas (StarNet) opera como un control estelar independiente sin alterar la opacidad de la capa ni viceversa.
@@ -1274,7 +1274,7 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/
 
 ### Añadido
 * **Herramienta Interactiva de Recorte y Nivelación de Horizonte (Crop & Leveling Tool):**
-  - Incorporada en el **Revelador / Editor** una herramienta de recorte profesional estilo Lightroom / Camera Raw accesible con el botón de la barra superior `[ ✂️ Recortar (C) ]` o el atajo global de teclado `C`.
+  - Incorporada en el **Revelador / Editor** una herramienta de recorte profesional accesible con el botón de la barra superior `[ ✂️ Recortar (C) ]` o el atajo global de teclado `C`.
   - **Lienzo Interactivo con 8 Tiradores y Guías de Composición:**
     - Tiradores en las 4 esquinas (soportes en ángulo tipo "L") y 4 barras centrales en los bordes con cursores contextuales dinámicos.
     - Desplazamiento del marco completo arrastrando su interior o creación de nuevos encuadres haciendo clic y arrastrando fuera.
@@ -1359,7 +1359,7 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/
 * **Selector Nativo de Color de Fondo de Lienzo en la GUI:**
   - Nuevo control en la Sección 3 de maquetación (`gui/tab_eclipse_collage.py`) con selector de presets (*Negro Espacio*, *Rojo Realce*, *Gris Carbón*, *Blanco Editorial*) y botón para paleta personalizada (`QColorDialog`).
   - Marcas horarias EXIF con cálculo de luminancia y contraste adaptativo automático (blanco sobre fondos oscuros, carbón sobre fondos claros).
-  - Integración completa del color en previsualización, exportación plana TIFF/JPG, capa de fondo en PSD de 16-bit para Photoshop y sesiones `.ecollage`.
+  - Integración completa del color en previsualización, exportación plana TIFF/JPG, capa de fondo en PSD de 16-bit y sesiones `.ecollage`.
 
 ### Modificado
 * **Unificación Proporcional de Tiles y Medallones Circulares:**
@@ -1408,7 +1408,7 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/
 * **Conversión Cromática Rigurosa en Exportación TIFF con Perfiles ICC:**
   - Implementado motor de transformación de coordenadas de color (`convert_colorspace`) con adaptación cromática lineal von Kries / Bradford (CIE D65 a CIE D50) para sRGB, Adobe RGB (1998) y ProPhoto RGB (ROMM RGB).
   - Linearización exacta y re-gamma para cada espacio de color estándar, acelerado mediante tablas de consulta (LUT) vectorizadas de 16 y 8 bits.
-  - Integrado en `save_tiff_with_icc` tanto en el Revelador como en el Apilador, garantizando que los datos de píxeles coincidan exactamente con el perfil ICC embebido (Tag 34675), eliminando la desaturación o virajes tonales al abrir las imágenes en Photoshop, Lightroom o visores calibrados.
+  - Integrado en `save_tiff_with_icc` tanto en el Revelador como en el Apilador, garantizando que los datos de píxeles coincidan exactamente con el perfil ICC embebido (Tag 34675), eliminando la desaturación o virajes tonales al abrir las imágenes en editores externos o visores calibrados.
 * **Actualización de Versión:**
   - Incremento general a **v0.6.9** en la ventana principal (`gui/main_window.py`) y en la insignia de versión del panel de configuración (`gui/tab_settings.py`).
 
@@ -1440,7 +1440,7 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/
 * **Nueva Modalidad de Maquetación "◇ Escala Romboide / Progresiva (`<>`)":**
   - Distribución espacial armónica basada en un taper cosenoidal suave: fase central ampliada (totalidad/pico, ej. 1.40×) y reducción gradual hacia los extremos ($0.60\times$ a $0.80\times$), todos perfectamente anclados al eje de simetría horizontal.
 * **Capa Independiente de Marcas Horarias en PSD de 16 bits:**
-  - Exportación con `pytoshop` que añade una capa transparente no destructiva `"Marcas Horarias EXIF"` con tipografía suavizada.
+  - Exportación PSD que añade una capa transparente no destructiva `"Marcas Horarias EXIF"` con tipografía suavizada.
 
 ### Modificado
 * **Margen de Recorte Adaptativo y Feathering Suave:**
@@ -1451,12 +1451,12 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/
 * **Desbloqueo de Núcleos en la Configuración Global:**
   - `core/config_manager.py` y `gui/tab_settings.py` ahora permiten asignar hasta `os.cpu_count()` núcleos (16 en equipos compatibles), eliminando el tope previo de 4 hilos.
 * **Dependencias:**
-  - Añadido `pytoshop>=1.2.1` a `requirements.txt` y a las instrucciones de instalación en `README.md`.
+  - Añadido soporte de exportación PSD multicapa a las dependencias e instrucciones en `README.md`.
 * **Actualización de Versión:** Incremento general a **v0.6.8** en la ventana principal (`gui/main_window.py`) y panel de configuración (`gui/tab_settings.py`).
 
 ### Corregido
 * **Fidelidad y Paridad Cromática Estricta en Previsualización RAW:**
-  - Corregida la ausencia de `no_auto_bright=True` y curva `gamma=(2.222, 4.5)` en `_extract_single_tile_item`, erradicando la sobreexposición artificial y el halo ruidoso circular en el cielo oscuro, logrando coincidencia visual al 100% con Photoshop y exportaciones finales.
+  - Corregida la ausencia de `no_auto_bright=True` y curva `gamma=(2.222, 4.5)` en `_extract_single_tile_item`, erradicando la sobreexposición artificial y el halo ruidoso circular en el cielo oscuro, logrando coincidencia visual al 100% con las exportaciones finales.
 * **Manejo de Cierre y Cancelación Limpia:**
   - Implementado `closeEvent` en `EclipseCollageDialog` para interrumpir hilos de trabajo activos de forma segura al cerrar la ventana.
 
@@ -1508,7 +1508,7 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/
   - Acceso inmediato al aviso de Clipping (`[ 👁️ Clipping (J) ]`), conmutador de división (`[ ◫ Dividir Vista (Y) ]`) y orientación de cortina (`[ ⇋ Vertical / ⥯ Horizontal ]`).
 * **Motor de Exportación de Vídeo Time-Lapse (.mp4) en Startrails:**
   - Integración en streaming de memoria dentro del bucle de acumulación (tanto en modo supresión de satélites como directo).
-  - Codificación nativa a través de OpenCV `VideoWriter` con códec estándar `mp4v` en formato `.mp4` (reproducible en Windows Media Player, VLC, Premiere, navegadores, etc., sin requerir librerías DLL adicionales).
+  - Codificación nativa a través de OpenCV `VideoWriter` con códec estándar `mp4v` en formato `.mp4` (reproducible en reproductores estándar, editores de vídeo y navegadores sin requerir librerías DLL adicionales).
   - Cálculo adaptativo de dimensiones con preservación de la relación de aspecto (`compute_target_video_dims`) que garantiza dimensiones pares (múltiplos de 2) para compatibilidad con codificadores de vídeo.
   - Resoluciones configurables: **1080p Full HD**, **4K Ultra HD** y **Resolución Original del Sensor**.
   - Selector de cadencia de fotogramas: 24 FPS (cinemático), 30 FPS, 60 FPS y 12 FPS.
@@ -1534,8 +1534,8 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/
   - Extracción y mapeo automático del espacio de color nativo de cámaras RAW (`rawpy.ColorSpace`) a perfiles ICC estandarizados.
   - Selector interactivo de perfil de color en la pestaña de Ajustes (`gui/tab_settings.py`) con persistencia en `config.json`.
   - Incrustación transversal de perfiles ICC en todas las rutinas de exportación TIFF de la aplicación: Apilador (`gui/worker.py`), Revelador (`gui/tab_developer.py`), Startrails (`gui/tab_startrails.py`) y Eclipses (`gui/tab_eclipse.py`).
-  - Garantiza visualización y reproducción idéntica sin desaturación ni dominantes al abrir los resultados en Adobe Photoshop, Adobe Lightroom, Capture One o visores web.
-* **Indicadores de Recorte (Clipping) de Sombras y Luces en el Canvas (Estilo Lightroom / Camera Raw):**
+  - Garantiza visualización y reproducción idéntica sin desaturación ni dominantes al abrir los resultados en editores con gestión de color o visores web.
+* **Indicadores de Recorte (Clipping) de Sombras y Luces en el Canvas:**
   - Botones interactivos triangulares en las esquinas del widget de curvas e histograma (`gui/widgets/curve_widget.py`):
     - Esquina superior izquierda (Sombras): alerta en azul si hay píxeles en negro puro (`RGB = 0`).
     - Esquina superior derecha (Luces): alerta en rojo si hay píxeles quemados al límite de rango (`RGB = 255`).
@@ -1637,7 +1637,7 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/
   - Inpainting y sustitución acelerada por caja envolvente (*bounding box slicing* local) con tiempo de cómputo inferior a $0.15\text{ s}$ por toma de 24.5 MP.
   - Selector de sensibilidad ajustable: Baja, Media (por defecto) y Alta.
 * **Exportación y Flujo de Trabajo Directo:**
-  - Botones dedicados para exportación en **TIFF 16-bit** (compatible con Photoshop y Lightroom sin mapeos de tono) y **TIFF 32-bit Float** (rango dinámico HDR maestro).
+  - Botones dedicados para exportación en **TIFF 16-bit** (compatible con editores estándar sin mapeos de tono) y **TIFF 32-bit Float** (rango dinámico HDR maestro).
   - Botón de transferencia directa al **Revelador / Editor** (`➡️ Enviar al Revelador / Editor`) con carga instantánea de imagen y máscara.
 
 ### Modificado
@@ -1691,7 +1691,7 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/
   - Compuerta radial suave (*Radial Gate*) mediante función *smoothstep* que desvanece suavemente la modulación antes del límite de la corona activa, garantizando un cielo de fondo negro aterciopelado sin elevar el grano del sensor.
 * **Filtro Bilateral Tangencial de Alta Frecuencia:** Realce selectivo de filamentos finos a lo largo de las líneas de campo coronal.
 * **Exportación Dual en TIFF de 16 bits y 32 bits:**
-  - Botón dedicado **Guardar TIFF 16-bit**: convierte linealmente de `float32` a entero `uint16` sin pérdida con compresión `zlib` y metadatos `photometric='rgb'`, permitiendo abrir la imagen directamente en **Photoshop o Lightroom** como un TIFF estándar de 16 bits sin disparar cuadros de diálogo de mapeo tonal ni conversiones extrañas.
+  - Botón dedicado **Guardar TIFF 16-bit**: convierte linealmente de `float32` a entero `uint16` sin pérdida con compresión `zlib` y metadatos `photometric='rgb'`, permitiendo abrir la imagen directamente en cualquier editor estándar de 16 bits sin disparar cuadros de diálogo de mapeo tonal ni conversiones extrañas.
   - Botón dedicado **Guardar TIFF 32-bit**: exporta en coma flotante `float32` con rango dinámico lineal HDR completo para procesado científico.
 * **Puente Directo con el Revelador / Editor:** Botón *Enviar al Revelador / Editor* que transfiere la imagen 32-bit procesada directamente a la Pestaña 2 y conmuta la vista de forma inmediata.
 

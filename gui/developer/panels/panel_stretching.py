@@ -138,7 +138,7 @@ class StretchingPanel(QWidget):
         self.slider_mtf.sliderReleased.connect(self._on_slider_released)
         mtf_layout.addWidget(self.row_mtf)
 
-        # 3. Protección de Altas Luces / Núcleos Estelares (Seti Astro)
+        # 3. Protección de Altas Luces / Núcleos Estelares
         self.row_mtf_hp = PrecisionSliderRow("Prot. Estrellas:", 0, 100, 50, unit="%", label_width=115)
         self.slider_mtf_hp = self.row_mtf_hp.slider
         self.spin_mtf_hp = self.row_mtf_hp.spin

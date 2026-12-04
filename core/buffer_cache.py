@@ -1,7 +1,7 @@
 # core/buffer_cache.py
 """
 core/buffer_cache.py - Caché LRU de búferes intermedios con presupuesto estricto de RAM
-y vuelco comprimido a disco (Spill-to-Disk LZ4, patrón PhotoCraft spill.rs).
+y vuelco comprimido a disco (Spill-to-Disk LZ4).
 
 Almacena los hitos intermedios del pipeline de revelado asociados a una clave determinista
 y forma dimensional, permitiendo retener vistas Fit y Zoom 1:1 sin desbordar la RAM.

@@ -1,6 +1,6 @@
 # core/histogram.py
 """
-core/histogram.py - Cálculo optimizado de histogramas en vivo (LightCraft 1-pass pattern).
+core/histogram.py - Cálculo optimizado de histogramas en vivo en una sola pasada.
 Calcula simultáneamente los 4 canales (R, G, B y Luma Rec.709) en una sola pasada fusionada
 sin asignaciones intermedias de memoria, con aceleración OpenCV C++ multihilo y respaldo NumPy.
 """

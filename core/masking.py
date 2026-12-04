@@ -294,7 +294,7 @@ def refine_mask_guided_cross(
     eps: float = 0.02
 ) -> np.ndarray:
     """
-    Refinamiento de bordes de máscara por Filtro Cruzado Guiado (guided_cross / LightCraft).
+    Refinamiento de bordes de máscara por Filtro Cruzado Guiado (guided_cross).
     Imanta los contornos de la máscara a las aristas y microestructuras reales de la escena
     utilizando la luminancia logarítmica como guía fotométrica.
 

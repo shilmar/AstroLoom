@@ -768,7 +768,7 @@ class EclipseTab(QWidget):
 
         self.chk_auto_wb = QCheckBox("Balance de blancos coronal neutro (anillo medio)")
         self.chk_auto_wb.setChecked(True)
-        self.chk_auto_wb.setToolTip("Neutraliza la dominante cálida/crepuscular en el anillo medio de la corona (1.2 - 1.8 R) según AEL, manteniendo intactas las protuberancias H-alfa.")
+        self.chk_auto_wb.setToolTip("Neutraliza la dominante cálida/crepuscular en el anillo medio de la corona (1.2 - 1.8 R), manteniendo intactas las protuberancias H-alfa.")
         hdr_layout.addWidget(self.chk_auto_wb)
 
         # Controles térmicos duales (Corona vs Fondo de Cielo)
@@ -852,7 +852,7 @@ class EclipseTab(QWidget):
         self.chk_gradual_handover = QCheckBox("Traspaso gradual de exposición (anti-anillos HDR)")
         self.chk_gradual_handover.setChecked(True)
         self.chk_gradual_handover.setToolTip(
-            "Atenúa la caída abrupta de varianza distribuyendo el peso con la exposición más corta (AEL 1.4.0), "
+            "Atenúa la caída abrupta de varianza distribuyendo el peso con la exposición más corta, "
             "eliminando discontinuidades y falsos anillos en las isófotas de transición."
         )
         self.chk_gradual_handover.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
@@ -891,7 +891,7 @@ class EclipseTab(QWidget):
         self.chk_detail_rings = QCheckBox("Normalización de detalle por anillos (anti-quemado en limbo)")
         self.chk_detail_rings.setChecked(True)
         self.chk_detail_rings.setToolTip(
-            "Normaliza el detalle coronal anillo por anillo con mediana y MAD radiales continuas (AEL 1.3.4 / Issue #9), "
+            "Normaliza el detalle coronal anillo por anillo con mediana y MAD radiales continuas, "
             "evitando la saturación a blanco/negro puro cerca del limbo solar."
         )
         self.chk_detail_rings.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
@@ -992,7 +992,7 @@ class EclipseTab(QWidget):
             decimals=0,
             label_width=135
         )
-        self.slider_mgn_chroma_denoise.setToolTip("Suavizado espacial de crominancia (AEL local_chromaticity). Elimina el grano de ruido coloreado del fondo sin afectar la nitidez de los filamentos.")
+        self.slider_mgn_chroma_denoise.setToolTip("Suavizado espacial de crominancia. Elimina el grano de ruido coloreado del fondo sin afectar la nitidez de los filamentos.")
         mgn_box_layout.addWidget(self.slider_mgn_chroma_denoise)
         nrgf_layout.addWidget(self.container_mgn)
         self.container_mgn.setVisible(False)
@@ -1016,7 +1016,7 @@ class EclipseTab(QWidget):
 
         self.chk_ls_prominences = QCheckBox("Proteger protuberancias H-alfa (anti-fantasmas)")
         self.chk_ls_prominences.setChecked(True)
-        self.chk_ls_prominences.setToolTip("Enmascara el exceso cromático R/G en el limbo para evitar que protuberancias intensas creen réplicas oscuras (AEL 1.4.2).")
+        self.chk_ls_prominences.setToolTip("Enmascara el exceso cromático R/G en el limbo para evitar que protuberancias intensas creen réplicas oscuras.")
         self.chk_ls_prominences.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
         ls_box_layout.addWidget(self.chk_ls_prominences)
 
@@ -1136,7 +1136,7 @@ class EclipseTab(QWidget):
 
         self.chk_nrgf_chain = QCheckBox("Encadenamiento angular (anti-halos en bordes)")
         self.chk_nrgf_chain.setChecked(True)
-        self.chk_nrgf_chain.setToolTip("Encadena perfiles radiales sobre sectores angulares comunes (AEL 1.4.1), eliminando saltos cuando el sensor o la Luna recortan el campo.")
+        self.chk_nrgf_chain.setToolTip("Encadena perfiles radiales sobre sectores angulares comunes, eliminando saltos cuando el sensor o la Luna recortan el campo.")
         nrgf_box_layout.addWidget(self.chk_nrgf_chain)
 
         nrgf_layout.addWidget(self.container_nrgf)
@@ -1173,7 +1173,7 @@ class EclipseTab(QWidget):
             decimals=0,
             label_width=135
         )
-        self.slider_blend_nafe.setToolTip("Opacidad de capa (estándar AEL = 79% en modo Overlay).")
+        self.slider_blend_nafe.setToolTip("Opacidad de capa (79% por defecto en modo Overlay).")
         nafe_box_layout.addWidget(self.slider_blend_nafe)
         nrgf_layout.addWidget(self.container_nafe)
         self.container_nafe.setVisible(False)
@@ -1352,7 +1352,7 @@ class EclipseTab(QWidget):
         )
         self.btn_save_image.setup_standard_menu(
             on_format_export=lambda fmt: self._on_save_image_clicked(force_format=fmt),
-            psd_label="Guardar Photoshop Multicapa (PSD)..."
+            psd_label="Guardar Multicapa (PSD)..."
         )
         self.btn_save_image.setFixedHeight(36)
         self.btn_save_image.setToolTip(
@@ -2549,7 +2549,7 @@ class EclipseTab(QWidget):
                 self,
                 "Exportar PSD Multicapa de Corona Solar",
                 default_path,
-                "Archivos PSD de Photoshop (*.psd)"
+                "Archivos PSD (*.psd)"
             )
             if not out_path:
                 return
@@ -2815,7 +2815,7 @@ class EclipseTab(QWidget):
             "Guardar Imagen de Eclipse",
             default_base=default_base,
             force_format=force_format,
-            psd_label="Photoshop Multicapa Coronal (*.psd)",
+            psd_label="PSD Multicapa Coronal (*.psd)",
             default_dir=default_dir,
             default_format="tiff16",
         )

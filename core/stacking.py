@@ -1012,7 +1012,7 @@ def align_single_light_task(args: tuple) -> dict:
             )
         del calibrated_processed, calibrated_frame
 
-        # 4. Excluir el suelo desplazado para que NUNCA contamine el cielo apilado (metodo Sequator)
+        # 4. Excluir el suelo desplazado para que NUNCA contamine el cielo apilado
         if sky_mask is not None:
             mask_bin = (sky_mask > 0.5).astype(np.uint8)
             kernel_safe = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))

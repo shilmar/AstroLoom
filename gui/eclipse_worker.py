@@ -37,7 +37,7 @@ _CORONAL_FILTER_PROGRESS = {
     "swap": (25, "Calculando filtro SWAP (compresión polar angular tipo PROBA2)..."),
     "mgn": (25, "Calculando filtro multiescala MGN (Morgan & Druckmüller)..."),
     "nafe": (25, "Calculando ecualización difusa NAFE (Druckmüller 2013 / FFT)..."),
-    "wow": (25, "Calculando WOW guiado bilateral (starlet B3 / AEL 1.3.5)..."),
+    "wow": (25, "Calculando WOW guiado bilateral (starlet B3)..."),
     "fnrgf": (25, "Calculando FNRGF azimutal de Fourier (Morgan & Druckmüller)..."),
     "nrgf": (20, "Calculando filtro NRGF (gradiente radial polar)..."),
 }

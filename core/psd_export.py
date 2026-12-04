@@ -1,16 +1,16 @@
 # core/psd_export.py
 """
-core/psd_export.py - Exportador de archivos PSD nativos (Adobe Photoshop) multicapa de 16 y 8 bits.
+core/psd_export.py - Exportador de archivos PSD nativos multicapa de 16 y 8 bits.
 Permite exportar composiciones astrofotográficas con separación nativa no destructiva de:
 - 00 - Revelado Final AstroLoom (Compuesto de Referencia, oculto por defecto para inspección interactiva)
-- 04 - Suelo / Paisaje (con Máscara de Capa nativa de Photoshop vinculada, blanco=suelo, negro=cielo)
+- 04 - Suelo / Paisaje (con Máscara de Capa nativa vinculada, blanco=suelo, negro=cielo)
 - 03 - Estrellas desacopladas (con modo Linear Dodge / Add para recomposición matemática perfecta)
 - 02 - Fondo Starless / Nebuloso (estirado y contrastado con máscara de cielo nativa)
 - 01 - Imagen Base Revelada (fondo de seguridad con revelado completo)
 - Capas de ajuste locales con sus respectivas máscaras de pincel como Máscaras de Capa vinculadas
 
 Acelerado por Rust (astroloom_rs) con procesamiento SIMD multihilo Rayon.
-Elimina por completo la dependencia externa de `pytoshop`.
+Motor nativo sin dependencias externas de exportación PSD.
 """
 import os
 from typing import Optional, List, Any, Callable, Tuple
@@ -24,7 +24,7 @@ try:
 except Exception:
     HAS_PSD_ENGINE = False
 
-# Compatibilidad con el resto del código que verificaba HAS_PYTOSHOP
+# Alias de compatibilidad interna para módulos que consultaban este indicador
 HAS_PYTOSHOP = HAS_PSD_ENGINE
 
 
@@ -43,7 +43,7 @@ def export_developer_psd(
     progress_fn: Optional[Callable[[int, str], None]] = None
 ) -> Tuple[bool, str, int]:
     """
-    Exporta el revelado completo a un archivo PSD nativo de Adobe Photoshop por capas con máscaras nativas.
+    Exporta el revelado completo a un archivo PSD nativo por capas con máscaras nativas.
 
     :param filepath: Ruta absoluta de destino (.psd).
     :param composite_image: Imagen procesada final (Float32 RGB [0.0, 1.0]).
@@ -111,7 +111,7 @@ def export_developer_psd(
 
     layer_records = []
 
-    # 1. Capa Base / Fondo Revelado (Fondo de la pila en Photoshop)
+    # 1. Capa Base / Fondo Revelado (Fondo de la pila PSD)
     source_base = base_image if base_image is not None else composite_image
     base_rgb = _format_rgb(source_base)
     base_name = "01 - Imagen Base Revelada" if (starless_image is not None or clean_mask is not None) else "01 - Imagen Revelada"
@@ -404,7 +404,7 @@ def export_developer_psd(
                     running_canvas = adj_rgb_fmt * am3 + running_canvas * (1.0 - am3)
 
     # 6. Capa Cúspide de Referencia: Resultado Revelado Final AstroLoom (Compuesto)
-    # Por defecto 'visible=False' para no alterar el revelado interactivo en Photoshop
+    # Por defecto 'visible=False' para no alterar el revelado interactivo por capas
     layer_records.append({
         "name": "00 - Revelado Final (Referencia AstroLoom)",
         "top": 0, "left": 0, "bottom": h, "right": w,

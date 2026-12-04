@@ -21,7 +21,7 @@ def ask_export_path(
     title: str,
     default_base: str,
     force_format: Optional[str] = None,
-    psd_label: str = "Photoshop PSD (*.psd)",
+    psd_label: str = "PSD (*.psd)",
     default_dir: Optional[str] = None,
     default_format: str = "tiff16",
 ) -> Optional[Tuple[str, str]]:
@@ -74,7 +74,7 @@ def ask_export_path(
     path = os.path.abspath(os.path.normpath(str(path).strip()))
     ext = os.path.splitext(path)[1].lower()
     if not ext:
-        if "Photoshop" in selected_filter or "*.psd" in selected_filter:
+        if "PSD" in selected_filter or "*.psd" in selected_filter:
             ext = ".psd"
         elif "PNG" in selected_filter or "*.png" in selected_filter:
             ext = ".png"
@@ -84,7 +84,7 @@ def ask_export_path(
             ext = ".tif"
         path += ext
 
-    if ext == ".psd" or ("Photoshop" in selected_filter and ext not in (".tif", ".tiff", ".jpg", ".jpeg", ".png")):
+    if ext == ".psd" or ("PSD" in selected_filter and ext not in (".tif", ".tiff", ".jpg", ".jpeg", ".png")):
         fmt = "psd"
     elif ext == ".png" or "PNG" in selected_filter:
         fmt = "png"

@@ -18,7 +18,7 @@ Funcionalidades clave:
      - Cuadrícula / matriz (grid poster).
   5. Exportación:
      - Renderizado de imagen plana de 16/32 bits y JPEG.
-     - Exportación a archivo PSD nativo de 16 bits por capas (Photoshop).
+     - Exportación a archivo PSD nativo de 16 bits por capas.
 """
 import os
 import math
@@ -1284,7 +1284,7 @@ def export_layered_psd(
     include_captions: bool = True
 ) -> bool:
     """
-    Exporta el collage como archivo PSD nativo de Photoshop con cada fase en su propia capa.
+    Exporta el collage como archivo PSD nativo con cada fase en su propia capa.
     Cada capa incluye su nombre descriptivo, posición exacta (top, left) y transparencia.
     Opcionalmente incluye una capa dedicada con las marcas horarias EXIF maquetadas.
     """

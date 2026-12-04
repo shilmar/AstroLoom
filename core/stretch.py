@@ -216,7 +216,7 @@ def auto_statistical_stretch(
     highlight_protection: float = 0.50
 ) -> Tuple[np.ndarray, float, float]:
     """
-    Estirado estadístico automático (Seti Astro stat_stretch / MTF adaptativo).
+    Estirado estadístico automático (estirado estadístico / MTF adaptativo).
     Calcula punto negro y medios tonos a partir de la mediana y MAD del cielo,
     aplicando compresión suave de altas luces para evitar la saturación de núcleos estelares.
     """
@@ -380,7 +380,7 @@ def adjust_contrast(img_rgb: np.ndarray, contrast: float = 0.0, pivot: float = N
 def apply_curve_lut(img_rgb: np.ndarray, lut: np.ndarray) -> np.ndarray:
     """
     Aplica una curva tonal mediante tabla de consulta (LUT de 256 elementos [0..1]).
-    Rendimiento sub-milisegundo vía cv2.LUT con garantía de monotonicidad estricta (LightCraft pattern).
+    Rendimiento sub-milisegundo vía cv2.LUT con garantía de monotonicidad estricta.
     """
     if lut is None or img_rgb is None:
         return img_rgb

@@ -18,7 +18,7 @@ from gui.theme import (
 class DustPanel(QWidget):
     """Panel para Detección y Curación Automática de Manchas de Polvo del Sensor.
 
-    Inspirado en la arquitectura clásica y no destructiva de Lightcraft:
+    Arquitectura clásica y no destructiva de detección y curación:
     - Búsqueda automática basada en gradiente de luminancia y supresión por textura.
     - Curación continua por aproximación de Poisson (convolución normalizada) / inpainting.
     - Modo de diagnóstico de manchas por paso alto (Visualize Spots, atajo A).
@@ -92,7 +92,7 @@ class DustPanel(QWidget):
             "Clonar (Directo)",
         ])
         self.combo_mode.setToolTip(
-            "Curar: mezcla de gradiente tonal y textura sin costuras (Lightcraft/Poisson).\n"
+            "Curar: mezcla de gradiente tonal y textura sin costuras (Poisson).\n"
             "Inpainting: reconstrucción fluida sin parche donante.\n"
             "Clonar: copia directa de píxeles desde el parche donante."
         )

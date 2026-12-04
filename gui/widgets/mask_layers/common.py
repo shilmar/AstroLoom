@@ -77,7 +77,7 @@ def make_resettable_label(lbl: QLabel, reset_action: Callable[[], None], default
 
 
 def make_box_qss(obj_name: str, border_col: str, title_col: str, bg_col: str) -> str:
-    """Genera la hoja de estilos QSS para los QGroupBox tematizados de capas (Neutral Studio 60-30-10 con relieve DaVinci Resolve)."""
+    """Genera la hoja de estilos QSS para los QGroupBox tematizados de capas (Neutral Studio 60-30-10)."""
     return f"""
         QGroupBox#{obj_name} {{
             font-weight: bold;

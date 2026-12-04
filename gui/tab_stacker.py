@@ -680,7 +680,7 @@ class StackerTab(QWidget):
         self.combo_lp_algo = QComboBox()
         self.combo_lp_algo.addItems([
             "Estándar (Sin filtro)",
-            "Sustracción de Domo (Sequator)",
+            "Sustracción de Domo",
             "Rechazo Asimétrico (Min-Sigma)",
             "Normalización Local"
         ])

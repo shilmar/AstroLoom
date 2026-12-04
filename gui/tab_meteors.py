@@ -1651,7 +1651,7 @@ class MeteorTab(QWidget):
             "Guardar Compuesto de Meteoros",
             default_base=default_base,
             force_format=force_format,
-            psd_label="Photoshop PSD por Capas (*.psd)",
+            psd_label="PSD por Capas (*.psd)",
             default_dir=export_dir,
             default_format="tiff32",
         )
@@ -1692,7 +1692,7 @@ class MeteorTab(QWidget):
             if hasattr(self, "canvas_footer"):
                 self.canvas_footer.set_progress(100, f"PSD guardado: {os.path.basename(path)}")
         else:
-            QMessageBox.warning(self, "Aviso", "La librería pytoshop no está disponible o falló la exportación.")
+            QMessageBox.warning(self, "Aviso", "No se pudo exportar el archivo PSD multicapa.")
 
     def _on_export_web_clicked(self) -> None:
         """Abre el diálogo modal de exportación optimizada para Web y Redes Sociales."""

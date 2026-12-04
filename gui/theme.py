@@ -33,7 +33,7 @@ BG_CONSOLE      = "#0e0e10"  # Consola y registros monospaciados
 # 30% - Paneles, Barras y Estructura
 BG_PANEL        = "#1a1a1e"  # Barras laterales, superior y dock panels
 BG_CARD         = "#222226"  # Secciones modulares, bloques temáticos ("1. Sesión") y QGroupBox
-BG_CARD_HEADER  = "#18181b"  # Cabeceras de secciones y acordeones (relieve DaVinci Resolve)
+BG_CARD_HEADER  = "#18181b"  # Cabeceras de secciones y acordeones
 BG_CARD_ALT     = "#26262c"  # Sub-bloques y contenedores secundarios anidados
 BG_INPUT        = "#2c2c32"  # Cajas de texto, spinboxes, tablas, listas y controles comunes
 BG_HOVER        = "#383840"  # Superficie interactiva en hover sobre controles neutros

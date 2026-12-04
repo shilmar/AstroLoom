@@ -9,7 +9,7 @@ use std::io::{BufWriter, Write};
 
 // ============================================================================
 // ESCRITOR NATIVO DE ARCHIVOS PSD MULTICAPA (core/psd_export.py, meteors, eclipse)
-// Reemplazo completo y ultrarrápido (10x-15x) de la librería pytoshop.
+// Escritor nativo ultrarrápido de archivos PSD multicapa en Rust.
 // ============================================================================
 
 struct PsdChannel {
@@ -470,7 +470,7 @@ pub fn write_psd_file(
             // Extra data
             let mut extra = Vec::new();
 
-            // Máscara de capa (36 bytes según estándar pytoshop / Photoshop)
+            // Máscara de capa (36 bytes según especificación PSD)
             extra.write_all(&36u32.to_be_bytes())?;
             if layer.has_mask {
                 extra.write_all(&layer.mask_top.to_be_bytes())?;

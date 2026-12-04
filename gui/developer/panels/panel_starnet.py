@@ -149,14 +149,14 @@ class StarNetPanel(QWidget):
         self.slider_stars.setValue(100)
         tools_layout.addWidget(self.slider_stars)
 
-        # Par 1: Claridad Textura Seti (izq) y Borrar Neblina (der)
+        # Par 1: Claridad Textura (izq) y Borrar Neblina (der)
         row_pair1 = QHBoxLayout()
         row_pair1.setSpacing(14)
 
         col_tex_clarity = QVBoxLayout()
         col_tex_clarity.setSpacing(4)
         row_tc_lbl = QHBoxLayout()
-        row_tc_lbl.addWidget(self._make_resettable_label(QLabel("Claridad Textura (Seti):"), lambda: self.slider_texture_clarity.setValue(0), "0.00"))
+        row_tc_lbl.addWidget(self._make_resettable_label(QLabel("Claridad Textura:"), lambda: self.slider_texture_clarity.setValue(0), "0.00"))
         self.lbl_texture_clarity = QLabel("0.00")
         self.lbl_texture_clarity.setStyleSheet(f"color: {ACCENT_COBALT}; font-weight: bold;")
         row_tc_lbl.addWidget(self.lbl_texture_clarity)
@@ -164,7 +164,7 @@ class StarNetPanel(QWidget):
         self.slider_texture_clarity = QSlider(Qt.Horizontal)
         self.slider_texture_clarity.setRange(-200, 200)
         self.slider_texture_clarity.setValue(0)
-        self.slider_texture_clarity.setToolTip("Claridad de textura bilateral modulada por campana de medios tonos 4L(1-L) (Seti Astro).")
+        self.slider_texture_clarity.setToolTip("Claridad de textura bilateral modulada por campana de medios tonos 4L(1-L).")
         col_tex_clarity.addWidget(self.slider_texture_clarity)
         row_pair1.addLayout(col_tex_clarity)
 

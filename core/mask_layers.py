@@ -393,7 +393,7 @@ class MaskLayer:
     # Restricción espacial de máscara (Edge-Snapping al horizonte / Suelo)
     limit_mask: str = LIMIT_MASK_NONE               # "none", "sky", "ground"
 
-    # Refinamiento de bordes por Filtro Cruzado Guiado (guided_cross / LightCraft)
+    # Refinamiento de bordes por Filtro Cruzado Guiado (guided_cross)
     refine_edges: bool = False      # Activa refinado automático contra la escena
     refine_strength: float = 0.0    # Intensidad del refinado [0.0, 1.0]
     refine_radius: Optional[int] = None  # Radio de filtrado (None = 0.04 * long_edge)
@@ -406,7 +406,7 @@ class MaskLayer:
     saturation: float = 1.0         # 0.00x a 2.50x
     temp: float = 0.0               # -1.0000 a +1.0000 (factor de balance cálido/frío)
     tint: float = 0.0               # -1.0000 a +1.0000 (factor de balance verde/magenta)
-    texture_clarity: float = 0.0    # -2.00 a +2.00 (Claridad de textura bilateral Seti Astro)
+    texture_clarity: float = 0.0    # -2.00 a +2.00 (Claridad de textura bilateral)
 
     # Máscara de Enfoque y Nitidez (USM con detección de bordes)
     sharp_amount: float = 0.0       # 0.0 a 150.0 (0 = desactivado)
@@ -869,7 +869,7 @@ def compute_layer_mask(
     if layer.inverted:
         m = 1.0 - m
 
-    # Refinamiento de bordes por Filtro Cruzado Guiado (guided_cross de LightCraft) con caché
+    # Refinamiento de bordes por Filtro Cruzado Guiado (guided_cross) con caché
     if getattr(layer, "refine_edges", False) and getattr(layer, "refine_strength", 0.0) > 1e-4:
         ref_key = (
             layer.id,

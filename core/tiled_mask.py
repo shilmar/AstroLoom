@@ -1,7 +1,7 @@
 # core/tiled_mask.py
 """
 core/tiled_mask.py - Máscaras 2D float32 en tiles 256x256 Copy-on-Write con internado de
-tiles uniformes (patrón PhotoCraft raster::Surface).
+tiles uniformes (superficie ráster por bloques).
 
 Delega en `astroloom_rs.TiledMask256Rs` (Rayon + Arc CoW nativo) cuando el motor Rust
 está compilado, y ofrece respaldo completo en Python/NumPy (`TiledMask256Py`) cuando no.

@@ -96,11 +96,11 @@ class ExportSplitButton(QToolButton):
     def setup_standard_menu(
         self,
         on_format_export: Callable[[str], None],
-        psd_label: str = "Guardar Photoshop (PSD)...",
+        psd_label: str = "Guardar *.PSD...",
     ) -> None:
         """
         Configura las opciones estándar de formato en el menú desplegable:
-        TIFF 16-bit, TIFF 32-bit Float, Photoshop PSD, PNG, JPEG y Web / Redes al final.
+        TIFF 16-bit, TIFF 32-bit Float, PSD, PNG, JPEG y Web / Redes al final.
         """
         self._export_menu.clear()
 

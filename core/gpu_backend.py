@@ -2,7 +2,7 @@
 """
 core/gpu_backend.py - Detección e inicialización de aceleración GPU (CuPy/CUDA, PyTorch CUDA y OpenCV OpenCL/UMat).
 Proporciona aceleración opcional con tolerancia total a fallos, respaldo automático en CPU
-y protección contra cuelgues de driver mediante el patrón Crash Sentinel (LightCraft).
+y protección contra cuelgues de driver mediante el patrón Crash Sentinel.
 """
 import logging
 import os
@@ -42,7 +42,7 @@ def get_gpu_marker_path() -> str:
 
 def _init_gpu_backends(force: bool = False) -> None:
     """
-    Inicializa la detección de aceleración GPU con protección por Crash Sentinel (LightCraft pattern).
+    Inicializa la detección de aceleración GPU con protección por Crash Sentinel.
     Si ocurre un cuelgue irrecuperable a nivel de driver en un arranque previo, el centinela permanece
     y este método desactiva la GPU automáticamente, arrancando de forma segura en modo CPU.
     """

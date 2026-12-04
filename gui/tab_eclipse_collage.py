@@ -6,7 +6,7 @@ Permite:
   - Recomendación automática de las mejores tomas simétricas (C1 a C4).
   - Maquetación en Cinta Horizontal, Escala Romboide (<>), Arco Parabólico o Cuadrícula.
   - Visor interactivo acelerado con Zoom por rueda centrado en ratón y Paneo.
-  - Exportación directa a PSD multicapa 16-bit para Photoshop, guardado TIFF/JPG y envío directo al Revelador.
+  - Exportación directa a PSD multicapa 16-bit, guardado TIFF/JPG y envío directo al Revelador.
 """
 import os
 import tempfile
@@ -575,7 +575,7 @@ class EclipseCollageTab(QWidget):
         )
         self.btn_save_image.setup_standard_menu(
             on_format_export=lambda fmt: self._on_save_collage_clicked(force_format=fmt),
-            psd_label="Guardar Photoshop en Capas (PSD)..."
+            psd_label="Guardar Multicapa (PSD)..."
         )
         self.btn_save_image.setFixedHeight(36)
         self.btn_save_image.setToolTip(
@@ -1340,13 +1340,13 @@ class EclipseCollageTab(QWidget):
         filtros = (
             "TIFF 16-bit (*.tif *.tiff);;"
             "TIFF 32-bit Float (*.tif *.tiff);;"
-            "Photoshop Multicapa (*.psd);;"
+            "PSD Multicapa (*.psd);;"
             "PNG (*.png);;"
             "JPEG Alta Calidad (*.jpg *.jpeg)"
         )
 
         if force_format == "psd":
-            filtro_por_defecto = "Photoshop Multicapa (*.psd)"
+            filtro_por_defecto = "PSD Multicapa (*.psd)"
             default_name = "eclipse_collage_capas.psd"
         elif force_format == "tiff32":
             filtro_por_defecto = "TIFF 32-bit Float (*.tif *.tiff)"
@@ -1376,7 +1376,7 @@ class EclipseCollageTab(QWidget):
         filepath = os.path.abspath(os.path.normpath(str(filepath).strip()))
         ext = os.path.splitext(filepath)[1].lower()
         if not ext:
-            if "Photoshop" in selected_filter or "*.psd" in selected_filter:
+            if "PSD" in selected_filter or "*.psd" in selected_filter:
                 ext = ".psd"
             elif "PNG" in selected_filter or "*.png" in selected_filter:
                 ext = ".png"
@@ -1387,7 +1387,7 @@ class EclipseCollageTab(QWidget):
             filepath += ext
 
         is_32bit = ("32-bit" in selected_filter)
-        if ext == ".psd" or ("Photoshop" in selected_filter and ext not in [".tif", ".tiff", ".jpg", ".jpeg", ".png"]):
+        if ext == ".psd" or ("PSD" in selected_filter and ext not in [".tif", ".tiff", ".jpg", ".jpeg", ".png"]):
             self._do_export_psd(filepath, selected)
         else:
             self._do_export_flat(filepath, selected, ext, is_32bit=is_32bit)
@@ -1443,8 +1443,8 @@ class EclipseCollageTab(QWidget):
             QMessageBox.warning(
                 self,
                 "Aviso",
-                "El módulo 'pytoshop' no está disponible en este entorno.\n"
-                "Para exportar archivos PSD multicapa, asegúrate de tener instalada la dependencia pytoshop."
+                "El motor de exportación PSD no está disponible en este entorno.\n"
+                "No se pudo exportar el archivo PSD multicapa."
             )
             return
 

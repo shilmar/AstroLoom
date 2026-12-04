@@ -1,6 +1,6 @@
 """core/dust.py - Automatic Sensor Dust Spot Detection, Visualization and Healing for AstroLoom.
 
-Inspired by Lightcraft's classical computer vision pipeline:
+Classical computer vision pipeline for sensor dust handling:
 1. High-pass / Gaussian difference with local texture normalization for robust detection on smooth gradients.
 2. Morphological filtering (circularity, fill factor, bounding limits) rejecting stars, lines, and textures.
 3. Normalized convolution seamless tone transfer (Poisson approximation) & biharmonic inpainting.
@@ -237,7 +237,7 @@ def pick_donor_source(
             if math.hypot(dx - adx, dy - ady) < r_px:
                 continue
 
-        # 3. Check collision with existing spots (fix of Lightcraft issue)
+        # 3. Check collision with existing spots
         norm_cx = cx / w
         norm_cy = cy / h
         collision = False

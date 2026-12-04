@@ -120,13 +120,13 @@ class LocalAdjustmentsPanel(QGroupBox):
         self.row_adj_highlights.sliderReleased.connect(self.slider_released.emit)
         adj_layout.addWidget(self.row_adj_highlights)
 
-        # Claridad Textura (Seti Astro)
+        # Claridad Textura
         self.row_adj_texture_clarity = PrecisionSliderRow("Claridad Textura:", -200, 200, 0, scale=100.0, decimals=2, force_sign=True, label_width=115)
         self.slider_adj_texture_clarity = self.row_adj_texture_clarity.slider
         self.lbl_adj_texture_clarity = self.row_adj_texture_clarity.lbl_value
         self.slider_adj_texture_clarity.valueChanged.connect(self._on_adj_texture_clarity_changed)
         self.row_adj_texture_clarity.sliderReleased.connect(self.slider_released.emit)
-        self.row_adj_texture_clarity.setToolTip("Claridad de textura bilateral modulada por campana de medios tonos 4L(1-L) (Seti Astro).")
+        self.row_adj_texture_clarity.setToolTip("Claridad de textura bilateral modulada por campana de medios tonos 4L(1-L).")
         adj_layout.addWidget(self.row_adj_texture_clarity)
 
         # Saturación con doble capa)

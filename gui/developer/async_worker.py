@@ -175,7 +175,7 @@ class PipelineWorker(QRunnable):
 
 class AsyncPipelineManager(QObject):
     """
-    Coordinador de renderizado asíncrono tipo JobPool (patrón LightCraft preview::JobPool).
+    Coordinador de renderizado asíncrono tipo JobPool.
 
     Mantiene como máximo 1 trabajador en vuelo por *slot* (p.ej. 'main', 'fit', 'loupe'),
     reemplazando encolamientos obsoletos en lugar de lanzar renders concurrentes que

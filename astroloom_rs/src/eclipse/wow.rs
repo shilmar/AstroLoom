@@ -9,7 +9,7 @@ use super::median_f32;
 const B3K: [f32; 5] = [1.0 / 16.0, 4.0 / 16.0, 6.0 / 16.0, 4.0 / 16.0, 1.0 / 16.0];
 
 /// 15. paired_b3_step_rs:
-/// Paso à-trous B3 con soporte bilateral de pares simétricos (AEL 1.3.4 / 1.3.5 / Issue #4).
+/// Paso à-trous B3 con soporte bilateral de pares simétricos.
 /// Garantiza que los taps opuestos estén presentes para evitar sesgo en los bordes de datos
 /// y aplica pesos bilaterales a partir de la guía en paralelo con Rayon.
 pub(crate) fn paired_b3_step_raw(

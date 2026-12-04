@@ -306,7 +306,7 @@ class PrecisionSliderRow(QWidget):
 
     def set_saturation_style(self) -> None:
         """
-        Aplica el estilo Lightroom para deslizadores de saturación a:
+        Aplica el estilo degradado de doble capa para deslizadores de saturación:
         Pista que va desde tonos grises (sin saturación, izquierda) hasta los colores
         vivos del espectro hacia la saturación (derecha), donde el tirador blanco hueso
         genera la diferencia entre la capa activa luminosa y la capa velada neutra.

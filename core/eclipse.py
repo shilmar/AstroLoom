@@ -5,9 +5,8 @@ core/eclipse.py - Motor matemático y algoritmos especializados para eclipses so
 Agradecimientos y Referencias Científicas:
 - Miloslav Druckmüller (Brno University of Technology): Fundamentos matemáticos pioneros de
   normalización de gradiente adaptativo y filtrado multiescala MGN (Morgan & Druckmüller 2014).
-- Pere Guerra (PeterWar): Por la librería de código abierto Agentic-Eclipse-Library (AEL),
-  sus investigaciones sobre artefactos de isófotas en fusión HDR, balance coronal neutro,
-  preservación cromática de protuberancias y desacoplo de croma (https://github.com/PeterWar/Agentic-Eclipse-Library).
+- Pere Guerra (PeterWar): Por sus investigaciones sobre artefactos de isófotas en fusión HDR,
+  balance coronal neutro, preservación cromática de protuberancias y desacoplo de croma.
 
 Incluye:
 1. Extracción de metadatos EXIF (tiempo de exposición, ISO, apertura).
@@ -745,8 +744,7 @@ def balance_coronal_white_balance(
 ) -> Tuple[np.ndarray, Tuple[float, float, float]]:
     """
     Neutraliza el balance de blancos de la corona solar estimando la mediana de color
-    en el anillo coronal medio (1.2 - 1.8 R), eliminando dominantes cálidas o del
-    cielo crepuscular según las directrices de AEL (white_balance_on_corona).
+    en el anillo coronal medio (1.2 - 1.8 R), eliminando dominantes cálidas o del cielo crepuscular.
     """
     img = np.ascontiguousarray(image, dtype=np.float32)
     bal, gains = astroloom_rs.balance_coronal_white_balance_rs(
@@ -1033,7 +1031,7 @@ def display_detail_rings(
 ) -> Union[np.ndarray, Tuple[np.ndarray, Dict[str, Any]]]:
     """
     Normaliza y mapea el detalle firmado mediante nivel y dispersión medidos anillo por
-    anillo en torno al centro solar (AEL 1.3.4 / Issue #9 de Eduardo Piñas).
+    anillo en torno al centro solar.
 
     1. Calcula mediana y 1.4826·MAD en anillos de ancho width_px (mínimo min_count píxeles).
     2. Suaviza perfiles radiales sobre smooth_bins anillos consecutivos para eliminar escalonamiento.
@@ -1102,9 +1100,9 @@ def apply_nrgf(
        coherentes y anula el ruido de píxel suelto).
     4. Compuerta radial suave que desvanece la modulación a 0.0 hacia radius_max_factor,
        manteniendo el cielo exterior negro aterciopelado y limpio al 100%.
-    5. Opcional: normalización anular por anillos (use_detail_rings, AEL 1.3.4) para
+    5. Opcional: normalización anular por anillos (use_detail_rings) para
        evitar saturación a blanco o negro en la corona interna.
-    6. Opcional: encadenamiento de sectores angulares (partial_annuli='chain', AEL 1.4.1)
+    6. Opcional: encadenamiento de sectores angulares (partial_annuli='chain')
        para eliminar saltos en el limbo o recortes de sensor cuando la Luna está descentrada.
     """
     if partial_annuli not in ("observed", "chain"):
@@ -1326,7 +1324,7 @@ def apply_mgn(
 ) -> np.ndarray:
     """
     Multi-scale Gaussian Normalization (MGN - Morgan & Druckmüller 2014) con preservación
-    de la corona exterior, denoise cromático local (AEL) y protección de protuberancias en el limbo.
+    de la corona exterior, denoise cromático local y protección de protuberancias en el limbo.
     Normaliza el contraste de la corona solar simultáneamente en múltiples escalas espaciales,
     haciendo visibles filamentos radiales finos, bucles magnéticos cerrados y la corona exterior tenue,
     eliminando el grano de ruido coloreado del fondo sin deslavar detalles de emisión H-alfa.
@@ -1351,7 +1349,7 @@ def apply_mgn(
     acc = np.zeros((h, w), dtype=np.float32)
     total_w = 0.0
 
-    # Invarianza de escala (AEL 1.3.6 / PR #8): calcula data_scale y normaliza lum para gamma
+    # Invarianza de escala: calcula data_scale y normaliza lum para gamma
     valid_lum = lum_c[m_bool] if np.any(m_bool) else lum_c
     if valid_lum.size > 0:
         min_v = float(np.min(valid_lum))
@@ -1420,7 +1418,7 @@ def apply_coronal_highpass(
     """
     Realza los filamentos finos mediante filtro de detalle bilateral enmascarado
     dentro de la zona coronal activa para evitar cualquier elevación de ruido en el fondo.
-    Soporta normalización por anillos (AEL 1.3.4 / use_detail_rings) para evitar quemado.
+    Soporta normalización por anillos (use_detail_rings) para evitar quemado.
     """
     if strength <= 0.01:
         return image.copy()
@@ -1462,7 +1460,7 @@ def compute_red_excess_mask(
 ) -> np.ndarray:
     """
     Detecta protuberancias H-alfa en el limbo solar midiendo el exceso del cociente R/G
-    anillo por anillo (AEL 1.4.2 / Issue de artefactos Larson-Sekanina).
+    anillo por anillo para evitar artefactos en gradiente rotacional.
     Aplica dilatación elíptica para cubrir el penacho de emisión y evitar réplicas oscuras.
     """
     img = np.asarray(image, dtype=np.float32)
@@ -1500,7 +1498,7 @@ def apply_steerable_g2(
     use_detail_rings: bool = True
 ) -> np.ndarray:
     """
-    Filtro de segunda derivada orientable analítica (Freeman & Adelson 1991 / AEL 1.4.1)
+    Filtro de segunda derivada orientable analítica (Freeman & Adelson 1991)
     guiado por el tensor de estructura local (Weickert 1999).
     Sigue arcos magnéticos y bucles cerrados cerca del limbo y streamers curvados
     con máxima resolución y menos del 50% del grano aleatorio respecto a ACHF.
@@ -1602,7 +1600,7 @@ def apply_larson_sekanina(
 ) -> np.ndarray:
     """
     Filtro de gradiente rotacional de Larson–Sekanina (1984) evaluado con interpolación
-    cúbica de Keys exacta (a = -0.5) y máscara de protección de protuberancias H-alfa (AEL 1.4.2).
+    cúbica de Keys exacta (a = -0.5) y máscara de protección de protuberancias H-alfa.
     Realza estructuras angulares tenues, chorros y filamentos sin copias fantasma oscuras.
     """
     img = np.clip(np.asarray(image, dtype=np.float32), 0.0, 1.0)
@@ -1621,7 +1619,7 @@ def apply_larson_sekanina(
             img, center_x, center_y, radius_min=radius_min, radius_max=radius_min * 1.4
         )
 
-    # Suavizado gaussiano multiescala según SNR radial (Larson & Sekanina 1984 / AEL 1.4.2)
+    # Suavizado gaussiano multiescala según SNR radial (Larson & Sekanina 1984)
     # Suprime el ruido de disparo y fluctuaciones estocásticas que causan speckles, islas y huecos oscuros
     r_norm = r_map / max(float(radius_min), 1.0)
     g1 = cv2.GaussianBlur(lum, (0, 0), 1.0)
@@ -1659,7 +1657,7 @@ def apply_larson_sekanina(
         s0 = float(np.std(ls[valid_mask])) if np.any(valid_mask) else 1.0
         clipped_detail = np.tanh(ls / max(s0 * 2.0, 1e-5))
 
-    # Realce asimétrico de crestas (AEL / Larson-Sekanina): destaca filamentos y chorros
+    # Realce asimétrico de crestas (Larson-Sekanina): destaca filamentos y chorros
     # coronales positivos sin sustraer luz destructiva de valles, cavidades o absorciones de nubes
     pos_detail = np.maximum(clipped_detail, 0.0)
     streamer_mod = pos_detail * radial_gate * float(np.clip(blend_ratio, 0.0, 1.0))
@@ -1783,7 +1781,7 @@ def apply_swap_filter(
 
 
 # ============================================================================
-# FILTROS Y EXPORTACIÓN AVANZADA DE FASE 3 (AEL v1.3.4 - v1.4.2)
+# FILTROS Y EXPORTACIÓN CORONAL AVANZADA (FASE 3)
 # ============================================================================
 
 def _b3_normalized(a: np.ndarray, m: np.ndarray, step: int) -> np.ndarray:
@@ -1808,7 +1806,7 @@ def apply_wow_edge_aware(
     use_detail_rings: bool = True
 ) -> np.ndarray:
     """
-    Filtro WOW bilateral guiado (Wavelet-Optimized Whitening Edge-Aware / AEL 1.3.5 / Issue #4).
+    Filtro WOW bilateral guiado (Wavelet-Optimized Whitening Edge-Aware).
     Descompone la corona en escalas à-trous B3 con pares simétricos y pesos de rango guiados
     para mantener el limbo lunar limpio sin generar halos ni invertir estructuras sutiles.
     Acelerado 100% de forma nativa en Rust con Rayon.
@@ -2019,7 +2017,7 @@ def export_coronal_layers_psd(
     log_fn: Optional[Any] = None
 ) -> Tuple[bool, str, int]:
     """
-    Exporta una composición coronal completa en archivo PSD nativo de Photoshop (16-bit)
+    Exporta una composición coronal completa en archivo PSD nativo multicapa (16-bit)
     con capas y modos de fusión estandarizados de la literatura astronómica:
     - 00 - Revelado Final (Referencia AstroLoom) [Normal, oculta por defecto]
     - 01 - NRGF [Overlay, 55%]

@@ -80,7 +80,7 @@ class LightPollutionPanel(QWidget):
             "Lineal (Grado 1)"
         ])
         self.combo_poly_degree.setToolTip(
-            "Muestreo RBF: Interpolación 2D multiescala por muestras de cielo libre (DBE / GraXpert).\n"
+            "Muestreo RBF: Interpolación 2D multiescala por muestras de cielo libre (DBE).\n"
             "Cuadrático (Grado 2): Modela curvaturas y viñeteo suave.\n"
             "Lineal (Grado 1): Modela rampas y gradientes planos."
         )
@@ -177,7 +177,7 @@ class LightPollutionPanel(QWidget):
         self.btn_auto_abe = QPushButton("Auto Gradiente 1-Clic (ABE)")
         self.btn_auto_abe.setIcon(get_icon("sparkles", color=ACCENT_COBALT, size=13))
         self.btn_auto_abe.setStyleSheet(STYLE_SPECIAL_ACTION_BTN)
-        self.btn_auto_abe.setToolTip("Calcula y neutraliza automáticamente el gradiente del cielo en un solo clic mediante muestreo no supervisado libre de estrellas y RBF (Seti Astro ABE).")
+        self.btn_auto_abe.setToolTip("Calcula y neutraliza automáticamente el gradiente del cielo en un solo clic mediante muestreo no supervisado libre de estrellas y RBF.")
         self.btn_auto_abe.clicked.connect(self.auto_abe_requested.emit)
         layout_bg.addWidget(self.btn_auto_abe)
 

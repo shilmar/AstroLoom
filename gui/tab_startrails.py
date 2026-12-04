@@ -427,7 +427,7 @@ class StartrailsTab(QWidget):
         row_method = QHBoxLayout()
         row_method.addWidget(QLabel("Algoritmo:"))
         self.combo_streak_method = QComboBox()
-        self.combo_streak_method.addItem("Transformada de Hough (Satélites / SASpro)", "hough")
+        self.combo_streak_method.addItem("Transformada de Hough (Satélites)", "hough")
         self.combo_streak_method.addItem("Híbrido (Hough + Morfológico)", "hybrid")
         self.combo_streak_method.addItem("Morfológico clásico", "morphological")
         self.combo_streak_method.setCurrentIndex(0)
@@ -670,7 +670,7 @@ class StartrailsTab(QWidget):
         self.chk_tl_save_frames.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
         self.chk_tl_save_frames.setToolTip(
             "Guarda cada paso de la acumulación como una imagen JPG numerada en una subcarpeta,\n"
-            "útil para edición manual en Premiere, DaVinci Resolve o After Effects."
+            "útil para edición manual externa de vídeo o composición."
         )
         tl_sub_layout.addWidget(self.chk_tl_save_frames)
 
@@ -716,7 +716,7 @@ class StartrailsTab(QWidget):
         )
         self.btn_save_tiff.setup_standard_menu(
             on_format_export=lambda fmt: self._on_save_master_clicked(force_format=fmt),
-            psd_label="Guardar Photoshop (PSD)..."
+            psd_label="Guardar *.PSD..."
         )
         self.btn_save_tiff.setFixedHeight(36)
         self.btn_save_tiff.setToolTip(

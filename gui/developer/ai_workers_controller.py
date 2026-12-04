@@ -1182,7 +1182,7 @@ class AIWorkersMixin:
         self.update_stretch_preview()
         
     def on_auto_abe_clicked(self):
-        """Ejecuta la extracción automática de gradientes de fondo en 1-clic (ABE / Seti Astro)."""
+        """Ejecuta la extracción automática de gradientes de fondo en 1-clic (ABE)."""
         if self.image_32bit is None:
             return
         if getattr(self, "_bg_worker", None) is not None and self._bg_worker.isRunning():

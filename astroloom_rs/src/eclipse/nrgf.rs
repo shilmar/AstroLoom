@@ -182,7 +182,7 @@ pub fn compute_nrgf_profiles_and_detail_rs<'py>(
                 }
             }
 
-            // Encadenamiento angular anti-halos (partial_annuli='chain', AEL 1.4.1)
+            // Encadenamiento angular anti-halos (partial_annuli='chain')
             if use_chain {
                 let valid_bins: Vec<usize> = (0..max_bin)
                     .filter(|&b| counts[b] >= 30 && (b as f32) >= r_cutoff)
