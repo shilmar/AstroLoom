@@ -15,6 +15,8 @@ logger = logging.getLogger("AstroLoom.GPU")
 _CUPY_AVAILABLE = False
 _TORCH_CUDA_AVAILABLE = False
 _OPENCL_AVAILABLE = False
+_WGPU_AVAILABLE = False
+_WGPU_INFO: Dict[str, Any] = {}
 _GPU_DEVICE_NAME = ""
 _cp = None
 _torch = None
@@ -43,7 +45,7 @@ def _init_gpu_backends(force: bool = False) -> None:
     Si ocurre un cuelgue irrecuperable a nivel de driver en un arranque previo, el centinela permanece
     y este método desactiva la GPU automáticamente, arrancando de forma segura en modo CPU.
     """
-    global _CUPY_AVAILABLE, _TORCH_CUDA_AVAILABLE, _OPENCL_AVAILABLE
+    global _CUPY_AVAILABLE, _TORCH_CUDA_AVAILABLE, _OPENCL_AVAILABLE, _WGPU_AVAILABLE, _WGPU_INFO
     global _GPU_DEVICE_NAME, _cp, _torch, _USE_GPU, _CRASH_SENTINEL_TRIGGERED
 
     marker_path = get_gpu_marker_path()
@@ -58,6 +60,8 @@ def _init_gpu_backends(force: bool = False) -> None:
         _CUPY_AVAILABLE = False
         _TORCH_CUDA_AVAILABLE = False
         _OPENCL_AVAILABLE = False
+        _WGPU_AVAILABLE = False
+        _WGPU_INFO = {}
         _USE_GPU = False
         _GPU_DEVICE_NAME = "CPU (Fallback seguro tras cuelgue de driver GPU)"
         return
@@ -113,7 +117,27 @@ def _init_gpu_backends(force: bool = False) -> None:
         except Exception:
             _OPENCL_AVAILABLE = False
 
-        _USE_GPU = _CUPY_AVAILABLE or _TORCH_CUDA_AVAILABLE or _OPENCL_AVAILABLE
+        # 4. Detección de wgpu (Vulkan / DX12 / Metal en astroloom_rs)
+        _WGPU_AVAILABLE = False
+        _WGPU_INFO = {}
+        disable_wgpu = os.environ.get("ASTROLOOM_DISABLE_WGPU", "").strip().lower() in ("1", "true", "yes")
+        if not disable_wgpu:
+            try:
+                import astroloom_rs
+                if hasattr(astroloom_rs, "init_wgpu_rs"):
+                    budget_mb = int(os.environ.get("ASTROLOOM_WGPU_BUDGET_MB", "1536"))
+                    backend_pref = os.environ.get("ASTROLOOM_WGPU_BACKEND") or None
+                    info = astroloom_rs.init_wgpu_rs(vram_budget_mb=budget_mb, backend=backend_pref)
+                    _WGPU_AVAILABLE = True
+                    _WGPU_INFO = dict(info)
+                    if not _GPU_DEVICE_NAME:
+                        _GPU_DEVICE_NAME = f"{info.get('name', 'wgpu GPU')} ({info.get('backend', 'wgpu')})"
+            except Exception as e:
+                logger.debug(f"[wgpu] Inicialización omitida, fallback CPU: {e}")
+                _WGPU_AVAILABLE = False
+                _WGPU_INFO = {}
+
+        _USE_GPU = _WGPU_AVAILABLE or _CUPY_AVAILABLE or _TORCH_CUDA_AVAILABLE or _OPENCL_AVAILABLE
 
     finally:
         # Si la inicialización terminó sin que el proceso colapsara a nivel nativo C/C++, eliminar centinela
@@ -124,14 +148,56 @@ def _init_gpu_backends(force: bool = False) -> None:
             pass
 
 
+def is_wgpu_available() -> bool:
+    """Indica si el backend Rust wgpu (Vulkan/DX12/Metal) está disponible y activo."""
+    return _WGPU_AVAILABLE
+
+
+def get_wgpu_info() -> Dict[str, Any]:
+    """Retorna metadatos y límites del adaptador wgpu activo."""
+    return dict(_WGPU_INFO)
+
+
+def get_wgpu_pool_stats() -> Dict[str, Any]:
+    """Retorna estadísticas del pool VRAM reciclado de wgpu."""
+    if not _WGPU_AVAILABLE:
+        return {}
+    try:
+        import astroloom_rs
+        return dict(astroloom_rs.wgpu_pool_stats_rs())
+    except Exception:
+        return {}
+
+
+def clear_wgpu_pool() -> None:
+    """Libera los buffers cacheados en el pool VRAM de wgpu."""
+    if not _WGPU_AVAILABLE:
+        return
+    try:
+        import astroloom_rs
+        if hasattr(astroloom_rs, "wgpu_clear_pool_rs"):
+            astroloom_rs.wgpu_clear_pool_rs()
+    except Exception:
+        pass
+
+
+def disable_wgpu_runtime(reason: str = "") -> None:
+    """Deshabilita wgpu en caliente tras un fallo de driver/dispositivo y mantiene CPU segura."""
+    global _WGPU_AVAILABLE, _USE_GPU
+    _WGPU_AVAILABLE = False
+    _USE_GPU = _CUPY_AVAILABLE or _TORCH_CUDA_AVAILABLE or _OPENCL_AVAILABLE
+    if reason:
+        logger.warning(f"[wgpu] Deshabilitado en sesión actual (fallback a CPU Rayon): {reason}")
+
+
 def is_opencl_available() -> bool:
     """Indica si OpenCV OpenCL (Transparent API) está disponible y activo."""
     return _OPENCL_AVAILABLE and cv2.ocl.useOpenCL()
 
 
 def is_gpu_available() -> bool:
-    """Indica si hay al menos un backend de aceleración GPU activo (CuPy, PyTorch o OpenCL)."""
-    return _CUPY_AVAILABLE or _TORCH_CUDA_AVAILABLE or _OPENCL_AVAILABLE
+    """Indica si hay al menos un backend de aceleración GPU activo (wgpu, CuPy, PyTorch o OpenCL)."""
+    return _WGPU_AVAILABLE or _CUPY_AVAILABLE or _TORCH_CUDA_AVAILABLE or _OPENCL_AVAILABLE
 
 
 def get_gpu_name() -> str:

@@ -189,8 +189,11 @@ def compute_tile_pad_margin(
     state: DeveloperState,
     starless_params: Optional[Dict[str, Any]] = None,
     mask_layers: Optional[List[Any]] = None,
+    full_shape: Optional[Tuple[int, int]] = None,
 ) -> int:
     """Compute minimal spatial padding margin (0..192 px) needed for seamless tile borders."""
+    fit_scale = max(1.0, float(max(full_shape)) / 1600.0) if (full_shape and max(full_shape) > 0) else 1.0
+    step_scale = max(1, min(3, int(round(fit_scale))))
     active_radius = 0.0
     orton_s = float(getattr(state, "orton_strength", 0))
     if starless_params:
@@ -207,11 +210,15 @@ def compute_tile_pad_margin(
 
     sp = starless_params or {}
     margin = 0
-    # Wide multi-scale / morphological filters need up to 64 px context
+    # Wide multi-scale / morphological filters need up to 96 px context when scaled vs Fit
     if (
-        abs(float(sp.get("dehaze_starless_val", getattr(state, "dehaze_val", 0) / 100.0))) > 1e-4
-        or abs(float(sp.get("multiescala_estructura", getattr(state, "ond_struct_val", 0) / 100.0))) > 1e-4
+        abs(float(sp.get("multiescala_estructura", getattr(state, "ond_struct_val", 0) / 100.0))) > 1e-4
         or float(sp.get("multiescala_fondo", getattr(state, "ond_bg_val", 0) / 100.0)) > 1e-4
+        or abs(float(getattr(state, "ond_est_val", 0)) / 100.0) > 1e-4
+    ):
+        margin = max(margin, min(96, 32 * step_scale))
+    elif (
+        abs(float(sp.get("dehaze_starless_val", getattr(state, "dehaze_val", 0) / 100.0))) > 1e-4
         or bool(getattr(state, "dust_visualize", False))
     ):
         margin = 64
@@ -237,7 +244,8 @@ def compute_tile_pad_margin(
         )
         edge_shift = abs(int(getattr(state, "gnd_edge_shift_val", 0)))
         if has_local_spatial:
-            margin = max(margin, 32)
+            sharp_pad = int(min(96, max(32, round(3.0 * (float(getattr(state, "sharp_radius", 10)) / 10.0) * fit_scale)))) if abs(float(getattr(state, "sharp_amount", 0))) > 1e-2 else 32
+            margin = max(margin, sharp_pad)
         elif edge_shift > 0:
             margin = max(margin, min(64, max(16, edge_shift * 2)))
 
@@ -264,6 +272,10 @@ def compute_global_pipeline_stats(
     full_shape: Tuple[int, int],
     state: DeveloperState,
     starless_params: Optional[Dict[str, Any]] = None,
+    preview_pre_contrast: Optional[np.ndarray] = None,
+    curve_luts: Optional[Dict[str, np.ndarray]] = None,
+    preview_pre_deconv: Optional[np.ndarray] = None,
+    has_starless: bool = False,
 ) -> Dict[str, float]:
     """
     Compute global scalar statistics once from the small Fit preview (~1-2 ms)
@@ -284,43 +296,128 @@ def compute_global_pipeline_stats(
         haze_map = cv2.GaussianBlur(dark_ch, (r, r), sigmaX=r / 2.5)
         stats["airlight_p95"] = float(np.percentile(haze_map, 95))
 
-    ond_bg = max(float(sp.get("multiescala_fondo", 0.0)), float(getattr(state, "ond_bg_val", 0)) / 100.0)
-    if ond_bg > 1e-4 and preview_img is not None:
-        src = preview_img[::2, ::2]
-        lum = (0.2126 * src[..., 0] + 0.7152 * src[..., 1] + 0.0722 * src[..., 2]).astype(np.float32)
-        _, residual = descomponer_ondiculas(np.clip(lum, 0.0, 1.0), niveles=5)
-        stats["ond_pedestal"] = float(np.percentile(residual[::2, ::2], 5))
+    ond_bg_sp = float(sp.get("multiescala_fondo", 0.0))
+    ond_bg_st = float(getattr(state, "ond_bg_val", 0)) / 100.0
+    need_ond_stretched = (not has_starless) and (ond_bg_st > 1e-4) and (
+        preview_stretched is None and preview_pre_deconv is None and preview_pre_contrast is None
+    )
 
-    ref_str = preview_stretched if preview_stretched is not None else preview_img
-    if ref_str is not None:
-        if abs(state.contrast_starless_val) > 1e-4:
-            sample_s = ref_str[::4, ::4]
+    # sky_median MUST be measured on the pre-contrast stretched buffer (before step 8 contrast_starless),
+    # never on post-contrast out_spt (_cached_base_stretched), otherwise positive contrast_starless
+    # shifts the pivot upward and crushes the sky in Zoom 1:1.
+    ref_pre: Optional[np.ndarray] = None
+    if abs(state.contrast_starless_val) > 1e-4 or need_ond_stretched:
+        ref_pre = preview_pre_contrast[::4, ::4] if preview_pre_contrast is not None else None
+        if ref_pre is None and preview_img is not None:
+            sub_in = np.ascontiguousarray(preview_img[::4, ::4], dtype=np.float32)
+            if not getattr(state, "starless_is_stretched", False):
+                if getattr(state, "stretch_mode", "mtf") == "ghs":
+                    from core.ghs import apply_ghs_stretch
+                    ref_pre = apply_ghs_stretch(
+                        sub_in,
+                        sp=state.ghs_sp_val,
+                        d=state.ghs_d_val,
+                        b=state.ghs_b_val,
+                        hp=state.ghs_hp_val,
+                        lp=state.ghs_lp_val,
+                        bp=state.ghs_bp_val,
+                        color_mode=state.ghs_color_mode,
+                    )
+                else:
+                    ref_pre = manual_stretch(
+                        sub_in,
+                        black_point=state.bp_val,
+                        midtone=state.mtf_val,
+                        highlight_protection=getattr(state, "mtf_hp_val", 0.0),
+                    )
+            else:
+                ref_pre = sub_in
+
+        if ref_pre is not None and curve_luts:
+            from core.stretch import apply_curve_lut, apply_hue_luma_curves_fused
+            if "rgb" in curve_luts and curve_luts["rgb"] is not None:
+                curved = apply_curve_lut(ref_pre, curve_luts["rgb"])
+                if preview_mask is not None:
+                    m2_c = preview_mask[..., 0] if preview_mask.ndim == 3 else preview_mask
+                    if m2_c.shape[:2] != ref_pre.shape[:2]:
+                        m2_c = cv2.resize(m2_c, (ref_pre.shape[1], ref_pre.shape[0]), interpolation=cv2.INTER_LINEAR)
+                    m2_3 = m2_c[..., np.newaxis]
+                    ref_pre = ref_pre * (1.0 - m2_3) + curved * m2_3
+                else:
+                    ref_pre = curved
+            if ("hue_sat" in curve_luts and curve_luts["hue_sat"] is not None) or (
+                "luma_sat" in curve_luts and curve_luts["luma_sat"] is not None
+            ):
+                ref_pre = apply_hue_luma_curves_fused(
+                    ref_pre,
+                    lut_hue_sat=curve_luts.get("hue_sat"),
+                    lut_luma_sat=curve_luts.get("luma_sat"),
+                    sky_mask=preview_mask,
+                )
+
+        if ref_pre is not None and abs(state.contrast_starless_val) > 1e-4:
             if preview_mask is not None:
                 m2 = preview_mask[..., 0] if preview_mask.ndim == 3 else preview_mask
-                if m2.shape[:2] != ref_str.shape[:2]:
-                    m2 = cv2.resize(m2, (ref_str.shape[1], ref_str.shape[0]), interpolation=cv2.INTER_LINEAR)
-                sample_m = m2[::4, ::4]
+                if m2.shape[:2] == ref_pre.shape[:2]:
+                    m2_sub = m2
+                elif preview_pre_contrast is not None and m2.shape[:2] == preview_pre_contrast.shape[:2]:
+                    m2_sub = m2[::4, ::4]
+                elif preview_img is not None and m2.shape[:2] == preview_img.shape[:2]:
+                    m2_sub = m2[::4, ::4]
+                else:
+                    m2_sub = cv2.resize(m2, (ref_pre.shape[1], ref_pre.shape[0]), interpolation=cv2.INTER_LINEAR)
                 stats["sky_median"] = (
-                    float(np.median(sample_s[sample_m > 0.5]))
-                    if np.any(sample_m > 0.5)
-                    else float(np.median(sample_s))
+                    float(np.median(ref_pre[m2_sub > 0.5]))
+                    if np.any(m2_sub > 0.5)
+                    else float(np.median(ref_pre))
                 )
             else:
-                stats["sky_median"] = float(np.median(sample_s))
+                stats["sky_median"] = float(np.median(ref_pre))
 
-        if state.deconv_iterations > 0 and state.deconv_damping > 0:
-            lum = (0.2126 * ref_str[..., 0] + 0.7152 * ref_str[..., 1] + 0.0722 * ref_str[..., 2]).astype(np.float32)
-            lum = np.clip(lum, 0.0, 1.0)
-            med_smooth = cv2.medianBlur((lum * 255.0).astype(np.uint8), 3).astype(np.float32) / 255.0
-            hf = np.abs(lum - med_smooth)[::4, ::4]
-            stats["sigma_noise"] = float(1.4826 * np.median(hf))
+    # sigma_noise MUST be measured before run_spatial_stage (out_grd / preview_pre_deconv),
+    # never on post-deconv/post-Orton out_spt (_cached_base_stretched), avoiding feedback drift.
+    ref_deconv = (
+        preview_pre_deconv
+        if preview_pre_deconv is not None
+        else (preview_pre_contrast if preview_pre_contrast is not None else preview_img)
+    )
+    if ref_deconv is not None and state.deconv_iterations > 0 and state.deconv_damping > 0:
+        lum = (0.2126 * ref_deconv[..., 0] + 0.7152 * ref_deconv[..., 1] + 0.0722 * ref_deconv[..., 2]).astype(np.float32)
+        lum = np.clip(lum, 0.0, 1.0)
+        med_smooth = cv2.medianBlur((lum * 255.0).astype(np.uint8), 3).astype(np.float32) / 255.0
+        hf = np.abs(lum - med_smooth)[::4, ::4]
+        stats["sigma_noise"] = float(1.4826 * np.median(hf))
 
+    ref_str = preview_stretched if preview_stretched is not None else (preview_pre_contrast if preview_pre_contrast is not None else preview_img)
+    if ref_str is not None:
         if getattr(state, "sharp_amount", 0) > 0 and getattr(state, "sharp_masking", 0) > 0:
             lum = (0.299 * ref_str[..., 0] + 0.587 * ref_str[..., 1] + 0.114 * ref_str[..., 2]).astype(np.float32)
             gx = cv2.Sobel(lum, cv2.CV_32F, 1, 0, ksize=3)
             gy = cv2.Sobel(lum, cv2.CV_32F, 0, 1, ksize=3)
             mag = cv2.GaussianBlur(np.sqrt(gx * gx + gy * gy), (0, 0), sigmaX=0.8, sigmaY=0.8)
             stats["edge_p99"] = float(np.percentile(mag[::4, ::4], 99.5))
+
+    # ond_pedestal must match the stage where wavelets actually run: starless pre-stretch when StarNet is separated,
+    # or stretched post-spatial (out_spt / ref_pre) in single-image mode (image_starless is None).
+    if has_starless:
+        ond_src = preview_img[::2, ::2] if (ond_bg_sp > 1e-4 and preview_img is not None) else None
+    elif ond_bg_st > 1e-4:
+        raw_ond = (
+            preview_stretched
+            if preview_stretched is not None
+            else (
+                preview_pre_deconv
+                if preview_pre_deconv is not None
+                else (preview_pre_contrast if preview_pre_contrast is not None else ref_pre)
+            )
+        )
+        ond_src = raw_ond if raw_ond is ref_pre else (raw_ond[::2, ::2] if raw_ond is not None else None)
+    else:
+        ond_src = None
+    if ond_src is not None:
+        lum = (0.2126 * ond_src[..., 0] + 0.7152 * ond_src[..., 1] + 0.0722 * ond_src[..., 2]).astype(np.float32)
+        _, residual = descomponer_ondiculas(np.clip(lum, 0.0, 1.0), niveles=5)
+        stats["ond_pedestal"] = float(np.percentile(residual[::2, ::2], 5))
 
     return stats
 
@@ -415,10 +512,13 @@ def _process_starless_tile(
         clarified = apply_clarity(proc, strength=clarity_v, ref_min_dim=ref_dim)
         proc = (clarified * mask_3d) + (proc * (1.0 - mask_3d)) if mask_3d is not None else clarified
 
+    from gui.developer.pipeline_stages import compute_scale_vs_fit
+    tile_fit_scale = compute_scale_vs_fit(proc.shape[1], ctx.full_shape, crop_rect)
+
     if abs(tex_clarity_v) > 1e-4:
         from core.sharpening import apply_texture_clarity
 
-        t_clarified = apply_texture_clarity(proc, strength=tex_clarity_v)
+        t_clarified = apply_texture_clarity(proc, strength=tex_clarity_v, fit_scale=tile_fit_scale)
         proc = (t_clarified * mask_3d) + (proc * (1.0 - mask_3d)) if mask_3d is not None else t_clarified
 
     if abs(dehaze_v) > 1e-4:
@@ -432,12 +532,14 @@ def _process_starless_tile(
 
     # 3. Multiscale wavelets
     if abs(ond_est) > 1e-4 or ond_bg > 1e-4:
+        tile_step_scale = max(1, min(3, int(round(tile_fit_scale))))
         proc = realce_multiescala_ondiculas(
             proc,
             fuerza_estructura=ond_est,
             reduccion_fondo=ond_bg,
             sky_mask=m2,
             global_pedestal=gstats.get("ond_pedestal"),
+            step_scale=tile_step_scale,
         )
 
     # 4. Orton on starless

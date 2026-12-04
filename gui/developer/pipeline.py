@@ -223,6 +223,8 @@ def apply_developer_pipeline(
             abort_flag=abort_flag,
             global_stats=global_stats,
             get_psf_fn=get_psf_for_state,
+            crop_rect=crop_rect,
+            full_shape=full_shape,
         )
         if stretched is None:
             return None

@@ -32,6 +32,32 @@ import astroloom_rs
 HAS_RUST = True
 
 
+def compute_scale_vs_1_1(
+    cur_w: int,
+    full_shape: Optional[Tuple[int, int]],
+    crop_rect: Optional[Tuple[int, int, int, int]],
+) -> float:
+    """Scale factor of the current buffer relative to native 1:1 sensor pixels."""
+    if crop_rect is not None:
+        cw = max(1, crop_rect[2] - crop_rect[0])
+        return min(1.0, float(cur_w) / float(cw))
+    if full_shape is not None and full_shape[1] > 0:
+        return min(1.0, float(cur_w) / float(full_shape[1]))
+    return 1.0
+
+
+def compute_scale_vs_fit(
+    cur_w: int,
+    full_shape: Optional[Tuple[int, int]],
+    crop_rect: Optional[Tuple[int, int, int, int]],
+) -> float:
+    """Scale factor of the current buffer relative to the 1600px Fit reference view."""
+    if full_shape is None or max(full_shape) <= 0:
+        return 1.0
+    fit_scale = min(1.0, 1600.0 / float(max(full_shape)))
+    return max(0.25, compute_scale_vs_1_1(cur_w, full_shape, crop_rect) / fit_scale)
+
+
 def _apply_star_diffusion_to_stars(
     st_stretched: np.ndarray,
     state: DeveloperState,
@@ -432,6 +458,8 @@ def run_spatial_stage(
     abort_flag: Optional[Callable[[], bool]],
     global_stats: Optional[Dict[str, float]],
     get_psf_fn: Callable[[DeveloperState], np.ndarray],
+    crop_rect: Optional[Tuple[int, int, int, int]] = None,
+    full_shape: Optional[Tuple[int, int]] = None,
 ) -> Optional[np.ndarray]:
     """Etapas 10-12: deconvolución, Orton y difusión estelar."""
     # 10. Deconvolución Óptica Regularizada (Richardson-Lucy / PSF)
@@ -448,9 +476,17 @@ def run_spatial_stage(
             in_deconv = stretched
 
         active_psf = psf_kernel if psf_kernel is not None else get_psf_fn(state)
-        if is_draft_deconv:
-            k_w = max(3, (active_psf.shape[1] // 2) | 1)
-            k_h = max(3, (active_psf.shape[0] // 2) | 1)
+        # Scale native 1:1 PSF proportionally when rendering downscaled Fit/draft views
+        if full_shape is not None or crop_rect is not None:
+            psf_scale = compute_scale_vs_1_1(dw_dec, full_shape, crop_rect)
+        elif is_draft_deconv:
+            psf_scale = 0.5
+        else:
+            psf_scale = 1.0
+
+        if psf_scale < 0.98:
+            k_w = max(3, int(round(active_psf.shape[1] * psf_scale)) | 1)
+            k_h = max(3, int(round(active_psf.shape[0] * psf_scale)) | 1)
             active_psf = cv2.resize(active_psf, (k_w, k_h), interpolation=cv2.INTER_AREA)
             active_psf = active_psf / max(1e-7, float(np.sum(active_psf)))
 
@@ -472,7 +508,8 @@ def run_spatial_stage(
                     if (in_deconv.ndim == 3 and in_deconv.shape[2] == 3)
                     else in_deconv
                 )
-                k_th = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+                k_th_size = max(3, int(round(5.0 * psf_scale)) | 1)
+                k_th = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k_th_size, k_th_size))
                 star_mask = (cv2.morphologyEx(gray_s, cv2.MORPH_TOPHAT, k_th) > 0.02).astype(np.float32)
 
         try:
@@ -657,6 +694,9 @@ def run_composition_and_layers_stage(
             return None
         stretched = res_layers
 
+    # Scale pixel-based spatial filters consistently against Fit (<=1600px) resolution
+    fit_scale = compute_scale_vs_fit(stretched.shape[1], full_shape, crop_rect)
+
     # 14b. Máscara de Enfoque con Detección de Bordes (USM Paramétrico)
     sharp_amt = getattr(state, "sharp_amount", 0)
     sharp_preview = getattr(state, "sharp_mask_preview", False)
@@ -679,6 +719,7 @@ def run_composition_and_layers_stage(
             scope=scope,
             global_p99=(float(global_stats["edge_p99"]) if (global_stats and "edge_p99" in global_stats) else None),
             precomputed_luma=shared_luma,
+            fit_scale=fit_scale,
         )
         if sharp_preview:
             stretched = np.repeat(edge_mask[..., np.newaxis], 3, axis=2)
@@ -695,6 +736,7 @@ def run_composition_and_layers_stage(
                 detail=float(getattr(state, "sharp_detail", 25)),
                 edge_mask=edge_mask,
                 precomputed_luma=raw_luma,
+                fit_scale=fit_scale,
             )
 
     # 14c. Realce Multiescala por Ondículas (À-Trous B3-Spline)
@@ -712,12 +754,14 @@ def run_composition_and_layers_stage(
                 sm_ref = 1.0 - sm
             elif scope == "sky_starless":
                 sm_ref = sm
+        step_scale = max(1, min(3, int(round(fit_scale))))
         stretched = realce_multiescala_ondiculas(
             stretched,
             fuerza_estructura=ond_est,
             reduccion_fondo=ond_bg,
             sky_mask=sm_ref,
             global_pedestal=(float(global_stats["ond_pedestal"]) if (global_stats and "ond_pedestal" in global_stats) else None),
+            step_scale=step_scale,
         )
 
     # 15. Supresión de Halos en Frontera de Horizonte (Anti-Halo Clamping)
@@ -725,7 +769,8 @@ def run_composition_and_layers_stage(
     if antihalo_strength > 1e-4 and precomputed_mask is not None:
         if not is_scrubbing or is_dragging_antihalo:
             from core.masking import suppress_horizon_halos
-            radius = 2 if (is_scrubbing and is_dragging_antihalo) else 3
+            base_r = 2 if (is_scrubbing and is_dragging_antihalo) else 3
+            radius = max(1, min(12, int(round(base_r * fit_scale))))
             stretched = suppress_horizon_halos(stretched, precomputed_mask, radius=radius, strength=antihalo_strength)
 
     # 16. Diagnóstico de Visualización de Manchas (Visualize Spots Overlay)
@@ -868,9 +913,11 @@ def process_starless_base_array(
             )
             proc_starless = (clarified * proc_mask_3d) + (proc_starless * (1.0 - proc_mask_3d)) if proc_mask_3d is not None else clarified
 
+        sl_fit_scale = compute_scale_vs_fit(proc_starless.shape[1], full_shape, crop_rect)
+
         if abs(texture_clarity_starless_val) > 1e-4:
             from core.sharpening import apply_texture_clarity
-            t_clarified = apply_texture_clarity(proc_starless, strength=texture_clarity_starless_val)
+            t_clarified = apply_texture_clarity(proc_starless, strength=texture_clarity_starless_val, fit_scale=sl_fit_scale)
             proc_starless = (t_clarified * proc_mask_3d) + (proc_starless * (1.0 - proc_mask_3d)) if proc_mask_3d is not None else t_clarified
 
         if abs(dehaze_starless_val) > 1e-4:
@@ -878,11 +925,13 @@ def process_starless_base_array(
             proc_starless = (dehazed * proc_mask_3d) + (proc_starless * (1.0 - proc_mask_3d)) if proc_mask_3d is not None else dehazed
 
         if abs(multiescala_estructura) > 1e-4 or multiescala_fondo > 1e-4:
+            sl_step_scale = max(1, min(3, int(round(sl_fit_scale))))
             proc_starless = realce_multiescala_ondiculas(
                 proc_starless,
                 fuerza_estructura=multiescala_estructura,
                 reduccion_fondo=multiescala_fondo,
                 sky_mask=proc_mask_3d[..., 0] if proc_mask_3d is not None else None,
+                step_scale=sl_step_scale,
             )
 
         new_pre_snapshot = proc_starless.copy()

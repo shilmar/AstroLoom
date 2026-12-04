@@ -340,7 +340,7 @@ pub fn generate_moffat_psf_rs<'py>(
     angle_deg: f32,
     kernel_size: Option<usize>,
 ) -> Bound<'py, PyArray2<f32>> {
-    let fwhm_d = (fwhm as f64).max(1.0);
+    let fwhm_d = (fwhm as f64).max(0.35);
     let beta_d = (beta as f64).max(1.1);
     let aspect_d = (aspect_ratio as f64).clamp(1.0, 3.0);
 
@@ -353,7 +353,8 @@ pub fn generate_moffat_psf_rs<'py>(
         }
         None => {
             let r = (fwhm_d * 3.5).ceil() as isize;
-            r.clamp(7, 25)
+            let min_rad = if fwhm_d < 1.0 { 1 } else { 7 };
+            r.clamp(min_rad, 25)
         }
     };
     let ksize = (2 * rad + 1) as usize;
@@ -411,7 +412,7 @@ pub fn generate_gaussian_psf_rs<'py>(
     angle_deg: f32,
     kernel_size: Option<usize>,
 ) -> Bound<'py, PyArray2<f32>> {
-    let fwhm_d = (fwhm as f64).max(1.0);
+    let fwhm_d = (fwhm as f64).max(0.35);
     let sigma = fwhm_d / (2.0 * (2.0 * 2.0f64.ln()).sqrt());
     let aspect_d = (aspect_ratio as f64).clamp(1.0, 3.0);
 
@@ -422,7 +423,8 @@ pub fn generate_gaussian_psf_rs<'py>(
         }
         None => {
             let r = (sigma * 3.5).ceil() as isize;
-            r.clamp(7, 25)
+            let min_rad = if fwhm_d < 1.0 { 1 } else { 7 };
+            r.clamp(min_rad, 25)
         }
     };
     let ksize = (2 * rad + 1) as usize;
@@ -543,8 +545,10 @@ fn run_rl_2d_with_convolver(
                     let delta = b_proj - 1.0;
 
                     let update_factor = if noise_threshold_sq > 0.0 {
+                        let cur_est = row_est[x].max(0.05);
+                        let local_thresh_sq = noise_threshold_sq / (cur_est * cur_est);
                         let delta_sq = delta * delta;
-                        let damp_weight = delta_sq / (delta_sq + noise_threshold_sq + 1e-7);
+                        let damp_weight = delta_sq / (delta_sq + local_thresh_sq + 1e-7);
                         1.0 + delta * damp_weight
                     } else {
                         b_proj
@@ -841,11 +845,27 @@ pub fn reconstruct_deconv_color_rs<'py>(
                         est_val
                     };
 
-                    let ratio = final_lum / (orig_lum + 1e-6);
+                    // Blend multiplicative ratio toward additive luma delta on dark/chromatic pixels
+                    // so noisy blue sky does not collapse when orig_lum (BT.709) is much smaller than B.
+                    let luma_conf = (orig_lum / 0.08).clamp(0.0, 1.0);
+                    let max_ch = if c >= 3 {
+                        let r0 = unsafe { *img_view.uget((y, x, 0)) };
+                        let g0 = unsafe { *img_view.uget((y, x, 1)) };
+                        let b0 = unsafe { *img_view.uget((y, x, 2)) };
+                        r0.max(g0).max(b0)
+                    } else {
+                        orig_lum
+                    };
+                    let chroma_conf = ((orig_lum / (max_ch + 1e-6) - 0.15) / 0.35).clamp(0.0, 1.0);
+                    let w_ratio = luma_conf * chroma_conf;
+                    let safe_ratio = (final_lum / (orig_lum + 1e-6)).clamp(0.25, 4.0);
+                    let lum_delta = final_lum - orig_lum;
 
                     for ch in 0..c {
                         let orig_val = unsafe { *img_view.uget((y, x, ch)) };
-                        row_slice[base_idx + ch] = (orig_val * ratio).clamp(0.0, 1.0);
+                        let mult_val = orig_val * safe_ratio;
+                        let add_val = orig_val + lum_delta;
+                        row_slice[base_idx + ch] = (mult_val * w_ratio + add_val * (1.0 - w_ratio)).clamp(0.0, 1.0);
                     }
                 }
             });

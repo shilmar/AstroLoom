@@ -221,11 +221,28 @@ def richardson_lucy_deconvolve(
             high_freq = np.abs(ref_2d - med_smooth)
             hf_sample = high_freq[::4, ::4] if high_freq.size >= 16384 else high_freq
             sigma_noise = float(1.4826 * np.median(hf_sample))
-        noise_threshold_sq = float((damping * max(0.002, sigma_noise)) ** 2)
+        # Normalize threshold relative to local intensity inside Rust/WGSL (~2.5*sigma at damping=1.0)
+        noise_threshold_sq = float((2.5 * damping * max(0.002, sigma_noise)) ** 2)
     else:
         noise_threshold_sq = 0.0
 
     psf_c = np.ascontiguousarray(psf_kernel, dtype=np.float32)
+    ksize = int(psf_c.shape[0]) if psf_c.ndim == 2 else 0
+
+    def _can_use_wgpu() -> bool:
+        # Beyond 27x27, CPU O(N log N) Fft2dConvolver overtakes direct O(k^2) wgpu spatial convolution.
+        if not use_gpu or ksize < 3 or ksize > 27 or (h_img * w_img) < 262_144:
+            return False
+        try:
+            from core.gpu_backend import is_wgpu_available, get_wgpu_info
+            if not is_wgpu_available():
+                return False
+            max_bind = int(get_wgpu_info().get("max_storage_buffer_binding_size", 0))
+            return (h_img * w_img * 4) <= max_bind
+        except Exception:
+            return False
+
+    use_wgpu_now = _can_use_wgpu()
 
     def _run_rl_2d(channel_2d: np.ndarray, ch_prefix: str = "") -> np.ndarray:
         work_c = np.ascontiguousarray(channel_2d, dtype=np.float32)
@@ -245,9 +262,29 @@ def richardson_lucy_deconvolve(
                 raise InterruptedError("Deconvolución cancelada por el usuario.")
             if progress_callback and (done_it % 2 == 0 or done_it == total_it):
                 pct = int((done_it / float(total_it)) * 100.0)
-                progress_callback(pct, f"Deconvolución R-L FFT (Rust{ch_prefix}): iteración {done_it}/{total_it}")
+                backend_tag = "wgpu" if use_wgpu_now else "Rust"
+                progress_callback(pct, f"Deconvolución R-L ({backend_tag}{ch_prefix}): iteración {done_it}/{total_it}")
 
         step_cb = _on_step if (progress_callback or abort_flag) else None
+        if use_wgpu_now and hasattr(astroloom_rs, "richardson_lucy_deconv_wgpu_rs"):
+            try:
+                return astroloom_rs.richardson_lucy_deconv_wgpu_rs(
+                    work_c,
+                    psf_c,
+                    iterations=iterations,
+                    noise_threshold_sq=float(noise_threshold_sq),
+                    bright_star_mask=sm_c,
+                    deringing_floor=df_c,
+                    est_initial=None,
+                    step_callback=step_cb,
+                    callback_interval=2,
+                )
+            except InterruptedError:
+                raise
+            except Exception as gpu_err:
+                from core.gpu_backend import disable_wgpu_runtime
+                disable_wgpu_runtime(str(gpu_err))
+
         return astroloom_rs.richardson_lucy_deconv_rs(
             work_c,
             psf_c,
@@ -283,18 +320,40 @@ def richardson_lucy_deconvolve(
                 raise InterruptedError("Deconvolución cancelada por el usuario.")
             if progress_callback and (done_it % 2 == 0 or done_it == total_it):
                 pct = int((done_it / float(total_it)) * 100.0)
-                progress_callback(pct, f"Deconvolución R-L FFT (Rust{cnames[ch_idx]}): iteración {done_it}/{total_it}")
+                backend_tag = "wgpu" if use_wgpu_now else "Rust"
+                progress_callback(pct, f"Deconvolución R-L ({backend_tag}{cnames[ch_idx]}): iteración {done_it}/{total_it}")
 
-        est = astroloom_rs.richardson_lucy_deconv_rgb_rs(
-            work_3d,
-            psf_c,
-            iterations=iterations,
-            noise_threshold_sq=float(noise_threshold_sq),
-            bright_star_mask_rgb=sm_3d,
-            deringing_floor_rgb=df_3d,
-            step_callback=_on_step_rgb if (progress_callback or abort_flag) else None,
-            callback_interval=2,
-        )
+        est = None
+        if use_wgpu_now and hasattr(astroloom_rs, "richardson_lucy_deconv_rgb_wgpu_rs"):
+            try:
+                est = astroloom_rs.richardson_lucy_deconv_rgb_wgpu_rs(
+                    work_3d,
+                    psf_c,
+                    iterations=iterations,
+                    noise_threshold_sq=float(noise_threshold_sq),
+                    bright_star_mask_rgb=sm_3d,
+                    deringing_floor_rgb=df_3d,
+                    step_callback=_on_step_rgb if (progress_callback or abort_flag) else None,
+                    callback_interval=2,
+                )
+            except InterruptedError:
+                raise
+            except Exception as gpu_err:
+                from core.gpu_backend import disable_wgpu_runtime
+                disable_wgpu_runtime(str(gpu_err))
+                est = None
+
+        if est is None:
+            est = astroloom_rs.richardson_lucy_deconv_rgb_rs(
+                work_3d,
+                psf_c,
+                iterations=iterations,
+                noise_threshold_sq=float(noise_threshold_sq),
+                bright_star_mask_rgb=sm_3d,
+                deringing_floor_rgb=df_3d,
+                step_callback=_on_step_rgb if (progress_callback or abort_flag) else None,
+                callback_interval=2,
+            )
     elif work_channel.ndim == 3:
         est = np.empty_like(work_channel)
         for ch, cname in enumerate((" R", " G", " B")):

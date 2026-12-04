@@ -893,7 +893,7 @@ fn fast_gaussian_blur_2d(src: &[f32], h: usize, w: usize, sigma: f32) -> Vec<f32
 
 /// Realce multiescala por ondículas À-Trous B3-Spline dispersas (5 taps reales por eje).
 #[pyfunction]
-#[pyo3(signature = (img_rgb, fuerza_estructura=0.0, reduccion_fondo=0.0, sky_mask=None, global_pedestal=None))]
+#[pyo3(signature = (img_rgb, fuerza_estructura=0.0, reduccion_fondo=0.0, sky_mask=None, global_pedestal=None, step_scale=1))]
 pub fn atrous_wavelets_enhance_rs<'py>(
     py: Python<'py>,
     img_rgb: PyReadonlyArray3<'py, f32>,
@@ -901,6 +901,7 @@ pub fn atrous_wavelets_enhance_rs<'py>(
     reduccion_fondo: f32,
     sky_mask: Option<PyReadonlyArray2<'py, f32>>,
     global_pedestal: Option<f32>,
+    step_scale: usize,
 ) -> Bound<'py, PyArray3<f32>> {
     let img_view = img_rgb.as_array();
     let (h, w, c) = img_view.dim();
@@ -939,8 +940,9 @@ pub fn atrous_wavelets_enhance_rs<'py>(
         let mut next = vec![0.0f32; npix];
         let mut delta = vec![0.0f32; npix];
 
+        let step_mul = step_scale.max(1);
         for nivel in 0..5usize {
-            let s = (1usize << nivel) as isize;
+            let s = ((1usize << nivel) * step_mul) as isize;
             let s2 = s * 2;
 
             tmp.par_chunks_exact_mut(w).enumerate().for_each(|(y, out_row)| {

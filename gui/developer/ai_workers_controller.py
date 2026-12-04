@@ -817,6 +817,7 @@ class AIWorkersMixin:
 
     def _on_deconv_parameter_changed(self):
         """Sincroniza el estado del panel modular de Deconvolución con el revelador."""
+        prev_iters = int(getattr(self, "deconv_iterations", 0))
         if hasattr(self, 'panel_deconv'):
             self.deconv_iterations = self.panel_deconv.deconv_iterations
             self.deconv_fwhm = self.panel_deconv.deconv_fwhm
@@ -829,7 +830,7 @@ class AIWorkersMixin:
             self.deconv_luma_only = self.panel_deconv.deconv_luma_only
             self._cached_psf = None
             self._cached_psf_key = ()
-        if self.deconv_iterations > 0:
+        if self.deconv_iterations > 0 or prev_iters > 0:
             self.update_stretch_preview()
 
     def _on_color_wb_parameter_changed(self):

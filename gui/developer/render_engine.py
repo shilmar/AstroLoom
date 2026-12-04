@@ -87,6 +87,12 @@ class RenderMixin:
             self.buffer_cache.clear()
         if hasattr(self, 'tile_manager'):
             self.tile_manager.clear_cache()
+        if getattr(self, "image_32bit", None) is None:
+            try:
+                from core.gpu_backend import clear_wgpu_pool
+                clear_wgpu_pool()
+            except Exception:
+                pass
         self._cached_global_stats_key = None
         self._cached_global_stats = None
         self._cache_starless_key = None
@@ -103,8 +109,10 @@ class RenderMixin:
         self._scrub_before_buf = None
         self._cache_ms_stretch_key = None
         self._cache_ms_stretch_img = None
+        self._cache_ms_stretch_sig = None
         self._cache_ms_graded_key = None
         self._cache_ms_graded_img = None
+        self._cache_ms_graded_sig = None
         self._cache_ms_spatial_key = None
         self._cache_ms_spatial_img = None
         self._cache_ms_stars_key = None
@@ -600,6 +608,7 @@ class RenderMixin:
         final_img: Optional[np.ndarray],
         precomputed_mask: Optional[np.ndarray],
         is_zoomed: bool,
+        out_grd: Optional[np.ndarray] = None,
     ) -> None:
         """Actualiza solo las referencias de hitos activamente leídas evitando copias uint16 ansiosas y espejos redundantes."""
         self._cache_ms_pre_lp_key = key_pre_lp
@@ -611,6 +620,40 @@ class RenderMixin:
         self._cache_ms_linear_img = out_lin
         self._cache_ms_stretch_key = key_stretch
         self._cache_ms_stretch_img = out_str
+        st = self.panel_stretch.get_state() if hasattr(self, 'panel_stretch') else {}
+        self._cache_ms_stretch_sig = (
+            st.get("stretch_mode", "mtf"),
+            st.get("ghs_color_mode", "luma"),
+            round(float(st.get("ghs_sp_val", 0.02)), 5),
+            round(float(st.get("ghs_d_val", 5.0)), 4),
+            round(float(st.get("ghs_b_val", 2.0)), 4),
+            round(float(st.get("ghs_hp_val", 0.0)), 4),
+            round(float(st.get("ghs_lp_val", 0.0)), 4),
+            round(float(st.get("ghs_bp_val", 0.0)), 5),
+            round(float(st.get("bp_val", 0.0)), 5),
+            round(float(st.get("mtf_val", 0.15)), 5),
+            bool(getattr(self, "starless_is_stretched", False)),
+            round(float(getattr(self, "temp_val", 0.0)), 4),
+            round(float(getattr(self, "tint_val", 0.0)), 4),
+            round(float(getattr(self, "lp_reduction", 0.0)), 4),
+        )
+        curve_sig = (
+            tuple((m, tuple(pts)) for m, pts in sorted(self.curve_widget.get_state().items()))
+            if hasattr(self, "curve_widget")
+            else ()
+        )
+        gnd_ai_enabled = bool(getattr(self, "gnd_ai_denoise_enabled", False))
+        gnd_ai_buf = getattr(self, "_cache_ground_ai", None) if gnd_ai_enabled else None
+        self._cache_ms_graded_img = out_grd
+        self._cache_ms_graded_sig = (
+            self._cache_ms_stretch_sig,
+            curve_sig,
+            int(getattr(self, "contrast_starless_val", 0)),
+            int(round(float(getattr(self, "contrast_val", 0)))),
+            int(round(float(getattr(self, "gnd_dn_val", 0)))),
+            gnd_ai_enabled,
+            id(gnd_ai_buf),
+        )
         if not is_zoomed:
             self._cached_base_stretched = out_spt
             self._cached_stars_stretched = out_stars
@@ -980,6 +1023,7 @@ class RenderMixin:
                     out_pre_lp=out_pre_lp,
                     out_lin=out_lin,
                     out_str=out_str,
+                    out_grd=out_grd,
                     out_spt=out_spt,
                     out_stars=out_stars,
                     final_img=final_img,
@@ -1092,6 +1136,7 @@ class RenderMixin:
                     out_pre_lp=out_pre_lp,
                     out_lin=out_lin,
                     out_str=out_str,
+                    out_grd=out_grd,
                     out_spt=out_spt,
                     out_stars=out_stars,
                     final_img=final_img,
@@ -1501,10 +1546,51 @@ class RenderMixin:
         )
 
         # Estadísticas globales cacheadas sobre el proxy Fit (<2 ms una sola vez; 0 ms al hacer pan)
+        cur_stretch_sig = (
+            state.stretch_mode,
+            state.ghs_color_mode,
+            round(float(state.ghs_sp_val), 5),
+            round(float(state.ghs_d_val), 4),
+            round(float(state.ghs_b_val), 4),
+            round(float(state.ghs_hp_val), 4),
+            round(float(state.ghs_lp_val), 4),
+            round(float(state.ghs_bp_val), 5),
+            round(float(state.bp_val), 5),
+            round(float(state.mtf_val), 5),
+            bool(state.starless_is_stretched),
+            round(float(state.temp_val), 4),
+            round(float(state.tint_val), 4),
+            round(float(state.lp_val), 4),
+        )
+        cached_pre_contrast = (
+            getattr(self, '_cache_ms_stretch_img', None)
+            if getattr(self, '_cache_ms_stretch_sig', None) == cur_stretch_sig
+            else None
+        )
+        cur_graded_sig = (
+            cur_stretch_sig,
+            curve_state,
+            int(state.contrast_starless_val),
+            int(state.contrast_val),
+            int(state.gnd_dn_val),
+            bool(getattr(self, 'gnd_ai_denoise_enabled', False)),
+            id(cached_gnd_ai),
+        )
+        cached_pre_deconv = (
+            getattr(self, '_cache_ms_graded_img', None)
+            if getattr(self, '_cache_ms_graded_sig', None) == cur_graded_sig
+            else None
+        )
         stats_key = (
             id(getattr(self, 'preview_proxy', None)),
+            id(getattr(self, 'proxy_starless', None)),
             id(getattr(self, 'proxy_mask', None)),
+            bool(self.image_starless is not None),
             id(getattr(self, '_cached_base_stretched', None)),
+            id(cached_pre_contrast),
+            id(cached_pre_deconv),
+            cur_stretch_sig,
+            curve_state,
             state.contrast_starless_val,
             state.deconv_iterations,
             state.deconv_damping,
@@ -1524,12 +1610,16 @@ class RenderMixin:
                 full_shape=(h_f, w_f),
                 state=state,
                 starless_params=starless_params,
+                preview_pre_contrast=cached_pre_contrast,
+                curve_luts=curve_luts,
+                preview_pre_deconv=cached_pre_deconv,
+                has_starless=(self.image_starless is not None),
             )
             self._cached_global_stats_key = stats_key
             self._cached_global_stats = global_stats
 
         psf_kernel = self._get_current_deconv_psf() if hasattr(self, '_get_current_deconv_psf') else None
-        pad_margin = compute_tile_pad_margin(state, starless_params, mask_layers=mask_layers)
+        pad_margin = compute_tile_pad_margin(state, starless_params, mask_layers=mask_layers, full_shape=(h_f, w_f))
 
         # Claves de hitos por tesela para reutilizar linear/spatial/stars al editar capas o sliders tardíos
         sp_frozen = self._freeze_for_key(starless_params)

@@ -6,6 +6,7 @@ pub mod deconv;
 pub mod developer;
 pub mod eclipse;
 pub mod fits_io;
+pub mod gpu;
 pub mod lens_correction;
 pub mod meteors;
 pub mod panorama;
@@ -177,6 +178,17 @@ fn astroloom_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
 
     // 18. Máscaras CoW por Tiles 256x256 (patrón PhotoCraft)
     m.add_class::<tiled_mask::TiledMask256Rs>()?;
+
+    // 19. Compute Kernels wgpu + Pool VRAM Reciclado (Paso 7 LightCraft/PhotoCraft)
+    m.add_function(wrap_pyfunction!(gpu::probe_wgpu_adapters_rs, m)?)?;
+    m.add_function(wrap_pyfunction!(gpu::init_wgpu_rs, m)?)?;
+    m.add_function(wrap_pyfunction!(gpu::wgpu_pool_stats_rs, m)?)?;
+    m.add_function(wrap_pyfunction!(gpu::wgpu_clear_pool_rs, m)?)?;
+    m.add_function(wrap_pyfunction!(gpu::wgpu_set_budget_mb_rs, m)?)?;
+    m.add_function(wrap_pyfunction!(gpu::richardson_lucy_deconv_wgpu_rs, m)?)?;
+    m.add_function(wrap_pyfunction!(gpu::richardson_lucy_deconv_rgb_wgpu_rs, m)?)?;
+    m.add_function(wrap_pyfunction!(gpu::atrous_wavelets_enhance_wgpu_rs, m)?)?;
+    m.add_class::<gpu::WgpuSessionRs>()?;
 
     Ok(())
 }

@@ -31,6 +31,7 @@ def compute_edge_mask(
     scope: str = "ground",
     global_p99: Optional[float] = None,
     precomputed_luma: Optional[np.ndarray] = None,
+    fit_scale: float = 1.0,
 ) -> np.ndarray:
     """
     Calcula un mapa de ponderación de bordes [0.0, 1.0] basado en gradientes espaciales.
@@ -57,13 +58,16 @@ def compute_edge_mask(
     h, w = luma.shape[:2]
 
     # 2. Detección de gradientes horizontales y verticales
-    # shortcut: fixed Sobel ksize 3x3 is optimal for subpixel edges, upgrade to multiscale Scharr if gigapixel native pyramids request it
-    gx = cv2.Sobel(luma, cv2.CV_32F, 1, 0, ksize=3)
-    gy = cv2.Sobel(luma, cv2.CV_32F, 0, 1, ksize=3)
-    mag = np.sqrt(gx * gx + gy * gy)
+    # shortcut: fixed Sobel ksize 3x3 scaled by fit_scale matches Fit preview gradients; upgrade to multiscale Scharr if needed
+    s_fit = max(0.25, float(fit_scale))
+    luma_grad = cv2.GaussianBlur(luma, (0, 0), sigmaX=0.55 * s_fit, sigmaY=0.55 * s_fit) if s_fit > 1.05 else luma
+    gx = cv2.Sobel(luma_grad, cv2.CV_32F, 1, 0, ksize=3)
+    gy = cv2.Sobel(luma_grad, cv2.CV_32F, 0, 1, ksize=3)
+    mag = np.sqrt(gx * gx + gy * gy) * (s_fit if s_fit > 1.05 else 1.0)
 
     # Suavizado gaussiano subpíxel para evitar interpretar ruido térmico aislado como bordes
-    mag_smooth = cv2.GaussianBlur(mag, (0, 0), sigmaX=0.8, sigmaY=0.8)
+    blur_sig = 0.8 * s_fit if s_fit > 1.05 else 0.8
+    mag_smooth = cv2.GaussianBlur(mag, (0, 0), sigmaX=blur_sig, sigmaY=blur_sig)
 
     # 3. Rampa de umbralización progresiva (Smoothstep Thresholding)
     if masking <= 1e-4:
@@ -114,6 +118,7 @@ def apply_unsharp_mask(
     detail: float = 25.0,
     edge_mask: Optional[np.ndarray] = None,
     precomputed_luma: Optional[np.ndarray] = None,
+    fit_scale: float = 1.0,
 ) -> np.ndarray:
     """
     Aplica una máscara de enfoque selectiva basada en luminancia.
@@ -141,7 +146,7 @@ def apply_unsharp_mask(
     h, w = luma.shape[:2]
 
     # Componente paso-bajo gaussiana
-    sigma = max(0.1, float(radius))
+    sigma = max(0.1, min(12.0, float(radius) * max(0.25, float(fit_scale))))
     luma_blur = cv2.GaussianBlur(luma, (0, 0), sigmaX=sigma, sigmaY=sigma)
     diff = luma - luma_blur
 
@@ -176,7 +181,8 @@ def apply_texture_clarity(
     strength: float = 0.0,
     radius: float = 3.0,
     sky_mask: Optional[np.ndarray] = None,
-    scope: str = "global"
+    scope: str = "global",
+    fit_scale: float = 1.0,
 ) -> np.ndarray:
     """
     Realza el micro-contraste y la textura local (Seti Astro texture_clarity)
@@ -196,7 +202,7 @@ def apply_texture_clarity(
     h, w = luma.shape[:2]
 
     # Filtro preservador de bordes O(1) paralelo en Rust (Self Guided Filter)
-    r_gf = max(1, int(round(radius)))
+    r_gf = max(1, min(16, int(round(radius * max(0.25, float(fit_scale))))))
     luma_smooth = astroloom_rs.self_guided_filter_rs(luma, radius=r_gf, eps=0.0144)
 
     # Detalle de textura en altas/medias frecuencias

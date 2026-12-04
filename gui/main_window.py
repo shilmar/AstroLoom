@@ -409,8 +409,13 @@ class MainWindow(QMainWindow):
         if hasattr(self, '_timer_ram') and self._timer_ram.isActive():
             self._timer_ram.stop()
 
-        # 3. Limpiar archivos y directorios temporales residuales
+        # 3. Limpiar archivos temporales y pool VRAM de wgpu
         self._cleanup_temp_files()
+        try:
+            from core.gpu_backend import clear_wgpu_pool
+            clear_wgpu_pool()
+        except Exception:
+            pass
 
         event.accept()
 

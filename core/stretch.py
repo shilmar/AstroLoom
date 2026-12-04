@@ -655,7 +655,7 @@ def apply_dehaze(
         float(global_airlight_p95) if global_airlight_p95 is not None else None,
     )
     
-def descomponer_ondiculas(imagen: np.ndarray, niveles: int = 5) -> tuple[list[np.ndarray], np.ndarray]:
+def descomponer_ondiculas(imagen: np.ndarray, niveles: int = 5, step_scale: int = 1) -> tuple[list[np.ndarray], np.ndarray]:
     """
     Descompone la imagen en planos de detalle por ondículas (filtros dilatados)
     usando un núcleo B-Spline cúbico separable.
@@ -663,9 +663,10 @@ def descomponer_ondiculas(imagen: np.ndarray, niveles: int = 5) -> tuple[list[np
     nucleo_base = np.array([0.0625, 0.25, 0.375, 0.25, 0.0625], dtype=np.float32)
     actual = imagen.copy()
     planos_detalle = []
+    step_mul = max(1, int(step_scale))
 
     for nivel in range(niveles):
-        salto = 2 ** nivel
+        salto = (2 ** nivel) * step_mul
         longitud_k = 4 * salto + 1
         k1d = np.zeros(longitud_k, dtype=np.float32)
         for i, val in enumerate(nucleo_base):
@@ -689,6 +690,7 @@ def realce_multiescala_ondiculas(
     reduccion_fondo: float = 0.0,
     sky_mask: np.ndarray = None,
     global_pedestal: float | None = None,
+    step_scale: int = 1,
 ) -> np.ndarray:
     """
     Aplica realce de estructuras de gas/polvo y atenuación de cúpula residual.
@@ -708,12 +710,14 @@ def realce_multiescala_ondiculas(
             if m.shape != (h, w):
                 m = cv2.resize(m, (w, h), interpolation=cv2.INTER_LINEAR)
             m_c = np.ascontiguousarray(m, dtype=np.float32)
+        step_mul = max(1, int(step_scale))
         return astroloom_rs.atrous_wavelets_enhance_rs(
             np.ascontiguousarray(imagen_rgb, dtype=np.float32),
             float(fuerza_estructura),
             float(reduccion_fondo),
             m_c,
             float(global_pedestal) if global_pedestal is not None else None,
+            step_mul,
         )
 
     if is_color:
@@ -723,7 +727,7 @@ def realce_multiescala_ondiculas(
         work_lum = imagen_rgb.astype(np.float32)
 
     # Descomposición monocanal rápida en 5 niveles de escala
-    detalles, residual = descomponer_ondiculas(work_lum, niveles=5)
+    detalles, residual = descomponer_ondiculas(work_lum, niveles=5, step_scale=step_scale)
 
     # Modulación selectiva de detalles (escalas 3, 4 y 5 para nebulosas y polvo)
     pesos = [
