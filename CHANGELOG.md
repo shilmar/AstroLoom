@@ -3,6 +3,32 @@
 Todas las novedades, mejoras y correcciones notables de **AstroLoom** (anteriormente *Apilator*) se documentan en este archivo.
 El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/) y este proyecto se adhiere a [Semantic Versioning](https://semver.org/lang/es/).
 
+## [0.21.0] - 2026-12-04
+
+### Añadido
+* **Motor de Cómputo GPU `wgpu` y Pool de VRAM Reciclado (`astroloom_rs/src/gpu/`, `core/gpu_backend.py`, `core/denoise.py`, `gui/developer/`):**
+  - Integrado backend de cómputo GPU `wgpu` (Vulkan / DX12 / Metal) con gestor de memoria VRAM reciclado (`vram_pool.rs`), cadena de *scrubbing* residente en GPU y shaders WGSL dedicados (`astro_denoise.wgsl`, `atrous_wavelets.wgsl`, `clarity.wgsl`, `deconv_rl.wgsl`, `proxy_fused.wgsl`, `stretch_and_resample.wgsl`), con conmutación automática a CPU Rayon ante fallos de dispositivo y liberación del pool al cerrar.
+* **Control de Concurrencia por RAM (`WorkGate`), Caché con Spill LZ4 y Máscaras Dispersas CoW (`core/work_gate.py`, `core/buffer_cache.py`, `core/tiled_mask.py`, `astroloom_rs/src/tiled_mask.rs`):**
+  - Añadido semáforo ponderado `WorkGate` en Apilador y Meteoros para limitar la memoria transitoria en vuelo según la RAM disponible y evitar picos OOM en sensores de alta resolución.
+  - Añadida `SpillBufferCache` con compresión LZ4 y omisión de volcado a disco en borradores y previsualizaciones para proteger la vida útil (TBW) del SSD, con limpieza automática al salir.
+  - Añadido motor nativo de máscaras dispersas `TiledMask256Rs` en Rust con semántica *Copy-on-Write* (CoW) para pincel y máscaras ráster.
+
+### Modificado
+* **Planificador `JobPool` por Slot y Equivariancia Log-Luminancia (`gui/developer/async_worker.py`, `core/stretch.py`, `astroloom_rs/src/spatial_filters.rs`):**
+  - Implementado `JobPool` por slot con coalescencia y aborto de trabajos obsoletos sin acumulación en cola, pincel CoW en lienzo y caché `_LOG_DETAIL_CACHE` con kernel `compute_log_luma_detail_rs` para evitar recálculos espaciales al variar la exposición.
+* **Unificación de Claridad y Controles de Interfaz (`gui/developer/`, `core/developer_presets.py`, `gui/tab_startrails.py`):**
+  - Eliminada la claridad gaussiana heredada (`clarity_val`) en favor de la claridad de textura/detalle multiescala unificada.
+  - Alineados los deslizadores de saturación (`0.00x` a `2.00x`) en el Revelador y capas locales, y reubicado el botón principal de ejecución en Startrails antes de la sección de exportación.
+* **Sincronización de Versión (`v0.21.0`):**
+  - Actualizada la versión a `0.21.0` en `core/__init__.py`, `astroloom_rs` (`Cargo.toml`, `Cargo.lock`, `pyproject.toml`), `packaging/AstroLoom.iss` y documentación.
+
+### Corregido
+* **Paridad Tonal en Zoom 1:1, Máscaras de Capa y Exportación PSD (`gui/developer/`, `core/psd_export.py`, `gui/widgets/mask_layers/mask_definition_panels.py`):**
+  - Corregida la paridad de contraste y tono en Zoom 1:1 entre el motor de teselas y el pipeline principal.
+  - Corregida la sincronización de máscaras opcionales en capas de Estrellas y Ráster (incluyendo su exportación en PSD) y corregida la fuente estirada al previsualizar máscaras de luminancia.
+* **Importación al Revelador, Auto-MTF con Bordes Negros y Cancelación en Apilador (`core/stretch.py`, `gui/main_window.py`, `gui/developer/io_project_manager.py`, `gui/tab_stacker.py`):**
+  - Omitido el auto-estirado MTF al enviar imágenes ya estiradas desde otras pestañas al Revelador, ignorados los bordes negros de relleno en `calculate_sky_mtf_params` para no colapsar la mediana en panorámicas sin recortar, y corregido el estado del botón de cancelación y la ruta de salida en el Apilador.
+
 ## [0.20.1] - 2026-12-02
 
 ### Añadido

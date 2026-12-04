@@ -51,8 +51,9 @@ Si experimentas problemas técnicos, deseas reportar una incidencia o necesitas 
 * Lanza AstroLoom manteniendo una ventana de consola secundaria activa donde se muestran en tiempo real las trazas completas (*stack traces*), eventos de inicialización de GPU DirectML y registros de `LogHub`.
 * En caso de cierre o excepción inesperada, la ventana no se cerrará automáticamente, permitiéndote copiar el diagnóstico o capturar la pantalla.
 
-### ⚡ Motor de Cómputo Nativo en Rust (`astroloom_rs` en v0.20.1)
-A partir de las versiones **v0.14.0** a **v0.20.1**, AstroLoom incorpora un motor de cálculo numérico y renderizado de ultra-alta velocidad programado en Rust (`astroloom_rs` vía `PyO3`, `rust-numpy`, `rayon`, `nalgebra`, `realfft` y compresión paralela), totalmente integrado entre bastidores con la interfaz gráfica:
+### ⚡ Motor de Cómputo Nativo en Rust (`astroloom_rs` en v0.21.0)
+A partir de las versiones **v0.14.0** a **v0.21.0**, AstroLoom incorpora un motor de cálculo numérico y renderizado de ultra-alta velocidad programado en Rust (`astroloom_rs` vía `PyO3`, `rust-numpy`, `rayon`, `nalgebra`, `realfft` y compresión paralela), totalmente integrado entre bastidores con la interfaz gráfica:
+* **Cómputo GPU `wgpu`, Control de RAM `WorkGate` y Máscaras CoW (v0.21.0):** Aceleración GPU multiplataforma (`wgpu` sobre Vulkan/DX12/Metal) con pool de VRAM reciclado para ondículas à-trous, claridad, deconvolución RL, estirado y *Astro Denoise* residente en GPU con conmutación automática a CPU; semáforo de memoria `WorkGate` en Apilador y Meteoros; caché con compresión LZ4 (`SpillBufferCache`) sin desgaste SSD en borradores; máscaras dispersas `TiledMask256Rs` *Copy-on-Write*; planificador `JobPool` por slot; claridad equivariante en log-luminancia; paridad tonal exacta en Zoom 1:1 y máscaras opcionales en la capa de Estrellas.
 * **Optimización de UI, Paralelismo y RAM en el Revelador (v0.20.1):** Hilo de interfaz totalmente desbloqueado en previsualización, capas, guardado `.devloom` y exportación; micro-lotes `batch=4` y streaming de baja RAM en StarNet++ v2 y `.devloom`; cachés LRU por bytes; *Copy-on-Write* en Starless; nuevos kernels Rust para contaminación lumínica, PCC y deconvolución RGB; y exportación PSD con orden y máscaras algorítmicas exactas.
 * **Corrección Óptica `.lcp` en Rust y Viewport GPU GLSL 330 (v0.20.0):** Motor nativo `LensRemapGrid` con remapeo Lanczos-3, corrección de aberración cromática transversal (TCA), viñeteo y Auto-Crop integrado en todas las pestañas de la suite; junto a un viewport OpenGL GLSL 330 para LUT STF de 16 bits, split-view y rotación en GPU con fallback automático a CPU.
 * **Deconvolución FFT 2D en Rust, Cero `scipy` y Runtime ONNX Unificado (v0.19.2):** Convolución FFT 2D real en Rust (2–3,3× más rápida que OpenCV, 100% *thread-safe* sin OpenCL/UMat), eliminación total de la dependencia `scipy` (~100–130 MB menos en el ejecutable), gestión unificada de sesiones ONNX con `enable_mem_pattern=False` en DirectML y endurecimiento FFI integral del motor Rust.
@@ -87,9 +88,9 @@ A partir de las versiones **v0.14.0** a **v0.20.1**, AstroLoom incorpora un moto
 * **Tiling ONNX y Filtro Guiado O(1):** Pre y post-procesado acelerado para StarNet++ v2 y NAFNet con ventanas 2D de Hann continuas, y refinado de bordes de horizonte con imágenes integrales (SAT) en ~21 ms.
 * **Resiliencia Automática (*Drop-in Fallback*):** Si en algún entorno el módulo binario no estuviera presente, AstroLoom conmuta de forma transparente y automática a su motor de reserva en Python/NumPy sin que el usuario experimente errores.
 
-### 🖥️ Cabecera de Telemetría Superior y Espacio Útil (v0.16.0 / v0.20.1)
+### 🖥️ Cabecera de Telemetría Superior y Espacio Útil (v0.16.0 / v0.21.0)
 Para maximizar el área de trabajo vertical dedicada al lienzo de revelado y apilado, se ha suprimido la barra de estado inferior (*status bar*), reubicando toda la información de diagnóstico y monitorización en la esquina superior derecha de la barra de pestañas:
-* **Insignia del Motor:** Identifica en todo momento la versión activa de la suite (`● AstroLoom Engine v0.20.1`).
+* **Insignia del Motor:** Identifica en todo momento la versión activa de la suite (`● AstroLoom Engine v0.21.0`).
 * **Píldora de Alerta Fallback GPU $\rightarrow$ CPU:** Si tu tarjeta gráfica se satura de memoria (VRAM) durante la ejecución de StarNet++ o AI Denoise, se enciende una píldora ámbar (`⚠️ Fallback CPU (VRAM)`) indicando que el proceso continuó en CPU de forma segura. Puedes pinchar en ella para ocultarla.
 * **Monitor de RAM en Tiempo Real:** Muestra el porcentaje y los gigabytes de memoria en uso del sistema operativo (`RAM: XX% (used / total GB)`), actualizado mediante telemetría cada 2.5 segundos.
 * **Botón de Registro de Actividad:** Abre una ventana flotante con el histórico cronológico de operaciones, advertencias, tiempos de ejecución y telemetría de depuración.
@@ -339,8 +340,7 @@ Esta sección permite separar la fotografía en dos realidades independientes: e
 * **Totalmente No Destructivo:** Compatible con `Ctrl+Z` / `Ctrl+Y`, preservando la base lineal intacta en memoria para reajustes ilimitados.
 
 #### Controles de Textura de Polvo Galáctico
-* **Claridad (Gauss):** Realza el micro-contraste local en los bordes de los filamentos oscuros de polvo mediante filtro de paso alto gaussiano clásico.
-* **Claridad Textura (Novedad v0.17.0):** Realce avanzado de textura y micro-estructuras finas mediante filtro bilateral con preservación de bordes, modulado por una máscara analítica en campana de medios tonos $4L(1-L)$ para no levantar grano en fondos oscuros ni crear halos en altas luces.
+* **Claridad Textura (Novedad v0.17.0 / unificada en v0.21.0):** Realce avanzado de textura y micro-estructuras finas mediante filtro bilateral con preservación de bordes, modulado por una máscara analítica en campana de medios tonos $4L(1-L)$ para no levantar grano en fondos oscuros ni crear halos en altas luces.
 * **Dehaze (Anti-Niebla):** Retira la bruma atmosférica aumentando la profundidad visual.
 * **Ondículas (Estructura):** Aumenta el relieve y la tridimensionalidad de las nubes moleculares galácticas.
 * **Ondículas (Fondo):** Suaviza el grano y el ruido de alta frecuencia del fondo del cielo.
@@ -560,7 +560,7 @@ El compositor multicapa de AstroLoom ofrece un flujo de composición por capas n
 
 * **Capas Nativas:**
   - **🌌 Fondo Nebular:** Ajusta selectivamente el polvo de la Vía Láctea e integra los controles de Estirado Adaptativo RGB, Claridad, Dehaze, Ondículas y Reducción de Ruido multietapa.
-  - **⭐ Estrellas:** Ajusta el brillo, nitidez o saturación de las estrellas y los efectos de difusión estelar.
+  - **⭐ Estrellas:** Ajusta el brillo, nitidez o saturación de las estrellas y los efectos de difusión estelar, con soporte opcional de máscara de pincel u horizonte integrable en la exportación PSD.
   - **🏞️ Suelo:** Ajusta el paisaje terrestre (exposición, balance de blancos, contraste y curvas tonales locales).
   - **🎨 Capa Ráster / Filtros Coronales:** Aloja imágenes y filtros astronómicos procesados de forma independiente (como la pila multicapa de eclipses solares o imágenes externas importadas). Destacadas con temática ámbar (`#ff9800`) en la lista de capas.
     - **Selector de Modo de Fusión (Blend Mode):** Permite elegir entre `Normal`, `Trama (Screen)`, `Luminosidad (Luminosity)`, `Luz Suave (Soft Light)`, `Superponer (Overlay)` y `Multiplicar (Multiply)`, acelerados en paralelo con Rust Rayon.

@@ -4,7 +4,7 @@
 
 **Suite integral de posprocesado para astrofotografía de paisaje, cielo profundo y eventos astronómicos**
 
-[![Version](https://img.shields.io/badge/version-v0.20.1-blue.svg)](https://github.com/shilmar/AstroLoom/releases)
+[![Version](https://img.shields.io/badge/version-v0.21.0-blue.svg)](https://github.com/shilmar/AstroLoom/releases)
 [![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12%20%7C%203.13-blue)](https://www.python.org/)
 [![Rust](https://img.shields.io/badge/rust-2021%20edition-orange.svg)](https://www.rust-lang.org/)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-lightgrey.svg)]()
@@ -52,12 +52,12 @@ Su arquitectura híbrida combina una interfaz reactiva en **Python (`PySide6`)**
 
 ---
 
-## Novedades de la versión v0.20.1
+## Novedades de la versión v0.21.0
 
-- **Interfaz fluida en el Revelador**: Preprocesado Starless y tareas pesadas (ABE/RBF, Auto-PSF, horizonte IA/ráster, guardado `.devloom` y exportación) movidos a workers asíncronos, sustituyendo diálogos modales por feedback en la barra de estado y progreso.
-- **Nuevos kernels en Rust y micro-lotes ONNX**: Aceleración Rayon para contaminación lumínica paramétrica, mediana/MAD en PCC y deconvolución RGB compartiendo plan FFT 2D, junto a inferencia por micro-lotes (`batch_size=4`) en StarNet++ v2 y NAFNet.
-- **Reducción significativa de RAM**: Cachés de máscaras con presupuesto LRU en bytes, codec `.devloom` por lotes con streaming PNG por filas y streaming en StarNet ONNX (`~528 MB` a `12 MB`).
-- **Exportación PSD multicapa corregida**: Restaurado el orden de capas intercaladas (`Fondo Starless`, `Suelo`, `Estrellas` y máscaras algorítmicas) sin doble exposición ni doble Orton.
+- **Aceleración GPU `wgpu` y Pool de VRAM Reciclado**: Backend de cómputo GPU en Rust (Vulkan / DX12 / Metal) para *Astro Denoise*, ondículas à-trous, claridad, deconvolución RL y cadena de *scrubbing* residente en GPU con conmutación automática a CPU Rayon.
+- **Gestión inteligente de RAM y máscaras CoW**: Semáforo `WorkGate` en Apilador y Meteoros, `SpillBufferCache` con compresión LZ4 (sin volcado a disco en borradores/previsualizaciones) y máscaras dispersas `TiledMask256Rs` *Copy-on-Write*.
+- **Fluidez y paridad en el Revelador**: Planificador `JobPool` por slot sin acumulación de cola, claridad equivariante en log-luminancia, paridad tonal exacta en Zoom 1:1 y soporte de máscaras opcionales en la capa de Estrellas (con exportación PSD).
+- **Flujo de importación y Auto-MTF mejorados**: Omisión automática del estirado MTF al importar imágenes ya estiradas desde otros módulos y exclusión de bordes negros en el cálculo de mediana para panorámicas sin recortar.
 
 Para ver el historial completo de cambios, consulta [CHANGELOG.md](CHANGELOG.md).
 
