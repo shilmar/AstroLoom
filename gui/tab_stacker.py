@@ -2146,7 +2146,7 @@ class StackerTab(QWidget):
             return
 
         self._stack_start_time = time.perf_counter()
-        self.last_stacked_output_path = out_path
+        self.last_stacked_output_path = None
 
         self._set_ui_busy(True)
         self.btn_run.setEnabled(True)
@@ -2259,6 +2259,7 @@ class StackerTab(QWidget):
         self.stacking_finished.emit(path, self.computed_mask)
 
     def on_stack_error(self, err_msg):
+        self.last_stacked_output_path = None
         self._reset_run_button()
         self._stack_start_time = None
         if hasattr(self, 'canvas_footer'):
@@ -2268,6 +2269,7 @@ class StackerTab(QWidget):
 
     def on_stack_cancelled(self):
         """Maneja la finalización tras una interrupción manual."""
+        self.last_stacked_output_path = None
         self._reset_run_button()
         self._stack_start_time = None
         if hasattr(self, 'canvas_footer'):

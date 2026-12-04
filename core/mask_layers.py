@@ -19,6 +19,7 @@ from core.masking import (
     refine_mask_guided_cross
 )
 from core.stretch import apply_white_balance, adjust_contrast
+from core.tiled_mask import TiledMask256
 
 try:
     import astroloom_rs
@@ -128,7 +129,44 @@ _MASK_LAYER_EXCLUDED_FIELDS = frozenset({
     "brush_mask_preview",
     "brush_mask_draft",
     "curve_lut",
+    "_brush_tiled",
+    "_brush_dense_cache",
 })
+
+
+class _BrushMaskDescriptor:
+    """
+    Descriptor transparente para `MaskLayer.brush_mask`:
+    Almacena internamente la máscara en `TiledMask256` (Rust CoW 256x256) y solo
+    materializa el array denso `(H, W)` bajo demanda si un consumidor lo solicita.
+    """
+
+    def __get__(self, instance, owner=None):
+        if instance is None:
+            return None
+        cache = instance.__dict__.get("_brush_dense_cache")
+        if cache is not None:
+            return cache
+        tiled = instance.__dict__.get("_brush_tiled")
+        if tiled is not None:
+            dense = tiled.to_dense()
+            instance.__dict__["_brush_dense_cache"] = dense
+            return dense
+        return None
+
+    def __set__(self, instance, value):
+        if value is None or isinstance(value, _BrushMaskDescriptor):
+            instance.__dict__["_brush_tiled"] = None
+            instance.__dict__["_brush_dense_cache"] = None
+        elif isinstance(value, TiledMask256):
+            instance.__dict__["_brush_tiled"] = value
+            instance.__dict__["_brush_dense_cache"] = None
+        else:
+            arr = np.ascontiguousarray(value, dtype=np.float32)
+            if arr.ndim == 3:
+                arr = arr[..., 0]
+            instance.__dict__["_brush_tiled"] = TiledMask256.from_dense(arr)
+            instance.__dict__["_brush_dense_cache"] = None
 
 
 @dataclass
@@ -241,10 +279,25 @@ class MaskLayer:
     brush_hardness: float = 0.5     # Dureza: 0.0 (suave/difuminado) a 1.0 (borde neto)
     brush_flow: float = 0.8         # Flujo / opacidad por pasada (0.05 a 1.00)
     brush_mode: str = "paint"       # "paint" o "erase"
-    brush_mask: Optional[np.ndarray] = None  # Float32 2D [0.0, 1.0]
+    brush_mask: Optional[np.ndarray] = _BrushMaskDescriptor()  # Almacenado internamente en TiledMask256 CoW
     brush_mask_preview: Optional[np.ndarray] = None  # Mipmap Nivel 1 (<= 1600 px)
     brush_mask_draft: Optional[np.ndarray] = None    # Mipmap Nivel 2 (<= 800 px)
     brush_mask_version: int = 0                      # Contador de versión para invalidación de cachés
+
+    @property
+    def has_brush_mask(self) -> bool:
+        """Comprueba si hay máscara de pincel sin materializar el array denso."""
+        return self.__dict__.get("_brush_tiled") is not None
+
+    @property
+    def brush_tiled(self) -> Optional[TiledMask256]:
+        """Devuelve la representación interna en tiles 256x256 CoW (o None)."""
+        return self.__dict__.get("_brush_tiled")
+
+    @property
+    def brush_mask_shape(self) -> Optional[Tuple[int, int]]:
+        tiled = self.__dict__.get("_brush_tiled")
+        return tiled.shape if tiled is not None else None
 
     def invalidate_brush_proxies(self) -> None:
         """Invalida los mipmaps de la máscara de pincel e incrementa su versión."""
@@ -252,25 +305,34 @@ class MaskLayer:
         self.brush_mask_preview = None
         self.brush_mask_draft = None
         self._cached_brush_id = None
+        self.__dict__["_brush_dense_cache"] = None
 
-    def set_brush_mask(self, mask: Optional[np.ndarray]) -> None:
-        """Asigna una nueva máscara de pincel e invalida los proxies cacheados."""
+    def set_brush_mask(self, mask: Optional[Union[np.ndarray, TiledMask256]]) -> None:
+        """Asigna una nueva máscara de pincel (densa o TiledMask256) e invalida proxies."""
         self.brush_mask = mask
         self.invalidate_brush_proxies()
 
+    def invert_brush_mask(self) -> None:
+        """Invierte la máscara de pincel in-place sobre los tiles CoW sin materializar array denso."""
+        tiled = self.__dict__.get("_brush_tiled")
+        if tiled is not None:
+            tiled.invert()
+            self.invalidate_brush_proxies()
+
     def get_brush_proxy(self, level: str) -> Optional[np.ndarray]:
         """Obtiene o genera de forma perezosa el proxy de pincel para 'draft' (<=800px) o 'preview' (<=1600px)."""
-        if self.brush_mask is None:
+        tiled = self.__dict__.get("_brush_tiled")
+        if tiled is None:
             return None
 
-        # Si el array ha cambiado de identidad en memoria, auto-invalidar
-        current_id = id(self.brush_mask)
+        # Si el objeto tiled ha cambiado, auto-invalidar
+        current_id = id(tiled)
         if getattr(self, "_cached_brush_id", None) != current_id:
             self.brush_mask_preview = None
             self.brush_mask_draft = None
             self._cached_brush_id = current_id
 
-        h, w = self.brush_mask.shape[:2]
+        h, w = tiled.shape
         max_dim = max(h, w)
 
         if level == "draft":
@@ -282,11 +344,13 @@ class MaskLayer:
                 scale_d = 800.0 / float(max_dim)
                 dw = max(4, (int(w * scale_d) // 4) * 4)
                 dh = max(4, (int(h * scale_d) // 4) * 4)
-                src = self.brush_mask_preview if self.brush_mask_preview is not None else self.brush_mask
-                self.brush_mask_draft = np.ascontiguousarray(
-                    cv2.resize(src, (dw, dh), interpolation=cv2.INTER_LINEAR),
-                    dtype=np.float32
-                )
+                if self.brush_mask_preview is not None:
+                    self.brush_mask_draft = np.ascontiguousarray(
+                        cv2.resize(self.brush_mask_preview, (dw, dh), interpolation=cv2.INTER_LINEAR),
+                        dtype=np.float32
+                    )
+                else:
+                    self.brush_mask_draft = tiled.extract_region(0, 0, h, w, dh, dw)
             return self.brush_mask_draft
 
         # level == "preview"
@@ -298,10 +362,7 @@ class MaskLayer:
             scale_p = 1600.0 / float(max_dim)
             pw = max(4, (int(w * scale_p) // 4) * 4)
             ph = max(4, (int(h * scale_p) // 4) * 4)
-            self.brush_mask_preview = np.ascontiguousarray(
-                cv2.resize(self.brush_mask, (pw, ph), interpolation=cv2.INTER_LINEAR),
-                dtype=np.float32
-            )
+            self.brush_mask_preview = tiled.extract_region(0, 0, h, w, ph, pw)
         return self.brush_mask_preview
 
     # Parámetros para máscara de rango de luminancia
@@ -402,7 +463,7 @@ class MaskLayer:
                 else:
                     d[k] = val
 
-        if encode_mask and self.brush_mask is not None:
+        if encode_mask and self.has_brush_mask:
             try:
                 u8 = (np.clip(self.brush_mask, 0.0, 1.0) * 255.0).astype(np.uint8)
                 ok, buf = cv2.imencode(".png", u8)
@@ -413,10 +474,14 @@ class MaskLayer:
         return d
 
     def shallow_snapshot(self) -> "MaskLayer":
-        """Crea una instantánea superficial rápida aislando escalares para el hilo de render."""
+        """Crea una instantánea superficial rápida aislando escalares y clonando CoW los tiles."""
         snap = copy.copy(self)
         if snap.curve_points:
             snap.curve_points = list(snap.curve_points)
+        tiled = self.__dict__.get("_brush_tiled")
+        if tiled is not None:
+            snap.__dict__["_brush_tiled"] = tiled.clone()
+        snap.__dict__["_brush_dense_cache"] = None
         return snap
 
     def __eq__(self, other: object) -> bool:
@@ -427,7 +492,7 @@ class MaskLayer:
             return False
         if self.brush_mask_version != other.brush_mask_version:
             return False
-        if (self.brush_mask is None) != (other.brush_mask is None):
+        if self.has_brush_mask != other.has_brush_mask:
             return False
         if (self.image_data is None) != (other.image_data is None):
             return False
@@ -618,31 +683,37 @@ def compute_layer_mask(
             return m_sub.copy()
         return cv2.resize(m_src, (w, h), interpolation=cv2.INTER_LINEAR)
 
-    def _get_brush_source() -> Optional[np.ndarray]:
-        if layer.brush_mask is None:
-            return None
+    def _eval_brush_mask(default_one: bool) -> np.ndarray:
+        tiled = layer.brush_tiled
+        if tiled is None:
+            return np.ones((h, w), dtype=np.float32) if default_one else np.zeros((h, w), dtype=np.float32)
+        h_m, w_m = tiled.shape
         if crop_rect is not None and full_image_shape is not None:
-            return layer.brush_mask
+            x1, y1, x2, y2 = crop_rect
+            h_f, w_f = full_image_shape
+            sx = w_m / float(w_f)
+            sy = h_m / float(h_f)
+            mx1 = max(0, min(w_m, int(round(x1 * sx))))
+            my1 = max(0, min(h_m, int(round(y1 * sy))))
+            mx2 = max(mx1 + 1, min(w_m, int(round(x2 * sx))))
+            my2 = max(my1 + 1, min(h_m, int(round(y2 * sy))))
+            return tiled.extract_region(my1, mx1, my2, mx2, h, w)
         max_dim = max(h, w)
         if max_dim <= 800:
-            return layer.get_brush_proxy("draft")
+            proxy = layer.get_brush_proxy("draft")
+            if proxy is not None:
+                return _slice_or_resize_mask(proxy)
         elif max_dim <= 1600:
-            return layer.get_brush_proxy("preview")
-        return layer.brush_mask
+            proxy = layer.get_brush_proxy("preview")
+            if proxy is not None:
+                return _slice_or_resize_mask(proxy)
+        return tiled.extract_region(0, 0, h_m, w_m, h, w)
 
     if layer.mask_type == MASK_TYPE_BRUSH:
-        brush_src = _get_brush_source()
-        if brush_src is not None:
-            m = _slice_or_resize_mask(brush_src)
-        else:
-            m = np.zeros((h, w), dtype=np.float32)
+        m = _eval_brush_mask(default_one=False)
 
     elif layer.mask_type == MASK_TYPE_IMAGE_RASTER:
-        brush_src = _get_brush_source()
-        if brush_src is not None:
-            m = _slice_or_resize_mask(brush_src)
-        else:
-            m = np.ones((h, w), dtype=np.float32)
+        m = _eval_brush_mask(default_one=True)
 
     elif layer.mask_type == MASK_TYPE_GROUND:
         if master_sky_mask is not None:

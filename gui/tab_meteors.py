@@ -53,6 +53,7 @@ from core.meteors import (
 from core.panorama import extract_bright_stars, build_star_asterisms
 from core.config_manager import get_config_val
 from core.icc_manager import save_tiff_with_icc
+from core.work_gate import get_global_work_gate, estimate_frame_work_bytes
 from gui.canvas import MaskCanvas
 from gui.worker import AIHorizonWorker
 from gui.widgets.drop_widgets import DropTableWidget
@@ -139,6 +140,8 @@ class MeteorWorker(QThread):
             eff_workers = min(max(2, cpu_cnt - 1), 8, total)
 
         frame_cache = ThreadSafeFrameCache(max_items=max(eff_workers * 2, 8))
+        work_gate = get_global_work_gate()
+        meteor_frame_weight = estimate_frame_work_bytes(w_ref_scan, h_ref_scan, channels=3, working_multiplier=3.5)
 
         def _process_single_frame(idx: int) -> Tuple[int, List[MeteorCandidate]]:
             if self._is_cancelled:
@@ -148,23 +151,24 @@ class MeteorWorker(QThread):
             neighbor_idx = idx - 1 if idx > 0 else min(1, total - 1)
             neighbor_fp = files[neighbor_idx]
 
-            curr_img, scale_factor = frame_cache.get_or_load(target_fp)
-            bg_img, _ = frame_cache.get_or_load(neighbor_fp)
+            with work_gate.hold(meteor_frame_weight, cancel_check=lambda: self._is_cancelled):
+                curr_img, scale_factor = frame_cache.get_or_load(target_fp)
+                bg_img, _ = frame_cache.get_or_load(neighbor_fp)
 
-            cands = detect_streaks_in_frame(
-                img_curr=curr_img,
-                img_bg=bg_img,
-                filepath=target_fp,
-                frame_idx=idx,
-                start_id=1,
-                sensitivity_sigma=sens_sigma,
-                min_length_px=min_len,
-                max_length_px=max_len,
-                filter_airplanes=filter_airplanes,
-                filter_satellites=filter_satellites,
-                scale_factor=scale_factor,
-                ground_mask=ground_mask
-            )
+                cands = detect_streaks_in_frame(
+                    img_curr=curr_img,
+                    img_bg=bg_img,
+                    filepath=target_fp,
+                    frame_idx=idx,
+                    start_id=1,
+                    sensitivity_sigma=sens_sigma,
+                    min_length_px=min_len,
+                    max_length_px=max_len,
+                    filter_airplanes=filter_airplanes,
+                    filter_satellites=filter_satellites,
+                    scale_factor=scale_factor,
+                    ground_mask=ground_mask
+                )
 
             return idx, cands
 

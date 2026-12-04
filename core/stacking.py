@@ -14,6 +14,7 @@ import multiprocessing as mp
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from typing import Optional, List, Tuple, Any
 from core.banding import suppress_cmos_banding
+from core.work_gate import get_global_work_gate, estimate_frame_work_bytes
 
 # Aceleración nativa en Rust vía PyO3 / Rayon (máxima prioridad)
 try:
@@ -380,18 +381,22 @@ def _median_stack_chunked(file_paths: list, chunk_size: int = 500, temp_dir: str
     pid = os.getpid()
 
     try:
-        # 1. Volcar cada imagen a binario en disco en paralelo (multi-hilo en CPU)
+        # 1. Volcar cada imagen a binario en disco en paralelo (multi-hilo en CPU acotado por WorkGate)
+        work_gate = get_global_work_gate()
+        calib_weight = estimate_frame_work_bytes(w, h, channels=c, working_multiplier=2.0)
+
         def _process_calib_frame(item):
             i, p = item
-            if is_cfa:
-                with rawpy.imread(p) as raw:
-                    img = raw.raw_image.astype(np.float32)
-            else:
-                img = load_image_as_float32(p)
-            tmp_p = os.path.join(work_dir, f"calib_tmp_{pid}_{i:04d}.bin")
-            img.tofile(tmp_p)
-            del img
-            return tmp_p
+            with work_gate.hold(calib_weight):
+                if is_cfa:
+                    with rawpy.imread(p) as raw:
+                        img = raw.raw_image.astype(np.float32)
+                else:
+                    img = load_image_as_float32(p)
+                tmp_p = os.path.join(work_dir, f"calib_tmp_{pid}_{i:04d}.bin")
+                img.tofile(tmp_p)
+                del img
+                return tmp_p
 
         max_workers = min(4, max(1, (os.cpu_count() or 4) - 1), len(file_paths))
         with ThreadPoolExecutor(max_workers=max_workers) as executor:

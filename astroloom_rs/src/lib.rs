@@ -18,6 +18,7 @@ pub mod spatial_filters;
 pub mod stacking;
 pub mod streaming_io;
 pub mod system_info;
+pub mod tiled_mask;
 
 use pyo3::prelude::*;
 
@@ -171,6 +172,9 @@ fn astroloom_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // 17. Plate Solving Local Offline (Quads 4D + ALCAT001)
     m.add_function(wrap_pyfunction!(plate_solver::detect_plate_stars_rs, m)?)?;
     m.add_function(wrap_pyfunction!(plate_solver::plate_solve_stars_rs, m)?)?;
+
+    // 18. Máscaras CoW por Tiles 256x256 (patrón PhotoCraft)
+    m.add_class::<tiled_mask::TiledMask256Rs>()?;
 
     Ok(())
 }

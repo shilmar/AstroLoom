@@ -272,7 +272,12 @@ def get_layer_thumbnail_pixmap(
     else:
         m = None
         if layer.mask_type == MASK_TYPE_BRUSH:
-            m = layer.brush_mask
+            tiled = getattr(layer, "brush_tiled", None)
+            if tiled is not None:
+                mh, mw = tiled.shape
+                m = tiled.extract_region(0, 0, mh, mw, max(th * 2, 96), max(tw * 2, 96))
+            else:
+                m = layer.brush_mask
         else:
             base_img = image_reference_getter() if image_reference_getter else None
             if base_img is not None:
@@ -355,14 +360,20 @@ def get_raster_mask_thumbnail_pixmap(
     if cache is None:
         layer._thumb_mask_cache = cache = {}
 
-    m = layer.brush_mask
-    cache_key = (thumb_mode, tw, th, id(m), layer.inverted, layer.enabled)
+    tiled = getattr(layer, "brush_tiled", None)
+    has_mask = tiled is not None or layer.brush_mask is not None
+    cache_key = (thumb_mode, tw, th, getattr(layer, "brush_mask_version", 0), has_mask, layer.inverted, layer.enabled)
     if cache_key in cache:
         return cache[cache_key]
 
     pix = None
-    if m is not None:
+    if has_mask:
         try:
+            if tiled is not None:
+                mh, mw = tiled.shape
+                m = tiled.extract_region(0, 0, mh, mw, max(th * 2, 96), max(tw * 2, 96))
+            else:
+                m = layer.brush_mask
             m_eval = 1.0 - m if layer.inverted else m
             if m_eval.ndim == 3:
                 m_eval = m_eval[..., 0]

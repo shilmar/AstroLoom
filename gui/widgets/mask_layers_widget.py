@@ -1256,7 +1256,7 @@ class MaskLayersWidget(QWidget):
                 pix_mask = self._get_raster_mask_thumbnail_pixmap(layer)
                 lbl_thumb_mask = QLabel()
                 lbl_thumb_mask.setFixedSize(tw + 2, th + 2)
-                has_mask = layer.brush_mask is not None
+                has_mask = getattr(layer, "has_brush_mask", layer.brush_mask is not None)
                 is_mask_active = is_layer_selected and (target == "mask")
                 border_mask = STATUS_INFO if is_mask_active else ("#28324a" if (has_mask and layer.enabled) else BG_INPUT)
                 bstyle_mask = "solid" if (has_mask or is_mask_active) else "dashed"
@@ -1289,9 +1289,10 @@ class MaskLayersWidget(QWidget):
                     def _h(e):
                         l = self.layers[r] if 0 <= r < len(self.layers) else None
                         if l:
-                            if l.brush_mask is None:
+                            if not getattr(l, "has_brush_mask", l.brush_mask is not None):
                                 h_m, w_m = self._get_layer_image_shape(l)
-                                l.brush_mask = np.ones((h_m, w_m), dtype=np.float32)
+                                from core.tiled_mask import TiledMask256
+                                l.set_brush_mask(TiledMask256(h_m, w_m, 1.0))
                                 l.brush_mode = "erase"
                                 self.invalidate_layer_thumbnail(l.id, rebuild_now=False)
                             l.active_target = "mask"

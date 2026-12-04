@@ -643,7 +643,7 @@ class MaskDefinitionWidget(QGroupBox):
         # Acciones ráster
         self.container_raster_mask_actions.setVisible(is_raster)
         if is_raster:
-            has_mask = (layer.brush_mask is not None)
+            has_mask = getattr(layer, "has_brush_mask", layer.brush_mask is not None)
             self.btn_raster_del_mask.setVisible(has_mask)
             self.btn_b_paint.setVisible(has_mask)
             self.btn_b_erase.setVisible(has_mask)
@@ -765,15 +765,15 @@ class MaskDefinitionWidget(QGroupBox):
             return
 
         h_m, w_m = self._get_layer_image_shape(layer)
-        if layer.brush_mask is None:
-            new_m = np.zeros((h_m, w_m), dtype=np.float32)
+        has_mask = getattr(layer, "has_brush_mask", layer.brush_mask is not None)
+        if not has_mask:
+            from core.tiled_mask import TiledMask256
+            layer.set_brush_mask(TiledMask256(h_m, w_m, 0.0))
+        elif hasattr(layer, "invert_brush_mask"):
+            layer.invert_brush_mask()
         else:
             new_m = np.clip(1.0 - layer.brush_mask, 0.0, 1.0).astype(np.float32)
-
-        if hasattr(layer, "set_brush_mask"):
             layer.set_brush_mask(new_m)
-        else:
-            layer.brush_mask = new_m
 
         new_mode = "paint" if layer.brush_mode == "erase" else "erase"
         layer.brush_mode = new_mode
@@ -805,7 +805,8 @@ class MaskDefinitionWidget(QGroupBox):
         if not layer or layer.mask_type != MASK_TYPE_IMAGE_RASTER:
             return
         h, w = self._get_layer_image_shape(layer)
-        layer.set_brush_mask(np.ones((h, w), dtype=np.float32))
+        from core.tiled_mask import TiledMask256
+        layer.set_brush_mask(TiledMask256(h, w, 1.0))
         layer.active_target = "mask"
         layer.brush_mode = "erase"
         self._last_brush_mode = "erase"
@@ -821,7 +822,8 @@ class MaskDefinitionWidget(QGroupBox):
         if not layer or layer.mask_type != MASK_TYPE_IMAGE_RASTER:
             return
         h, w = self._get_layer_image_shape(layer)
-        layer.set_brush_mask(np.zeros((h, w), dtype=np.float32))
+        from core.tiled_mask import TiledMask256
+        layer.set_brush_mask(TiledMask256(h, w, 0.0))
         layer.active_target = "mask"
         layer.brush_mode = "paint"
         self._last_brush_mode = "paint"

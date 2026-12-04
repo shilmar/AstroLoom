@@ -17,6 +17,7 @@ from typing import Optional, List, Dict, Tuple, Callable, Any, Union
 from PySide6.QtCore import QThread, Signal
 
 from core.config_manager import load_config
+from core.work_gate import get_global_work_gate, estimate_frame_work_bytes
 from core.stacking import (
     load_image_as_float32, 
     get_image_dimensions,
@@ -414,10 +415,23 @@ class StackingWorker(QThread):
 
             # ThreadPoolExecutor: multi-hilo nativo en C sin sobrecarga IPC ni caídas de procesos en Windows
             safe_workers = max(1, min(3, (os.cpu_count() or 4) - 1))
+            work_gate = get_global_work_gate()
+            frame_weight = estimate_frame_work_bytes(w, h, channels=3, working_multiplier=3.5)
+
+            def _gated_align_task(t_args):
+                if self._is_cancelled:
+                    return {
+                        "idx": t_args[0],
+                        "filename": os.path.basename(t_args[1]),
+                        "success": False,
+                        "error": "Cancelado",
+                    }
+                with work_gate.hold(frame_weight, cancel_check=lambda: self._is_cancelled):
+                    return align_single_light_task(t_args)
 
             self._executor = ThreadPoolExecutor(max_workers=safe_workers)
             try:
-                futures = [self._executor.submit(align_single_light_task, t) for t in tasks]
+                futures = [self._executor.submit(_gated_align_task, t) for t in tasks]
 
                 for future in as_completed(futures):
                     if self._is_cancelled:
