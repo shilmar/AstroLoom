@@ -44,6 +44,7 @@ class _RamEntry:
     arr: np.ndarray
     nbytes: int
     disk_slot_id: Optional[int] = None  # Si ya existe copia limpia en disco (clean-on-disk)
+    allow_spill: bool = True
 
 
 @dataclass
@@ -76,7 +77,7 @@ class PipelineBufferCache:
         max_bytes: Optional[int] = None,
         spill_to_disk: bool = True,
         max_disk_bytes: Optional[int] = None,
-        min_spill_bytes: int = 1024 * 1024,
+        min_spill_bytes: int = 48 * 1024 * 1024,
         spill_dir: Optional[str] = None,
     ):
         self._lock = threading.RLock()
@@ -88,12 +89,13 @@ class PipelineBufferCache:
         else:
             self._max_bytes = self._calc_default_budget()
 
-        self._spill_enabled = bool(spill_to_disk)
+        disable_spill_env = os.environ.get("ASTROLOOM_DISABLE_SPILL", "").strip().lower() in ("1", "true", "yes")
+        self._spill_enabled = bool(spill_to_disk) and (not disable_spill_env)
         self._min_spill_bytes = max(4096, int(min_spill_bytes))
         if max_disk_bytes is not None:
             self._max_disk_bytes = max(0, int(max_disk_bytes))
         else:
-            self._max_disk_bytes = max(self._max_bytes * 2, 4 * 1024 * 1024 * 1024)
+            self._max_disk_bytes = min(self._max_bytes, 2 * 1024 * 1024 * 1024)
 
         self._custom_spill_dir = spill_dir
         self._spill_dir: Optional[str] = None
@@ -184,7 +186,7 @@ class PipelineBufferCache:
             self.clean_evictions += 1
             return
 
-        if not self._spill_enabled or entry.nbytes < self._min_spill_bytes:
+        if not self._spill_enabled or not entry.allow_spill or entry.nbytes < self._min_spill_bytes:
             return
 
         sdir = self._ensure_spill_dir()
@@ -279,10 +281,22 @@ class PipelineBufferCache:
                 self._delete_disk_slot(slot.slot_id)
                 return None
 
-    def put(self, stage: str, key: Any, shape: Tuple[int, ...], img: Optional[np.ndarray]) -> None:
+    def put(
+        self,
+        stage: str,
+        key: Any,
+        shape: Tuple[int, ...],
+        img: Optional[np.ndarray],
+        *,
+        allow_spill: bool = True,
+        replace_stage: bool = False,
+    ) -> None:
         """
         Almacena un búfer en la caché, volcando a disco o desalojando elementos antiguos
         si excede el presupuesto de RAM.
+
+        allow_spill=False evita escribir búferes transitorios/preview en disco al desalojarlos.
+        replace_stage=True sustituye entradas previas de la misma etapa (ideal para *_draft).
         """
         if img is None or key is None:
             return
@@ -293,6 +307,19 @@ class PipelineBufferCache:
         with self._lock:
             if item_bytes > self._max_bytes:
                 return
+
+            if replace_stage:
+                stale_ram = [k for k in self._cache.keys() if k[0] == stage and k != cache_key]
+                for sk in stale_ram:
+                    ent = self._cache.pop(sk, None)
+                    if ent is not None:
+                        self._current_bytes = max(0, self._current_bytes - ent.nbytes)
+                        self._delete_disk_slot(ent.disk_slot_id)
+                stale_disk = [k for k in self._disk_lru.keys() if k[0] == stage and k != cache_key]
+                for sk in stale_disk:
+                    slot = self._disk_lru.pop(sk, None)
+                    if slot is not None:
+                        self._delete_disk_slot(slot.slot_id)
 
             # Si ya existía en RAM o en disco, invalidar versión anterior (clean slot ya no es válido)
             old_ram = self._cache.pop(cache_key, None)
@@ -305,7 +332,9 @@ class PipelineBufferCache:
                 self._delete_disk_slot(old_disk.slot_id)
 
             self._evict_ram_for(item_bytes)
-            self._cache[cache_key] = _RamEntry(arr=img, nbytes=item_bytes, disk_slot_id=None)
+            self._cache[cache_key] = _RamEntry(
+                arr=img, nbytes=item_bytes, disk_slot_id=None, allow_spill=bool(allow_spill)
+            )
             self._current_bytes += item_bytes
 
     def clear(self) -> None:

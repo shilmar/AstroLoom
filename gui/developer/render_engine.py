@@ -660,6 +660,42 @@ class RenderMixin:
             self._cached_sky_mask = precomputed_mask
             self._cached_rendered_image = final_img
 
+    def _put_preview_buffer_cache(
+        self,
+        *,
+        is_scrubbing: bool,
+        t_shape: Tuple[int, int],
+        key_pre_lp: tuple,
+        key_linear: tuple,
+        key_stretch: tuple,
+        key_graded: tuple,
+        key_spatial: tuple,
+        key_stars: tuple,
+        out_pre_lp: Optional[np.ndarray],
+        out_lin: Optional[np.ndarray],
+        out_str: Optional[np.ndarray],
+        out_grd: Optional[np.ndarray],
+        out_spt: Optional[np.ndarray],
+        out_stars: Optional[np.ndarray],
+    ) -> None:
+        """Almacena hitos de previsualización en RAM sin volcar borradores ni proxies ligeros a disco."""
+        if not hasattr(self, 'buffer_cache') or not t_shape:
+            return
+        sfx = "_draft" if is_scrubbing else ""
+        self.buffer_cache.put(
+            f"linear{sfx}", key_linear, t_shape, out_lin, allow_spill=False, replace_stage=is_scrubbing
+        )
+        self.buffer_cache.put(
+            f"graded{sfx}", key_graded, t_shape, out_grd, allow_spill=False, replace_stage=is_scrubbing
+        )
+        self.buffer_cache.put(
+            f"spatial{sfx}", key_spatial, t_shape, out_spt, allow_spill=False, replace_stage=is_scrubbing
+        )
+        if not is_scrubbing:
+            self.buffer_cache.put("pre_lp", key_pre_lp, t_shape, out_pre_lp, allow_spill=False)
+            self.buffer_cache.put("stretch", key_stretch, t_shape, out_str, allow_spill=False)
+            self.buffer_cache.put("stars", key_stars, t_shape, out_stars, allow_spill=False)
+
     def _apply_pipeline_on_image(
         self,
         target_img: np.ndarray,
@@ -1007,14 +1043,22 @@ class RenderMixin:
         )
 
         if is_preview:
-            if hasattr(self, 'buffer_cache'):
-                sfx = "_draft" if is_scrubbing else ""
-                self.buffer_cache.put("pre_lp", key_pre_lp, t_shape, out_pre_lp)
-                self.buffer_cache.put(f"linear{sfx}", key_linear, t_shape, out_lin)
-                self.buffer_cache.put("stretch", key_stretch, t_shape, out_str)
-                self.buffer_cache.put(f"graded{sfx}", key_graded, t_shape, out_grd)
-                self.buffer_cache.put(f"spatial{sfx}", key_spatial, t_shape, out_spt)
-                self.buffer_cache.put("stars", key_stars, t_shape, out_stars)
+            self._put_preview_buffer_cache(
+                is_scrubbing=is_scrubbing,
+                t_shape=t_shape,
+                key_pre_lp=key_pre_lp,
+                key_linear=key_linear,
+                key_stretch=key_stretch,
+                key_graded=key_graded,
+                key_spatial=key_spatial,
+                key_stars=key_stars,
+                out_pre_lp=out_pre_lp,
+                out_lin=out_lin,
+                out_str=out_str,
+                out_grd=out_grd,
+                out_spt=out_spt,
+                out_stars=out_stars,
+            )
             if not is_scrubbing:
                 self._store_preview_milestones(
                     key_pre_lp=key_pre_lp,
@@ -1101,14 +1145,22 @@ class RenderMixin:
                     self._cache_starless_key = starless_job["cache_key_full"]
                     self._cache_starless_linear = proc_sl
             t_shape = final_img.shape[:2] if hasattr(final_img, 'shape') else ()
-            if hasattr(self, 'buffer_cache') and t_shape:
-                sfx = "_draft" if is_scrubbing else ""
-                self.buffer_cache.put("pre_lp", key_pre_lp, t_shape, out_pre_lp)
-                self.buffer_cache.put(f"linear{sfx}", key_linear, t_shape, out_lin)
-                self.buffer_cache.put("stretch", key_stretch, t_shape, out_str)
-                self.buffer_cache.put(f"graded{sfx}", key_graded, t_shape, out_grd)
-                self.buffer_cache.put(f"spatial{sfx}", key_spatial, t_shape, out_spt)
-                self.buffer_cache.put("stars", key_stars, t_shape, out_stars)
+            self._put_preview_buffer_cache(
+                is_scrubbing=is_scrubbing,
+                t_shape=t_shape,
+                key_pre_lp=key_pre_lp,
+                key_linear=key_linear,
+                key_stretch=key_stretch,
+                key_graded=key_graded,
+                key_spatial=key_spatial,
+                key_stars=key_stars,
+                out_pre_lp=out_pre_lp,
+                out_lin=out_lin,
+                out_str=out_str,
+                out_grd=out_grd,
+                out_spt=out_spt,
+                out_stars=out_stars,
+            )
 
             # Ruta borrador 0.5x interactivo en Zoom 1:1: escala al mosaico activo y pinta sin tocar external_crop
             if is_zoom_draft and draft_rect is not None:
