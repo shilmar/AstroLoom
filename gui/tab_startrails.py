@@ -700,8 +700,16 @@ class StartrailsTab(QWidget):
 
         left_layout.addWidget(grp_timelapse)
 
+        # Botón de ejecución principal antes de la sección de exportación (orden natural de flujo)
+        self.btn_run = QPushButton()
+        self.btn_run.setFixedHeight(42)
+        self.btn_run.setCursor(Qt.PointingHandCursor)
+        self._set_run_button_state("idle")
+        self.btn_run.clicked.connect(self._on_run_clicked)
+        left_layout.addWidget(self.btn_run)
+
         # 5. GRUPO: EXPORTACIÓN
-        grp_export = CollapsibleSection("5. Exportación y Flujo de Trabajo", icon_name="save")
+        grp_export = CollapsibleSection("5. Exportación y Acabado", icon_name="save")
         export_layout = grp_export.content_layout
         export_layout.setContentsMargins(10, 8, 10, 10)
         export_layout.setSpacing(8)
@@ -746,14 +754,6 @@ class StartrailsTab(QWidget):
 
         scroll_area.setWidget(panel_content)
         left_container_layout.addWidget(scroll_area, 1)
-
-        # Botón de ejecución FIJO abajo (progreso integrado en CanvasFooterBar)
-        self.btn_run = QPushButton()
-        self.btn_run.setFixedHeight(42)
-        self.btn_run.setCursor(Qt.PointingHandCursor)
-        self._set_run_button_state("idle")
-        self.btn_run.clicked.connect(self._on_run_clicked)
-        left_container_layout.addWidget(self.btn_run)
 
         # -------------------------------------------------------------
         # PANEL DERECHO: Toolbar Unificada + Canvas Interactivo con Zoom 1:1

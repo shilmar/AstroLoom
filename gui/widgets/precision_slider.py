@@ -152,8 +152,6 @@ class PrecisionSliderRow(QWidget):
         self.force_sign = force_sign
         if decimals >= 4 and value_width <= 60:
             value_width = 68
-        elif decimals >= 2 and len(unit) > 2 and value_width <= 56:
-            value_width = 64
         self._syncing = False
 
         layout = QHBoxLayout(self)
@@ -313,8 +311,8 @@ class PrecisionSliderRow(QWidget):
         """
         sat_gradient = (
             "qlineargradient(x1:0, y1:0, x2:1, y2:0, "
-            f"stop:0 {BG_HOVER}, stop:0.20 {BORDER_HOVER}, stop:0.38 {BORDER_HOVER}, "
-            f"stop:0.52 {STATUS_INFO}, stop:0.68 {DOMAIN_AI}, stop:0.82 {OVERLAY_MAGENTA}, stop:0.92 {STATUS_ERROR}, stop:1.0 {STATUS_WARNING})"
+            f"stop:0 {BG_HOVER}, stop:0.25 {BORDER_HOVER}, stop:0.48 {BORDER_HOVER}, "
+            f"stop:0.55 {STATUS_INFO}, stop:0.68 {DOMAIN_AI}, stop:0.82 {OVERLAY_MAGENTA}, stop:0.92 {STATUS_ERROR}, stop:1.0 {STATUS_WARNING})"
         )
         self.set_track_gradient(sat_gradient, add_page_css="rgba(18, 18, 20, 0.45)")
 

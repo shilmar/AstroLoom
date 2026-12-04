@@ -299,6 +299,7 @@ class ProjectIOMixin:
         mask: np.ndarray = None,
         geometry_corrected: bool = False,
         lens_profile_name: str = "",
+        auto_stretch: bool = True,
     ):
         if getattr(self, "_is_saving_project", False):
             return
@@ -396,7 +397,11 @@ class ProjectIOMixin:
             is_loading = getattr(self, '_is_loading_project', False)
             if not is_loading:
                 self._generate_preview_proxy()
-                self.apply_auto_mtf()
+                if auto_stretch:
+                    self.apply_auto_mtf()
+                else:
+                    self.sync_controls(0.0, 0.50)
+                    self.update_stretch_preview(immediate=True)
                 self.initial_bp = self.panel_stretch.bp_val if hasattr(self, 'panel_stretch') else 0.0
                 self.initial_mtf = self.panel_stretch.mtf_val if hasattr(self, 'panel_stretch') else 0.15
                 self.has_custom_snapshot = False
@@ -443,6 +448,7 @@ class ProjectIOMixin:
         raster_layers: list,
         geometry_corrected: bool = False,
         lens_profile_name: str = "",
+        auto_stretch: bool = True,
     ) -> None:
         """
         Carga la imagen base HDR de eclipse y apila los filtros coronales calculados
@@ -453,6 +459,7 @@ class ProjectIOMixin:
             mask=None,
             geometry_corrected=geometry_corrected,
             lens_profile_name=lens_profile_name,
+            auto_stretch=auto_stretch,
         )
 
         if hasattr(self, 'mask_layers_widget') and raster_layers:

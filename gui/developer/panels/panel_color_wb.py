@@ -160,7 +160,7 @@ class ColorWbPanel(QWidget):
         sat_layout.setSpacing(8)
 
         # Sliders de alta precisión para Saturación y Vibranza (con doble capa)
-        self.row_sat_sky = PrecisionSliderRow("Sat. Cielo:", 0, 250, 100, scale=100.0, decimals=2, unit="x", label_width=115)
+        self.row_sat_sky = PrecisionSliderRow("Sat. Cielo:", 0, 200, 100, scale=100.0, decimals=2, unit="x", label_width=115)
         self.row_sat_sky.set_saturation_style()
         self.slider_sat_sky = self.row_sat_sky.slider
         self.lbl_sat_sky = self.row_sat_sky.lbl_value
@@ -169,7 +169,7 @@ class ColorWbPanel(QWidget):
         self.slider_sat_sky.sliderReleased.connect(self._on_slider_released)
         sat_layout.addWidget(self.row_sat_sky)
 
-        self.row_sat_gnd = PrecisionSliderRow("Sat. Suelo:", 0, 250, 100, scale=100.0, decimals=2, unit="x", label_width=115)
+        self.row_sat_gnd = PrecisionSliderRow("Sat. Suelo:", 0, 200, 100, scale=100.0, decimals=2, unit="x", label_width=115)
         self.row_sat_gnd.set_saturation_style()
         self.slider_sat_gnd = self.row_sat_gnd.slider
         self.lbl_sat_gnd = self.row_sat_gnd.lbl_value

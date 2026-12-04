@@ -130,7 +130,7 @@ class LocalAdjustmentsPanel(QGroupBox):
         adj_layout.addWidget(self.row_adj_texture_clarity)
 
         # Saturación con doble capa)
-        self.row_adj_sat = PrecisionSliderRow("Saturación:", 0, 250, 100, scale=100.0, decimals=2, unit="x", label_width=115)
+        self.row_adj_sat = PrecisionSliderRow("Saturación:", 0, 200, 100, scale=100.0, decimals=2, unit="x", label_width=115)
         self.row_adj_sat.set_saturation_style()
         self.slider_adj_sat = self.row_adj_sat.slider
         self.lbl_adj_sat = self.row_adj_sat.lbl_value

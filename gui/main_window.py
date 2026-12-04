@@ -386,6 +386,7 @@ class MainWindow(QMainWindow):
                 layers,
                 geometry_corrected=geom_corr,
                 lens_profile_name=lens_name,
+                auto_stretch=False,
             )
         else:
             self.tab_developer.load_image_direct(
@@ -393,6 +394,7 @@ class MainWindow(QMainWindow):
                 mask=None,
                 geometry_corrected=geom_corr,
                 lens_profile_name=lens_name,
+                auto_stretch=False,
             )
         self.tab_widget.setCurrentIndex(1)
 

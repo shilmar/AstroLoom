@@ -555,8 +555,8 @@ class MeteorTab(QWidget):
 
         panel_layout.addWidget(sec_fuse)
 
-        # SECCIÓN 6: Exportación y Entrega
-        sec_export = CollapsibleSection("6. Exportación y Entrega", is_expanded=True, icon_name="save")
+        # SECCIÓN 6: Exportación y Acabado
+        sec_export = CollapsibleSection("6. Exportación y Acabado", is_expanded=True, icon_name="save")
         exp_l = sec_export.content_layout
 
         btn_row_exp = QHBoxLayout()

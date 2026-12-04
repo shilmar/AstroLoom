@@ -122,15 +122,20 @@ def calculate_sky_mtf_params(
         luma = sample
 
     h_s, w_s = luma.shape[:2]
-    med_all = float(np.median(luma))
-    mad_all = float(np.median(np.abs(luma - med_all)))
+    # Ignorar bordes negros de relleno (p. ej. panorámicas sin recortar) para no colapsar la mediana a 0
+    valid_luma = luma[luma > 1e-6]
+    stats_luma = valid_luma if len(valid_luma) >= 50 else luma
+    med_all = float(np.median(stats_luma))
+    mad_all = float(np.median(np.abs(stats_luma - med_all)))
 
     if sky_mask is not None:
         if sky_mask.shape[:2] != (h_s, w_s):
             m_s = cv2.resize(sky_mask.astype(np.float32), (w_s, h_s), interpolation=cv2.INTER_NEAREST)
         else:
             m_s = sky_mask.astype(np.float32)
-        sky_pixels = luma[m_s > 0.50]
+        sky_pixels = luma[(m_s > 0.50) & (luma > 1e-6)]
+        if len(sky_pixels) < 50:
+            sky_pixels = luma[m_s > 0.50]
         if len(sky_pixels) >= 50:
             med_sky = float(np.median(sky_pixels))
             mad_sky = float(np.median(np.abs(sky_pixels - med_sky)))
