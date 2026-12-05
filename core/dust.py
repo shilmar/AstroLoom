@@ -16,6 +16,13 @@ from typing import List, Dict, Tuple, Optional, Any, Union
 import numpy as np
 import cv2
 
+try:
+    import astroloom_rs
+    HAS_RUST_DUST = True
+except ImportError:
+    astroloom_rs = None
+    HAS_RUST_DUST = False
+
 _DUST_HP_CACHE: OrderedDict = OrderedDict()
 _DUST_HP_LOCK = threading.Lock()
 
@@ -321,8 +328,11 @@ def heal_single_spot(
     cy = spot["y"] * h
     r_px = max(1.0, spot["radius"] * long_edge)
 
-    # Bounding box of operation with safety margin
-    pad = int(math.ceil(r_px * 2.2))
+    # Bounding box of operation with safety margin (wider donor border for PatchMatch inpainting)
+    if mode == "inpaint":
+        pad = max(int(math.ceil(r_px * 2.6)), int(math.ceil(r_px)) + 28)
+    else:
+        pad = int(math.ceil(r_px * 2.2))
     x0 = max(0, int(math.floor(cx - pad)))
     y0 = max(0, int(math.floor(cy - pad)))
     x1 = min(w, int(math.ceil(cx + pad)))
@@ -378,20 +388,35 @@ def heal_single_spot(
             out[y0:y1, x0:x1] = target_patch * (1.0 - a3) + source_patch * a3
             return out
 
-        # Heal mode: Normalized Convolution Poisson approximation
-        outside = (alpha < 0.02).astype(np.float32)
-        diff = (target_patch - source_patch) * (outside[..., np.newaxis] if target_patch.ndim == 3 else outside)
+        # Heal mode: exact 32-bit float Poisson membrane solver in Rust (fallback: Gaussian normalized convolution)
+        if (
+            HAS_RUST_DUST
+            and target_patch.ndim == 3
+            and target_patch.shape[2] == 3
+            and target_patch.dtype == np.float32
+            and hasattr(astroloom_rs, "poisson_heal_donor_rs")
+        ):
+            hole_f32 = np.ascontiguousarray((alpha > 0.02).astype(np.float32))
+            healed_patch = astroloom_rs.poisson_heal_donor_rs(
+                np.ascontiguousarray(target_patch, dtype=np.float32),
+                np.ascontiguousarray(source_patch, dtype=np.float32),
+                hole_f32,
+                120,
+            )
+        else:
+            outside = (alpha < 0.02).astype(np.float32)
+            diff = (target_patch - source_patch) * (outside[..., np.newaxis] if target_patch.ndim == 3 else outside)
 
-        sigma = max(1.0, float(r_px * 0.6))
-        ksize = int(math.ceil(sigma * 4.0)) | 1
+            sigma = max(1.0, float(r_px * 0.6))
+            ksize = int(math.ceil(sigma * 4.0)) | 1
 
-        bd = cv2.GaussianBlur(diff, (ksize, ksize), sigma)
-        bm = cv2.GaussianBlur(outside, (ksize, ksize), sigma)
-        if target_patch.ndim == 3:
-            bm = bm[..., np.newaxis]
+            bd = cv2.GaussianBlur(diff, (ksize, ksize), sigma)
+            bm = cv2.GaussianBlur(outside, (ksize, ksize), sigma)
+            if target_patch.ndim == 3:
+                bm = bm[..., np.newaxis]
 
-        low_tone = bd / np.maximum(bm, 1e-4)
-        healed_patch = np.clip(source_patch + low_tone, 0.0, 1.0 if img.dtype == np.float32 else 255.0)
+            low_tone = bd / np.maximum(bm, 1e-4)
+            healed_patch = np.clip(source_patch + low_tone, 0.0, 1.0 if img.dtype == np.float32 else 255.0)
 
         if target_patch.ndim == 3 and alpha.ndim == 2:
             a3 = alpha[..., np.newaxis]
@@ -400,7 +425,28 @@ def heal_single_spot(
         out[y0:y1, x0:x1] = target_patch * (1.0 - a3) + healed_patch * a3
         return out
 
-    # Fallback inpaint via Telea on 8-bit representation
+    # Non-local PatchMatch + Poisson membrane inpainting in 32-bit float (preserves shot-noise grain)
+    if (
+        HAS_RUST_DUST
+        and target_patch.ndim == 3
+        and target_patch.shape[2] == 3
+        and target_patch.dtype == np.float32
+        and hasattr(astroloom_rs, "inpaint_nonlocal_poisson_rs")
+    ):
+        hole_f32 = np.ascontiguousarray((alpha > 0.05).astype(np.float32))
+        search_r = max(24, min(64, int(round(r_px * 2.5))))
+        healed_f32 = astroloom_rs.inpaint_nonlocal_poisson_rs(
+            np.ascontiguousarray(target_patch, dtype=np.float32),
+            hole_f32,
+            4,
+            search_r,
+            120,
+        )
+        a3 = alpha[..., np.newaxis]
+        out[y0:y1, x0:x1] = target_patch * (1.0 - a3) + healed_f32 * a3
+        return out
+
+    # Fallback inpaint via Telea on 8-bit representation (2D / uint8 / non-Rust)
     hole_mask = (alpha > 0.05).astype(np.uint8) * 255
     if img.ndim == 3:
         # Process each channel or uint8 conversion
@@ -437,6 +483,77 @@ def apply_dust_healing(
         except Exception:
             pass
     return out
+
+
+def inpaint_mask_nonlocal(
+    img: np.ndarray,
+    hole_mask: np.ndarray,
+    patch_radius: int = 4,
+    search_radius: int = 48,
+    poisson_iters: int = 120,
+) -> np.ndarray:
+    """Inpaint arbitrary binary/float masks (dust, satellite trails, cosmic rays) in 32-bit float.
+
+    Uses Rust PatchMatch non-local exemplar synthesis + Red-Black SOR Poisson membrane
+    to preserve natural sky shot-noise grain and seamless background gradients.
+    """
+    if img is None or hole_mask is None:
+        return img
+    mask_f32 = np.ascontiguousarray(hole_mask, dtype=np.float32)
+    if not np.any(mask_f32 > 0.5):
+        return img.copy()
+
+    if (
+        HAS_RUST_DUST
+        and img.ndim == 3
+        and img.shape[2] == 3
+        and hasattr(astroloom_rs, "inpaint_nonlocal_poisson_rs")
+    ):
+        img_f32 = np.ascontiguousarray(img, dtype=np.float32)
+        return astroloom_rs.inpaint_nonlocal_poisson_rs(
+            img_f32,
+            mask_f32,
+            int(patch_radius),
+            int(search_radius),
+            int(poisson_iters),
+        )
+
+    # Fallback to OpenCV Telea for 2D / non-Rust environments
+    mask_u8 = (mask_f32 > 0.5).astype(np.uint8) * 255
+    img_u8 = np.clip(np.asarray(img, dtype=np.float32) * 255.0, 0, 255).astype(np.uint8)
+    healed_u8 = cv2.inpaint(img_u8, mask_u8, max(3, int(patch_radius)), cv2.INPAINT_TELEA)
+    return healed_u8.astype(np.float32) / 255.0
+
+
+def apply_rank_filter_fenwick(
+    img: np.ndarray,
+    radius: int = 5,
+    percentile: float = 0.5,
+    shape: str = "disc",
+) -> np.ndarray:
+    """Apply O(r log B) Fenwick-tree bounded order-statistic rank filter in 32-bit float.
+
+    Supports 'disc', 'square', and 'diamond' footprints up to radius 250 and arbitrary
+    percentiles in [0.0, 1.0] (e.g. 0.05 background floor, 0.20 star reduction, 0.50 median).
+    """
+    if img is None:
+        return img
+    if HAS_RUST_DUST and hasattr(astroloom_rs, "rank_filter_fenwick_2d_rs"):
+        if img.ndim == 2:
+            return astroloom_rs.rank_filter_fenwick_2d_rs(
+                np.ascontiguousarray(img, dtype=np.float32),
+                int(radius),
+                float(percentile),
+                str(shape),
+            )
+        if img.ndim == 3 and img.shape[2] == 3:
+            return astroloom_rs.rank_filter_fenwick_rgb_rs(
+                np.ascontiguousarray(img, dtype=np.float32),
+                int(radius),
+                float(percentile),
+                str(shape),
+            )
+    raise RuntimeError("Fenwick rank filter requires the compiled astroloom_rs extension (2D or RGB float32).")
 
 
 def visualize_dust_spots(

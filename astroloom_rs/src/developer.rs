@@ -1642,6 +1642,23 @@ pub fn eval_developer_proxy_fused_rs<'py>(
 
         let amt_scnr = scnr_amount.clamp(0.0, 1.0);
         let amt_unpurple = unpurple_amount.clamp(0.0, 1.0);
+        let has_wb = (temp_val.abs() > 1e-5) || (tint_val.abs() > 1e-5);
+        let mtf_params = mtf_mid.map(|m_param| {
+            (
+                m_param.clamp(0.0001, 0.9999),
+                1.0 / (1.0 - mtf_bp).max(1e-6),
+            )
+        });
+        let contrast_lut: Option<[f32; 512]> = if contrast.abs() > 1e-4 {
+            let mut lut = [0.0f32; 512];
+            for (i, slot) in lut.iter_mut().enumerate() {
+                let x = (i as f32) / 511.0;
+                *slot = adjust_contrast_val(x, contrast, contrast_pivot).clamp(0.0, 1.0);
+            }
+            Some(lut)
+        } else {
+            None
+        };
 
         buf.par_chunks_mut(w * 3).enumerate().for_each(|(y, row_slice)| {
             for x in 0..w {
@@ -1650,7 +1667,7 @@ pub fn eval_developer_proxy_fused_rs<'py>(
                 let mut b = unsafe { *img.uget((y, x, 2)) }.clamp(0.0, 1.0);
 
                 // 1. Balance de blancos
-                if (temp_val.abs() > 1e-5) || (tint_val.abs() > 1e-5) {
+                if has_wb {
                     r = (r * r_gain).clamp(0.0, 1.0);
                     g = (g * g_gain).clamp(0.0, 1.0);
                     b = (b * b_gain).clamp(0.0, 1.0);
@@ -1695,12 +1712,10 @@ pub fn eval_developer_proxy_fused_rs<'py>(
                 }
 
                 // 5. Estirado MTF (si está activo)
-                if let Some(m_param) = mtf_mid {
-                    let m_clamped = m_param.clamp(0.0001, 0.9999);
-                    let denom_norm = (1.0 - mtf_bp).max(1e-6);
-                    let r_norm = ((r - mtf_bp) / denom_norm).clamp(0.0, 1.0);
-                    let g_norm = ((g - mtf_bp) / denom_norm).clamp(0.0, 1.0);
-                    let b_norm = ((b - mtf_bp) / denom_norm).clamp(0.0, 1.0);
+                if let Some((m_clamped, inv_denom_norm)) = mtf_params {
+                    let r_norm = ((r - mtf_bp) * inv_denom_norm).clamp(0.0, 1.0);
+                    let g_norm = ((g - mtf_bp) * inv_denom_norm).clamp(0.0, 1.0);
+                    let b_norm = ((b - mtf_bp) * inv_denom_norm).clamp(0.0, 1.0);
 
                     #[inline(always)]
                     fn mtf(v: f32, m: f32) -> f32 {
@@ -1713,11 +1728,11 @@ pub fn eval_developer_proxy_fused_rs<'py>(
                     b = mtf(b_norm, m_clamped).clamp(0.0, 1.0);
                 }
 
-                // 6. Contraste
-                if contrast.abs() > 1e-4 {
-                    r = adjust_contrast_val(r, contrast, contrast_pivot).clamp(0.0, 1.0);
-                    g = adjust_contrast_val(g, contrast, contrast_pivot).clamp(0.0, 1.0);
-                    b = adjust_contrast_val(b, contrast, contrast_pivot).clamp(0.0, 1.0);
+                // 6. Contraste (LUT precalculada para evitar 9x exp() por píxel)
+                if let Some(ref lut) = contrast_lut {
+                    r = eval_lut_linear(lut, r);
+                    g = eval_lut_linear(lut, g);
+                    b = eval_lut_linear(lut, b);
                 }
 
                 let idx = x * 3;

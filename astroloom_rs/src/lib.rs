@@ -9,11 +9,13 @@ pub mod fits_io;
 pub mod gpu;
 pub mod lens_correction;
 pub mod meteors;
+pub mod nonlocal;
 pub mod panorama;
 pub mod photometry;
 pub mod plate_solver;
 pub mod project_codec;
 pub mod psd_writer;
+pub mod rank;
 pub mod renderer;
 pub mod scratch;
 pub mod spatial_filters;
@@ -196,6 +198,12 @@ fn astroloom_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(gpu::atrous_wavelets_enhance_wgpu_rs, m)?)?;
     m.add_function(wrap_pyfunction!(gpu::astro_denoise_wgpu_rs, m)?)?;
     m.add_class::<gpu::WgpuSessionRs>()?;
+
+    // 20. Inpainting No-Local + Membrana Poisson y Rank Filter Fenwick (core/dust.py)
+    m.add_function(wrap_pyfunction!(nonlocal::poisson_heal_donor_rs, m)?)?;
+    m.add_function(wrap_pyfunction!(nonlocal::inpaint_nonlocal_poisson_rs, m)?)?;
+    m.add_function(wrap_pyfunction!(rank::rank_filter_fenwick_2d_rs, m)?)?;
+    m.add_function(wrap_pyfunction!(rank::rank_filter_fenwick_rgb_rs, m)?)?;
 
     Ok(())
 }
