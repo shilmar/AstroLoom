@@ -4,7 +4,7 @@
 
 **Suite integral de posprocesado para astrofotografía de paisaje, cielo profundo y eventos astronómicos**
 
-[![Version](https://img.shields.io/badge/version-v0.21.0-blue.svg)](https://github.com/shilmar/AstroLoom/releases)
+[![Version](https://img.shields.io/badge/version-v0.21.1-blue.svg)](https://github.com/shilmar/AstroLoom/releases)
 [![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12%20%7C%203.13-blue)](https://www.python.org/)
 [![Rust](https://img.shields.io/badge/rust-2021%20edition-orange.svg)](https://www.rust-lang.org/)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-lightgrey.svg)]()
@@ -52,12 +52,12 @@ Su arquitectura híbrida combina una interfaz reactiva en **Python (`PySide6`)**
 
 ---
 
-## Novedades de la versión v0.21.0
+## Novedades de la versión v0.21.1
 
-- **Aceleración GPU `wgpu` y Pool de VRAM Reciclado**: Backend de cómputo GPU en Rust (Vulkan / DX12 / Metal) para *Astro Denoise*, ondículas à-trous, claridad, deconvolución RL y cadena de *scrubbing* residente en GPU con conmutación automática a CPU Rayon.
-- **Gestión inteligente de RAM y máscaras CoW**: Semáforo `WorkGate` en Apilador y Meteoros, `SpillBufferCache` con compresión LZ4 (sin volcado a disco en borradores/previsualizaciones) y máscaras dispersas `TiledMask256Rs` *Copy-on-Write*.
-- **Fluidez y paridad en el Revelador**: Planificador `JobPool` por slot sin acumulación de cola, claridad equivariante en log-luminancia, paridad tonal exacta en Zoom 1:1 y soporte de máscaras opcionales en la capa de Estrellas (con exportación PSD).
-- **Flujo de importación y Auto-MTF mejorados**: Omisión automática del estirado MTF al importar imágenes ya estiradas desde otros módulos y exclusión de bordes negros en el cálculo de mediana para panorámicas sin recortar.
+- **Revelador 32-bit float completo y GPU `wgpu` paginado (65+ MP)**: Curvas RGB de 4096 muestras `f32` sin *banding*, pool `scratch::Buf` (`-65%` *page faults*), cálculo de estadísticas de Zoom 1:1 en segundo plano, cadena residente `WgpuSessionRs` con *Prefix Reuse* en VRAM (`2.0×` más rápida en *scrubbing*), exportación paginada `Rgba32Float` para sensores de 65+ MP (`~58 MP/s`), compositor de capas + *Blend If* en WGSL y teselas Zoom 1:1 en GPU (`~4×` más rápidas).
+- **Claridad Guiada (Sin Halos), Textura Fina y *Blend If***: Descomposición multi-escala $\log_2(Y)$ en 4 bandas guiadas (`Claridad (Sin Halos)`) y 6 sigmas (`Textura Fina`) en CPU Rust y GPU WGSL, fusión condicional *Blend If* (`Gris / R / G / B`) en capas y ajustes condicionales de capa visibles también en la capa *Starless*.
+- **Inpainting No-Local + Poisson 32-bit y Rank Filter Fenwick**: Nuevo motor en Rust (`nonlocal.rs` y `rank.rs`) para eliminar motas de polvo y trazas preservando el grano natural del cielo (`~93–101%` del grano real frente a Telea 8-bit) y filtro de orden estadístico $O(r\log B)$ en vecindarios `disc`/`square`/`diamond`.
+- **Caché Zoom 1:1 estable con capas de pincel**: Corrección de la clave de subcompuesto para reutilizar la caché de teselas al reentrar en zonas 1:1 sin invalidaciones espurias.
 
 Para ver el historial completo de cambios, consulta [CHANGELOG.md](CHANGELOG.md).
 

@@ -3,6 +3,32 @@
 Todas las novedades, mejoras y correcciones notables de **AstroLoom** (anteriormente *Apilator*) se documentan en este archivo.
 El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/) y este proyecto se adhiere a [Semantic Versioning](https://semver.org/lang/es/).
 
+## [0.21.1] - 2026-12-05
+
+### Añadido
+* **Motor GPU `wgpu` Paginado `Rgba32Float`, *Prefix Reuse*, Compositor de Capas y Teselas Zoom 1:1 (`astroloom_rs/src/gpu/`, `core/mask_layers.py`, `gui/developer/`):**
+  - Añadido `PagedGpuSurface` (`paging.rs`) con texturas `Rgba32Float` paginadas bajo desalojo LRU y proxy global para exportaciones de 65+ MP (`~58.5 MP/s`) sin superar `max_storage_buffer_binding_size`.
+  - Añadido `PrefixCache` de 3 etapas en VRAM (`prefix_cache.rs`) para reutilizar etapas previas al mover deslizadores de detalle tardío (`~2.0×` más rápido).
+  - Añadido compositor de capas y *Blend If* en WGSL (`compose_layers.wgsl`, paridad `MAE = 0.000000`) y ruta thread-safe de teselas Zoom 1:1 en GPU (`render_tile_u8`, `~4.0×` más rápida que CPU).
+* **Claridad Guiada Multi-escala, Textura Fina en $\log_2(Y)$ y *Blend If* (`astroloom_rs/src/spatial_filters.rs`, `blend.rs`, `gpu/shaders/sharpen_and_fx.wgsl`, `gui/widgets/mask_layers_widget.py`):**
+  - Implementada `Claridad (Sin Halos)` (4 bandas guiadas en $\log_2 Y$ con *Guided Upsampling* $O(1)$) y `Textura Fina` (6 sigmas Gaussianas) en CPU Rust y GPU WGSL, con soporte en panel global y capas locales (incluida la capa *Starless*).
+  - Añadido *Blend If* (fusión condicional por `Gris / R / G / B` en *Esta capa* y *Capa subyacente* con difuminado dividido).
+* **Inpainting No-Local + Membrana de Poisson 32-bit y Fenwick Rank Filter (`astroloom_rs/src/nonlocal.rs`, `rank.rs`, `core/dust.py`):**
+  - Añadido `poisson_heal_donor_rs`, `inpaint_nonlocal_poisson_rs` e `inpaint_mask_nonlocal` para eliminar motas de polvo y trazas preservando el grano natural del cielo en `f32`.
+  - Añadido `apply_rank_filter_fenwick` (`Fenwick4096`, vecindarios `disc`/`square`/`diamond` hasta radio 250, complejidad $O(r\log B)$).
+* **Pool de Memoria `scratch::Buf` y Cuantiles GPU sin Readback (`astroloom_rs/src/scratch.rs`, `quantile.wgsl`, `stacking.rs`):**
+  - Añadido pool reciclado de 512 MiB con liberación automática tras 2 s de inactividad (`-65%` *page faults*), `percentile_kernel` $O(N)$ con `select_nth_unstable_by` e histograma GPU de 4096 bins (`quantile.wgsl`).
+
+### Modificado
+* **Curvas RGB `f32` de 4096 Muestras y Desbloqueo de `TileContext` (`astroloom_rs/src/developer.rs`, `gui/widgets/curve_widget.py`, `gui/developer/render_engine.py`, `tile_engine.py`):**
+  - Elevada la LUT de curvas RGB a 4096 muestras `f32` (`4.4–5.0×` más rápida, sin *banding* en sombras profundas) y diferido `_build_tile_context` fuera del hilo UI Qt (`29.3 ms → 0.22 ms`).
+* **Sincronización de Versión (`v0.21.1`):**
+  - Actualizada la versión a `0.21.1` en `core/__init__.py`, `astroloom_rs` (`Cargo.toml`, `Cargo.lock`, `pyproject.toml`), `packaging/AstroLoom.iss` y documentación.
+
+### Corregido
+* **Caché de Teselas Zoom 1:1 con Capas de Pincel (`core/mask_layers.py`):**
+  - Estabilizada la clave de subcompuesto con `(has_brush_mask, brush_mask_shape, brush_mask_version)` y auto-incremento en `_BrushMaskDescriptor.__set__`, evitando invalidaciones espurias al reentrar en una misma zona a Zoom 1:1.
+
 ## [0.21.0] - 2026-12-04
 
 ### Añadido
