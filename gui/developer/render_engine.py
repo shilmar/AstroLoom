@@ -1679,7 +1679,11 @@ class RenderMixin:
             return tuple(RenderMixin._freeze_for_key(v) for v in val)
         return val
 
-    def _build_tile_context(self) -> Optional[TileContext]:
+    def _on_tile_global_stats_ready(self, stats_key: Any, global_stats: Dict[str, float]) -> None:
+        self._cached_global_stats_key = stats_key
+        self._cached_global_stats = global_stats
+
+    def _build_tile_context(self, defer_stats: bool = False) -> Optional[TileContext]:
         """Construye una instantánea inmutable y thread-safe para evaluar teselas 512x512 en segundo plano."""
         if self.image_32bit is None:
             return None
@@ -1800,23 +1804,29 @@ class RenderMixin:
             starless_params["multiescala_fondo"],
             getattr(state, 'ond_bg_val', 0),
         )
+        stats_job = None
         if getattr(self, '_cached_global_stats_key', None) == stats_key and getattr(self, '_cached_global_stats', None) is not None:
             global_stats = self._cached_global_stats
         else:
-            global_stats = compute_global_pipeline_stats(
-                preview_img=getattr(self, 'proxy_starless', None) if getattr(self, 'proxy_starless', None) is not None else getattr(self, 'preview_proxy', None),
-                preview_mask=getattr(self, 'proxy_mask', None),
-                preview_stretched=getattr(self, '_cached_base_stretched', None),
-                full_shape=(h_f, w_f),
-                state=state,
-                starless_params=starless_params,
-                preview_pre_contrast=cached_pre_contrast,
-                curve_luts=curve_luts,
-                preview_pre_deconv=cached_pre_deconv,
-                has_starless=(self.image_starless is not None),
-            )
-            self._cached_global_stats_key = stats_key
-            self._cached_global_stats = global_stats
+            stats_kwargs = {
+                "preview_img": getattr(self, 'proxy_starless', None) if getattr(self, 'proxy_starless', None) is not None else getattr(self, 'preview_proxy', None),
+                "preview_mask": getattr(self, 'proxy_mask', None),
+                "preview_stretched": getattr(self, '_cached_base_stretched', None),
+                "full_shape": (h_f, w_f),
+                "state": state,
+                "starless_params": starless_params,
+                "preview_pre_contrast": cached_pre_contrast,
+                "curve_luts": curve_luts,
+                "preview_pre_deconv": cached_pre_deconv,
+                "has_starless": (self.image_starless is not None),
+            }
+            if defer_stats:
+                global_stats = {}
+                stats_job = {"stats_key": stats_key, "kwargs": stats_kwargs}
+            else:
+                global_stats = compute_global_pipeline_stats(**stats_kwargs)
+                self._cached_global_stats_key = stats_key
+                self._cached_global_stats = global_stats
 
         psf_kernel = self._get_current_deconv_psf() if hasattr(self, '_get_current_deconv_psf') else None
         pad_margin = compute_tile_pad_margin(state, starless_params, mask_layers=mask_layers, full_shape=(h_f, w_f))
@@ -1972,6 +1982,8 @@ class RenderMixin:
                 getattr(self, '_is_scrubbing_layer_slider', False)
                 or getattr(self, '_is_scrubbing_heavy_slider', False)
             ),
+            stats_job=stats_job,
+            stats_callback=(self._on_tile_global_stats_ready if stats_job is not None else None),
         )
 
     def _request_zoom_100_draft_scrub(self) -> None:
@@ -2103,7 +2115,7 @@ class RenderMixin:
             return
 
         self._deferred_zoom_tile_request = False
-        ctx = self._build_tile_context()
+        ctx = self._build_tile_context(defer_stats=True)
         if ctx is None:
             return
         h_f, w_f = self.image_32bit.shape[:2]

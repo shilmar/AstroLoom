@@ -110,6 +110,15 @@ pub struct RlParams {
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
+pub struct QuantileParams {
+    pub w: u32,
+    pub h: u32,
+    pub stride: u32,
+    pub quantile: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
 pub struct DenoiseParams {
     pub w: u32,
     pub h: u32,
@@ -183,6 +192,10 @@ pub struct ComputeEngine {
     denoise_gfh_ab_pipe: ComputePipeline,
     denoise_gfq_pipe: ComputePipeline,
     denoise_recon_pipe: ComputePipeline,
+
+    quantile_bgl: BindGroupLayout,
+    quantile_hist_pipe: ComputePipeline,
+    quantile_resolve_pipe: ComputePipeline,
 
     resident_images: Mutex<HashMap<u64, ResidentImage>>,
     next_image_id: Mutex<u64>,
@@ -458,6 +471,41 @@ impl ComputeEngine {
         let denoise_gfq_pipe = mk_dn("gf_v_q");
         let denoise_recon_pipe = mk_dn("reconstruct_rgb");
 
+        // 7. GPU Quantile (4096-bin histogram + prefix select without CPU readback)
+        let quantile_shader = ctx.device.create_shader_module(ShaderModuleDescriptor {
+            label: Some("quantile.wgsl"),
+            source: ShaderSource::Wgsl(include_str!("shaders/quantile.wgsl").into()),
+        });
+        let quantile_bgl = ctx.device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: Some("quantile_bgl"),
+            entries: &[
+                uniform_entry(0),
+                storage_entry(1, true),
+                storage_entry(2, false),
+            ],
+        });
+        let quantile_pl = ctx.device.create_pipeline_layout(&PipelineLayoutDescriptor {
+            label: Some("quantile_pl"),
+            bind_group_layouts: &[&quantile_bgl],
+            push_constant_ranges: &[],
+        });
+        let quantile_hist_pipe = ctx.device.create_compute_pipeline(&ComputePipelineDescriptor {
+            label: Some("hist_sample_2d"),
+            layout: Some(&quantile_pl),
+            module: &quantile_shader,
+            entry_point: "hist_sample_2d",
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let quantile_resolve_pipe = ctx.device.create_compute_pipeline(&ComputePipelineDescriptor {
+            label: Some("resolve_quantile"),
+            layout: Some(&quantile_pl),
+            module: &quantile_shader,
+            entry_point: "resolve_quantile",
+            compilation_options: Default::default(),
+            cache: None,
+        });
+
         Ok(Self {
             ctx,
             pool,
@@ -496,6 +544,9 @@ impl ComputeEngine {
             denoise_gfh_ab_pipe,
             denoise_gfq_pipe,
             denoise_recon_pipe,
+            quantile_bgl,
+            quantile_hist_pipe,
+            quantile_resolve_pipe,
             resident_images: Mutex::new(HashMap::new()),
             next_image_id: Mutex::new(1),
         })
@@ -1054,7 +1105,54 @@ impl ComputeEngine {
         }
 
         if reduccion_fondo > 1e-4 {
-            let pedestal = global_pedestal.unwrap_or(0.05);
+            let mut ped_buf_opt: Option<PooledBuffer> = None;
+            let (pedestal, apply_bg_mode) = if let Some(gp) = global_pedestal {
+                (gp, 1u32)
+            } else {
+                let hist_bytes = (4098 * std::mem::size_of::<u32>()) as u64;
+                let hist_buf = self.alloc_storage(
+                    hist_bytes,
+                    BufferUsages::STORAGE | BufferUsages::COPY_DST | BufferUsages::COPY_SRC,
+                    "atrous_qhist",
+                );
+                encoder.clear_buffer(hist_buf.buffer(), 0, Some(hist_bytes));
+                let stride = 4usize;
+                let q_params = QuantileParams {
+                    w: w as u32,
+                    h: h as u32,
+                    stride: stride as u32,
+                    quantile: 0.05,
+                };
+                let u_q = self.make_uniform(&q_params, "atrous_uq");
+                let bg_q = self.ctx.device.create_bind_group(&BindGroupDescriptor {
+                    label: Some("atrous_bg_q"),
+                    layout: &self.quantile_bgl,
+                    entries: &[
+                        BindGroupEntry { binding: 0, resource: u_q.buffer().as_entire_binding() },
+                        BindGroupEntry { binding: 1, resource: cur.buffer().as_entire_binding() },
+                        BindGroupEntry { binding: 2, resource: hist_buf.buffer().as_entire_binding() },
+                    ],
+                });
+                let sw = (w + stride - 1) / stride;
+                let sh = (h + stride - 1) / stride;
+                {
+                    let mut qpass = encoder.begin_compute_pass(&ComputePassDescriptor {
+                        label: Some("atrous_quantile_pass"),
+                        timestamp_writes: None,
+                    });
+                    qpass.set_pipeline(&self.quantile_hist_pipe);
+                    qpass.set_bind_group(0, &bg_q, &[]);
+                    qpass.dispatch_workgroups(Self::wg_dim(sw), Self::wg_dim(sh), 1);
+
+                    qpass.set_pipeline(&self.quantile_resolve_pipe);
+                    qpass.set_bind_group(0, &bg_q, &[]);
+                    qpass.dispatch_workgroups(1, 1, 1);
+                }
+                keep_alive.push(u_q);
+                ped_buf_opt = Some(hist_buf);
+                (0.0f32, 2u32)
+            };
+
             let p_bg = AtrousParams {
                 w: w as u32,
                 h: h as u32,
@@ -1063,7 +1161,7 @@ impl ComputeEngine {
                 w_delta: 0.0,
                 bg_scale: reduccion_fondo * 0.5,
                 pedestal,
-                apply_bg: 1,
+                apply_bg: apply_bg_mode,
             };
             let u_bg = self.make_uniform(&p_bg, "atrous_ubg");
             let bg_red = self.ctx.device.create_bind_group(&BindGroupDescriptor {
@@ -1073,7 +1171,14 @@ impl ComputeEngine {
                     BindGroupEntry { binding: 0, resource: u_bg.buffer().as_entire_binding() },
                     BindGroupEntry { binding: 1, resource: cur.buffer().as_entire_binding() },
                     BindGroupEntry { binding: 2, resource: self.dummy_ro_a.as_entire_binding() },
-                    BindGroupEntry { binding: 3, resource: self.dummy_ro_b.as_entire_binding() },
+                    BindGroupEntry {
+                        binding: 3,
+                        resource: ped_buf_opt
+                            .as_ref()
+                            .map(|b| b.buffer())
+                            .unwrap_or(&self.dummy_ro_b)
+                            .as_entire_binding(),
+                    },
                     BindGroupEntry { binding: 4, resource: self.dummy_rw.as_entire_binding() },
                     BindGroupEntry { binding: 5, resource: delta.buffer().as_entire_binding() },
                 ],
@@ -1086,6 +1191,9 @@ impl ComputeEngine {
             pass.set_bind_group(0, &bg_red, &[]);
             pass.dispatch_workgroups(wg_x, wg_y, 1);
             keep_alive.push(u_bg);
+            if let Some(pb) = ped_buf_opt {
+                keep_alive.push(pb);
+            }
         }
 
         let u_rec = self.make_uniform(&p0, "atrous_urec");

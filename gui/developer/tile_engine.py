@@ -182,6 +182,8 @@ class TileContext:
     stretch_key: Any = None
     graded_key: Any = None
     is_scrubbing: bool = False
+    stats_job: Optional[Dict[str, Any]] = None
+    stats_callback: Optional[Callable[[Any, Dict[str, float]], None]] = None
 
 
 def compute_tile_pad_margin(
@@ -984,6 +986,35 @@ class TileGridEngine:
 
 class _TileWorkerSignals(QObject):
     tile_done = Signal(int, int, int, object, bool)  # (gen_id, tx, ty, tile_u8, is_prefetch)
+    stats_done = Signal(int, object, object)  # (gen_id, stats_key, global_stats)
+
+
+class _StatsPrepWorker(QRunnable):
+    def __init__(
+        self,
+        gen_id: int,
+        stats_job: Dict[str, Any],
+        abort_check: Callable[[], bool],
+        signals: _TileWorkerSignals,
+    ):
+        super().__init__()
+        self.setAutoDelete(True)
+        self.gen_id = gen_id
+        self.stats_job = stats_job
+        self.abort_check = abort_check
+        self.signals = signals
+
+    def run(self) -> None:
+        if self.abort_check():
+            return
+        try:
+            gstats = compute_global_pipeline_stats(**self.stats_job["kwargs"])
+            if not self.abort_check():
+                self.signals.stats_done.emit(self.gen_id, self.stats_job["stats_key"], gstats)
+        except Exception as exc:
+            if not self.abort_check():
+                logger.error(f"Error computing global tile stats: {exc}", exc_info=True)
+                self.signals.stats_done.emit(self.gen_id, self.stats_job["stats_key"], {})
 
 
 class _TileWorker(QRunnable):
@@ -1063,6 +1094,7 @@ class AsyncTileManager(QObject):
         # the sender before Qt delivers queued cross-thread tile_done signals.
         self._worker_signals = _TileWorkerSignals(self)
         self._worker_signals.tile_done.connect(self._on_tile_done, Qt.QueuedConnection)
+        self._worker_signals.stats_done.connect(self._on_stats_done, Qt.QueuedConnection)
 
         self._gen_id: int = 0
         self._active_ctx: Optional[TileContext] = None
@@ -1173,6 +1205,25 @@ class AsyncTileManager(QObject):
             self._prefetch_timer.start()
             return gen
 
+        if ctx.stats_job is not None:
+            prep = _StatsPrepWorker(
+                gen_id=gen,
+                stats_job=ctx.stats_job,
+                abort_check=lambda g=gen: self._gen_id != g,
+                signals=self._worker_signals,
+            )
+            self.thread_pool.start(prep)
+            return gen
+
+        self._dispatch_missing_tiles(gen, ctx, missing)
+        return gen
+
+    def _dispatch_missing_tiles(
+        self,
+        gen: int,
+        ctx: TileContext,
+        missing: Any,
+    ) -> None:
         ts = self.engine.tile_size
         for tx, ty in missing:
             worker = _TileWorker(
@@ -1188,7 +1239,17 @@ class AsyncTileManager(QObject):
             )
             self.thread_pool.start(worker)
 
-        return gen
+    def _on_stats_done(self, gen_id: int, stats_key: Any, global_stats: Dict[str, float]) -> None:
+        if self._active_ctx is None or gen_id != self._gen_id:
+            return
+        self._active_ctx.global_stats = global_stats
+        self._active_ctx.stats_job = None
+        if self._active_ctx.stats_callback is not None:
+            self._active_ctx.stats_callback(stats_key, global_stats)
+        if not self._pending_visible:
+            return
+        missing_ordered = [c for c in self._active_visible if c in self._pending_visible]
+        self._dispatch_missing_tiles(gen_id, self._active_ctx, missing_ordered)
 
     def _on_tile_done(self, gen_id: int, tx: int, ty: int, tile_u8: np.ndarray, is_prefetch: bool) -> None:
         if self._active_ctx is None:
