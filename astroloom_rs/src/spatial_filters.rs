@@ -1,3 +1,4 @@
+use crate::scratch;
 use numpy::ndarray::{Array2, Array3, ArrayD, IxDyn};
 use numpy::{IntoPyArray, PyArray2, PyArray3, PyArrayDyn, PyReadonlyArray2, PyReadonlyArray3, PyReadonlyArrayDyn, PyReadwriteArray3};
 use pyo3::prelude::*;
@@ -210,8 +211,8 @@ pub fn suppress_cmos_banding_rs<'py>(
         let total = h * w * c;
         let mut out = vec![0.0f32; total];
 
-        let mask_flat: Option<Vec<f32>> = mask_opt.map(|m| {
-            let mut mf = vec![0.0f32; h * w];
+        let mask_flat: Option<scratch::Buf<f32>> = mask_opt.map(|m| {
+            let mut mf = scratch::take::<f32>(h * w);
             mf.par_chunks_mut(w).enumerate().for_each(|(y, row_out)| {
                 for x in 0..w {
                     row_out[x] = unsafe { *m.uget((y, x)) };
@@ -222,7 +223,7 @@ pub fn suppress_cmos_banding_rs<'py>(
 
         // Copy channel by channel and process
         for ch in 0..c {
-            let mut ch_data = vec![0.0f32; h * w];
+            let mut ch_data = scratch::take::<f32>(h * w);
             ch_data.par_chunks_mut(w).enumerate().for_each(|(y, row_out)| {
                 for x in 0..w {
                     let val = if is_2d {
@@ -249,14 +250,14 @@ pub fn suppress_cmos_banding_rs<'py>(
 
             if dir_lower == "vertical" || dir_lower == "both" {
                 // Transpose in parallel to apply row suppression on columns
-                let mut transposed = vec![0.0f32; w * h];
+                let mut transposed = scratch::take::<f32>(w * h);
                 transposed.par_chunks_mut(h).enumerate().for_each(|(x, col)| {
                     for y in 0..h {
                         col[y] = unsafe { *ch_data.get_unchecked(y * w + x) };
                     }
                 });
-                let mask_transposed: Option<Vec<f32>> = mask_flat.as_ref().map(|mf| {
-                    let mut mt = vec![0.0f32; w * h];
+                let mask_transposed: Option<scratch::Buf<f32>> = mask_flat.as_ref().map(|mf| {
+                    let mut mt = scratch::take::<f32>(w * h);
                     mt.par_chunks_mut(h).enumerate().for_each(|(x, col)| {
                         for y in 0..h {
                             col[y] = unsafe { *mf.get_unchecked(y * w + x) };
@@ -862,9 +863,9 @@ fn box_blur_v(src: &[f32], dst: &mut [f32], h: usize, w: usize, r: usize) {
 }
 
 /// Fast O(1) Gaussian approximation via 3-pass separable box blur.
-fn fast_gaussian_blur_2d(src: &[f32], h: usize, w: usize, sigma: f32) -> Vec<f32> {
+fn fast_gaussian_blur_2d(src: &[f32], h: usize, w: usize, sigma: f32) -> scratch::Buf<f32> {
     if sigma < 0.5 || h <= 1 || w <= 1 {
-        return src.to_vec();
+        return scratch::take_slice(src);
     }
     let n = 3.0f32;
     let w_ideal = ((12.0 * sigma * sigma / n) + 1.0).sqrt();
@@ -878,8 +879,8 @@ fn fast_gaussian_blur_2d(src: &[f32], h: usize, w: usize, sigma: f32) -> Vec<f32
         / (-4.0 * wl as f32 - 4.0);
     let m = m_ideal.round().clamp(0.0, n) as usize;
 
-    let mut cur = src.to_vec();
-    let mut tmp = vec![0.0f32; h * w];
+    let mut cur = scratch::take_slice(src);
+    let mut tmp = scratch::take::<f32>(h * w);
     for pass in 0..3 {
         let box_w = if pass < m { wl } else { wu };
         let r = box_w / 2;
@@ -917,7 +918,7 @@ pub fn atrous_wavelets_enhance_rs<'py>(
 
     let out_vec = py.allow_threads(|| {
         let npix = h * w;
-        let mut lum = vec![0.0f32; npix];
+        let mut lum = scratch::take::<f32>(npix);
         lum.par_chunks_exact_mut(w).enumerate().for_each(|(y, row)| {
             let base = y * w * c;
             for x in 0..w {
@@ -935,10 +936,10 @@ pub fn atrous_wavelets_enhance_rs<'py>(
             fuerza_estructura * 0.6,
         ];
 
-        let mut cur = lum.clone();
-        let mut tmp = vec![0.0f32; npix];
-        let mut next = vec![0.0f32; npix];
-        let mut delta = vec![0.0f32; npix];
+        let mut cur = scratch::take_slice(&lum);
+        let mut tmp = scratch::take::<f32>(npix);
+        let mut next = scratch::take::<f32>(npix);
+        let mut delta = scratch::take_zeroed::<f32>(npix);
 
         let step_mul = step_scale.max(1);
         for nivel in 0..5usize {
@@ -1050,7 +1051,7 @@ pub fn apply_clarity_rs<'py>(
 
     let out_vec = py.allow_threads(|| {
         let npix = h * w;
-        let mut lum = vec![0.0f32; npix];
+        let mut lum = scratch::take::<f32>(npix);
         lum.par_chunks_exact_mut(w).enumerate().for_each(|(y, row)| {
             let base = y * w * c;
             for x in 0..w {
@@ -1113,7 +1114,7 @@ pub fn compute_log_luma_detail_rs<'py>(
 
     let detail_vec = py.allow_threads(|| {
         let npix = h * w;
-        let mut log_l = vec![0.0f32; npix];
+        let mut log_l = scratch::take::<f32>(npix);
         log_l.par_chunks_exact_mut(w).enumerate().for_each(|(y, row)| {
             let base = y * w * c;
             for x in 0..w {
@@ -1246,7 +1247,7 @@ pub fn apply_dehaze_rs<'py>(
 
     let out_vec = py.allow_threads(|| {
         let npix = h * w;
-        let mut dark = vec![0.0f32; npix];
+        let mut dark = scratch::take::<f32>(npix);
         dark.par_chunks_exact_mut(w).enumerate().for_each(|(y, row)| {
             let base = y * w * c;
             for x in 0..w {
@@ -1417,23 +1418,23 @@ pub fn adjust_contrast_masked_rs<'py>(
 }
 
 /// Helper interno: filtro auto-guiado O(1) paralelo con Rayon.
-fn self_guided_filter_2d(src: &[f32], h: usize, w: usize, radius: usize, eps: f32) -> Vec<f32> {
+fn self_guided_filter_2d(src: &[f32], h: usize, w: usize, radius: usize, eps: f32) -> scratch::Buf<f32> {
     let npix = h * w;
     let r = radius.max(1);
     let epsilon = eps.max(1e-8);
-    let mut tmp = vec![0.0f32; npix];
+    let mut tmp = scratch::take::<f32>(npix);
 
     // 1. mean_I = box(I)
-    let mut mean_i = vec![0.0f32; npix];
+    let mut mean_i = scratch::take::<f32>(npix);
     box_blur_h(src, &mut tmp, h, w, r);
     box_blur_v(&tmp, &mut mean_i, h, w, r);
 
     // 2. mean_II = box(I * I)
-    let mut ii = vec![0.0f32; npix];
+    let mut ii = scratch::take::<f32>(npix);
     ii.par_iter_mut().zip(src.par_iter()).for_each(|(d, &v)| {
         *d = v * v;
     });
-    let mut mean_ii = vec![0.0f32; npix];
+    let mut mean_ii = scratch::take::<f32>(npix);
     box_blur_h(&ii, &mut tmp, h, w, r);
     box_blur_v(&tmp, &mut mean_ii, h, w, r);
 
@@ -1490,7 +1491,7 @@ pub fn self_guided_filter_rs<'py>(
     };
     let src: &[f32] = src_opt.unwrap_or_else(|| src_owned.as_deref().unwrap());
 
-    let out_vec = py.allow_threads(|| self_guided_filter_2d(src, h, w, radius, eps));
+    let out_vec = py.allow_threads(|| self_guided_filter_2d(src, h, w, radius, eps).into_vec());
 
     numpy::ndarray::Array2::from_shape_vec((h, w), out_vec)
         .unwrap()
@@ -1610,12 +1611,12 @@ pub fn manual_stretch_rs<'py>(
 }
 
 /// 7-tap separable Gaussian blur with sigma=1.5 for Sobel pre-smoothing.
-fn gaussian_blur_7x7_sigma15(src: &[f32], h: usize, w: usize) -> Vec<f32> {
+fn gaussian_blur_7x7_sigma15(src: &[f32], h: usize, w: usize) -> scratch::Buf<f32> {
     const K: [f32; 7] = [
         0.03663286, 0.11128075, 0.21674521, 0.27068236, 0.21674521, 0.11128075, 0.03663286,
     ];
     let npix = h * w;
-    let mut tmp = vec![0.0f32; npix];
+    let mut tmp = scratch::take::<f32>(npix);
     tmp.par_chunks_exact_mut(w).enumerate().for_each(|(y, out_row)| {
         let in_row = &src[y * w..(y + 1) * w];
         for x in 0..w {
@@ -1628,7 +1629,7 @@ fn gaussian_blur_7x7_sigma15(src: &[f32], h: usize, w: usize) -> Vec<f32> {
         }
     });
 
-    let mut out = vec![0.0f32; npix];
+    let mut out = scratch::take::<f32>(npix);
     out.par_chunks_exact_mut(w).enumerate().for_each(|(y, out_row)| {
         let yi = y as isize;
         let rows = [
@@ -1654,10 +1655,10 @@ fn gaussian_blur_7x7_sigma15(src: &[f32], h: usize, w: usize) -> Vec<f32> {
 }
 
 /// Fast area downsample by integer factor (2 or 4) for multiscale chroma smoothing.
-fn downsample_area_2d(src: &[f32], h: usize, w: usize, factor: usize) -> (Vec<f32>, usize, usize) {
+fn downsample_area_2d(src: &[f32], h: usize, w: usize, factor: usize) -> (scratch::Buf<f32>, usize, usize) {
     let sh = (h / factor).max(16).min(h);
     let sw = (w / factor).max(16).min(w);
-    let mut dst = vec![0.0f32; sh * sw];
+    let mut dst = scratch::take::<f32>(sh * sw);
     let sy_scale = h as f32 / sh as f32;
     let sx_scale = w as f32 / sw as f32;
     dst.par_chunks_exact_mut(sw).enumerate().for_each(|(sy, row)| {
@@ -1680,8 +1681,8 @@ fn downsample_area_2d(src: &[f32], h: usize, w: usize, factor: usize) -> (Vec<f3
 }
 
 /// Fast bilinear upsample back to (h, w).
-fn upsample_bilinear_2d(src: &[f32], sh: usize, sw: usize, h: usize, w: usize) -> Vec<f32> {
-    let mut dst = vec![0.0f32; h * w];
+fn upsample_bilinear_2d(src: &[f32], sh: usize, sw: usize, h: usize, w: usize) -> scratch::Buf<f32> {
+    let mut dst = scratch::take::<f32>(h * w);
     let y_scale = sh as f32 / h as f32;
     let x_scale = sw as f32 / w as f32;
     let max_sy = (sh - 1) as f32;
@@ -1739,9 +1740,9 @@ pub fn astro_denoise_rs<'py>(
         let do_luma = strength > 1e-4;
 
         // 1. RGB -> Y, Cr, Cb (BT.601 exact reversible coefficients)
-        let mut y_ch = vec![0.0f32; npix];
-        let mut cr_ch = vec![0.0f32; npix];
-        let mut cb_ch = vec![0.0f32; npix];
+        let mut y_ch = scratch::take::<f32>(npix);
+        let mut cr_ch = scratch::take::<f32>(npix);
+        let mut cb_ch = scratch::take::<f32>(npix);
 
         y_ch.par_chunks_exact_mut(w)
             .zip(cr_ch.par_chunks_exact_mut(w))
@@ -1950,8 +1951,8 @@ pub fn prepare_star_diffusion_seed_rs<'py>(
         let do_color = color_boost > 1e-4;
 
         // 1. Compute gated weights & detect if any star exceeds threshold
-        let mut weights = vec![0.0f32; npix];
-        let mut peaks_masked = vec![0.0f32; npix];
+        let mut weights = scratch::take_zeroed::<f32>(npix);
+        let mut peaks_masked = scratch::take_zeroed::<f32>(npix);
         let any_star = weights
             .par_chunks_exact_mut(w)
             .zip(peaks_masked.par_chunks_exact_mut(w))
@@ -1982,11 +1983,11 @@ pub fn prepare_star_diffusion_seed_rs<'py>(
         }
 
         // 2. Build star_source (with optional spectral color recovery from star wings)
-        let mut star_source = vec![0.0f32; npix * 3];
+        let mut star_source = scratch::take::<f32>(npix * 3);
         if do_color {
-            let mut u_ch = vec![0.0f32; npix];
-            let mut v_ch = vec![0.0f32; npix];
-            let mut w_ch = vec![0.0f32; npix];
+            let mut u_ch = scratch::take_zeroed::<f32>(npix);
+            let mut v_ch = scratch::take_zeroed::<f32>(npix);
+            let mut w_ch = scratch::take_zeroed::<f32>(npix);
             let any_sat = u_ch
                 .par_chunks_exact_mut(w)
                 .zip(v_ch.par_chunks_exact_mut(w))

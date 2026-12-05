@@ -157,13 +157,21 @@ pub fn percentile_kernel<'py>(
                 }
 
                 let valid_v = &mut v_buf[..cnt_val];
-                valid_v.sort_unstable_by(|a, b| a.total_cmp(b));
-
-                let rank = (target_p / 100.0) * ((cnt_val - 1) as f32);
-                let i0 = rank as usize;
-                let i1 = (i0 + 1).min(cnt_val - 1);
-                let frac = rank - (i0 as f32);
-                *out_pixel = valid_v[i0] + frac * (valid_v[i1] - valid_v[i0]);
+                let rank = (target_p.clamp(0.0, 100.0) / 100.0) * ((cnt_val - 1) as f32);
+                let i0 = (rank as usize).min(cnt_val - 1);
+                let (_, &mut v0, right) =
+                    valid_v.select_nth_unstable_by(i0, |a, b| a.total_cmp(b));
+                if i0 + 1 < cnt_val {
+                    let frac = rank - (i0 as f32);
+                    if frac > 1e-7 {
+                        let v1 = right.iter().copied().fold(f32::INFINITY, f32::min);
+                        *out_pixel = v0 + frac * (v1 - v0);
+                    } else {
+                        *out_pixel = v0;
+                    }
+                } else {
+                    *out_pixel = v0;
+                }
             });
 
         result

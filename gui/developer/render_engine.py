@@ -137,6 +137,7 @@ class RenderMixin:
         self._fit_view_pixmap = None
         self._fit_view_orig_rgb = None
         self._fit_view_mask_overlay = None
+        self._fit_view_display_u8 = None
         self._zoom_crop_cache = None
         self._zoom_draft_crop_cache = None
         self._zoom_linear_u16_cache = None
@@ -2248,7 +2249,8 @@ class RenderMixin:
                 self.canvas.restore_base_pixmap(
                     self._fit_view_pixmap, 
                     orig_rgb=getattr(self, '_fit_view_orig_rgb', None),
-                    mask_overlay=mask_overlay
+                    mask_overlay=mask_overlay,
+                    cached_display_u8=getattr(self, '_fit_view_display_u8', None),
                 )
                 self._fit_view_pixmap = None
                 self._fit_view_orig_rgb = None
@@ -2275,6 +2277,8 @@ class RenderMixin:
         # Entrada en Zoom 1:1
         if getattr(self, 'async_pipeline', None) is not None:
             self.async_pipeline.cancel_pending()
+        if hasattr(self.canvas, '_ensure_base_pixmap'):
+            self.canvas._ensure_base_pixmap()
         if self.canvas.base_pixmap and not self.canvas.base_pixmap.isNull():
             self._fit_view_pixmap = self.canvas.base_pixmap.copy()
             self._fit_view_orig_rgb = self.canvas.orig_rgb
@@ -2284,8 +2288,7 @@ class RenderMixin:
                 if getattr(self.canvas, '_cached_display_u8', None) is not None
                 else None
             )
-            if getattr(self.canvas, '_zoom_background_pixmap', None) is None:
-                self.canvas._zoom_background_pixmap = self.canvas.base_pixmap.copy()
+            self.canvas._zoom_background_pixmap = self.canvas.base_pixmap.copy()
         self._slider_changed_during_zoom = False
         self.is_zoomed_100 = True
         self.canvas.is_zoomed = True

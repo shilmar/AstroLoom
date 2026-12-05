@@ -1,6 +1,7 @@
 # tests/test_developer_render_engine.py
 import os
 import sys
+import time
 import numpy as np
 import pytest
 
@@ -162,6 +163,40 @@ def test_phase3_refined_mask_cache_and_roi_spatial(qapp):
     out = apply_local_adjustments_to_image(img, mask, l_fx)
     assert np.array_equal(out[:20, :20], img[:20, :20])
     assert not np.allclose(out[90:130, 90:130], img[90:130, 90:130])
+
+
+def test_zoom_100_reentry_preserves_fit_fallback_display_u8(qapp):
+    """Entering Zoom 1:1, exiting, and re-entering must not flash the old 1:1 crop as fallback."""
+    from gui.tab_developer import DeveloperTab
+
+    tab = DeveloperTab()
+    tab.canvas.resize(400, 300)
+    # Top-left bright (0.8), bottom-right dark (0.01) so any wrong-region fallback stands out clearly
+    img = np.full((1200, 1600, 3), 0.01, dtype=np.float32)
+    img[:600, :800] = 0.8
+    tab.image_32bit = img
+    tab._generate_preview_proxy()
+    tab.update_stretch_preview(immediate=True)
+    fit_shape = tab.canvas._cached_display_u8.shape
+
+    # Enter Zoom 1:1 at top-left, pump until tiles complete (overwrites canvas._cached_display_u8 with 1:1 crop)
+    tab.on_canvas_zoom_toggled(True, 0.2, 0.2)
+    t0 = time.perf_counter()
+    while tab.tile_manager._pending_visible and (time.perf_counter() - t0) < 5.0:
+        qapp.processEvents()
+        time.sleep(0.01)
+    assert tab.canvas._cached_display_u8.shape != fit_shape or np.mean(tab.canvas._cached_display_u8) > 150
+
+    # Exit Zoom 1:1 via instant restore: canvas._cached_display_u8 must revert to the Fit preview
+    tab.on_canvas_zoom_toggled(False, 0.5, 0.5)
+    assert tab.canvas._cached_display_u8.shape == fit_shape
+
+    # Re-enter Zoom 1:1 at bottom-right (dark): fallback must come from Fit preview, not bright top-left crop
+    tab.on_canvas_zoom_toggled(True, 0.85, 0.85)
+    assert tab._fit_view_display_u8.shape == fit_shape
+    assert float(np.mean(tab._last_rendered_preview)) < 60.0
+    tab.on_canvas_zoom_toggled(False, 0.5, 0.5)
+
 
 
 

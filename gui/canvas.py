@@ -1078,6 +1078,7 @@ class MaskCanvas(QWidget):
 
         if zoom_in:
             if not self.is_zoomed:
+                self._ensure_base_pixmap()
                 self._zoom_background_pixmap = self.base_pixmap.copy()
                 self.is_zoomed = True
             self.zoom_center_img = QPoint(ix, iy)
@@ -1206,6 +1207,7 @@ class MaskCanvas(QWidget):
         h_i = float(self.base_pixmap.height())
 
         if not self.is_zoomed:
+            self._ensure_base_pixmap()
             self._zoom_background_pixmap = self.base_pixmap.copy()
             self.is_zoomed = True
             self.zoom_center_img = ipt if ipt else QPoint(int(w_i / 2), int(h_i / 2))
@@ -3701,14 +3703,28 @@ class MaskCanvas(QWidget):
         self, 
         pixmap: QPixmap, 
         orig_rgb: Optional[np.ndarray] = None,
-        mask_overlay: Optional[QPixmap] = None
+        mask_overlay: Optional[QPixmap] = None,
+        cached_display_u8: Optional[np.ndarray] = None,
     ) -> None:
         """Restaura instantáneamente el QPixmap base previo sin recalcular (coste 0 ms)."""
         self.base_pixmap = pixmap
-        self._gpu_base_active = False
         self._base_pixmap_stale = False
         if orig_rgb is not None:
             self.orig_rgb = orig_rgb
+        if cached_display_u8 is not None:
+            self._cached_display_u8 = np.ascontiguousarray(cached_display_u8, dtype=np.uint8)
+        self._cached_u16 = None
+        self._cached_lut_u8 = None
+        if (
+            cached_display_u8 is not None
+            and self._viewport_backend == "gpu"
+            and self._viewport is not None
+            and hasattr(self._viewport, "set_after_image")
+        ):
+            self._viewport.set_after_image(self._cached_display_u8)
+            self._gpu_base_active = True
+        else:
+            self._gpu_base_active = False
         self.is_zoomed = False
         self.zoom_center_img = None
         self._zoom_background_pixmap = None

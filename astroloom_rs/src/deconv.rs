@@ -1,3 +1,4 @@
+use crate::scratch;
 use num_complex::Complex;
 use numpy::ndarray::{Array2, Array3, ArrayView2};
 use numpy::{IntoPyArray, PyArray2, PyArray3, PyReadonlyArray2, PyReadonlyArray3};
@@ -169,10 +170,10 @@ struct Fft2dConvolver {
     c2r: Arc<dyn realfft::ComplexToReal<f32>>,
     fft_col: Arc<dyn rustfft::Fft<f32>>,
     ifft_col: Arc<dyn rustfft::Fft<f32>>,
-    psf_spec: Vec<Complex<f32>>,
-    real_buf: Vec<f32>,
-    freq_row: Vec<Complex<f32>>,
-    freq_col: Vec<Complex<f32>>,
+    psf_spec: scratch::Buf<Complex<f32>>,
+    real_buf: scratch::Buf<f32>,
+    freq_row: scratch::Buf<Complex<f32>>,
+    freq_col: scratch::Buf<Complex<f32>>,
 }
 
 impl Fft2dConvolver {
@@ -191,7 +192,7 @@ impl Fft2dConvolver {
         let ifft_col = c_planner.plan_fft_inverse(ph);
 
         // Construir PSF en formato wrap-around centrada en (0, 0) y pre-escalar por 1/(ph*pw)
-        let mut psf_pad = vec![0.0f32; ph * pw];
+        let mut psf_pad = scratch::take_zeroed::<f32>(ph * pw);
         let rad_i = pad as isize;
         let inv_norm = 1.0f32 / ((ph * pw) as f32);
         for ky in 0..ksize {
@@ -202,8 +203,8 @@ impl Fft2dConvolver {
             }
         }
 
-        let mut freq_row = vec![Complex::new(0.0f32, 0.0f32); ph * pw_c];
-        let mut psf_spec = vec![Complex::new(0.0f32, 0.0f32); pw_c * ph];
+        let mut freq_row = scratch::take_zeroed::<Complex<f32>>(ph * pw_c);
+        let mut psf_spec = scratch::take_zeroed::<Complex<f32>>(pw_c * ph);
 
         // R2C por filas
         freq_row
@@ -232,9 +233,9 @@ impl Fft2dConvolver {
             fft_col,
             ifft_col,
             psf_spec,
-            real_buf: vec![0.0f32; ph * pw],
+            real_buf: scratch::take_zeroed::<f32>(ph * pw),
             freq_row,
-            freq_col: vec![Complex::new(0.0f32, 0.0f32); pw_c * ph],
+            freq_col: scratch::take_zeroed::<Complex<f32>>(pw_c * ph),
         }
     }
 
@@ -473,8 +474,8 @@ pub fn generate_gaussian_psf_rs<'py>(
 }
 
 #[inline]
-fn copy_view2_flat(view: &ArrayView2<'_, f32>, h: usize, w: usize) -> Vec<f32> {
-    let mut buf = vec![0.0f32; h * w];
+fn copy_view2_flat(view: &ArrayView2<'_, f32>, h: usize, w: usize) -> scratch::Buf<f32> {
+    let mut buf = scratch::take::<f32>(h * w);
     buf.par_chunks_mut(w).enumerate().for_each(|(y, row_out)| {
         for x in 0..w {
             row_out[x] = unsafe { *view.uget((y, x)) };
@@ -638,12 +639,12 @@ pub fn richardson_lucy_deconv_rs<'py>(
         let floor_flat = floor_view.as_ref().map(|v| copy_view2_flat(v, h, w));
         let work_flat = copy_view2_flat(&work_view, h, w);
         let mut est_buf = match init_view {
-            Some(ref v) => copy_view2_flat(v, h, w),
-            None => work_flat.clone(),
+            Some(ref v) => copy_view2_flat(v, h, w).into_vec(),
+            None => work_flat.to_vec(),
         };
 
-        let mut conv_buf = vec![0.0f32; total_pixels];
-        let mut b_proj_buf = vec![0.0f32; total_pixels];
+        let mut conv_buf = scratch::take::<f32>(total_pixels);
+        let mut b_proj_buf = scratch::take::<f32>(total_pixels);
         let mut fft_conv = if ksize >= 11 && h >= 16 && w >= 16 {
             Some(Fft2dConvolver::new(h, w, &psf_flat, ksize))
         } else {
@@ -728,12 +729,12 @@ pub fn richardson_lucy_deconv_rgb_rs<'py>(
             None
         };
 
-        let mut work_ch = vec![0.0f32; total_pixels];
-        let mut est_ch = vec![0.0f32; total_pixels];
-        let mut conv_buf = vec![0.0f32; total_pixels];
-        let mut b_proj_buf = vec![0.0f32; total_pixels];
-        let mut sm_ch = sm_view.as_ref().map(|_| vec![0.0f32; total_pixels]);
-        let mut df_ch = df_view.as_ref().map(|_| vec![0.0f32; total_pixels]);
+        let mut work_ch = scratch::take::<f32>(total_pixels);
+        let mut est_ch = scratch::take::<f32>(total_pixels);
+        let mut conv_buf = scratch::take::<f32>(total_pixels);
+        let mut b_proj_buf = scratch::take::<f32>(total_pixels);
+        let mut sm_ch = sm_view.as_ref().map(|_| scratch::take::<f32>(total_pixels));
+        let mut df_ch = df_view.as_ref().map(|_| scratch::take::<f32>(total_pixels));
         let mut out_rgb = vec![0.0f32; total_pixels * 3];
 
         for ch in 0..3 {

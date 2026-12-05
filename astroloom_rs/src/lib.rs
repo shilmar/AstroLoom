@@ -15,6 +15,7 @@ pub mod plate_solver;
 pub mod project_codec;
 pub mod psd_writer;
 pub mod renderer;
+pub mod scratch;
 pub mod spatial_filters;
 pub mod stacking;
 pub mod streaming_io;
@@ -181,6 +182,9 @@ fn astroloom_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<tiled_mask::TiledMask256Rs>()?;
 
     // 19. Compute Kernels wgpu + Pool VRAM Reciclado
+    m.add_function(wrap_pyfunction!(scratch::scratch_pool_stats_rs, m)?)?;
+    m.add_function(wrap_pyfunction!(scratch::clear_scratch_pool_rs, m)?)?;
+    m.add_function(wrap_pyfunction!(scratch::set_scratch_budget_mb_rs, m)?)?;
     m.add_function(wrap_pyfunction!(gpu::probe_wgpu_adapters_rs, m)?)?;
     m.add_function(wrap_pyfunction!(gpu::init_wgpu_rs, m)?)?;
     m.add_function(wrap_pyfunction!(gpu::wgpu_pool_stats_rs, m)?)?;
