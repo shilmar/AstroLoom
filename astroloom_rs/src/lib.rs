@@ -125,6 +125,7 @@ fn astroloom_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(spatial_filters::apply_dehaze_rs, m)?)?;
     m.add_function(wrap_pyfunction!(spatial_filters::adjust_contrast_masked_rs, m)?)?;
     m.add_function(wrap_pyfunction!(spatial_filters::self_guided_filter_rs, m)?)?;
+    m.add_function(wrap_pyfunction!(spatial_filters::apply_guided_log_clarity_texture_rs, m)?)?;
     m.add_function(wrap_pyfunction!(spatial_filters::manual_stretch_rs, m)?)?;
     m.add_function(wrap_pyfunction!(spatial_filters::astro_denoise_rs, m)?)?;
     m.add_function(wrap_pyfunction!(spatial_filters::prepare_star_diffusion_seed_rs, m)?)?;

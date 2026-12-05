@@ -30,6 +30,93 @@ impl BlendMode {
     }
 }
 
+#[derive(Clone, Copy)]
+pub struct BlendIfSpec {
+    pub ch: u8, // 0=luma, 1=r, 2=g, 3=b
+    pub u_sh_lo: f32,
+    pub u_sh_f: f32,
+    pub u_hi_hi: f32,
+    pub u_hi_f: f32,
+    pub t_sh_lo: f32,
+    pub t_sh_f: f32,
+    pub t_hi_hi: f32,
+    pub t_hi_f: f32,
+}
+
+impl BlendIfSpec {
+    #[inline]
+    pub fn from_array(a: [f32; 9]) -> Option<Self> {
+        let spec = Self {
+            ch: (a[0].round() as i32).clamp(0, 3) as u8,
+            u_sh_lo: a[1].clamp(0.0, 1.0),
+            u_sh_f: a[2].max(0.0),
+            u_hi_hi: a[3].clamp(0.0, 1.0),
+            u_hi_f: a[4].max(0.0),
+            t_sh_lo: a[5].clamp(0.0, 1.0),
+            t_sh_f: a[6].max(0.0),
+            t_hi_hi: a[7].clamp(0.0, 1.0),
+            t_hi_f: a[8].max(0.0),
+        };
+        let is_identity = spec.u_sh_lo <= 1e-4
+            && spec.u_sh_f <= 1e-4
+            && spec.u_hi_hi >= 1.0 - 1e-4
+            && spec.u_hi_f <= 1e-4
+            && spec.t_sh_lo <= 1e-4
+            && spec.t_sh_f <= 1e-4
+            && spec.t_hi_hi >= 1.0 - 1e-4
+            && spec.t_hi_f <= 1e-4;
+        if is_identity {
+            None
+        } else {
+            Some(spec)
+        }
+    }
+}
+
+#[inline(always)]
+fn eval_ch(rgb: &[f32; 3], ch: u8) -> f32 {
+    match ch {
+        1 => rgb[0],
+        2 => rgb[1],
+        3 => rgb[2],
+        _ => 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2],
+    }
+}
+
+#[inline(always)]
+fn smooth_ramp(edge0: f32, edge1: f32, x: f32) -> f32 {
+    let t = ((x - edge0) / (edge1 - edge0).max(1e-6)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+#[inline(always)]
+fn range_ramp(v: f32, sh_lo: f32, sh_f: f32, hi_hi: f32, hi_f: f32) -> f32 {
+    let f_sh = if sh_lo <= 1e-4 && sh_f <= 1e-4 {
+        1.0
+    } else if sh_f <= 1e-5 {
+        if v >= sh_lo { 1.0 } else { 0.0 }
+    } else {
+        smooth_ramp(sh_lo, sh_lo + sh_f, v)
+    };
+    let f_hi = if hi_hi >= 1.0 - 1e-4 && hi_f <= 1e-4 {
+        1.0
+    } else if hi_f <= 1e-5 {
+        if v <= hi_hi { 1.0 } else { 0.0 }
+    } else {
+        1.0 - smooth_ramp(hi_hi - hi_f, hi_hi, v)
+    };
+    (f_sh * f_hi).clamp(0.0, 1.0)
+}
+
+#[inline(always)]
+fn eval_blend_if_factor(cv: &[f32; 3], fv: &[f32; 3], spec: &BlendIfSpec) -> f32 {
+    let vu = eval_ch(cv, spec.ch);
+    let vt = eval_ch(fv, spec.ch);
+    let wu = range_ramp(vu, spec.u_sh_lo, spec.u_sh_f, spec.u_hi_hi, spec.u_hi_f);
+    let wt = range_ramp(vt, spec.t_sh_lo, spec.t_sh_f, spec.t_hi_hi, spec.t_hi_f);
+    wu * wt
+}
+
 #[inline(always)]
 fn calc_weight(mask_view: Option<&ArrayView2<'_, f32>>, y: usize, x: usize, opacity: f32) -> f32 {
     match mask_view {
@@ -136,6 +223,7 @@ pub fn blend_images_parallel(
     mask_view: Option<&ArrayView2<'_, f32>>,
     mode: BlendMode,
     opacity: f32,
+    blend_if: Option<BlendIfSpec>,
 ) -> Vec<f32> {
     let (h, w, c) = canvas_view.dim();
     let row_stride = w * c;
@@ -150,8 +238,8 @@ pub fn blend_images_parallel(
 
             for x in 0..w {
                 let base_idx = x * c;
-                let weight = calc_weight(mask_view, y, x, opacity);
-                if weight <= 1e-6 {
+                let base_w = calc_weight(mask_view, y, x, opacity);
+                if base_w <= 1e-6 {
                     for ch in 0..c {
                         row_slice[base_idx + ch] = unsafe { *canvas_view.uget((y, x, ch)) };
                     }
@@ -166,6 +254,17 @@ pub fn blend_images_parallel(
                     fv_pixel[0] = unsafe { *top_view.uget((y, x, 0)) };
                     fv_pixel[1] = unsafe { *top_view.uget((y, x, 1)) };
                     fv_pixel[2] = unsafe { *top_view.uget((y, x, 2)) };
+
+                    let weight = match blend_if {
+                        Some(ref spec) => base_w * eval_blend_if_factor(&cv_pixel, &fv_pixel, spec),
+                        None => base_w,
+                    };
+                    if weight <= 1e-6 {
+                        row_slice[base_idx + 0] = cv_pixel[0];
+                        row_slice[base_idx + 1] = cv_pixel[1];
+                        row_slice[base_idx + 2] = cv_pixel[2];
+                        continue;
+                    }
 
                     match mode {
                         BlendMode::Normal => blend_pixel_normal(&cv_pixel, &fv_pixel, &mut out_pixel, weight),
@@ -183,7 +282,7 @@ pub fn blend_images_parallel(
                     for ch in 0..c {
                         let cv = unsafe { *canvas_view.uget((y, x, ch)) };
                         let fv = unsafe { *top_view.uget((y, x, ch)) };
-                        row_slice[base_idx + ch] = (1.0 - weight) * cv + weight * fv;
+                        row_slice[base_idx + ch] = (1.0 - base_w) * cv + base_w * fv;
                     }
                 }
             }
@@ -193,7 +292,7 @@ pub fn blend_images_parallel(
 }
 
 #[pyfunction]
-#[pyo3(signature = (canvas, top, blend_mode="normal", opacity=1.0, mask=None))]
+#[pyo3(signature = (canvas, top, blend_mode="normal", opacity=1.0, mask=None, blend_if=None))]
 pub fn apply_blend_mode_rs<'py>(
     py: Python<'py>,
     canvas: PyReadonlyArray3<'py, f32>,
@@ -201,6 +300,7 @@ pub fn apply_blend_mode_rs<'py>(
     blend_mode: &str,
     opacity: f32,
     mask: Option<PyReadonlyArray2<'py, f32>>,
+    blend_if: Option<[f32; 9]>,
 ) -> PyResult<Bound<'py, PyArray3<f32>>> {
     let c_view = canvas.as_array();
     let t_view = top.as_array();
@@ -228,8 +328,10 @@ pub fn apply_blend_mode_rs<'py>(
     let mode = BlendMode::from_str(blend_mode);
     let mask_ref = mask_arr.as_ref();
 
+    let bif_spec = blend_if.and_then(BlendIfSpec::from_array);
+
     let out_vec = py.allow_threads(|| {
-        blend_images_parallel(&c_view, &t_view, mask_ref, mode, opacity)
+        blend_images_parallel(&c_view, &t_view, mask_ref, mode, opacity, bif_spec)
     });
 
     let out_array = Array3::from_shape_vec((h, w, c), out_vec)
@@ -246,7 +348,7 @@ pub fn luminosity_blend_rs<'py>(
     opacity: f32,
     mask: Option<PyReadonlyArray2<'py, f32>>,
 ) -> PyResult<Bound<'py, PyArray3<f32>>> {
-    apply_blend_mode_rs(py, canvas, top, "luminosity", opacity, mask)
+    apply_blend_mode_rs(py, canvas, top, "luminosity", opacity, mask, None)
 }
 
 #[pyfunction]
@@ -258,5 +360,5 @@ pub fn soft_light_blend_rs<'py>(
     opacity: f32,
     mask: Option<PyReadonlyArray2<'py, f32>>,
 ) -> PyResult<Bound<'py, PyArray3<f32>>> {
-    apply_blend_mode_rs(py, canvas, top, "soft_light", opacity, mask)
+    apply_blend_mode_rs(py, canvas, top, "soft_light", opacity, mask, None)
 }

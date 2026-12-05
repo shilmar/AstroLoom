@@ -637,7 +637,7 @@ class StarlessSpecialPanel(QGroupBox):
         lbl_sl_notice.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px; font-style: italic;")
         sl_layout.addWidget(lbl_sl_notice)
 
-        self.row_sl_texture_clarity = PrecisionSliderRow("Claridad Textura:", -200, 200, 0, scale=100.0, decimals=2, force_sign=True, label_width=130)
+        self.row_sl_texture_clarity = PrecisionSliderRow("Claridad Clásica:", -200, 200, 0, scale=100.0, decimals=2, force_sign=True, label_width=130)
         self.slider_sl_texture_clarity = self.row_sl_texture_clarity.slider
         self.lbl_sl_texture_clarity = self.row_sl_texture_clarity.lbl_value
         self.slider_sl_texture_clarity.valueChanged.connect(self._on_sl_texture_clarity_changed)

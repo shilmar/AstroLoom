@@ -120,14 +120,31 @@ class LocalAdjustmentsPanel(QGroupBox):
         self.row_adj_highlights.sliderReleased.connect(self.slider_released.emit)
         adj_layout.addWidget(self.row_adj_highlights)
 
-        # Claridad Textura
-        self.row_adj_texture_clarity = PrecisionSliderRow("Claridad Textura:", -200, 200, 0, scale=100.0, decimals=2, force_sign=True, label_width=115)
+        # Claridad Clásica (legado)
+        self.row_adj_texture_clarity = PrecisionSliderRow("Claridad Clásica:", -200, 200, 0, scale=100.0, decimals=2, force_sign=True, label_width=125)
         self.slider_adj_texture_clarity = self.row_adj_texture_clarity.slider
         self.lbl_adj_texture_clarity = self.row_adj_texture_clarity.lbl_value
         self.slider_adj_texture_clarity.valueChanged.connect(self._on_adj_texture_clarity_changed)
         self.row_adj_texture_clarity.sliderReleased.connect(self.slider_released.emit)
-        self.row_adj_texture_clarity.setToolTip("Claridad de textura bilateral modulada por campana de medios tonos 4L(1-L).")
+        self.row_adj_texture_clarity.setToolTip("Micro-contraste clásico de un solo radio modulado por medios tonos 4L(1-L).")
         adj_layout.addWidget(self.row_adj_texture_clarity)
+
+        # Claridad (Sin Halos) y Textura Fina Multi-escala
+        self.row_adj_clarity_log = PrecisionSliderRow("Claridad (Sin Halos):", -100, 100, 0, scale=100.0, decimals=2, force_sign=True, label_width=125)
+        self.slider_adj_clarity_log = self.row_adj_clarity_log.slider
+        self.lbl_adj_clarity_log = self.row_adj_clarity_log.lbl_value
+        self.slider_adj_clarity_log.valueChanged.connect(self._on_adj_clarity_log_changed)
+        self.row_adj_clarity_log.sliderReleased.connect(self.slider_released.emit)
+        self.row_adj_clarity_log.setToolTip("Claridad guiada multiescala sin halos (4 bandas + Guided Upsampling) para volúmenes y polvo.")
+        adj_layout.addWidget(self.row_adj_clarity_log)
+
+        self.row_adj_texture_log = PrecisionSliderRow("Textura Fina:", -100, 100, 0, scale=100.0, decimals=2, force_sign=True, label_width=125)
+        self.slider_adj_texture_log = self.row_adj_texture_log.slider
+        self.lbl_adj_texture_log = self.row_adj_texture_log.lbl_value
+        self.slider_adj_texture_log.valueChanged.connect(self._on_adj_texture_log_changed)
+        self.row_adj_texture_log.sliderReleased.connect(self.slider_released.emit)
+        self.row_adj_texture_log.setToolTip("Detalle y fibra fina sobre medios tonos (6 escalas) protegiendo cielo profundo y estrellas.")
+        adj_layout.addWidget(self.row_adj_texture_log)
 
         # Saturación con doble capa)
         self.row_adj_sat = PrecisionSliderRow("Saturación:", 0, 200, 100, scale=100.0, decimals=2, unit="x", label_width=115)
@@ -278,8 +295,17 @@ class LocalAdjustmentsPanel(QGroupBox):
         self.slider_adj_texture_clarity.setValue(int(round(getattr(layer, 'texture_clarity', 0.0) * 100)))
         self.lbl_adj_texture_clarity.setText(f"{getattr(layer, 'texture_clarity', 0.0):+.2f}")
 
+        clar_lg = float(getattr(layer, 'clarity_log', 0.0))
+        tex_lg = float(getattr(layer, 'texture_log', 0.0))
+        self.slider_adj_clarity_log.setValue(int(round(clar_lg * 100)))
+        self.lbl_adj_clarity_log.setText(f"{clar_lg:+.2f}")
+        self.slider_adj_texture_log.setValue(int(round(tex_lg * 100)))
+        self.lbl_adj_texture_log.setText(f"{tex_lg:+.2f}")
+
         hide_adj_clarity = (is_stars or is_starless)
         self.row_adj_texture_clarity.setVisible(not hide_adj_clarity)
+        self.row_adj_clarity_log.setVisible(not is_stars)
+        self.row_adj_texture_log.setVisible(not is_stars)
 
         self.slider_adj_sat.setValue(int(round(getattr(layer, 'saturation', 1.0) * 100)))
         self.lbl_adj_sat.setText(f"{layer.saturation:.2f}x")
@@ -409,6 +435,24 @@ class LocalAdjustmentsPanel(QGroupBox):
         if layer:
             layer.texture_clarity = val / 100.0
             self.lbl_adj_texture_clarity.setText(f"{layer.texture_clarity:+.2f}")
+            self._schedule_histogram_update()
+            self.adjustments_changed.emit()
+
+    def _on_adj_clarity_log_changed(self, val: int) -> None:
+        if self._updating_ui: return
+        layer = self.get_selected_layer()
+        if layer:
+            layer.clarity_log = val / 100.0
+            self.lbl_adj_clarity_log.setText(f"{layer.clarity_log:+.2f}")
+            self._schedule_histogram_update()
+            self.adjustments_changed.emit()
+
+    def _on_adj_texture_log_changed(self, val: int) -> None:
+        if self._updating_ui: return
+        layer = self.get_selected_layer()
+        if layer:
+            layer.texture_log = val / 100.0
+            self.lbl_adj_texture_log.setText(f"{layer.texture_log:+.2f}")
             self._schedule_histogram_update()
             self.adjustments_changed.emit()
 
@@ -613,6 +657,8 @@ class LocalAdjustmentsPanel(QGroupBox):
         layer.temp = 0.0
         layer.tint = 0.0
         layer.texture_clarity = 0.0
+        layer.clarity_log = 0.0
+        layer.texture_log = 0.0
         layer.sharp_amount = 0.0
         layer.sharp_radius = 1.0
         layer.sharp_detail = 25.0
@@ -634,6 +680,10 @@ class LocalAdjustmentsPanel(QGroupBox):
         self.lbl_adj_highlights.setText("+0.00")
         self.slider_adj_texture_clarity.setValue(0)
         self.lbl_adj_texture_clarity.setText("+0.00")
+        self.slider_adj_clarity_log.setValue(0)
+        self.lbl_adj_clarity_log.setText("+0.00")
+        self.slider_adj_texture_log.setValue(0)
+        self.lbl_adj_texture_log.setText("+0.00")
         self.slider_adj_sat.setValue(100)
         self.lbl_adj_sat.setText("1.00x")
         self.slider_adj_temp.setValue(0)

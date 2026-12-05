@@ -161,6 +161,34 @@ class SharpeningPanel(QWidget):
         self.row_ond_bg.sliderReleased.connect(self._on_slider_released)
         content_layout.addWidget(self.row_ond_bg)
 
+        # 8. Claridad Guiada Multiescala (sin halos) (-100 a +100 -> -1.00 a +1.00)
+        self.row_clarity_log = PrecisionSliderRow(
+            "Claridad (Sin Halos):", -100, 100, 0,
+            scale=100.0, decimals=2, force_sign=True,
+            special_zero_text="0.00 (Off)", label_width=125
+        )
+        self.row_clarity_log.setToolTip(
+            "Claridad multi-escala sin halos (filtro guiado en 4 bandas + Guided Upsampling) ideal para volúmenes, nubes y horizontes."
+        )
+        self.row_clarity_log.valueChanged.connect(self._on_slider_changed)
+        self.row_clarity_log.sliderPressed.connect(self._on_slider_pressed)
+        self.row_clarity_log.sliderReleased.connect(self._on_slider_released)
+        content_layout.addWidget(self.row_clarity_log)
+
+        # 9. Textura Fina Multiescala (-100 a +100 -> -1.00 a +1.00)
+        self.row_texture_log = PrecisionSliderRow(
+            "Textura Fina:", -100, 100, 0,
+            scale=100.0, decimals=2, force_sign=True,
+            special_zero_text="0.00 (Off)", label_width=125
+        )
+        self.row_texture_log.setToolTip(
+            "Micro-contraste fino sobre medios tonos (6 escalas Gaussianas) que resalta filamentos y vetas protegiendo cielo profundo y estrellas."
+        )
+        self.row_texture_log.valueChanged.connect(self._on_slider_changed)
+        self.row_texture_log.sliderPressed.connect(self._on_slider_pressed)
+        self.row_texture_log.sliderReleased.connect(self._on_slider_released)
+        content_layout.addWidget(self.row_texture_log)
+
         self.sec_sharpening.set_content_widget(w_content)
         layout.addWidget(self.sec_sharpening)
 
@@ -217,6 +245,8 @@ class SharpeningPanel(QWidget):
             "sharp_mask_preview": self.btn_mask_preview.isChecked() or self._alt_scrubbing,
             "ond_est_val": self.row_ond_est.slider.value(),
             "ond_bg_val": self.row_ond_bg.slider.value(),
+            "clarity_log_val": self.row_clarity_log.slider.value(),
+            "texture_log_val": self.row_texture_log.slider.value(),
         }
 
     def set_state(self, state: Dict[str, Any]) -> None:
@@ -240,6 +270,10 @@ class SharpeningPanel(QWidget):
                 self.row_ond_est.slider.setValue(int(state["ond_est_val"]))
             if "ond_bg_val" in state:
                 self.row_ond_bg.slider.setValue(int(state["ond_bg_val"]))
+            if "clarity_log_val" in state:
+                self.row_clarity_log.slider.setValue(int(state["clarity_log_val"]))
+            if "texture_log_val" in state:
+                self.row_texture_log.slider.setValue(int(state["texture_log_val"]))
         finally:
             self.block_signals(False)
 
@@ -256,6 +290,8 @@ class SharpeningPanel(QWidget):
             self._alt_scrubbing = False
             self.row_ond_est.slider.setValue(0)
             self.row_ond_bg.slider.setValue(0)
+            self.row_clarity_log.slider.setValue(0)
+            self.row_texture_log.slider.setValue(0)
         finally:
             self.block_signals(False)
 
@@ -269,6 +305,8 @@ class SharpeningPanel(QWidget):
             self.combo_scope, self.btn_mask_preview,
             getattr(self, 'row_ond_est', None) and self.row_ond_est.slider,
             getattr(self, 'row_ond_bg', None) and self.row_ond_bg.slider,
+            getattr(self, 'row_clarity_log', None) and self.row_clarity_log.slider,
+            getattr(self, 'row_texture_log', None) and self.row_texture_log.slider,
         ):
             if w is not None:
                 w.blockSignals(blocked)

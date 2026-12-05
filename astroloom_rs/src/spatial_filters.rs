@@ -2115,3 +2115,330 @@ pub fn prepare_star_diffusion_seed_rs<'py>(
 
     out_opt.map(|vec| Array3::from_shape_vec((h, w, 3), vec).unwrap().into_pyarray(py))
 }
+
+#[inline]
+fn smoothstep_f32(edge0: f32, edge1: f32, x: f32) -> f32 {
+    let t = ((x - edge0) / (edge1 - edge0).max(1e-6)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Bilinear single-channel resampler aligned with GPU pixel centers so CPU/GPU downsampling
+/// and Guided Upsampling match within floating-point rounding.
+fn resample_1ch_bilinear(src: &[f32], sh: usize, sw: usize, dh: usize, dw: usize) -> scratch::Buf<f32> {
+    if sh == dh && sw == dw {
+        let mut out = scratch::take::<f32>(dh * dw);
+        out.copy_from_slice(src);
+        return out;
+    }
+    let mut out = scratch::take::<f32>(dh * dw);
+    let sx_scale = (sw as f32) / (dw as f32);
+    let sy_scale = (sh as f32) / (dh as f32);
+    out.par_chunks_exact_mut(dw).enumerate().for_each(|(dy, row)| {
+        let fy = ((dy as f32 + 0.5) * sy_scale - 0.5).clamp(0.0, (sh - 1) as f32);
+        let y0 = fy.floor() as usize;
+        let y1 = (y0 + 1).min(sh - 1);
+        let wy = fy - y0 as f32;
+        let r0 = y0 * sw;
+        let r1 = y1 * sw;
+        for dx in 0..dw {
+            let fx = ((dx as f32 + 0.5) * sx_scale - 0.5).clamp(0.0, (sw - 1) as f32);
+            let x0 = fx.floor() as usize;
+            let x1 = (x0 + 1).min(sw - 1);
+            let wx = fx - x0 as f32;
+            let v00 = src[r0 + x0];
+            let v10 = src[r0 + x1];
+            let v01 = src[r1 + x0];
+            let v11 = src[r1 + x1];
+            let top = v00 + (v10 - v00) * wx;
+            let bot = v01 + (v11 - v01) * wx;
+            row[dx] = top + (bot - top) * wy;
+        }
+    });
+    out
+}
+
+fn gaussian_1ch_2d_exact(src: &[f32], h: usize, w: usize, sigma: f32) -> scratch::Buf<f32> {
+    let r = ((sigma * 2.8).ceil() as usize).clamp(1, 8);
+    let inv2s2 = 0.5 / (sigma * sigma).max(1e-4);
+    let mut k = Vec::with_capacity(2 * r + 1);
+    let mut wsum = 0.0f32;
+    for d in -(r as isize)..=(r as isize) {
+        let df = d as f32;
+        let wt = (-df * df * inv2s2).exp();
+        k.push(wt);
+        wsum += wt;
+    }
+    let inv_w = 1.0 / wsum;
+    for v in k.iter_mut() {
+        *v *= inv_w;
+    }
+
+    let mut tmp = scratch::take::<f32>(h * w);
+    let ri = r as isize;
+    tmp.par_chunks_exact_mut(w).enumerate().for_each(|(y, out_row)| {
+        let in_row = &src[y * w..(y + 1) * w];
+        for x in 0..w {
+            let mut acc = 0.0f32;
+            for (idx, wt) in k.iter().enumerate() {
+                let dx = idx as isize - ri;
+                acc += in_row[reflect_idx(x as isize + dx, w)] * (*wt);
+            }
+            out_row[x] = acc;
+        }
+    });
+
+    let mut dst = scratch::take::<f32>(h * w);
+    dst.par_chunks_exact_mut(w).enumerate().for_each(|(y, out_row)| {
+        for x in 0..w {
+            let mut acc = 0.0f32;
+            for (idx, wt) in k.iter().enumerate() {
+                let dy = idx as isize - ri;
+                let gy = reflect_idx(y as isize + dy, h);
+                acc += tmp[gy * w + x] * (*wt);
+            }
+            out_row[x] = acc;
+        }
+    });
+    dst
+}
+
+fn box_blur_2d_scratch(src: &[f32], h: usize, w: usize, r: usize) -> scratch::Buf<f32> {
+    let mut tmp = scratch::take::<f32>(h * w);
+    let mut dst = scratch::take::<f32>(h * w);
+    box_blur_h(src, &mut tmp, h, w, r);
+    box_blur_v(&tmp, &mut dst, h, w, r);
+    dst
+}
+
+/// Unclamped self-guided filter coefficients (mean_a, mean_b) in log2 luminance space.
+fn guided_self_ab_2d(
+    l_buf: &[f32],
+    ll_buf: &[f32],
+    h: usize,
+    w: usize,
+    radius: usize,
+    eps: f32,
+) -> (scratch::Buf<f32>, scratch::Buf<f32>) {
+    let npix = h * w;
+    let mean_i = box_blur_2d_scratch(l_buf, h, w, radius);
+    let mean_ii = box_blur_2d_scratch(ll_buf, h, w, radius);
+    let mut a_buf = scratch::take::<f32>(npix);
+    let mut b_buf = scratch::take::<f32>(npix);
+    a_buf
+        .par_iter_mut()
+        .zip(b_buf.par_iter_mut())
+        .zip(mean_i.par_iter().zip(mean_ii.par_iter()))
+        .for_each(|((a_out, b_out), (&mi, &mii))| {
+            let var = (mii - mi * mi).max(0.0);
+            let a = var / (var + eps);
+            *a_out = a;
+            *b_out = mi * (1.0 - a);
+        });
+    let mean_a = box_blur_2d_scratch(&a_buf, h, w, radius);
+    let mean_b = box_blur_2d_scratch(&b_buf, h, w, radius);
+    (mean_a, mean_b)
+}
+
+/// Computes canonical downsampled working grid factor so preview (<=1600px) and full-res (<=24MP+)
+/// evaluate multi-band guided clarity and Gaussian texture at a fixed <=1232px working grid.
+#[inline]
+pub(crate) fn guided_log_work_dims(h: usize, w: usize, fit_scale: f32) -> (usize, usize, f32) {
+    const WORK_SIDE: usize = 1232;
+    let max_d = h.max(w);
+    let fs = fit_scale.max(0.25);
+    let ds_factor = if fs > 1.25 {
+        // 1:1 native buffer (full export or zoomed tile): map 1600*fit_scale -> 1232
+        (0.77 / fs).clamp(0.125, 1.0)
+    } else if max_d > WORK_SIDE {
+        (WORK_SIDE as f32) / (max_d as f32)
+    } else {
+        1.0
+    };
+    let wh = ((h as f32) * ds_factor).round().max(16.0) as usize;
+    let ww = ((w as f32) * ds_factor).round().max(16.0) as usize;
+    let rad_scale = ((wh.max(ww) as f32) / (WORK_SIDE as f32)).clamp(0.20, 1.0);
+    (wh, ww, rad_scale)
+}
+
+/// Multi-scale log2(Y) Guided Filter Clarity (4 bands + Guided Upsampling) and
+/// midtone-weighted Gaussian Texture (6 sigmas), accelerated with Rayon + scratch::Buf pool.
+#[pyfunction]
+#[pyo3(signature = (img_rgb, clarity=0.0, texture=0.0, mask=None, scope="global", fit_scale=1.0))]
+pub fn apply_guided_log_clarity_texture_rs<'py>(
+    py: Python<'py>,
+    img_rgb: PyReadonlyArray3<'py, f32>,
+    clarity: f32,
+    texture: f32,
+    mask: Option<PyReadonlyArray2<'py, f32>>,
+    scope: &str,
+    fit_scale: f32,
+) -> PyResult<Bound<'py, PyArray3<f32>>> {
+    let img_view = img_rgb.as_array();
+    let (h, w, c) = img_view.dim();
+    if h == 0 || w == 0 || c < 3 {
+        return Err(pyo3::exceptions::PyValueError::new_err(
+            "img_rgb must be non-empty (H, W, 3)",
+        ));
+    }
+    let img_slice = img_view.as_slice().ok_or_else(|| {
+        pyo3::exceptions::PyValueError::new_err("img_rgb must be C-contiguous")
+    })?;
+    let mask_opt = match mask {
+        Some(ref m) => {
+            let mv = m.as_array();
+            if mv.dim() != (h, w) {
+                return Err(pyo3::exceptions::PyValueError::new_err(
+                    "mask shape mismatch with img_rgb",
+                ));
+            }
+            Some(m.as_slice().map_err(|e| {
+                pyo3::exceptions::PyValueError::new_err(format!("mask must be C-contiguous: {:?}", e))
+            })?)
+        }
+        None => None,
+    };
+
+    if clarity.abs() < 1e-4 && texture.abs() < 1e-4 {
+        let out_vec = py.allow_threads(|| img_slice.to_vec());
+        return Ok(Array3::from_shape_vec((h, w, c), out_vec)
+            .unwrap()
+            .into_pyarray(py));
+    }
+
+    let scope_code: u8 = match scope {
+        "ground" => 0,
+        "sky" | "sky_starless" => 1,
+        _ => 2,
+    };
+
+    let out_vec = py.allow_threads(|| {
+        let npix = h * w;
+        const Y_FLOOR: f32 = 1.5258789e-5; // 2^-16
+        let mut l_full = scratch::take::<f32>(npix);
+        l_full.par_chunks_exact_mut(w).enumerate().for_each(|(y, row)| {
+            let base = y * w * c;
+            for x in 0..w {
+                let i = base + x * c;
+                let lum = (0.2126 * img_slice[i]
+                    + 0.7152 * img_slice[i + 1]
+                    + 0.0722 * img_slice[i + 2])
+                    .max(Y_FLOOR);
+                row[x] = lum.log2();
+            }
+        });
+
+        let (wh, ww, rad_scale) = guided_log_work_dims(h, w, fit_scale);
+        let l_work = resample_1ch_bilinear(&l_full, h, w, wh, ww);
+        let wpix = wh * ww;
+
+        // Weighted Clarity linear guided model accumulation on work grid:
+        // sum_k wk * (mean_a_k * L + mean_b_k) = (sum_k wk * mean_a_k) * L + (sum_k wk * mean_b_k)
+        let mut a_up_opt: Option<scratch::Buf<f32>> = None;
+        let mut b_up_opt: Option<scratch::Buf<f32>> = None;
+        if clarity.abs() >= 1e-4 {
+            const CLARITY_RADII: [f32; 4] = [2.0, 8.0, 32.0, 128.0];
+            const CLARITY_WEIGHTS: [f32; 4] = [0.16, 0.28, 0.32, 0.24];
+            const EPS_GUIDED: f32 = 1.0;
+
+            let mut ll_work = scratch::take::<f32>(wpix);
+            ll_work.par_iter_mut().zip(l_work.par_iter()).for_each(|(dst, &v)| {
+                *dst = v * v;
+            });
+
+            let mut a_sum = scratch::take_zeroed::<f32>(wpix);
+            let mut b_sum = scratch::take_zeroed::<f32>(wpix);
+            // Tile-safe effective radius cap avoids full-frame wrap/reflection skew on small crops
+            let r_cap = (wh.min(ww) / 2).max(1);
+            for idx in 0..4 {
+                let r = ((CLARITY_RADII[idx] * rad_scale).round() as usize).clamp(1, r_cap);
+                let wt = CLARITY_WEIGHTS[idx];
+                let (ma, mb) = guided_self_ab_2d(&l_work, &ll_work, wh, ww, r, EPS_GUIDED);
+                a_sum
+                    .par_iter_mut()
+                    .zip(b_sum.par_iter_mut())
+                    .zip(ma.par_iter().zip(mb.par_iter()))
+                    .for_each(|((asum, bsum), (&va, &vb))| {
+                        *asum += va * wt;
+                        *bsum += vb * wt;
+                    });
+            }
+            a_up_opt = Some(resample_1ch_bilinear(&a_sum, wh, ww, h, w));
+            b_up_opt = Some(resample_1ch_bilinear(&b_sum, wh, ww, h, w));
+        }
+
+        // Texture multi-sigma lowpass base in log2(Y) on work grid, bilinearly upsampled to 1:1
+        // so L_full - tex_base_up retains crisp native pixel detail at zero 1:1 blur cost.
+        let mut tex_base_up_opt: Option<scratch::Buf<f32>> = None;
+        if texture.abs() >= 1e-4 {
+            const TEX_SIGMAS: [f32; 6] = [0.5, 1.0, 2.0, 4.0, 8.0, 16.0];
+            const TEX_WEIGHTS: [f32; 6] = [0.10, 0.16, 0.22, 0.22, 0.18, 0.12];
+            let mut tex_base_sum = scratch::take_zeroed::<f32>(wpix);
+            let sig_cap = ((wh.min(ww) as f32) * 0.25).max(0.5);
+            for idx in 0..6 {
+                let sig = (TEX_SIGMAS[idx] * rad_scale).clamp(0.35, sig_cap);
+                let wt = TEX_WEIGHTS[idx];
+                let blurred = if sig <= 2.5 {
+                    gaussian_1ch_2d_exact(&l_work, wh, ww, sig)
+                } else {
+                    fast_gaussian_blur_2d(&l_work, wh, ww, sig)
+                };
+                tex_base_sum
+                    .par_iter_mut()
+                    .zip(blurred.par_iter())
+                    .for_each(|(acc, &vb)| {
+                        *acc += vb * wt;
+                    });
+            }
+            tex_base_up_opt = Some(resample_1ch_bilinear(&tex_base_sum, wh, ww, h, w));
+        }
+
+        let clarity_gain = clarity * 0.65;
+        let texture_gain = texture * 0.55;
+        let a_up_slice = a_up_opt.as_deref();
+        let b_up_slice = b_up_opt.as_deref();
+        let tex_up_slice = tex_base_up_opt.as_deref();
+
+        let mut out = vec![0.0f32; npix * c];
+        out.par_chunks_exact_mut(w * c).enumerate().for_each(|(y, out_row)| {
+            let row_pix = y * w;
+            let row_rgb = row_pix * c;
+            for x in 0..w {
+                let p = row_pix + x;
+                let lv = l_full[p];
+                let mut d_log = 0.0f32;
+
+                if let (Some(au), Some(bu)) = (a_up_slice, b_up_slice) {
+                    let base_c = au[p] * lv + bu[p];
+                    let d_c = lv - base_c;
+                    let w_c = smoothstep_f32(-10.0, -5.5, lv) * (1.0 - 0.5 * smoothstep_f32(-0.35, -0.03, lv));
+                    d_log += clarity_gain * w_c * d_c;
+                }
+                if let Some(tu) = tex_up_slice {
+                    let d_t = lv - tu[p];
+                    let w_t = smoothstep_f32(-7.5, -4.0, lv) * (1.0 - smoothstep_f32(-0.40, -0.05, lv));
+                    d_log += texture_gain * w_t * d_t;
+                }
+
+                if scope_code != 2 {
+                    if let Some(m) = mask_opt {
+                        let sm = m[p].clamp(0.0, 1.0);
+                        let sw = if scope_code == 0 { 1.0 - sm } else { sm };
+                        d_log *= sw;
+                    }
+                }
+
+                let ratio = d_log.clamp(-2.0, 2.0).exp2();
+                let i = row_rgb + x * c;
+                let o = x * c;
+                out_row[o] = (img_slice[i] * ratio).clamp(0.0, 1.0);
+                out_row[o + 1] = (img_slice[i + 1] * ratio).clamp(0.0, 1.0);
+                out_row[o + 2] = (img_slice[i + 2] * ratio).clamp(0.0, 1.0);
+            }
+        });
+        out
+    });
+
+    Ok(Array3::from_shape_vec((h, w, c), out_vec)
+        .unwrap()
+        .into_pyarray(py))
+}

@@ -772,6 +772,23 @@ def run_composition_and_layers_stage(
             step_scale=step_scale,
         )
 
+    # 14d. Claridad Guiada + Textura Gaussiana Multiescala (log2 Y)
+    clar_log = float(getattr(state, "clarity_log_val", 0)) / 100.0
+    tex_log = float(getattr(state, "texture_log_val", 0)) / 100.0
+    if (abs(clar_log) > 1e-4 or abs(tex_log) > 1e-4) and not sharp_preview:
+        from core.sharpening import apply_guided_log_clarity_texture
+        scope_names = ["ground", "sky_starless", "global"]
+        scope_idx = getattr(state, "sharp_scope_idx", 0)
+        scope = scope_names[scope_idx] if 0 <= scope_idx < len(scope_names) else "ground"
+        stretched = apply_guided_log_clarity_texture(
+            stretched,
+            clarity=clar_log,
+            texture=tex_log,
+            sky_mask=precomputed_mask,
+            scope=scope,
+            fit_scale=fit_scale,
+        )
+
     # 15. Supresión de Halos en Frontera de Horizonte (Anti-Halo Clamping)
     antihalo_strength = getattr(state, "gnd_antihalo_val", 0) / 100.0
     if antihalo_strength > 1e-4 and precomputed_mask is not None:

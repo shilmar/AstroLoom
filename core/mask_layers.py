@@ -406,6 +406,19 @@ class MaskLayer:
     temp: float = 0.0               # -1.0000 a +1.0000 (factor de balance cálido/frío)
     tint: float = 0.0               # -1.0000 a +1.0000 (factor de balance verde/magenta)
     texture_clarity: float = 0.0    # -2.00 a +2.00 (Claridad de textura bilateral)
+    clarity_log: float = 0.0        # -1.00 a +1.00 (Claridad guiada multiescala log2Y)
+    texture_log: float = 0.0        # -1.00 a +1.00 (Textura Gaussiana multiescala log2Y)
+
+    # Blend If (Fusión Condicional por rango de luminancia/canal con difuminado dividido)
+    blend_if_channel: str = "luma"  # "luma", "r", "g", "b"
+    blend_if_under_sh: float = 0.0
+    blend_if_under_sh_f: float = 0.0
+    blend_if_under_hi: float = 1.0
+    blend_if_under_hi_f: float = 0.0
+    blend_if_this_sh: float = 0.0
+    blend_if_this_sh_f: float = 0.0
+    blend_if_this_hi: float = 1.0
+    blend_if_this_hi_f: float = 0.0
 
     # Máscara de Enfoque y Nitidez (USM con detección de bordes)
     sharp_amount: float = 0.0       # 0.0 a 150.0 (0 = desactivado)
@@ -416,6 +429,48 @@ class MaskLayer:
     # Curva tonal interactiva de capa
     curve_points: List[Tuple[float, float]] = field(default_factory=lambda: [(0.0, 0.0), (1.0, 1.0)])
     curve_lut: Optional[np.ndarray] = None
+
+    def has_blend_if(self) -> bool:
+        """Indica si la fusión condicional Blend If se desvía de la identidad neutra [0..1]."""
+        return (
+            float(getattr(self, "blend_if_under_sh", 0.0)) > 1e-4
+            or float(getattr(self, "blend_if_under_sh_f", 0.0)) > 1e-4
+            or float(getattr(self, "blend_if_under_hi", 1.0)) < 1.0 - 1e-4
+            or float(getattr(self, "blend_if_under_hi_f", 0.0)) > 1e-4
+            or float(getattr(self, "blend_if_this_sh", 0.0)) > 1e-4
+            or float(getattr(self, "blend_if_this_sh_f", 0.0)) > 1e-4
+            or float(getattr(self, "blend_if_this_hi", 1.0)) < 1.0 - 1e-4
+            or float(getattr(self, "blend_if_this_hi_f", 0.0)) > 1e-4
+        )
+
+    def blend_if_tuple(self) -> Optional[Tuple[float, ...]]:
+        """Empaqueta Blend If como tupla float32 de 9 elementos para Rust o None si es neutro."""
+        if not self.has_blend_if():
+            return None
+        ch_map = {"luma": 0.0, "r": 1.0, "g": 2.0, "b": 3.0}
+        ch_idx = ch_map.get(str(getattr(self, "blend_if_channel", "luma")).lower(), 0.0)
+        return (
+            ch_idx,
+            float(self.blend_if_under_sh),
+            float(self.blend_if_under_sh_f),
+            float(self.blend_if_under_hi),
+            float(self.blend_if_under_hi_f),
+            float(self.blend_if_this_sh),
+            float(self.blend_if_this_sh_f),
+            float(self.blend_if_this_hi),
+            float(self.blend_if_this_hi_f),
+        )
+
+    def reset_blend_if(self) -> None:
+        self.blend_if_channel = "luma"
+        self.blend_if_under_sh = 0.0
+        self.blend_if_under_sh_f = 0.0
+        self.blend_if_under_hi = 1.0
+        self.blend_if_under_hi_f = 0.0
+        self.blend_if_this_sh = 0.0
+        self.blend_if_this_sh_f = 0.0
+        self.blend_if_this_hi = 1.0
+        self.blend_if_this_hi_f = 0.0
 
     def is_curve_identity(self) -> bool:
         """Determina si la curva es la diagonal neutra identidad [(0,0), (1,1)]."""
@@ -1064,7 +1119,9 @@ def apply_local_adjustments_to_image(
                abs(layer.highlights) > 1e-3 or abs(layer.contrast) > 1e-3 or 
                abs(layer.saturation - 1.0) > 1e-3 or not layer.is_curve_identity() or
                getattr(layer, 'sharp_amount', 0.0) > 1e-4 or
-               abs(getattr(layer, 'texture_clarity', 0.0)) > 1e-3)
+               abs(getattr(layer, 'texture_clarity', 0.0)) > 1e-3 or
+               abs(getattr(layer, 'clarity_log', 0.0)) > 1e-3 or
+               abs(getattr(layer, 'texture_log', 0.0)) > 1e-3)
     if not has_adj:
         return image_rgb
 
@@ -1097,14 +1154,18 @@ def apply_local_adjustments_to_image(
     else:
         lut_c = None
 
+    has_bif = hasattr(layer, "has_blend_if") and layer.has_blend_if()
+    bif_tuple = layer.blend_if_tuple() if has_bif else None
+
     if HAS_RUST:
-        mask_c = np.ascontiguousarray(mask_2d, dtype=np.float32)
+        mask_c = np.ones((image_rgb.shape[0], image_rgb.shape[1]), dtype=np.float32) if has_bif else np.ascontiguousarray(mask_2d, dtype=np.float32)
+        op_fused = 1.0 if has_bif else float(layer.opacity)
 
         res = astroloom_rs.apply_layer_adjustments_fused(
             orig_c,
             mask_c,
             lut_c,
-            opacity=float(layer.opacity),
+            opacity=op_fused,
             exposure=float(layer.exposure),
             contrast=0.0,
             highlights=float(layer.highlights),
@@ -1144,12 +1205,18 @@ def apply_local_adjustments_to_image(
         )
 
     has_tex_clarity = abs(getattr(layer, 'texture_clarity', 0.0)) > 1e-3
+    has_log_ct = (
+        abs(getattr(layer, 'clarity_log', 0.0)) > 1e-3
+        or abs(getattr(layer, 'texture_log', 0.0)) > 1e-3
+    )
     has_sharp = getattr(layer, 'sharp_amount', 0.0) > 1e-3
-    if has_tex_clarity or has_sharp:
+    if has_tex_clarity or has_log_ct or has_sharp:
         eff_w = np.clip(mask_2d * layer.opacity, 0.0, 1.0)
         pad_px = 0
         if has_tex_clarity:
             pad_px = max(pad_px, 12)
+        if has_log_ct:
+            pad_px = max(pad_px, 64)
         if has_sharp:
             pad_px = max(pad_px, int(max(8, round(float(layer.sharp_radius) * 4.0))))
 
@@ -1157,15 +1224,25 @@ def apply_local_adjustments_to_image(
         if roi is not None:
             rx1, ry1, rx2, ry2 = roi
             work_img = np.ascontiguousarray(res[ry1:ry2, rx1:rx2], dtype=np.float32)
-            work_w = np.ascontiguousarray(eff_w[ry1:ry2, rx1:rx2], dtype=np.float32)
+            work_w = 1.0 if has_bif else np.ascontiguousarray(eff_w[ry1:ry2, rx1:rx2], dtype=np.float32)
         else:
             work_img = res
-            work_w = eff_w
+            work_w = 1.0 if has_bif else eff_w
 
         if has_tex_clarity:
             from core.sharpening import apply_texture_clarity
             c_res = apply_texture_clarity(work_img, strength=float(layer.texture_clarity))
             work_img = apply_blend_mode(work_img, c_res, BLEND_MODE_NORMAL, work_w)
+
+        if has_log_ct:
+            from core.sharpening import apply_guided_log_clarity_texture
+            lg_res = apply_guided_log_clarity_texture(
+                work_img,
+                clarity=float(getattr(layer, 'clarity_log', 0.0)),
+                texture=float(getattr(layer, 'texture_log', 0.0)),
+                scope="global",
+            )
+            work_img = apply_blend_mode(work_img, lg_res, BLEND_MODE_NORMAL, work_w)
 
         if has_sharp:
             from core.sharpening import compute_edge_mask, apply_unsharp_mask
@@ -1184,6 +1261,10 @@ def apply_local_adjustments_to_image(
             res[ry1:ry2, rx1:rx2] = work_img
         else:
             res = work_img
+
+    if has_bif and bif_tuple is not None:
+        eff_w_bif = np.clip(mask_2d * float(layer.opacity), 0.0, 1.0).astype(np.float32)
+        res = apply_blend_mode(orig_c, res, BLEND_MODE_NORMAL, eff_w_bif, blend_if=bif_tuple)
     return res
 
 
@@ -1400,20 +1481,22 @@ def apply_blend_mode(
     canvas: np.ndarray,
     top: np.ndarray,
     blend_mode: str,
-    weight: Union[float, np.ndarray] = 1.0
+    weight: Union[float, np.ndarray] = 1.0,
+    blend_if: Optional[Tuple[float, ...]] = None,
 ) -> np.ndarray:
     """Despacha la operación de fusión seleccionada sobre el lienzo base."""
     mode = (blend_mode or BLEND_MODE_NORMAL).lower()
+    bif_arg = list(blend_if) if blend_if is not None else None
 
-    # Aceleración nativa Rayon en Rust (Fase B)
+    # Aceleración nativa Rayon en Rust (Fase B + Blend If)
     if HAS_RUST and hasattr(astroloom_rs, "apply_blend_mode_rs") and canvas.ndim == 3 and top.ndim == 3 and canvas.shape == top.shape:
         c_c = np.ascontiguousarray(canvas, dtype=np.float32)
         t_c = np.ascontiguousarray(top, dtype=np.float32)
         if isinstance(weight, (int, float)):
-            return np.asarray(astroloom_rs.apply_blend_mode_rs(c_c, t_c, mode, float(weight), None), dtype=np.float32)
+            return np.asarray(astroloom_rs.apply_blend_mode_rs(c_c, t_c, mode, float(weight), None, bif_arg), dtype=np.float32)
         elif isinstance(weight, np.ndarray) and weight.ndim == 2 and weight.shape == canvas.shape[:2]:
             m_c = np.ascontiguousarray(weight, dtype=np.float32)
-            return np.asarray(astroloom_rs.apply_blend_mode_rs(c_c, t_c, mode, 1.0, m_c), dtype=np.float32)
+            return np.asarray(astroloom_rs.apply_blend_mode_rs(c_c, t_c, mode, 1.0, m_c, bif_arg), dtype=np.float32)
 
     if mode == BLEND_MODE_SCREEN:
         return apply_screen_blend(canvas, top, weight)
@@ -1558,6 +1641,9 @@ def _compute_subcomposite_key(
             float(l.shadows),
             float(l.saturation),
             float(getattr(l, "texture_clarity", 0.0)),
+            float(getattr(l, "clarity_log", 0.0)),
+            float(getattr(l, "texture_log", 0.0)),
+            l.blend_if_tuple() if hasattr(l, "blend_if_tuple") else None,
             float(getattr(l, "sharp_amount", 0.0)),
             float(getattr(l, "sharp_radius", 1.0)),
             float(getattr(l, "sharp_detail", 25.0)),
@@ -1731,7 +1817,11 @@ def apply_all_mask_layers(
             has_adj = (abs(layer.temp) > 1e-4 or abs(layer.tint) > 1e-4 or 
                        abs(layer.exposure) > 1e-3 or abs(layer.contrast) > 1e-3 or 
                        abs(layer.saturation - 1.0) > 1e-3 or abs(layer.shadows) > 1e-3 or 
-                       abs(layer.highlights) > 1e-3 or layer.has_curve())
+                       abs(layer.highlights) > 1e-3 or layer.has_curve() or
+                       abs(getattr(layer, 'texture_clarity', 0.0)) > 1e-3 or
+                       abs(getattr(layer, 'clarity_log', 0.0)) > 1e-3 or
+                       abs(getattr(layer, 'texture_log', 0.0)) > 1e-3 or
+                       getattr(layer, 'sharp_amount', 0.0) > 1e-4)
             if has_adj:
                 eff_starless_m = sky_m if (layer.mask_type == MASK_TYPE_IMAGE_STARLESS and sky_m is not None) else np.ones((img_h, img_w), dtype=np.float32)
                 canvas = apply_local_adjustments_to_image(canvas, eff_starless_m, layer, fast_draft=fast_draft)
@@ -1747,7 +1837,7 @@ def apply_all_mask_layers(
             if gnd_m is not None:
                 eff_m = np.clip(gnd_m * layer.opacity, 0.0, 1.0)
                 # Si el suelo está encima de las estrellas, restaura el suelo limpio sin estrellas debajo
-                canvas = apply_blend_mode(canvas, composite_image, BLEND_MODE_NORMAL, eff_m)
+                canvas = apply_blend_mode(canvas, composite_image, BLEND_MODE_NORMAL, eff_m, blend_if=layer.blend_if_tuple())
                 canvas = apply_local_adjustments_to_image(canvas, eff_m, layer, fast_draft=fast_draft)
 
         elif layer.mask_type == MASK_TYPE_IMAGE_STARS:
@@ -1788,6 +1878,7 @@ def apply_all_mask_layers(
                     or layer.inverted
                     or getattr(layer, "limit_mask", LIMIT_MASK_NONE) != LIMIT_MASK_NONE
                     or (getattr(layer, "refine_edges", False) and getattr(layer, "refine_strength", 0.0) > 1e-4)
+                    or layer.has_blend_if()
                 )
                 if has_spatial_mask:
                     m_stars = compute_layer_mask(
@@ -1798,7 +1889,7 @@ def apply_all_mask_layers(
                         full_image_shape=full_image_shape,
                     )
                     eff_m = np.clip(m_stars * float(layer.opacity), 0.0, 1.0).astype(np.float32)
-                    canvas = apply_blend_mode(canvas, st, BLEND_MODE_SCREEN, eff_m)
+                    canvas = apply_blend_mode(canvas, st, BLEND_MODE_SCREEN, eff_m, blend_if=layer.blend_if_tuple())
                 else:
                     # Mezcla Screen (Trama): 1 - (1 - canvas) * (1 - st * opacity)
                     # Garantiza que las estrellas no quemen núcleos y se fundan de forma natural
@@ -1951,6 +2042,16 @@ def apply_all_mask_layers(
                     from core.sharpening import apply_texture_clarity
                     flt_img = apply_texture_clarity(flt_img, strength=float(layer.texture_clarity))
 
+                # Claridad y Textura log2(Y) de la capa ráster si están activas
+                if abs(getattr(layer, 'clarity_log', 0.0)) > 1e-3 or abs(getattr(layer, 'texture_log', 0.0)) > 1e-3:
+                    from core.sharpening import apply_guided_log_clarity_texture
+                    flt_img = apply_guided_log_clarity_texture(
+                        flt_img,
+                        clarity=float(getattr(layer, 'clarity_log', 0.0)),
+                        texture=float(getattr(layer, 'texture_log', 0.0)),
+                        scope="global",
+                    )
+
                 # Máscara de Enfoque y Nitidez de la capa ráster si está activa
                 if getattr(layer, 'sharp_amount', 0.0) > 1e-3:
                     from core.sharpening import compute_edge_mask, apply_unsharp_mask
@@ -1984,8 +2085,8 @@ def apply_all_mask_layers(
                     else:
                         weight = float(layer.opacity)
 
-                # Fusión con el lienzo subyacente según blend_mode
-                canvas = apply_blend_mode(canvas, flt_img, getattr(layer, "blend_mode", BLEND_MODE_NORMAL), weight)
+                # Fusión con el lienzo subyacente según blend_mode (+ Blend If si activo)
+                canvas = apply_blend_mode(canvas, flt_img, getattr(layer, "blend_mode", BLEND_MODE_NORMAL), weight, blend_if=layer.blend_if_tuple())
 
         else:
             # Capas de ajuste estándar (Pincel, Luminancia, Color, etc.)

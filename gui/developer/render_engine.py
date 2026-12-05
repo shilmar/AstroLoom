@@ -79,6 +79,23 @@ class RenderMixin:
     """Mixin que orquesta la generación de proxies de previsualización, cachés multinivel,
     pipeline asíncrono y renderizado interactivo a 60 FPS."""
 
+    def _release_wgpu_resident(self):
+        """Libera el buffer residente en VRAM asociado a esta instancia, si existe."""
+        res_id = getattr(self, "_wgpu_resident_id", None)
+        if res_id is not None:
+            try:
+                from core.gpu_backend import get_wgpu_session
+                sess = get_wgpu_session()
+                if sess is not None:
+                    sess.release_image(res_id)
+            except Exception:
+                pass
+        self._wgpu_resident_id = None
+        self._wgpu_resident_key = None
+
+    def __del__(self):
+        self._release_wgpu_resident()
+
     def _invalidate_pipeline_caches(self):
         """Invalida todas las cachés intermedias del pipeline de procesado."""
         clear_subcomposite_cache()
@@ -86,16 +103,7 @@ class RenderMixin:
             self.buffer_cache.clear()
         if hasattr(self, 'tile_manager'):
             self.tile_manager.clear_cache()
-        if getattr(self, "_wgpu_resident_id", None) is not None:
-            try:
-                from core.gpu_backend import get_wgpu_session
-                sess = get_wgpu_session()
-                if sess is not None:
-                    sess.release_image(self._wgpu_resident_id)
-            except Exception:
-                pass
-        self._wgpu_resident_id = None
-        self._wgpu_resident_key = None
+        self._release_wgpu_resident()
         if getattr(self, "image_32bit", None) is None:
             try:
                 from core.gpu_backend import clear_wgpu_pool
@@ -1505,6 +1513,9 @@ class RenderMixin:
                 sharp_mask_preview=bool(getattr(state, "sharp_mask_preview", False)),
                 atrous_bg=float(getattr(state, "ond_bg_val", 0)) / 100.0,
                 atrous_scope=int(scope_idx),
+                clarity_log=float(getattr(state, "clarity_log_val", 0)) / 100.0,
+                texture_log=float(getattr(state, "texture_log_val", 0)) / 100.0,
+                clarity_log_scope=int(scope_idx),
                 fit_scale=float(fit_scale),
                 ref_min_dim=ref_min_dim,
             )

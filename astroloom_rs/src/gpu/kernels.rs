@@ -206,6 +206,9 @@ pub struct ResidentChainParams<'a> {
     pub atrous_bg: f32,
     pub atrous_step_scale: usize,
     pub atrous_scope: u32,
+    pub clarity_log: f32,
+    pub texture_log: f32,
+    pub clarity_log_scope: u32,
     pub fit_scale: f32,
     pub ref_min_dim: Option<usize>,
     pub preview_max_dim: Option<usize>,
@@ -313,6 +316,14 @@ pub struct ComputeEngine {
     fx_sd_seed_pipe: ComputePipeline,
     fx_sd_dilate_pipe: ComputePipeline,
     fx_blend_bloom_pipe: ComputePipeline,
+    fx_extract_log2_pipe: ComputePipeline,
+    fx_bilinear1_pipe: ComputePipeline,
+    fx_box1_h_pipe: ComputePipeline,
+    fx_box1_v_pipe: ComputePipeline,
+    fx_guided_ab_pipe: ComputePipeline,
+    fx_accum2_pipe: ComputePipeline,
+    fx_accum1_pipe: ComputePipeline,
+    fx_guided_recon_pipe: ComputePipeline,
 
     resident_images: Mutex<HashMap<u64, ResidentImage>>,
     next_image_id: Mutex<u64>,
@@ -724,6 +735,14 @@ impl ComputeEngine {
         let fx_sd_seed_pipe = mk_fx("sd_seed_color");
         let fx_sd_dilate_pipe = mk_fx("sd_dilate_cross");
         let fx_blend_bloom_pipe = mk_fx("fx_blend_bloom");
+        let fx_extract_log2_pipe = mk_fx("extract_log2_luma");
+        let fx_bilinear1_pipe = mk_fx("bilinear_1ch");
+        let fx_box1_h_pipe = mk_fx("box_blur_1ch_h");
+        let fx_box1_v_pipe = mk_fx("box_blur_1ch_v");
+        let fx_guided_ab_pipe = mk_fx("guided_ab_calc");
+        let fx_accum2_pipe = mk_fx("accum_weighted_2ch");
+        let fx_accum1_pipe = mk_fx("accum_weighted_1ch");
+        let fx_guided_recon_pipe = mk_fx("guided_log_reconstruct");
 
         Ok(Self {
             ctx,
@@ -787,6 +806,14 @@ impl ComputeEngine {
             fx_sd_seed_pipe,
             fx_sd_dilate_pipe,
             fx_blend_bloom_pipe,
+            fx_extract_log2_pipe,
+            fx_bilinear1_pipe,
+            fx_box1_h_pipe,
+            fx_box1_v_pipe,
+            fx_guided_ab_pipe,
+            fx_accum2_pipe,
+            fx_accum1_pipe,
+            fx_guided_recon_pipe,
             resident_images: Mutex::new(HashMap::new()),
             next_image_id: Mutex::new(1),
         })
@@ -2319,6 +2346,343 @@ impl ComputeEngine {
     }
 
     #[allow(clippy::too_many_arguments)]
+    fn encode_box_blur_1ch(
+        &self,
+        encoder: &mut CommandEncoder,
+        src: &Buffer,
+        dst: &Buffer,
+        h: usize,
+        w: usize,
+        radius: i32,
+        square_input: bool,
+        keep_alive: &mut Vec<PooledBuffer>,
+    ) {
+        let tmp = self.alloc_storage(
+            (h * w * std::mem::size_of::<f32>()) as u64,
+            BufferUsages::STORAGE | BufferUsages::COPY_SRC,
+            "box1_tmp",
+        );
+        let mut ph = Self::fx_params_base(w, h);
+        ph.radius = radius.max(0);
+        ph.flags = if square_input { 1 } else { 0 };
+        self.dispatch_fx(
+            encoder,
+            &self.fx_box1_h_pipe,
+            &ph,
+            src,
+            &self.dummy_ro_a,
+            &self.dummy_ro_b,
+            &self.dummy_ro_a,
+            tmp.buffer(),
+            &self.dummy_rw,
+            &self.dummy_rw,
+            w,
+            h,
+            "box1_h",
+            keep_alive,
+        );
+        let mut pv = Self::fx_params_base(w, h);
+        pv.radius = radius.max(0);
+        self.dispatch_fx(
+            encoder,
+            &self.fx_box1_v_pipe,
+            &pv,
+            tmp.buffer(),
+            &self.dummy_ro_a,
+            &self.dummy_ro_b,
+            &self.dummy_ro_a,
+            dst,
+            &self.dummy_rw,
+            &self.dummy_rw,
+            w,
+            h,
+            "box1_v",
+            keep_alive,
+        );
+        keep_alive.push(tmp);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn encode_guided_log_clarity_texture(
+        &self,
+        batch: &mut BatchSubmitter<'_>,
+        src: &Buffer,
+        mask_opt: Option<&Buffer>,
+        dst: &Buffer,
+        h: usize,
+        w: usize,
+        clarity: f32,
+        texture: f32,
+        scope: u32,
+        fit_scale: f32,
+        keep_alive: &mut Vec<PooledBuffer>,
+    ) {
+        let (wh, ww, rad_scale) = crate::spatial_filters::guided_log_work_dims(h, w, fit_scale);
+        let full_1ch_bytes = (h * w * std::mem::size_of::<f32>()) as u64;
+        let work_1ch_bytes = (wh * ww * std::mem::size_of::<f32>()) as u64;
+        let rw_usage = BufferUsages::STORAGE | BufferUsages::COPY_SRC;
+
+        let l_full = self.alloc_storage(full_1ch_bytes, rw_usage, "glc_lfull");
+        let p_ext = Self::fx_params_base(w, h);
+        self.dispatch_fx(
+            batch.encoder_mut(),
+            &self.fx_extract_log2_pipe,
+            &p_ext,
+            src,
+            &self.dummy_ro_a,
+            &self.dummy_ro_b,
+            &self.dummy_ro_a,
+            l_full.buffer(),
+            &self.dummy_rw,
+            &self.dummy_rw,
+            w,
+            h,
+            "glc_log2",
+            keep_alive,
+        );
+
+        let l_work = if wh == h && ww == w {
+            None
+        } else {
+            let lw = self.alloc_storage(work_1ch_bytes, rw_usage, "glc_lwork");
+            let mut p_ds = Self::fx_params_base(ww, wh);
+            p_ds.param0 = w as f32;
+            p_ds.param1 = h as f32;
+            self.dispatch_fx(
+                batch.encoder_mut(),
+                &self.fx_bilinear1_pipe,
+                &p_ds,
+                l_full.buffer(),
+                &self.dummy_ro_a,
+                &self.dummy_ro_b,
+                &self.dummy_ro_a,
+                lw.buffer(),
+                &self.dummy_rw,
+                &self.dummy_rw,
+                ww,
+                wh,
+                "glc_down",
+                keep_alive,
+            );
+            Some(lw)
+        };
+        let l_work_ref = l_work.as_ref().map(|b| b.buffer()).unwrap_or_else(|| l_full.buffer());
+        batch.submit_batch(8);
+
+        let has_clar = clarity.abs() >= 1e-4;
+        let has_tex = texture.abs() >= 1e-4;
+
+        let (a_up_buf, b_up_buf) = if has_clar {
+            const CLARITY_RADII: [f32; 4] = [2.0, 8.0, 32.0, 128.0];
+            const CLARITY_WEIGHTS: [f32; 4] = [0.16, 0.28, 0.32, 0.24];
+            let r_cap = (wh.min(ww) / 2).max(1) as i32;
+
+            let mean_i = self.alloc_storage(work_1ch_bytes, rw_usage, "glc_mi");
+            let mean_ii = self.alloc_storage(work_1ch_bytes, rw_usage, "glc_mii");
+            let a_cur = self.alloc_storage(work_1ch_bytes, rw_usage, "glc_a");
+            let b_cur = self.alloc_storage(work_1ch_bytes, rw_usage, "glc_b");
+            let ma = self.alloc_storage(work_1ch_bytes, rw_usage, "glc_ma");
+            let mb = self.alloc_storage(work_1ch_bytes, rw_usage, "glc_mb");
+            let a_sum = self.alloc_storage(work_1ch_bytes, rw_usage, "glc_asum");
+            let b_sum = self.alloc_storage(work_1ch_bytes, rw_usage, "glc_bsum");
+
+            for idx in 0..4usize {
+                let r = ((CLARITY_RADII[idx] * rad_scale).round() as i32).clamp(1, r_cap);
+                let wt = CLARITY_WEIGHTS[idx];
+                self.encode_box_blur_1ch(batch.encoder_mut(), l_work_ref, mean_i.buffer(), wh, ww, r, false, keep_alive);
+                self.encode_box_blur_1ch(batch.encoder_mut(), l_work_ref, mean_ii.buffer(), wh, ww, r, true, keep_alive);
+
+                let mut pab = Self::fx_params_base(ww, wh);
+                pab.param0 = 1.0; // eps = 1.0 stop^2
+                self.dispatch_fx(
+                    batch.encoder_mut(),
+                    &self.fx_guided_ab_pipe,
+                    &pab,
+                    mean_i.buffer(),
+                    mean_ii.buffer(),
+                    &self.dummy_ro_b,
+                    &self.dummy_ro_a,
+                    a_cur.buffer(),
+                    b_cur.buffer(),
+                    &self.dummy_rw,
+                    ww,
+                    wh,
+                    "glc_ab",
+                    keep_alive,
+                );
+                self.encode_box_blur_1ch(batch.encoder_mut(), a_cur.buffer(), ma.buffer(), wh, ww, r, false, keep_alive);
+                self.encode_box_blur_1ch(batch.encoder_mut(), b_cur.buffer(), mb.buffer(), wh, ww, r, false, keep_alive);
+
+                let mut pacc = Self::fx_params_base(ww, wh);
+                pacc.strength = wt;
+                pacc.flags = if idx > 0 { 1 } else { 0 };
+                self.dispatch_fx(
+                    batch.encoder_mut(),
+                    &self.fx_accum2_pipe,
+                    &pacc,
+                    ma.buffer(),
+                    mb.buffer(),
+                    &self.dummy_ro_b,
+                    &self.dummy_ro_a,
+                    a_sum.buffer(),
+                    b_sum.buffer(),
+                    &self.dummy_rw,
+                    ww,
+                    wh,
+                    "glc_acc2",
+                    keep_alive,
+                );
+                batch.submit_batch(8);
+            }
+
+            let a_up = self.alloc_storage(full_1ch_bytes, rw_usage, "glc_aup");
+            let b_up = self.alloc_storage(full_1ch_bytes, rw_usage, "glc_bup");
+            let mut pup = Self::fx_params_base(w, h);
+            pup.param0 = ww as f32;
+            pup.param1 = wh as f32;
+            self.dispatch_fx(
+                batch.encoder_mut(),
+                &self.fx_bilinear1_pipe,
+                &pup,
+                a_sum.buffer(),
+                &self.dummy_ro_a,
+                &self.dummy_ro_b,
+                &self.dummy_ro_a,
+                a_up.buffer(),
+                &self.dummy_rw,
+                &self.dummy_rw,
+                w,
+                h,
+                "glc_upa",
+                keep_alive,
+            );
+            self.dispatch_fx(
+                batch.encoder_mut(),
+                &self.fx_bilinear1_pipe,
+                &pup,
+                b_sum.buffer(),
+                &self.dummy_ro_a,
+                &self.dummy_ro_b,
+                &self.dummy_ro_a,
+                b_up.buffer(),
+                &self.dummy_rw,
+                &self.dummy_rw,
+                w,
+                h,
+                "glc_upb",
+                keep_alive,
+            );
+            keep_alive.push(mean_i);
+            keep_alive.push(mean_ii);
+            keep_alive.push(a_cur);
+            keep_alive.push(b_cur);
+            keep_alive.push(ma);
+            keep_alive.push(mb);
+            keep_alive.push(a_sum);
+            keep_alive.push(b_sum);
+            (Some(a_up), Some(b_up))
+        } else {
+            (None, None)
+        };
+
+        let tex_up_buf = if has_tex {
+            const TEX_SIGMAS: [f32; 6] = [0.5, 1.0, 2.0, 4.0, 8.0, 16.0];
+            const TEX_WEIGHTS: [f32; 6] = [0.10, 0.16, 0.22, 0.22, 0.18, 0.12];
+            let sig_cap = ((wh.min(ww) as f32) * 0.25).max(0.5);
+
+            let tex_cur = self.alloc_storage(work_1ch_bytes, rw_usage, "glc_tcur");
+            let tex_sum = self.alloc_storage(work_1ch_bytes, rw_usage, "glc_tsum");
+            for idx in 0..6usize {
+                let sig = (TEX_SIGMAS[idx] * rad_scale).clamp(0.35, sig_cap);
+                let wt = TEX_WEIGHTS[idx];
+                self.encode_gauss_1ch(batch.encoder_mut(), l_work_ref, tex_cur.buffer(), wh, ww, sig, None, keep_alive);
+                let mut pacc = Self::fx_params_base(ww, wh);
+                pacc.strength = wt;
+                pacc.flags = if idx > 0 { 1 } else { 0 };
+                self.dispatch_fx(
+                    batch.encoder_mut(),
+                    &self.fx_accum1_pipe,
+                    &pacc,
+                    tex_cur.buffer(),
+                    &self.dummy_ro_a,
+                    &self.dummy_ro_b,
+                    &self.dummy_ro_a,
+                    tex_sum.buffer(),
+                    &self.dummy_rw,
+                    &self.dummy_rw,
+                    ww,
+                    wh,
+                    "glc_acc1",
+                    keep_alive,
+                );
+                batch.submit_batch(8);
+            }
+            let tex_up = self.alloc_storage(full_1ch_bytes, rw_usage, "glc_tup");
+            let mut pup = Self::fx_params_base(w, h);
+            pup.param0 = ww as f32;
+            pup.param1 = wh as f32;
+            self.dispatch_fx(
+                batch.encoder_mut(),
+                &self.fx_bilinear1_pipe,
+                &pup,
+                tex_sum.buffer(),
+                &self.dummy_ro_a,
+                &self.dummy_ro_b,
+                &self.dummy_ro_a,
+                tex_up.buffer(),
+                &self.dummy_rw,
+                &self.dummy_rw,
+                w,
+                h,
+                "glc_upt",
+                keep_alive,
+            );
+            keep_alive.push(tex_cur);
+            keep_alive.push(tex_sum);
+            Some(tex_up)
+        } else {
+            None
+        };
+
+        let mut pre = Self::fx_params_base(w, h);
+        pre.flags = (if has_clar { 1 } else { 0 }) | (if has_tex { 2 } else { 0 });
+        pre.param0 = clarity * 0.65;
+        pre.param1 = texture * 0.55;
+        pre.scope = scope;
+        pre.has_mask = if mask_opt.is_some() { 1 } else { 0 };
+        self.dispatch_fx(
+            batch.encoder_mut(),
+            &self.fx_guided_recon_pipe,
+            &pre,
+            src,
+            a_up_buf.as_ref().map(|b| b.buffer()).unwrap_or(&self.dummy_ro_a),
+            mask_opt.unwrap_or(&self.dummy_ro_b),
+            &self.dummy_ro_a,
+            dst,
+            b_up_buf.as_ref().map(|b| b.buffer()).unwrap_or(&self.dummy_rw),
+            tex_up_buf.as_ref().map(|b| b.buffer()).unwrap_or(&self.dummy_rw),
+            w,
+            h,
+            "glc_recon",
+            keep_alive,
+        );
+
+        keep_alive.push(l_full);
+        if let Some(lw) = l_work {
+            keep_alive.push(lw);
+        }
+        if let Some(b) = a_up_buf {
+            keep_alive.push(b);
+        }
+        if let Some(b) = b_up_buf {
+            keep_alive.push(b);
+        }
+        if let Some(b) = tex_up_buf {
+            keep_alive.push(b);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn encode_gauss_1ch(
         &self,
         encoder: &mut CommandEncoder,
@@ -2331,7 +2695,7 @@ impl ComputeEngine {
         keep_alive: &mut Vec<PooledBuffer>,
     ) {
         let sig = sigma.max(0.05);
-        let r = fixed_radius.unwrap_or_else(|| ((sig * 2.8).ceil() as i32).clamp(1, 36));
+        let r = fixed_radius.unwrap_or_else(|| ((sig * 2.8).ceil() as i32).clamp(1, 48));
         let tmp = self.alloc_storage(
             (h * w * std::mem::size_of::<f32>()) as u64,
             BufferUsages::STORAGE | BufferUsages::COPY_SRC,
@@ -3318,6 +3682,24 @@ impl ComputeEngine {
                 None,
                 p.atrous_step_scale,
                 p.atrous_scope,
+                &mut keep_alive,
+            );
+            std::mem::swap(&mut cur_buf, &mut next_buf);
+            batch.submit_batch(8);
+        }
+
+        if !p.sharp_mask_preview && (p.clarity_log.abs() >= 1e-4 || p.texture_log.abs() >= 1e-4) {
+            self.encode_guided_log_clarity_texture(
+                &mut batch,
+                cur_buf.buffer(),
+                mask_ref,
+                next_buf.buffer(),
+                h,
+                w,
+                p.clarity_log,
+                p.texture_log,
+                p.clarity_log_scope,
+                p.fit_scale,
                 &mut keep_alive,
             );
             std::mem::swap(&mut cur_buf, &mut next_buf);

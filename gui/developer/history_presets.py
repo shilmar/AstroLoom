@@ -842,6 +842,8 @@ class HistoryPresetsMixin:
             self.sharp_detail = getattr(self.panel_sharpening, 'row_detail', None) and self.panel_sharpening.row_detail.slider.value() or 25
             self.sharp_masking = getattr(self.panel_sharpening, 'row_masking', None) and self.panel_sharpening.row_masking.slider.value() or 0
             self.sharp_scope_idx = getattr(self.panel_sharpening, 'combo_scope', None) and self.panel_sharpening.combo_scope.currentIndex() or 0
+            self.clarity_log_val = getattr(self.panel_sharpening, 'row_clarity_log', None) and self.panel_sharpening.row_clarity_log.slider.value() or 0
+            self.texture_log_val = getattr(self.panel_sharpening, 'row_texture_log', None) and self.panel_sharpening.row_texture_log.slider.value() or 0
 
         if hasattr(self, 'panel_color_wb'):
             self.panel_color_wb.set_state(state)

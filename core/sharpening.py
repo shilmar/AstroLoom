@@ -233,3 +233,40 @@ def apply_texture_clarity(
         out = np.clip(image + delta, 0.0, 1.0)
 
     return np.ascontiguousarray(out, dtype=np.float32)
+
+
+def apply_guided_log_clarity_texture(
+    image: np.ndarray,
+    clarity: float = 0.0,
+    texture: float = 0.0,
+    sky_mask: Optional[np.ndarray] = None,
+    scope: str = "global",
+    fit_scale: float = 1.0,
+) -> np.ndarray:
+    """
+    Aplica Claridad (4 bandas de filtro guiado + Guided Upsampling) y Textura (6 sigmas Gaussianas)
+    en espacio log2(Y) con trabajo reducido (<=1232px) y preservación cromática.
+    """
+    if image is None or (abs(float(clarity)) < 1e-4 and abs(float(texture)) < 1e-4):
+        return image
+    if image.ndim != 3 or image.shape[2] < 3:
+        return image
+
+    h, w = image.shape[:2]
+    img_c = np.ascontiguousarray(image[..., :3], dtype=np.float32)
+    mask_c: Optional[np.ndarray] = None
+    if scope != "global" and sky_mask is not None:
+        sm = sky_mask[..., 0] if sky_mask.ndim == 3 else sky_mask
+        if sm.shape[:2] != (h, w):
+            sm = cv2.resize(sm.astype(np.float32, copy=False), (w, h), interpolation=cv2.INTER_LINEAR)
+        mask_c = np.ascontiguousarray(np.clip(sm, 0.0, 1.0), dtype=np.float32)
+
+    out = astroloom_rs.apply_guided_log_clarity_texture_rs(
+        img_c,
+        float(clarity),
+        float(texture),
+        mask_c,
+        str(scope or "global"),
+        float(fit_scale),
+    )
+    return np.ascontiguousarray(out, dtype=np.float32)

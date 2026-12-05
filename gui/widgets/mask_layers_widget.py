@@ -34,6 +34,8 @@ from gui.theme import (
     ACCENT_COBALT, ACCENT_CYAN, BG_CANVAS, BG_CARD, BG_CARD_ALT, BG_CARD_HEADER, BG_HOVER, BG_INPUT, BG_PANEL, BORDER_BASE, DOMAIN_AI, DOMAIN_GROUND, ON_PRIMARY, STATUS_INFO, STATUS_WARNING, TEXT_CYAN, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY
 )
 from gui.icons import get_icon, get_svg_pixmap
+from gui.widgets.collapsible_section import CollapsibleSection
+from gui.widgets.precision_slider import PrecisionSliderRow
 from gui.widgets.mask_layers import (
     THUMB_SPECS,
     LayerListResizeHandle,
@@ -586,6 +588,65 @@ class MaskLayersWidget(QWidget):
         self.slider_opacity.sliderReleased.connect(self.ground_slider_released.emit)
         row_op.addWidget(self.slider_opacity, stretch=1)
         props_layout.addLayout(row_op)
+
+        # Fila D: Blend If (Fusión Condicional con difuminado dividido)
+        self.sec_blend_if = CollapsibleSection(
+            "Fusión Condicional (Blend If)",
+            is_expanded=False,
+            on_reset=self._reset_layer_blend_if,
+            icon_name="sliders",
+        )
+        w_bif = QWidget()
+        bif_layout = QVBoxLayout(w_bif)
+        bif_layout.setContentsMargins(4, 2, 4, 4)
+        bif_layout.setSpacing(4)
+
+        row_bif_ch = QHBoxLayout()
+        lbl_bif_ch = QLabel("Canal:")
+        lbl_bif_ch.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px; font-weight: 600;")
+        row_bif_ch.addWidget(lbl_bif_ch)
+        self.combo_bif_channel = QComboBox()
+        for label, code in (("Luminancia (Y)", "luma"), ("Rojo (R)", "r"), ("Verde (G)", "g"), ("Azul (B)", "b")):
+            self.combo_bif_channel.addItem(label, code)
+        self.combo_bif_channel.currentIndexChanged.connect(self._on_blend_if_ui_changed)
+        row_bif_ch.addWidget(self.combo_bif_channel, stretch=1)
+        bif_layout.addLayout(row_bif_ch)
+
+        self._bif_sliders: Dict[str, Tuple[PrecisionSliderRow, int]] = {}
+        bif_groups = (
+            (
+                "Según Imagen de Fondo (lo que hay debajo):",
+                (
+                    ("blend_if_under_sh", "Excluir sombras <:", 0, "Por debajo de este brillo de la imagen inferior no se aplica la capa."),
+                    ("blend_if_under_sh_f", "Suavizado sombras:", 0, "Anchura de transición suave a partir del límite de sombras inferior."),
+                    ("blend_if_under_hi", "Excluir luces >:", 100, "Por encima de este brillo de la imagen inferior deja de aplicarse la capa."),
+                    ("blend_if_under_hi_f", "Suavizado luces:", 0, "Anchura de transición suave hacia abajo desde el límite de luces inferior."),
+                ),
+            ),
+            (
+                "Según Esta Capa:",
+                (
+                    ("blend_if_this_sh", "Ocultar sombras <:", 0, "Oculta las zonas oscuras de esta capa por debajo de este umbral."),
+                    ("blend_if_this_sh_f", "Suavizado sombras:", 0, "Anchura de transición suave al ocultar sombras de esta capa."),
+                    ("blend_if_this_hi", "Ocultar luces >:", 100, "Oculta las zonas brillantes de esta capa por encima de este umbral."),
+                    ("blend_if_this_hi_f", "Suavizado luces:", 0, "Anchura de transición suave al ocultar luces de esta capa."),
+                ),
+            ),
+        )
+        for group_title, specs in bif_groups:
+            lbl_grp = QLabel(group_title)
+            lbl_grp.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px; font-weight: 700; margin-top: 2px;")
+            bif_layout.addWidget(lbl_grp)
+            for attr, title, default_pct, tip in specs:
+                row_s = PrecisionSliderRow(title, 0, 100, default_pct, unit="%", label_width=120)
+                row_s.setToolTip(tip)
+                row_s.valueChanged.connect(self._on_blend_if_ui_changed)
+                row_s.sliderReleased.connect(self.ground_slider_released.emit)
+                bif_layout.addWidget(row_s)
+                self._bif_sliders[attr] = (row_s, default_pct)
+
+        self.sec_blend_if.set_content_widget(w_bif)
+        props_layout.addWidget(self.sec_blend_if)
 
         # 5. Transformación espacial 2D (capas ráster)
         self.grp_transform = RasterTransformPanel(self)
@@ -1445,6 +1506,7 @@ class MaskLayersWidget(QWidget):
 
         self.container_layer_props.setVisible(has_sel)
         self.container_blend_mode.setVisible(is_raster)
+        self.sec_blend_if.setVisible(has_sel)
         self.resize_handle.setVisible(len(self.layers) > 0)
 
         self.btn_move_up.setEnabled(has_sel)
@@ -1501,6 +1563,8 @@ class MaskLayersWidget(QWidget):
             op_pct = int(round(layer.opacity * 100))
             self.slider_opacity.setValue(op_pct)
             self.lbl_opacity.setText(f"{op_pct}%")
+
+            self._sync_blend_if_ui(layer)
         finally:
             self._updating_ui = False
 
@@ -1676,6 +1740,42 @@ class MaskLayersWidget(QWidget):
                 self.starnet_opacity_changed.emit(layer.opacity)
             self.invalidate_layer_thumbnail(layer.id, rebuild_now=False)
             self.layers_changed.emit()
+
+    def _sync_blend_if_ui(self, layer: Optional[MaskLayer]) -> None:
+        if not layer:
+            return
+        ch_idx = self.combo_bif_channel.findData(getattr(layer, "blend_if_channel", "luma"))
+        if ch_idx >= 0:
+            self.combo_bif_channel.setCurrentIndex(ch_idx)
+        for attr, (row_s, default_pct) in self._bif_sliders.items():
+            raw = getattr(layer, attr, default_pct / 100.0)
+            row_s.slider.setValue(int(round(float(raw) * 100.0)))
+
+    def _on_blend_if_ui_changed(self, *_args) -> None:
+        if self._updating_ui:
+            return
+        layer = self.get_selected_layer()
+        if not layer:
+            return
+        layer.blend_if_channel = str(self.combo_bif_channel.currentData() or "luma")
+        for attr, (row_s, _default_pct) in self._bif_sliders.items():
+            setattr(layer, attr, row_s.slider.value() / 100.0)
+        self.invalidate_layer_thumbnail(layer.id, rebuild_now=False)
+        self.layers_changed.emit()
+
+    def _reset_layer_blend_if(self) -> None:
+        layer = self.get_selected_layer()
+        if not layer:
+            return
+        layer.reset_blend_if()
+        self._updating_ui = True
+        try:
+            self._sync_blend_if_ui(layer)
+        finally:
+            self._updating_ui = False
+        self.invalidate_layer_thumbnail(layer.id, rebuild_now=False)
+        self.layers_changed.emit()
+        self._notify_action_committed()
 
     # --- Métodos delegados a sub-paneles ---
     def set_layer_transform_from_canvas(self, dx_norm: float, dy_norm: float, angle: float = 0.0) -> None:

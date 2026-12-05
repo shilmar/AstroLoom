@@ -156,7 +156,7 @@ class StarNetPanel(QWidget):
         col_tex_clarity = QVBoxLayout()
         col_tex_clarity.setSpacing(4)
         row_tc_lbl = QHBoxLayout()
-        row_tc_lbl.addWidget(self._make_resettable_label(QLabel("Claridad Textura:"), lambda: self.slider_texture_clarity.setValue(0), "0.00"))
+        row_tc_lbl.addWidget(self._make_resettable_label(QLabel("Claridad Clásica:"), lambda: self.slider_texture_clarity.setValue(0), "0.00"))
         self.lbl_texture_clarity = QLabel("0.00")
         self.lbl_texture_clarity.setStyleSheet(f"color: {ACCENT_COBALT}; font-weight: bold;")
         row_tc_lbl.addWidget(self.lbl_texture_clarity)

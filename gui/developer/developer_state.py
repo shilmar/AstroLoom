@@ -95,6 +95,8 @@ class DeveloperState:
     sharp_masking: int = 0
     sharp_scope_idx: int = 0
     sharp_mask_preview: bool = False
+    clarity_log_val: int = 0
+    texture_log_val: int = 0
 
     # Ground Tone
     gnd_ev_val: int = 0

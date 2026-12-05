@@ -229,11 +229,16 @@ def compute_tile_pad_margin(
             fwhm = float(getattr(state, "deconv_fwhm", 30)) / 10.0
             margin = max(margin, int(min(64, max(24, round(3.0 * fwhm + 12)))))
 
+        has_log_ct = (
+            abs(float(getattr(state, "clarity_log_val", 0))) > 1e-2
+            or abs(float(getattr(state, "texture_log_val", 0))) > 1e-2
+        )
         has_local_spatial = (
             abs(float(sp.get("texture_clarity_starless_val", 0.0))) > 1e-4
             or float(sp.get("denoise_strength", 0.0)) > 1e-4
             or abs(float(getattr(state, "texture_clarity_val", 0))) > 1e-2
             or abs(float(getattr(state, "sharp_amount", 0))) > 1e-2
+            or has_log_ct
             or float(getattr(state, "usm_amount", 0)) > 1e-2
             or float(getattr(state, "denoise_val", 0)) > 1e-2
             or float(getattr(state, "gnd_dn_val", 0)) > 1e-2
@@ -244,6 +249,8 @@ def compute_tile_pad_margin(
         edge_shift = abs(int(getattr(state, "gnd_edge_shift_val", 0)))
         if has_local_spatial:
             sharp_pad = int(min(96, max(32, round(3.0 * (float(getattr(state, "sharp_radius", 10)) / 10.0) * fit_scale)))) if abs(float(getattr(state, "sharp_amount", 0))) > 1e-2 else 32
+            if has_log_ct:
+                sharp_pad = max(sharp_pad, 96)
             margin = max(margin, sharp_pad)
         elif edge_shift > 0:
             margin = max(margin, min(64, max(16, edge_shift * 2)))
@@ -254,11 +261,13 @@ def compute_tile_pad_margin(
                     continue
                 if (
                     abs(float(getattr(l, "texture_clarity", 0.0))) > 1e-4
+                    or abs(float(getattr(l, "clarity_log", 0.0))) > 1e-4
+                    or abs(float(getattr(l, "texture_log", 0.0))) > 1e-4
                     or abs(float(getattr(l, "structure", 0.0))) > 1e-4
                     or float(getattr(l, "mask_blur", 0.0)) > 1e-2
                     or float(getattr(l, "feather", 0.0)) > 1e-2
                 ):
-                    margin = 32
+                    margin = max(margin, 64 if (abs(float(getattr(l, "clarity_log", 0.0))) > 1e-4 or abs(float(getattr(l, "texture_log", 0.0))) > 1e-4) else 32)
                     break
 
     return margin

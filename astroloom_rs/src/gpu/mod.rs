@@ -515,6 +515,9 @@ impl WgpuSessionRs {
         sharp_mask_preview=false,
         atrous_bg=0.0,
         atrous_scope=1,
+        clarity_log=0.0,
+        texture_log=0.0,
+        clarity_log_scope=2,
         fit_scale=1.0,
         ref_min_dim=None
     ))]
@@ -566,6 +569,9 @@ impl WgpuSessionRs {
         sharp_mask_preview: bool,
         atrous_bg: f32,
         atrous_scope: u32,
+        clarity_log: f32,
+        texture_log: f32,
+        clarity_log_scope: u32,
         fit_scale: f32,
         ref_min_dim: Option<usize>,
     ) -> PyResult<Bound<'py, PyArray3<f32>>> {
@@ -630,6 +636,9 @@ impl WgpuSessionRs {
                     atrous_bg,
                     atrous_step_scale,
                     atrous_scope,
+                    clarity_log,
+                    texture_log,
+                    clarity_log_scope,
                     fit_scale,
                     ref_min_dim,
                     preview_max_dim,

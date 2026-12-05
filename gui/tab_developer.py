@@ -1750,3 +1750,17 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
             self._update_undo_redo_buttons()
         self.log_message(f"[Óptica] Corrección aplicada en Revelador: {self._lens_profile_name}")
 
+    def closeEvent(self, event):
+        for attr in (
+            "_undo_debounce_timer",
+            "_preview_throttle_timer",
+            "_pan_refine_timer",
+            "_hist_throttle_timer",
+            "_refine_timer",
+        ):
+            timer = getattr(self, attr, None)
+            if timer is not None:
+                timer.stop()
+        self._release_wgpu_resident()
+        super().closeEvent(event)
+

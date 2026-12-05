@@ -40,7 +40,8 @@ PARAM_KEYS_COLOR = {
 PARAM_KEYS_DETAILS = {
     "stars_val", "contrast_starless_val", "texture_clarity_val", "dehaze_val",
     "ond_est_val", "ond_bg_val", "denoise_val", "layer_idx", "lp_val",
-    "sharp_amount", "sharp_radius", "sharp_detail", "sharp_masking", "sharp_scope_idx"
+    "sharp_amount", "sharp_radius", "sharp_detail", "sharp_masking", "sharp_scope_idx",
+    "clarity_log_val", "texture_log_val"
 }
 
 # Límites físicos de los deslizadores para interpolación y escalado de presets
@@ -69,6 +70,8 @@ PARAM_BOUNDS: Dict[str, Tuple[int, int]] = {
     "sharp_detail": (0, 100),
     "sharp_masking": (0, 100),
     "sharp_scope_idx": (0, 2),
+    "clarity_log_val": (-100, 100),
+    "texture_log_val": (-100, 100),
     "scnr_green_val": (0, 100),
     "unpurple_val": (0, 100),
 }
@@ -84,6 +87,8 @@ DEFAULT_NEUTRAL_PARAMS: Dict[str, Any] = {
     "sharp_detail": 25,
     "sharp_masking": 0,
     "sharp_scope_idx": 0,
+    "clarity_log_val": 0,
+    "texture_log_val": 0,
     "contrast_starless_val": 0,
     "texture_clarity_val": 0,
     "dehaze_val": 0,

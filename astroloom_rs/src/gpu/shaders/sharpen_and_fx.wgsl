@@ -488,3 +488,159 @@ fn fx_blend_bloom(@builtin(global_invocation_id) gid: vec3<u32>) {
     dst_a[i + 1u] = final_rgb.y;
     dst_a[i + 2u] = final_rgb.z;
 }
+
+fn smoothstep_scalar(edge0: f32, edge1: f32, x: f32) -> f32 {
+    let t = clamp((x - edge0) / max(edge1 - edge0, 1e-6), 0.0, 1.0);
+    return t * t * (3.0 - 2.0 * t);
+}
+
+@compute @workgroup_size(16, 16, 1)
+fn extract_log2_luma(@builtin(global_invocation_id) gid: vec3<u32>) {
+    if (gid.x >= fx.w || gid.y >= fx.h) {
+        return;
+    }
+    let p = gid.y * fx.w + gid.x;
+    let i = p * 3u;
+    let lum = max(1.5258789e-5, 0.2126 * buf_a[i] + 0.7152 * buf_a[i + 1u] + 0.0722 * buf_a[i + 2u]);
+    dst_a[p] = log2(lum);
+}
+
+@compute @workgroup_size(16, 16, 1)
+fn bilinear_1ch(@builtin(global_invocation_id) gid: vec3<u32>) {
+    if (gid.x >= fx.w || gid.y >= fx.h) {
+        return;
+    }
+    let sw = max(1u, u32(round(fx.param0)));
+    let sh = max(1u, u32(round(fx.param1)));
+    let fy = clamp((f32(gid.y) + 0.5) * (f32(sh) / f32(fx.h)) - 0.5, 0.0, f32(sh - 1u));
+    let fx_pos = clamp((f32(gid.x) + 0.5) * (f32(sw) / f32(fx.w)) - 0.5, 0.0, f32(sw - 1u));
+    let y0 = u32(floor(fy));
+    let y1 = min(sh - 1u, y0 + 1u);
+    let x0 = u32(floor(fx_pos));
+    let x1 = min(sw - 1u, x0 + 1u);
+    let wy = fy - f32(y0);
+    let wx = fx_pos - f32(x0);
+    let r0 = y0 * sw;
+    let r1 = y1 * sw;
+    let v00 = buf_a[r0 + x0];
+    let v10 = buf_a[r0 + x1];
+    let v01 = buf_a[r1 + x0];
+    let v11 = buf_a[r1 + x1];
+    let top = v00 + (v10 - v00) * wx;
+    let bot = v01 + (v11 - v01) * wx;
+    dst_a[gid.y * fx.w + gid.x] = top + (bot - top) * wy;
+}
+
+@compute @workgroup_size(16, 16, 1)
+fn box_blur_1ch_h(@builtin(global_invocation_id) gid: vec3<u32>) {
+    if (gid.x >= fx.w || gid.y >= fx.h) {
+        return;
+    }
+    let r = fx.radius;
+    let row = gid.y * fx.w;
+    let xi = i32(gid.x);
+    let sq = (fx.flags & 1u) != 0u;
+    var acc: f32 = 0.0;
+    for (var dx: i32 = -r; dx <= r; dx = dx + 1) {
+        let v = buf_a[row + reflect_idx(xi + dx, fx.w)];
+        acc = acc + select(v, v * v, sq);
+    }
+    dst_a[row + gid.x] = acc / f32(2 * r + 1);
+}
+
+@compute @workgroup_size(16, 16, 1)
+fn box_blur_1ch_v(@builtin(global_invocation_id) gid: vec3<u32>) {
+    if (gid.x >= fx.w || gid.y >= fx.h) {
+        return;
+    }
+    let r = fx.radius;
+    let yi = i32(gid.y);
+    var acc: f32 = 0.0;
+    for (var dy: i32 = -r; dy <= r; dy = dy + 1) {
+        acc = acc + buf_a[reflect_idx(yi + dy, fx.h) * fx.w + gid.x];
+    }
+    dst_a[gid.y * fx.w + gid.x] = acc / f32(2 * r + 1);
+}
+
+@compute @workgroup_size(16, 16, 1)
+fn guided_ab_calc(@builtin(global_invocation_id) gid: vec3<u32>) {
+    if (gid.x >= fx.w || gid.y >= fx.h) {
+        return;
+    }
+    let p = gid.y * fx.w + gid.x;
+    let mi = buf_a[p];
+    let mii = buf_b[p];
+    let variance = max(0.0, mii - mi * mi);
+    let a = variance / (variance + fx.param0);
+    dst_a[p] = a;
+    dst_b[p] = mi * (1.0 - a);
+}
+
+@compute @workgroup_size(16, 16, 1)
+fn accum_weighted_2ch(@builtin(global_invocation_id) gid: vec3<u32>) {
+    if (gid.x >= fx.w || gid.y >= fx.h) {
+        return;
+    }
+    let p = gid.y * fx.w + gid.x;
+    let w = fx.strength;
+    let va = buf_a[p] * w;
+    let vb = buf_b[p] * w;
+    if ((fx.flags & 1u) != 0u) {
+        dst_a[p] = dst_a[p] + va;
+        dst_b[p] = dst_b[p] + vb;
+    } else {
+        dst_a[p] = va;
+        dst_b[p] = vb;
+    }
+}
+
+@compute @workgroup_size(16, 16, 1)
+fn accum_weighted_1ch(@builtin(global_invocation_id) gid: vec3<u32>) {
+    if (gid.x >= fx.w || gid.y >= fx.h) {
+        return;
+    }
+    let p = gid.y * fx.w + gid.x;
+    let v = buf_a[p] * fx.strength;
+    if ((fx.flags & 1u) != 0u) {
+        dst_a[p] = dst_a[p] + v;
+    } else {
+        dst_a[p] = v;
+    }
+}
+
+@compute @workgroup_size(16, 16, 1)
+fn guided_log_reconstruct(@builtin(global_invocation_id) gid: vec3<u32>) {
+    if (gid.x >= fx.w || gid.y >= fx.h) {
+        return;
+    }
+    let p = gid.y * fx.w + gid.x;
+    let i = p * 3u;
+    let r = buf_a[i];
+    let g = buf_a[i + 1u];
+    let b = buf_a[i + 2u];
+    let lum = max(1.5258789e-5, 0.2126 * r + 0.7152 * g + 0.0722 * b);
+    let lv = log2(lum);
+
+    var d_log: f32 = 0.0;
+    if ((fx.flags & 1u) != 0u) {
+        let base_c = buf_b[p] * lv + dst_b[p];
+        let d_c = lv - base_c;
+        let w_c = smoothstep_scalar(-10.0, -5.5, lv) * (1.0 - 0.5 * smoothstep_scalar(-0.35, -0.03, lv));
+        d_log = d_log + fx.param0 * w_c * d_c;
+    }
+    if ((fx.flags & 2u) != 0u) {
+        let d_t = lv - dst_c[p];
+        let w_t = smoothstep_scalar(-7.5, -4.0, lv) * (1.0 - smoothstep_scalar(-0.40, -0.05, lv));
+        d_log = d_log + fx.param1 * w_t * d_t;
+    }
+    if (fx.has_mask != 0u && fx.scope != 2u) {
+        let sm = clamp(buf_c[p], 0.0, 1.0);
+        let sw = select(sm, 1.0 - sm, fx.scope == 0u);
+        d_log = d_log * sw;
+    }
+
+    let ratio = exp2(clamp(d_log, -2.0, 2.0));
+    dst_a[i] = clamp(r * ratio, 0.0, 1.0);
+    dst_a[i + 1u] = clamp(g * ratio, 0.0, 1.0);
+    dst_a[i + 2u] = clamp(b * ratio, 0.0, 1.0);
+}
