@@ -138,19 +138,14 @@ def apply_developer_pipeline(
 
     th, tw = target_img.shape[:2]
     if precomputed_mask is not None:
+        if precomputed_mask.ndim == 3:
+            precomputed_mask = precomputed_mask[..., 0]
         if precomputed_mask.shape[:2] != (th, tw):
             precomputed_mask = cv2.resize(precomputed_mask, (tw, th), interpolation=cv2.INTER_LINEAR)
-        if target_img.ndim == 3:
-            if precomputed_mask.ndim == 2:
-                precomputed_mask = np.ascontiguousarray(np.repeat(precomputed_mask[..., np.newaxis], 3, axis=2))
-            elif precomputed_mask.ndim == 3 and precomputed_mask.shape[2] == 1:
-                precomputed_mask = np.repeat(precomputed_mask, 3, axis=2)
     edge_shift = getattr(state, "gnd_edge_shift_val", 0)
     if edge_shift != 0 and precomputed_mask is not None:
         from core.masking import shift_mask_edge
         precomputed_mask = shift_mask_edge(precomputed_mask, edge_shift)
-        if target_img.ndim == 3 and precomputed_mask.ndim == 3 and precomputed_mask.shape[2] == 1:
-            precomputed_mask = np.repeat(precomputed_mask, 3, axis=2)
     if image_starless is not None and image_starless.shape[:2] != (th, tw):
         image_starless = cv2.resize(image_starless, (tw, th), interpolation=cv2.INTER_AREA)
     if image_stars is not None and image_stars.shape[:2] != (th, tw):

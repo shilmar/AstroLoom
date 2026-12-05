@@ -36,6 +36,7 @@ fn astroloom_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
 
     // 3. Motor del Revelador y Capas de Ajuste - Prioridad 1 (core/mask_layers.py y core/stretch.py)
     m.add_function(wrap_pyfunction!(developer::apply_layer_adjustments_fused, m)?)?;
+    m.add_function(wrap_pyfunction!(developer::apply_curve_lut_f32_rs, m)?)?;
     m.add_function(wrap_pyfunction!(developer::screen_blend, m)?)?;
     m.add_function(wrap_pyfunction!(developer::auto_stretch_adaptive_starless_rs, m)?)?;
     m.add_function(wrap_pyfunction!(blend::apply_blend_mode_rs, m)?)?;

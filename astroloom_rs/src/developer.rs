@@ -12,6 +12,24 @@ use rayon::prelude::*;
 // ============================================================================
 
 #[inline(always)]
+fn eval_lut_linear(lut: &[f32], val: f32) -> f32 {
+    let n = lut.len();
+    if n == 0 {
+        return val.clamp(0.0, 1.0);
+    }
+    if n == 1 {
+        return unsafe { *lut.get_unchecked(0) };
+    }
+    let x = val.clamp(0.0, 1.0) * ((n - 1) as f32);
+    let i0 = (x as usize).min(n - 1);
+    let i1 = (i0 + 1).min(n - 1);
+    let frac = x - (i0 as f32);
+    let y0 = unsafe { *lut.get_unchecked(i0) };
+    let y1 = unsafe { *lut.get_unchecked(i1) };
+    y0 + frac * (y1 - y0)
+}
+
+#[inline(always)]
 fn adjust_contrast_val(x: f32, contrast: f32, pivot: f32) -> f32 {
     if contrast.abs() < 1e-4 {
         return x;
@@ -192,15 +210,11 @@ pub fn apply_layer_adjustments_fused<'py>(
                     g = g.clamp(0.0, 1.0);
                     b = b.clamp(0.0, 1.0);
 
-                    // 5. Curva tonal / Contraste por LUT
+                    // 5. Curva tonal / Contraste por LUT con interpolación lineal f32
                     if let Some(ref lut) = effective_lut {
-                        let lut_max = (lut.len() - 1) as f32;
-                        let ir = ((r * lut_max) as usize).min(lut.len() - 1);
-                        let ig = ((g * lut_max) as usize).min(lut.len() - 1);
-                        let ib = ((b * lut_max) as usize).min(lut.len() - 1);
-                        r = unsafe { *lut.get_unchecked(ir) };
-                        g = unsafe { *lut.get_unchecked(ig) };
-                        b = unsafe { *lut.get_unchecked(ib) };
+                        r = eval_lut_linear(lut, r);
+                        g = eval_lut_linear(lut, g);
+                        b = eval_lut_linear(lut, b);
                     }
 
                     // 6. Mezcla ponderada por máscara y opacidad
@@ -215,6 +229,53 @@ pub fn apply_layer_adjustments_fused<'py>(
 
     let out_array = Array3::from_shape_vec((h, w, c), out_vec).unwrap();
     out_array.into_pyarray(py)
+}
+
+#[pyfunction]
+pub fn apply_curve_lut_f32_rs<'py>(
+    py: Python<'py>,
+    img_rgb: PyReadonlyArray3<'py, f32>,
+    lut: PyReadonlyArray1<'py, f32>,
+) -> Bound<'py, PyArray3<f32>> {
+    let img_view = img_rgb.as_array();
+    let (h, w, c) = img_view.dim();
+    let lut_view = lut.as_array();
+
+    if lut_view.is_empty() {
+        return img_view.to_owned().into_pyarray(py);
+    }
+
+    // Garantizar monotonicidad estricta en f32 sin cuantización a uint8
+    let mut mono_lut = Vec::with_capacity(lut_view.len());
+    let mut running_max = 0.0f32;
+    for &v in lut_view.iter() {
+        let clamped = v.clamp(0.0, 1.0);
+        if clamped > running_max {
+            running_max = clamped;
+        }
+        mono_lut.push(running_max);
+    }
+
+    let out_vec = py.allow_threads(|| {
+        let row_stride = w * c;
+        let mut buf = vec![0.0f32; h * row_stride];
+        buf.par_chunks_mut(row_stride)
+            .enumerate()
+            .for_each(|(y, row_slice)| {
+                for x in 0..w {
+                    let base = x * c;
+                    for ch in 0..c {
+                        let v = unsafe { *img_view.uget((y, x, ch)) };
+                        row_slice[base + ch] = eval_lut_linear(&mono_lut, v);
+                    }
+                }
+            });
+        buf
+    });
+
+    Array3::from_shape_vec((h, w, c), out_vec)
+        .unwrap()
+        .into_pyarray(py)
 }
 
 #[pyfunction]

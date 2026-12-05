@@ -18,7 +18,12 @@ from gui.theme import (
     BG_HOVER, BG_INPUT, BG_PANEL, BORDER_HOVER, CHART_GREEN, ON_PRIMARY, OVERLAY_GUIDE, OVERLAY_WARN, TEXT_MUTED, TEXT_PRIMARY
 )
 
-LUT_RESOLUTION = 256
+LUT_RESOLUTION = 4096
+SAT_LUT_RESOLUTION = 256
+
+
+def _lut_resolution_for_mode(mode: str) -> int:
+    return LUT_RESOLUTION if mode == MODE_RGB else SAT_LUT_RESOLUTION
 
 MODE_RGB = "rgb"
 MODE_HUE_SAT = "hue_sat"
@@ -55,12 +60,12 @@ class CurveWidget(QWidget):
             },
             MODE_HUE_SAT: {
                 "points": [(0.0, 0.5), (1.0, 0.5)],
-                "lut": np.full(LUT_RESOLUTION, 0.5, dtype=np.float32),
+                "lut": np.full(SAT_LUT_RESOLUTION, 0.5, dtype=np.float32),
                 "selected_idx": None,
             },
             MODE_LUMA_SAT: {
                 "points": [(0.0, 0.5), (1.0, 0.5)],
-                "lut": np.full(LUT_RESOLUTION, 0.5, dtype=np.float32),
+                "lut": np.full(SAT_LUT_RESOLUTION, 0.5, dtype=np.float32),
                 "selected_idx": None,
             },
         }
@@ -145,7 +150,7 @@ class CurveWidget(QWidget):
             self._modes_data[target_mode]["lut"] = np.linspace(0.0, 1.0, LUT_RESOLUTION, dtype=np.float32)
         else:
             self._modes_data[target_mode]["points"] = [(0.0, 0.5), (1.0, 0.5)]
-            self._modes_data[target_mode]["lut"] = np.full(LUT_RESOLUTION, 0.5, dtype=np.float32)
+            self._modes_data[target_mode]["lut"] = np.full(SAT_LUT_RESOLUTION, 0.5, dtype=np.float32)
         self._modes_data[target_mode]["selected_idx"] = None
         self.update()
         self.curveChanged.emit()
@@ -158,11 +163,11 @@ class CurveWidget(QWidget):
         self._modes_data[MODE_RGB]["selected_idx"] = None
 
         self._modes_data[MODE_HUE_SAT]["points"] = [(0.0, 0.5), (1.0, 0.5)]
-        self._modes_data[MODE_HUE_SAT]["lut"] = np.full(LUT_RESOLUTION, 0.5, dtype=np.float32)
+        self._modes_data[MODE_HUE_SAT]["lut"] = np.full(SAT_LUT_RESOLUTION, 0.5, dtype=np.float32)
         self._modes_data[MODE_HUE_SAT]["selected_idx"] = None
 
         self._modes_data[MODE_LUMA_SAT]["points"] = [(0.0, 0.5), (1.0, 0.5)]
-        self._modes_data[MODE_LUMA_SAT]["lut"] = np.full(LUT_RESOLUTION, 0.5, dtype=np.float32)
+        self._modes_data[MODE_LUMA_SAT]["lut"] = np.full(SAT_LUT_RESOLUTION, 0.5, dtype=np.float32)
         self._modes_data[MODE_LUMA_SAT]["selected_idx"] = None
 
         self.update()
@@ -318,7 +323,7 @@ class CurveWidget(QWidget):
         else:
             xs[-1] = 1.0
 
-        grid_x = np.linspace(0.0, 1.0, LUT_RESOLUTION, dtype=np.float32)
+        grid_x = np.linspace(0.0, 1.0, _lut_resolution_for_mode(self._mode), dtype=np.float32)
 
         if len(xs) == 2:
             lut_arr = np.interp(grid_x, xs, ys).astype(np.float32)

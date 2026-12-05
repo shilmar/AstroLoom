@@ -641,7 +641,7 @@ class RenderMixin:
             bool(getattr(self, "starless_is_stretched", False)),
             round(float(getattr(self, "temp_val", 0.0)), 4),
             round(float(getattr(self, "tint_val", 0.0)), 4),
-            round(float(getattr(self, "lp_reduction", 0.0)), 4),
+            round(float(getattr(self, "lp_reduction", 0.0)) * 100.0, 4),
         )
         curve_sig = (
             tuple((m, tuple(pts)) for m, pts in sorted(self.curve_widget.get_state().items()))
@@ -1026,7 +1026,7 @@ class RenderMixin:
         if (
             not is_preview
             and not is_zoomed
-            and precomputed_spatial_base is None
+            and pre_spatial is None
             and not (apply_mask_layers and hasattr(self, 'mask_layers_widget') and self.mask_layers_widget.layers)
         ):
             m2_wgpu = precomputed_mask[..., 0] if (precomputed_mask is not None and precomputed_mask.ndim == 3) else precomputed_mask

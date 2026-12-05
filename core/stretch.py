@@ -384,19 +384,30 @@ def adjust_contrast(img_rgb: np.ndarray, contrast: float = 0.0, pivot: float = N
 
 def apply_curve_lut(img_rgb: np.ndarray, lut: np.ndarray) -> np.ndarray:
     """
-    Aplica una curva tonal mediante tabla de consulta (LUT de 256 elementos [0..1]).
-    Rendimiento sub-milisegundo vía cv2.LUT con garantía de monotonicidad estricta.
+    Aplica una curva tonal mediante tabla de consulta (LUT [0..1]) en float32 continuo.
+    Usa interpolación lineal paralela en Rust con garantía de monotonicidad estricta.
     """
     if lut is None or img_rgb is None:
         return img_rgb
 
-    # Escalado a uint8 -> mapeo LUT -> recuperación float32
-    u8 = (np.clip(img_rgb, 0.0, 1.0) * 255.0).astype(np.uint8)
-    lut = np.maximum.accumulate(lut)  # Garantiza monotonicidad estricta sin artefactos de inversión
-    lut_u8 = (np.clip(lut, 0.0, 1.0) * 255.0).astype(np.uint8)
+    lut_arr = np.ascontiguousarray(lut, dtype=np.float32)
+    if lut_arr.size == 0:
+        return img_rgb
 
-    mapped_u8 = cv2.LUT(u8, lut_u8)
-    return (mapped_u8.astype(np.float32) / 255.0)
+    if (
+        HAS_RUST
+        and hasattr(astroloom_rs, "apply_curve_lut_f32_rs")
+        and img_rgb.ndim == 3
+        and img_rgb.shape[2] == 3
+    ):
+        return astroloom_rs.apply_curve_lut_f32_rs(
+            np.ascontiguousarray(img_rgb, dtype=np.float32),
+            lut_arr,
+        )
+
+    lut_mono = np.maximum.accumulate(np.clip(lut_arr, 0.0, 1.0))
+    lut_x = np.linspace(0.0, 1.0, len(lut_mono), dtype=np.float32)
+    return np.interp(np.clip(img_rgb, 0.0, 1.0), lut_x, lut_mono).astype(np.float32)
     
 def extract_background_polynomial(
     img_rgb: np.ndarray, 

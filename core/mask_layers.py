@@ -18,7 +18,7 @@ from core.masking import (
     generate_color_range_mask,
     refine_mask_guided_cross
 )
-from core.stretch import apply_white_balance, adjust_contrast
+from core.stretch import apply_white_balance, adjust_contrast, apply_curve_lut
 from core.tiled_mask import TiledMask256
 
 try:
@@ -58,10 +58,9 @@ def _numpy_fused_layer_adjust(
 
     adj = np.clip(adj, 0.0, 1.0)
 
-    if has_curve:
-        lut_len = len(curve_lut) - 1
-        idx = np.clip((adj * lut_len).astype(np.int32), 0, lut_len)
-        adj = curve_lut[idx]
+    if has_curve and curve_lut is not None and len(curve_lut) > 0:
+        lut_x = np.linspace(0.0, 1.0, len(curve_lut), dtype=np.float32)
+        adj = np.interp(adj, lut_x, curve_lut).astype(np.float32)
 
     m = mask * weight_scale
     if m.ndim == 2:
@@ -973,8 +972,8 @@ def pchip_interpolate(xs, ys, x_eval: np.ndarray) -> np.ndarray:
     )
 
 
-def compute_curve_lut_from_points(points: Optional[List[Tuple[float, float]]], resolution: int = 256) -> np.ndarray:
-    """Calcula una tabla LUT interpolada monótona PCHIP de 256 niveles a partir de puntos de control."""
+def compute_curve_lut_from_points(points: Optional[List[Tuple[float, float]]], resolution: int = 4096) -> np.ndarray:
+    """Calcula una tabla LUT interpolada monótona PCHIP en float32 a partir de puntos de control."""
     if not points:
         return np.linspace(0.0, 1.0, resolution, dtype=np.float32)
     pts = sorted(points, key=lambda p: p[0])
@@ -1078,27 +1077,27 @@ def apply_local_adjustments_to_image(
     if float(layer.opacity) <= 1e-4 or float(np.max(mask_2d)) * float(layer.opacity) <= 1e-4:
         return image_rgb
 
+    if image_rgb.dtype == np.float32 and image_rgb.flags.c_contiguous:
+        orig_c = image_rgb
+    else:
+        orig_c = np.ascontiguousarray(image_rgb, dtype=np.float32)
+    has_curve = not layer.is_curve_identity()
+    has_contrast = abs(layer.contrast) > 1e-3
+    if has_curve or has_contrast:
+        if has_curve:
+            if layer.curve_lut is None:
+                layer.curve_lut = compute_curve_lut_from_points(layer.curve_points)
+            lut = layer.curve_lut.copy()
+        else:
+            lut = np.linspace(0.0, 1.0, 4096, dtype=np.float32)
+
+        if has_contrast:
+            lut = adjust_contrast(lut, layer.contrast, fast_draft=False)
+        lut_c = np.ascontiguousarray(np.clip(lut, 0.0, 1.0), dtype=np.float32)
+    else:
+        lut_c = None
+
     if HAS_RUST:
-        if image_rgb.dtype == np.float32 and image_rgb.flags.c_contiguous:
-            orig_c = image_rgb
-        else:
-            orig_c = np.ascontiguousarray(image_rgb, dtype=np.float32)
-        has_curve = not layer.is_curve_identity()
-        has_contrast = abs(layer.contrast) > 1e-3
-        if has_curve or has_contrast:
-            if has_curve:
-                if layer.curve_lut is None:
-                    layer.curve_lut = compute_curve_lut_from_points(layer.curve_points)
-                lut = layer.curve_lut.copy()
-            else:
-                lut = np.linspace(0.0, 1.0, 256, dtype=np.float32)
-
-            if has_contrast:
-                lut = adjust_contrast(lut, layer.contrast, fast_draft=False)
-            lut_c = np.ascontiguousarray(np.clip(lut, 0.0, 1.0), dtype=np.float32)
-        else:
-            lut_c = None
-
         mask_c = np.ascontiguousarray(mask_2d, dtype=np.float32)
 
         res = astroloom_rs.apply_layer_adjustments_fused(
@@ -1115,48 +1114,77 @@ def apply_local_adjustments_to_image(
             temp=float(layer.temp),
             tint=float(layer.tint)
         )
-        has_tex_clarity = abs(getattr(layer, 'texture_clarity', 0.0)) > 1e-3
-        has_sharp = getattr(layer, 'sharp_amount', 0.0) > 1e-3
-        if has_tex_clarity or has_sharp:
-            eff_w = np.clip(mask_2d * layer.opacity, 0.0, 1.0)
-            pad_px = 0
-            if has_tex_clarity:
-                pad_px = max(pad_px, 12)
-            if has_sharp:
-                pad_px = max(pad_px, int(max(8, round(float(layer.sharp_radius) * 4.0))))
+    else:
+        adj_src = np.clip(orig_c, 0.0, 1.0).astype(np.float32)
+        if abs(layer.saturation - 1.0) > 1e-3:
+            hsv = cv2.cvtColor(adj_src, cv2.COLOR_RGB2HSV)
+            hsv[..., 1] = np.clip(hsv[..., 1] * layer.saturation, 0.0, 1.0)
+            adj_src = cv2.cvtColor(hsv, cv2.COLOR_HSV2RGB)
+        if abs(layer.temp) > 1e-4 or abs(layer.tint) > 1e-4:
+            rg = 1.0 + (layer.temp * 0.5) + (layer.tint * 0.25)
+            gg = 1.0 - (layer.tint * 0.5)
+            bg = 1.0 - (layer.temp * 0.5) + (layer.tint * 0.25)
+            mean_g = (rg + gg + bg) / 3.0
+            gains = (rg / mean_g, gg / mean_g, bg / mean_g)
+        else:
+            gains = (1.0, 1.0, 1.0)
+        ev = 2.0 ** layer.exposure if abs(layer.exposure) > 1e-3 else 1.0
+        res = _numpy_fused_layer_adjust(
+            orig_c,
+            adj_src,
+            mask_2d,
+            float(layer.opacity),
+            gains[0] * ev,
+            gains[1] * ev,
+            gains[2] * ev,
+            float(layer.shadows),
+            float(layer.highlights),
+            lut_c is not None,
+            lut_c,
+        )
 
-            roi = _compute_mask_roi(eff_w, pad_px)
-            if roi is not None:
-                rx1, ry1, rx2, ry2 = roi
-                work_img = np.ascontiguousarray(res[ry1:ry2, rx1:rx2], dtype=np.float32)
-                work_w = np.ascontiguousarray(eff_w[ry1:ry2, rx1:rx2], dtype=np.float32)
-            else:
-                work_img = res
-                work_w = eff_w
+    has_tex_clarity = abs(getattr(layer, 'texture_clarity', 0.0)) > 1e-3
+    has_sharp = getattr(layer, 'sharp_amount', 0.0) > 1e-3
+    if has_tex_clarity or has_sharp:
+        eff_w = np.clip(mask_2d * layer.opacity, 0.0, 1.0)
+        pad_px = 0
+        if has_tex_clarity:
+            pad_px = max(pad_px, 12)
+        if has_sharp:
+            pad_px = max(pad_px, int(max(8, round(float(layer.sharp_radius) * 4.0))))
 
-            if has_tex_clarity:
-                from core.sharpening import apply_texture_clarity
-                c_res = apply_texture_clarity(work_img, strength=float(layer.texture_clarity))
-                work_img = apply_blend_mode(work_img, c_res, BLEND_MODE_NORMAL, work_w)
+        roi = _compute_mask_roi(eff_w, pad_px)
+        if roi is not None:
+            rx1, ry1, rx2, ry2 = roi
+            work_img = np.ascontiguousarray(res[ry1:ry2, rx1:rx2], dtype=np.float32)
+            work_w = np.ascontiguousarray(eff_w[ry1:ry2, rx1:rx2], dtype=np.float32)
+        else:
+            work_img = res
+            work_w = eff_w
 
-            if has_sharp:
-                from core.sharpening import compute_edge_mask, apply_unsharp_mask
-                edge_m = compute_edge_mask(work_img, masking=float(layer.sharp_masking), scope="global")
-                sharp_res = apply_unsharp_mask(
-                    work_img,
-                    amount=float(layer.sharp_amount),
-                    radius=float(layer.sharp_radius),
-                    detail=float(layer.sharp_detail),
-                    edge_mask=edge_m
-                )
-                work_img = apply_blend_mode(work_img, sharp_res, BLEND_MODE_NORMAL, work_w)
+        if has_tex_clarity:
+            from core.sharpening import apply_texture_clarity
+            c_res = apply_texture_clarity(work_img, strength=float(layer.texture_clarity))
+            work_img = apply_blend_mode(work_img, c_res, BLEND_MODE_NORMAL, work_w)
 
-            if roi is not None:
-                res = res.copy()
-                res[ry1:ry2, rx1:rx2] = work_img
-            else:
-                res = work_img
-        return res
+        if has_sharp:
+            from core.sharpening import compute_edge_mask, apply_unsharp_mask
+            edge_m = compute_edge_mask(work_img, masking=float(layer.sharp_masking), scope="global")
+            sharp_res = apply_unsharp_mask(
+                work_img,
+                amount=float(layer.sharp_amount),
+                radius=float(layer.sharp_radius),
+                detail=float(layer.sharp_detail),
+                edge_mask=edge_m
+            )
+            work_img = apply_blend_mode(work_img, sharp_res, BLEND_MODE_NORMAL, work_w)
+
+        if roi is not None:
+            res = res.copy()
+            res[ry1:ry2, rx1:rx2] = work_img
+        else:
+            res = work_img
+    return res
 
 
 def compute_effective_layer_mask(
@@ -1886,7 +1914,7 @@ def apply_all_mask_layers(
                                     layer.curve_lut = compute_curve_lut_from_points(layer.curve_points)
                                 lut = layer.curve_lut.copy()
                             else:
-                                lut = np.linspace(0.0, 1.0, 256, dtype=np.float32)
+                                lut = np.linspace(0.0, 1.0, 4096, dtype=np.float32)
 
                             if has_contrast:
                                 lut = adjust_contrast(lut, layer.contrast, fast_draft=False)
@@ -1916,9 +1944,7 @@ def apply_all_mask_layers(
                         if not layer.is_curve_identity():
                             if layer.curve_lut is None:
                                 layer.curve_lut = compute_curve_lut_from_points(layer.curve_points)
-                            u8 = (np.clip(flt_img, 0.0, 1.0) * 255.0).astype(np.uint8)
-                            lut_u8 = (np.clip(layer.curve_lut, 0.0, 1.0) * 255.0).astype(np.uint8)
-                            flt_img = (cv2.LUT(u8, lut_u8).astype(np.float32) / 255.0)
+                            flt_img = apply_curve_lut(flt_img, layer.curve_lut)
 
                 # Claridad de textura de la capa ráster si está activa
                 if abs(getattr(layer, 'texture_clarity', 0.0)) > 1e-3:

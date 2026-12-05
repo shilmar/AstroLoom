@@ -151,7 +151,7 @@ def run_linear_stage(
             boost = getattr(state, "dualband_oiii_boost", 100) / 100.0
             img = apply_dualband_palette(base_img, palette=dual_mode, boost_oiii=boost)
         else:
-            img = base_img.copy()
+            img = base_img
 
         unclip_amt = getattr(state, "unclip_stars_val", 0) / 100.0
         if unclip_amt > 1e-4:
@@ -439,7 +439,8 @@ def run_tone_and_contrast_stage(
                 is_draft=is_scrubbing,
                 is_full_res=is_full_res,
             )
-        stretched = (stretched * precomputed_mask) + (denoised_gnd * (1.0 - precomputed_mask))
+        m_blend = precomputed_mask[..., np.newaxis] if precomputed_mask.ndim == 2 else precomputed_mask
+        stretched = (stretched * m_blend) + (denoised_gnd * (1.0 - m_blend))
 
     return stretched
 
@@ -574,7 +575,11 @@ def run_spatial_stage(
         )
         if is_scrubbing and in_ort.shape[:2] != (orig_h_ort, orig_w_ort):
             res_ort_full = cv2.resize(res_ort, (orig_w_ort, orig_h_ort), interpolation=cv2.INTER_LINEAR)
-            stretched = (res_ort_full * precomputed_mask) + (stretched * (1.0 - precomputed_mask)) if precomputed_mask is not None else res_ort_full
+            if precomputed_mask is not None:
+                m_ort = precomputed_mask[..., np.newaxis] if precomputed_mask.ndim == 2 else precomputed_mask
+                stretched = (res_ort_full * m_ort) + (stretched * (1.0 - m_ort))
+            else:
+                stretched = res_ort_full
         else:
             stretched = res_ort
 
@@ -610,7 +615,11 @@ def run_spatial_stage(
         )
         if is_scrubbing and in_sd.shape[:2] != (orig_h_sd, orig_w_sd):
             res_sd_full = cv2.resize(res_sd, (orig_w_sd, orig_h_sd), interpolation=cv2.INTER_LINEAR)
-            stretched = (res_sd_full * precomputed_mask) + (stretched * (1.0 - precomputed_mask)) if precomputed_mask is not None else res_sd_full
+            if precomputed_mask is not None:
+                m_sd = precomputed_mask[..., np.newaxis] if precomputed_mask.ndim == 2 else precomputed_mask
+                stretched = (res_sd_full * m_sd) + (stretched * (1.0 - m_sd))
+            else:
+                stretched = res_sd_full
         else:
             stretched = res_sd
 
