@@ -564,6 +564,165 @@ def _process_starless_tile(
     return proc
 
 
+def _try_render_tile_wgpu(
+    target_img: np.ndarray,
+    mask_3d: Optional[np.ndarray],
+    ox1: int,
+    oy1: int,
+    out_h: int,
+    out_w: int,
+    ctx: TileContext,
+) -> Optional[np.ndarray]:
+    """6D: Acelera teselas 1:1 en GPU cuando hay filtros espaciales pesados elegibles."""
+    if ctx.image_starless is not None or ctx.mask_layers or ctx.view_layer_mode == 2:
+        return None
+    st = ctx.state
+    # Solo despachar GPU cuando hay efectos espaciales pesados que compensan la subida del tile
+    has_heavy_gpu_fx = (
+        float(getattr(st, "orton_strength", 0)) > 1e-2
+        or float(getattr(st, "star_diff_strength", 0)) > 1e-2
+        or abs(float(getattr(st, "clarity_log_val", 0))) > 1e-2
+        or abs(float(getattr(st, "texture_log_val", 0))) > 1e-2
+        or abs(float(getattr(st, "ond_est_val", 0))) > 1e-2
+        or float(getattr(st, "ond_bg_val", 0)) > 1e-2
+    )
+    if not has_heavy_gpu_fx:
+        return None
+    if (
+        getattr(st, "dust_spots", None)
+        or getattr(st, "dust_visualize", False)
+        or getattr(st, "dualband_mode", "none") != "none"
+        or getattr(st, "unclip_stars_val", 0) != 0
+        or abs(getattr(st, "pcc_kr", 1.0) - 1.0) > 1e-4
+        or abs(getattr(st, "pcc_kb", 1.0) - 1.0) > 1e-4
+        or getattr(st, "lp_val", 0) != 0
+        or getattr(st, "gnd_dn_val", 0) != 0
+        or getattr(st, "gnd_antihalo_val", 0) != 0
+        or getattr(st, "denoise_val", 0) != 0
+        or getattr(st, "banding_val", 0) != 0
+        or getattr(st, "deconv_iterations", 0) != 0
+    ):
+        return None
+
+    try:
+        from core.gpu_backend import get_wgpu_session, is_wgpu_available
+        if not is_wgpu_available():
+            return None
+        sess = get_wgpu_session()
+        if sess is None or not hasattr(sess, "render_tile_u8"):
+            return None
+
+        use_ghs = getattr(st, "stretch_mode", "mtf") == "ghs"
+        ghs_lut = None
+        if use_ghs:
+            from core.ghs import compute_ghs_lut
+            ghs_lut = np.ascontiguousarray(
+                compute_ghs_lut(
+                    sp=float(getattr(st, "ghs_sp_val", 0.02)),
+                    d=float(getattr(st, "ghs_d_val", 5.0)),
+                    b=float(getattr(st, "ghs_b_val", 2.0)),
+                    hp=float(getattr(st, "ghs_hp_val", 0.0)),
+                    lp=float(getattr(st, "ghs_lp_val", 0.0)),
+                    bp=float(getattr(st, "ghs_bp_val", 0.0)),
+                    lut_size=65536,
+                ),
+                dtype=np.float32,
+            )
+
+        c_luts = ctx.curve_luts or {}
+        c_rgb = np.ascontiguousarray(c_luts["rgb"], dtype=np.float32) if c_luts.get("rgb") is not None else None
+        c_hue = np.ascontiguousarray(c_luts["hue_sat"], dtype=np.float32) if c_luts.get("hue_sat") is not None else None
+        c_lum = np.ascontiguousarray(c_luts["luma_sat"], dtype=np.float32) if c_luts.get("luma_sat") is not None else None
+
+        orton_str = float(getattr(st, "orton_strength", 0)) / 100.0
+        orton_tint = (1.0, 0.925, 0.775)
+        if orton_str > 1e-4:
+            from core.orton import ORTON_PRESET_TINTS
+            t_names = ["warm_gold", "neutral", "cool_blue", "halpha"]
+            t_idx = int(getattr(st, "orton_tint_idx", 0))
+            t_key = t_names[t_idx] if 0 <= t_idx < len(t_names) else "warm_gold"
+            t_arr = np.array(ORTON_PRESET_TINTS.get(t_key, (1.0, 0.85, 0.55)), dtype=np.float32)
+            t_norm = t_arr / max(1e-4, float(np.max(t_arr)))
+            c_eff = 0.5 + 0.5 * t_norm
+            c_eff /= max(1e-4, float(np.max(c_eff)))
+            orton_tint = (float(c_eff[0]), float(c_eff[1]), float(c_eff[2]))
+
+        sd_mode_map = [1, 0, 2]
+        sd_idx = int(getattr(st, "star_diff_mode_idx", 0))
+        sd_mode = sd_mode_map[sd_idx] if 0 <= sd_idx < len(sd_mode_map) else 1
+
+        fit_scale = max(1.0, float(max(ctx.full_shape)) / 1600.0) if max(ctx.full_shape) > 0 else 1.0
+        step_scale = max(1, min(3, int(round(fit_scale))))
+        scope_idx = int(getattr(st, "sharp_scope_idx", 0))
+        gs = ctx.global_stats or {}
+        m2 = np.ascontiguousarray(mask_3d[..., 0], dtype=np.float32) if mask_3d is not None else None
+        img_c = np.ascontiguousarray(target_img, dtype=np.float32)
+
+        return np.asarray(
+            sess.render_tile_u8(
+                img_c,
+                m2,
+                ox1=int(ox1),
+                oy1=int(oy1),
+                out_h=int(out_h),
+                out_w=int(out_w),
+                temp_val=float(st.temp_val / 1000.0),
+                tint_val=float(st.tint_val / 1000.0),
+                scnr_amount=float(getattr(st, "scnr_green_val", 0) / 100.0),
+                unpurple_amount=float(getattr(st, "unpurple_val", 0) / 100.0),
+                sat_sky=float(st.sat_sky_val / 100.0),
+                sat_gnd=float(st.sat_gnd_val / 100.0),
+                vibrance=float(st.vibrance_val / 100.0),
+                black_point=float(st.bp_val),
+                midtone=float(st.mtf_val),
+                highlight_protection=float(getattr(st, "mtf_hp_val", 0.0)),
+                clarity_strength=0.0,
+                atrous_structure=float(getattr(st, "ond_est_val", 0)) / 100.0,
+                atrous_step_scale=int(step_scale),
+                gnd_ev=float(getattr(st, "gnd_ev_val", 0)) / 100.0,
+                gnd_sh=float(getattr(st, "gnd_sh_val", 0)) / 100.0,
+                gnd_bp=-(float(getattr(st, "gnd_bp_val", 0)) / 1000.0),
+                use_ghs=bool(use_ghs),
+                ghs_luma_mode=(getattr(st, "ghs_color_mode", "luma") == "luma"),
+                ghs_lut=ghs_lut,
+                curve_rgb_lut=c_rgb,
+                curve_hue_lut=c_hue,
+                curve_luma_lut=c_lum,
+                contrast_starless=float(getattr(st, "contrast_starless_val", 0)) / 100.0,
+                contrast_global=float(getattr(st, "contrast_val", 0)) / 100.0,
+                orton_strength=orton_str,
+                orton_radius=float(getattr(st, "orton_radius", 24.0)),
+                orton_threshold=float(getattr(st, "orton_threshold", 5)) / 100.0,
+                orton_tint=orton_tint,
+                orton_blend_mode=int(getattr(st, "orton_mode_idx", 0)),
+                star_diff_strength=float(getattr(st, "star_diff_strength", 0)) / 100.0,
+                star_diff_radius=float(getattr(st, "star_diff_radius", 16.0)),
+                star_diff_threshold=float(getattr(st, "star_diff_threshold", 45)) / 100.0,
+                star_diff_color=float(getattr(st, "star_diff_color", 50)) / 100.0,
+                star_diff_mode=int(sd_mode),
+                sharp_amount=float(getattr(st, "sharp_amount", 0)),
+                sharp_radius=float(getattr(st, "sharp_radius", 10)) / 10.0,
+                sharp_masking=float(getattr(st, "sharp_masking", 0)),
+                sharp_detail=float(getattr(st, "sharp_detail", 25)),
+                sharp_scope=int(scope_idx),
+                sharp_mask_preview=bool(getattr(st, "sharp_mask_preview", False)),
+                atrous_bg=float(getattr(st, "ond_bg_val", 0)) / 100.0,
+                atrous_scope=int(scope_idx),
+                clarity_log=float(getattr(st, "clarity_log_val", 0)) / 100.0,
+                texture_log=float(getattr(st, "texture_log_val", 0)) / 100.0,
+                clarity_log_scope=int(scope_idx),
+                fit_scale=float(fit_scale),
+                ref_min_dim=int(min(ctx.full_shape)),
+                global_sky_median=(float(gs["sky_median"]) if "sky_median" in gs else None),
+                global_ond_pedestal=(float(gs["ond_pedestal"]) if "ond_pedestal" in gs else None),
+                global_edge_p99=(float(gs["edge_p99"]) if "edge_p99" in gs else None),
+            ),
+            dtype=np.uint8,
+        )
+    except Exception:
+        return None
+
+
 def render_single_tile(
     ctx: TileContext,
     tx: int,
@@ -693,6 +852,20 @@ def render_single_tile(
             or (pre_linear is None and ctx.linear_key is not None)
             or (pre_stars is None and ctx.stars_key is not None)
         )
+        # 6D: Ruta directa GPU para teselas 1:1 con filtros espaciales pesados (sin milestones pendientes)
+        if not want_ms and pre_spatial is None and pre_graded is None and pre_stretched is None and pre_linear is None:
+            gpu_tile = _try_render_tile_wgpu(
+                target_img=target_img,
+                mask_3d=mask_3d,
+                ox1=ox1,
+                oy1=oy1,
+                out_h=oy2 - oy1,
+                out_w=ox2 - ox1,
+                ctx=ctx,
+            )
+            if gpu_tile is not None:
+                return gpu_tile
+
         res = apply_developer_pipeline(
             target_img=target_img,
             state=ctx.state,

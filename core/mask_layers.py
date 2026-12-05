@@ -154,7 +154,11 @@ class _BrushMaskDescriptor:
         return None
 
     def __set__(self, instance, value):
-        if value is None or isinstance(value, _BrushMaskDescriptor):
+        if isinstance(value, _BrushMaskDescriptor):
+            instance.__dict__["_brush_tiled"] = None
+            instance.__dict__["_brush_dense_cache"] = None
+            return
+        if value is None:
             instance.__dict__["_brush_tiled"] = None
             instance.__dict__["_brush_dense_cache"] = None
         elif isinstance(value, TiledMask256):
@@ -166,6 +170,10 @@ class _BrushMaskDescriptor:
                 arr = arr[..., 0]
             instance.__dict__["_brush_tiled"] = TiledMask256.from_dense(arr)
             instance.__dict__["_brush_dense_cache"] = None
+        instance.__dict__["brush_mask_preview"] = None
+        instance.__dict__["brush_mask_draft"] = None
+        instance.__dict__["_cached_brush_id"] = None
+        instance.__dict__["brush_mask_version"] = int(instance.__dict__.get("brush_mask_version", 0)) + 1
 
 
 @dataclass
@@ -309,7 +317,6 @@ class MaskLayer:
     def set_brush_mask(self, mask: Optional[Union[np.ndarray, TiledMask256]]) -> None:
         """Asigna una nueva máscara de pincel (densa o TiledMask256) e invalida proxies."""
         self.brush_mask = mask
-        self.invalidate_brush_proxies()
 
     def invert_brush_mask(self) -> None:
         """Invierte la máscara de pincel in-place sobre los tiles CoW sin materializar array denso."""
@@ -1655,7 +1662,7 @@ def _compute_subcomposite_key(
             float(getattr(l, "scale_y", 1.0)),
             float(getattr(l, "angle", 0.0)),
             _array_cache_token(l.image_data),
-            _array_cache_token(l.brush_mask),
+            (bool(getattr(l, "has_brush_mask", False)), getattr(l, "brush_mask_shape", None)),
             getattr(l, "brush_mask_version", 0),
             _array_cache_token(l.custom_mask),
             l.inverted,
@@ -1699,6 +1706,126 @@ def _compute_subcomposite_key(
     )
 
 
+def compose_layers_gpu_if_eligible(
+    composite_image: np.ndarray,
+    mask_layers: List[MaskLayer],
+    master_sky_mask: Optional[np.ndarray] = None,
+    starless_image: Optional[np.ndarray] = None,
+    stars_image: Optional[np.ndarray] = None,
+    crop_rect: Optional[Tuple[int, int, int, int]] = None,
+    full_image_shape: Optional[Tuple[int, int]] = None,
+    abort_flag: Optional[Callable[[], bool]] = None,
+) -> Optional[np.ndarray]:
+    """
+    6C: Compone en un único envío GPU (`compose_layers.wgsl`) una pila de capas de ajuste
+    elegibles (EV, Contraste, Sombras, Luces, Sat, WB, Curvas f32, Blend Modes y Blend If).
+    Devuelve None para caer al camino CPU cuando alguna capa usa filtros espaciales locales
+    o la imagen es pequeña (< 512x512).
+    """
+    if composite_image is None or composite_image.ndim != 3 or composite_image.shape[2] != 3:
+        return None
+    h, w = composite_image.shape[:2]
+    if h * w < 262_144:
+        return None
+    active = [l for l in mask_layers if l.enabled and float(l.opacity) > 1e-4]
+    if not active:
+        return composite_image
+
+    for idx, layer in enumerate(active):
+        if layer.layer_kind == LAYER_KIND_IMAGE:
+            return None
+        if (
+            getattr(layer, "sharp_amount", 0.0) > 1e-4
+            or abs(getattr(layer, "texture_clarity", 0.0)) > 1e-3
+            or abs(getattr(layer, "clarity_log", 0.0)) > 1e-3
+            or abs(getattr(layer, "texture_log", 0.0)) > 1e-3
+        ):
+            return None
+        if idx > 0 and (
+            layer.mask_type in (MASK_TYPE_LUMA, MASK_TYPE_COLOR)
+            or (getattr(layer, "refine_edges", False) and getattr(layer, "refine_strength", 0.0) > 1e-4)
+        ):
+            return None
+
+    try:
+        from core.gpu_backend import get_wgpu_session, get_wgpu_info, is_wgpu_available
+        if not is_wgpu_available():
+            return None
+        sess = get_wgpu_session()
+        if sess is None or not hasattr(sess, "compose_layers_gpu"):
+            return None
+        max_bind = int(get_wgpu_info().get("max_storage_buffer_binding_size", 0))
+        if (h * w * 12) > max_bind:
+            return None
+
+        specs: List[Dict[str, Any]] = []
+        for layer in active:
+            if abort_flag and abort_flag():
+                return None
+            has_adj = (
+                abs(layer.temp) > 1e-4
+                or abs(layer.tint) > 1e-4
+                or abs(layer.exposure) > 1e-3
+                or abs(layer.shadows) > 1e-3
+                or abs(layer.highlights) > 1e-3
+                or abs(layer.contrast) > 1e-3
+                or abs(layer.saturation - 1.0) > 1e-3
+                or not layer.is_curve_identity()
+            )
+            if not has_adj:
+                continue
+            m_eff = compute_effective_layer_mask(
+                layer,
+                composite_image,
+                master_sky_mask=master_sky_mask,
+                starless_image=starless_image,
+                stars_image=stars_image,
+                crop_rect=crop_rect,
+                full_image_shape=full_image_shape,
+            )
+            m2 = m_eff[..., 0] if m_eff.ndim == 3 else m_eff
+            if m2.shape[:2] != (h, w):
+                m2 = cv2.resize(m2, (w, h), interpolation=cv2.INTER_LINEAR)
+
+            has_curve = not layer.is_curve_identity()
+            has_contrast = abs(layer.contrast) > 1e-3
+            lut_c = None
+            if has_curve or has_contrast:
+                if has_curve:
+                    if layer.curve_lut is None:
+                        layer.curve_lut = compute_curve_lut_from_points(layer.curve_points)
+                    lut = layer.curve_lut.copy()
+                else:
+                    lut = np.linspace(0.0, 1.0, 4096, dtype=np.float32)
+                if has_contrast:
+                    lut = adjust_contrast(lut, layer.contrast, fast_draft=False)
+                lut_c = np.ascontiguousarray(np.clip(lut, 0.0, 1.0), dtype=np.float32)
+
+            bif = layer.blend_if_tuple() if hasattr(layer, "blend_if_tuple") else None
+            specs.append({
+                "blend_mode": BLEND_MODE_NORMAL,
+                "opacity": float(layer.opacity),
+                "exposure": float(layer.exposure),
+                "shadows": float(layer.shadows),
+                "highlights": float(layer.highlights),
+                "saturation": float(layer.saturation),
+                "vibrance": 0.0,
+                "temp": float(layer.temp),
+                "tint": float(layer.tint),
+                "mask": np.ascontiguousarray(m2, dtype=np.float32),
+                "top_rgb": None,
+                "curve_lut": lut_c,
+                "blend_if": list(bif) if bif is not None else None,
+            })
+
+        if not specs:
+            return composite_image.copy()
+        base_c = np.ascontiguousarray(composite_image, dtype=np.float32)
+        return np.asarray(sess.compose_layers_gpu(base_c, specs), dtype=np.float32)
+    except Exception:
+        return None
+
+
 def apply_all_mask_layers(
     composite_image: np.ndarray,
     mask_layers: List[MaskLayer],
@@ -1723,6 +1850,20 @@ def apply_all_mask_layers(
 
     has_image_layers = any(l.layer_kind == LAYER_KIND_IMAGE for l in mask_layers)
     if not has_image_layers:
+        # 6C: Ruta GPU fusionada en VRAM (Ajustes + Curvas f32 + Blend If) cuando es elegible
+        gpu_res = compose_layers_gpu_if_eligible(
+            composite_image,
+            mask_layers,
+            master_sky_mask=master_sky_mask,
+            starless_image=starless_image,
+            stars_image=stars_image,
+            crop_rect=crop_rect,
+            full_image_shape=full_image_shape,
+            abort_flag=abort_flag,
+        )
+        if gpu_res is not None:
+            return gpu_res
+
         # Modo clásico de solo máscaras de ajuste sobre la imagen compuesta
         img = composite_image.copy()
         for layer in mask_layers:

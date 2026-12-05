@@ -10,10 +10,10 @@ use numpy::ndarray::{Array2, Array3};
 use numpy::{IntoPyArray, PyArray2, PyArray3, PyReadonlyArray1, PyReadonlyArray2, PyReadonlyArray3};
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::PyDict;
+use pyo3::types::{PyDict, PyList};
 
 use gpu_context::GpuContext;
-use kernels::{ComputeEngine, ResidentChainParams};
+use kernels::{ComputeEngine, LayerComposeSpec, ResidentChainParams};
 
 static GLOBAL_ENGINE: OnceLock<Mutex<Option<Arc<ComputeEngine>>>> = OnceLock::new();
 
@@ -874,6 +874,334 @@ impl WgpuSessionRs {
             .map_err(PyRuntimeError::new_err)?;
 
         Ok(Array3::from_shape_vec((h, w, 3), out_vec)
+            .unwrap()
+            .into_pyarray(py))
+    }
+
+    fn compose_layers_gpu<'py>(
+        &self,
+        py: Python<'py>,
+        base_rgb: PyReadonlyArray3<'py, f32>,
+        layers: &Bound<'py, PyList>,
+    ) -> PyResult<Bound<'py, PyArray3<f32>>> {
+        let view = base_rgb.as_array();
+        let (h, w, c) = view.dim();
+        if c != 3 {
+            return Err(PyValueError::new_err("Expected (H, W, 3) float32 array"));
+        }
+        let base_slice = view
+            .as_slice()
+            .ok_or_else(|| PyValueError::new_err("base_rgb must be C-contiguous"))?;
+
+        let mut specs: Vec<LayerComposeSpec> = Vec::with_capacity(layers.len());
+        for item in layers.iter() {
+            let d = item.downcast::<PyDict>()?;
+            let get_f32 = |k: &str, def: f32| -> PyResult<f32> {
+                match d.get_item(k)? {
+                    Some(v) if !v.is_none() => v.extract::<f32>(),
+                    _ => Ok(def),
+                }
+            };
+            let mode_str: String = match d.get_item("blend_mode")? {
+                Some(v) if !v.is_none() => v.extract::<String>()?,
+                _ => "normal".to_string(),
+            };
+            let blend_mode = match mode_str.to_ascii_lowercase().as_str() {
+                "screen" => 1u32,
+                "luminosity" => 2u32,
+                "soft_light" => 3u32,
+                "overlay" => 4u32,
+                "multiply" => 5u32,
+                _ => 0u32,
+            };
+            let top_rgb: Option<Vec<f32>> = match d.get_item("top_rgb")? {
+                Some(v) if !v.is_none() => {
+                    let arr: PyReadonlyArray3<'py, f32> = v.extract()?;
+                    let av = arr.as_array();
+                    if av.dim() != (h, w, 3) {
+                        return Err(PyValueError::new_err("top_rgb shape mismatch"));
+                    }
+                    Some(av.iter().copied().collect())
+                }
+                _ => None,
+            };
+            let mask_2d: Option<Vec<f32>> = match d.get_item("mask")? {
+                Some(v) if !v.is_none() => {
+                    let arr: PyReadonlyArray2<'py, f32> = v.extract()?;
+                    let av = arr.as_array();
+                    if av.dim() != (h, w) {
+                        return Err(PyValueError::new_err("mask shape mismatch"));
+                    }
+                    Some(av.iter().copied().collect())
+                }
+                _ => None,
+            };
+            let curve_lut: Option<Vec<f32>> = match d.get_item("curve_lut")? {
+                Some(v) if !v.is_none() => {
+                    let arr: PyReadonlyArray1<'py, f32> = v.extract()?;
+                    Some(arr.as_slice()?.to_vec())
+                }
+                _ => None,
+            };
+            let blend_if: Option<[f32; 9]> = match d.get_item("blend_if")? {
+                Some(v) if !v.is_none() => Some(v.extract::<[f32; 9]>()?),
+                _ => None,
+            };
+            specs.push(LayerComposeSpec {
+                top_rgb,
+                mask_2d,
+                curve_lut,
+                blend_mode,
+                opacity: get_f32("opacity", 1.0)?,
+                exposure: get_f32("exposure", 0.0)?,
+                shadows: get_f32("shadows", 0.0)?,
+                highlights: get_f32("highlights", 0.0)?,
+                saturation: get_f32("saturation", 1.0)?,
+                vibrance: get_f32("vibrance", 0.0)?,
+                temp: get_f32("temp", 0.0)?,
+                tint: get_f32("tint", 0.0)?,
+                blend_if,
+            });
+        }
+
+        let out_vec = py
+            .allow_threads(|| self.engine.compose_layers_gpu(base_slice, h, w, &specs))
+            .map_err(PyRuntimeError::new_err)?;
+        Ok(Array3::from_shape_vec((h, w, 3), out_vec)
+            .unwrap()
+            .into_pyarray(py))
+    }
+
+    #[pyo3(signature = (
+        padded_rgb,
+        padded_mask=None,
+        ox1=0,
+        oy1=0,
+        out_h=512,
+        out_w=512,
+        temp_val=0.0,
+        tint_val=0.0,
+        scnr_amount=0.0,
+        unpurple_amount=0.0,
+        sat_sky=1.0,
+        sat_gnd=1.0,
+        vibrance=0.0,
+        black_point=0.0,
+        midtone=0.2,
+        highlight_protection=0.0,
+        clarity_strength=0.0,
+        atrous_structure=0.0,
+        atrous_step_scale=1,
+        gnd_ev=0.0,
+        gnd_sh=0.0,
+        gnd_bp=0.0,
+        use_ghs=false,
+        ghs_luma_mode=true,
+        ghs_lut=None,
+        curve_rgb_lut=None,
+        curve_hue_lut=None,
+        curve_luma_lut=None,
+        contrast_starless=0.0,
+        contrast_global=0.0,
+        orton_strength=0.0,
+        orton_radius=24.0,
+        orton_threshold=0.05,
+        orton_tint=(1.0, 0.925, 0.775),
+        orton_blend_mode=0,
+        star_diff_strength=0.0,
+        star_diff_radius=16.0,
+        star_diff_threshold=0.45,
+        star_diff_color=0.5,
+        star_diff_mode=1,
+        sharp_amount=0.0,
+        sharp_radius=1.0,
+        sharp_masking=0.0,
+        sharp_detail=25.0,
+        sharp_scope=0,
+        sharp_mask_preview=false,
+        atrous_bg=0.0,
+        atrous_scope=1,
+        clarity_log=0.0,
+        texture_log=0.0,
+        clarity_log_scope=2,
+        fit_scale=1.0,
+        ref_min_dim=None,
+        global_sky_median=None,
+        global_ond_pedestal=None,
+        global_edge_p99=None
+    ))]
+    #[allow(clippy::too_many_arguments)]
+    fn render_tile_u8<'py>(
+        &self,
+        py: Python<'py>,
+        padded_rgb: PyReadonlyArray3<'py, f32>,
+        padded_mask: Option<PyReadonlyArray2<'py, f32>>,
+        ox1: usize,
+        oy1: usize,
+        out_h: usize,
+        out_w: usize,
+        temp_val: f32,
+        tint_val: f32,
+        scnr_amount: f32,
+        unpurple_amount: f32,
+        sat_sky: f32,
+        sat_gnd: f32,
+        vibrance: f32,
+        black_point: f32,
+        midtone: f32,
+        highlight_protection: f32,
+        clarity_strength: f32,
+        atrous_structure: f32,
+        atrous_step_scale: usize,
+        gnd_ev: f32,
+        gnd_sh: f32,
+        gnd_bp: f32,
+        use_ghs: bool,
+        ghs_luma_mode: bool,
+        ghs_lut: Option<PyReadonlyArray1<'py, f32>>,
+        curve_rgb_lut: Option<PyReadonlyArray1<'py, f32>>,
+        curve_hue_lut: Option<PyReadonlyArray1<'py, f32>>,
+        curve_luma_lut: Option<PyReadonlyArray1<'py, f32>>,
+        contrast_starless: f32,
+        contrast_global: f32,
+        orton_strength: f32,
+        orton_radius: f32,
+        orton_threshold: f32,
+        orton_tint: (f32, f32, f32),
+        orton_blend_mode: u32,
+        star_diff_strength: f32,
+        star_diff_radius: f32,
+        star_diff_threshold: f32,
+        star_diff_color: f32,
+        star_diff_mode: u32,
+        sharp_amount: f32,
+        sharp_radius: f32,
+        sharp_masking: f32,
+        sharp_detail: f32,
+        sharp_scope: u32,
+        sharp_mask_preview: bool,
+        atrous_bg: f32,
+        atrous_scope: u32,
+        clarity_log: f32,
+        texture_log: f32,
+        clarity_log_scope: u32,
+        fit_scale: f32,
+        ref_min_dim: Option<usize>,
+        global_sky_median: Option<f32>,
+        global_ond_pedestal: Option<f32>,
+        global_edge_p99: Option<f32>,
+    ) -> PyResult<Bound<'py, PyArray3<u8>>> {
+        let view = padded_rgb.as_array();
+        let (ph, pw, c) = view.dim();
+        if c != 3 || ox1 + out_w > pw || oy1 + out_h > ph {
+            return Err(PyValueError::new_err("Invalid tile dimensions or crop bounds"));
+        }
+        let slice = view
+            .as_slice()
+            .ok_or_else(|| PyValueError::new_err("padded_rgb must be C-contiguous"))?;
+        let mask_view = padded_mask.as_ref().map(|m| m.as_array());
+        let mask_owned;
+        let mask_slice = match mask_view.as_ref() {
+            Some(mv) => {
+                if mv.dim() != (ph, pw) {
+                    return Err(PyValueError::new_err("padded_mask shape mismatch"));
+                }
+                if let Some(s) = mv.as_slice() {
+                    Some(s)
+                } else {
+                    mask_owned = mv.iter().copied().collect::<Vec<f32>>();
+                    Some(mask_owned.as_slice())
+                }
+            }
+            None => None,
+        };
+        let ghs_vec = match ghs_lut {
+            Some(ref a) => Some(a.as_slice()?.to_vec()),
+            None => None,
+        };
+        let crgb_vec = match curve_rgb_lut {
+            Some(ref a) => Some(a.as_slice()?.to_vec()),
+            None => None,
+        };
+        let chue_vec = match curve_hue_lut {
+            Some(ref a) => Some(a.as_slice()?.to_vec()),
+            None => None,
+        };
+        let clum_vec = match curve_luma_lut {
+            Some(ref a) => Some(a.as_slice()?.to_vec()),
+            None => None,
+        };
+
+        let out_u8 = py
+            .allow_threads(|| {
+                let params = ResidentChainParams {
+                    temp_val,
+                    tint_val,
+                    scnr_amount,
+                    unpurple_amount,
+                    sat_sky,
+                    sat_gnd,
+                    vibrance,
+                    gnd_ev,
+                    gnd_sh,
+                    gnd_bp,
+                    use_ghs,
+                    ghs_luma_mode,
+                    ghs_lut: ghs_vec.as_deref(),
+                    black_point,
+                    midtone,
+                    highlight_protection,
+                    curve_rgb_lut: crgb_vec.as_deref(),
+                    curve_hue_lut: chue_vec.as_deref(),
+                    curve_luma_lut: clum_vec.as_deref(),
+                    contrast_starless,
+                    contrast_global,
+                    clarity_strength,
+                    orton_strength,
+                    orton_radius,
+                    orton_threshold,
+                    orton_tint: [orton_tint.0, orton_tint.1, orton_tint.2],
+                    orton_blend_mode,
+                    star_diff_strength,
+                    star_diff_radius,
+                    star_diff_threshold,
+                    star_diff_color,
+                    star_diff_mode,
+                    sharp_amount,
+                    sharp_radius,
+                    sharp_masking,
+                    sharp_detail,
+                    sharp_scope,
+                    sharp_mask_preview,
+                    atrous_structure,
+                    atrous_bg,
+                    atrous_step_scale,
+                    atrous_scope,
+                    clarity_log,
+                    texture_log,
+                    clarity_log_scope,
+                    fit_scale,
+                    ref_min_dim,
+                    preview_max_dim: None,
+                };
+                self.engine.render_tile_u8(
+                    slice,
+                    mask_slice,
+                    ph,
+                    pw,
+                    ox1,
+                    oy1,
+                    out_h,
+                    out_w,
+                    &params,
+                    global_sky_median,
+                    global_ond_pedestal,
+                    global_edge_p99,
+                )
+            })
+            .map_err(PyRuntimeError::new_err)?;
+
+        Ok(Array3::from_shape_vec((out_h, out_w, 3), out_u8)
             .unwrap()
             .into_pyarray(py))
     }

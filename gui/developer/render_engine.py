@@ -1637,17 +1637,34 @@ class RenderMixin:
                     self._request_zoom_100_tiles()
                 return
 
+            active_layers = (
+                [l for l in getattr(self.mask_layers_widget, 'layers', []) if getattr(l, 'enabled', True)]
+                if hasattr(self, 'mask_layers_widget')
+                else []
+            )
+            has_img_layers = any(getattr(l, 'layer_kind', 'adjustment') == 'image' for l in active_layers)
             can_wgpu_fit = (
                 (not self.is_zoomed_100)
                 and (not synchronous)
                 and self.image_32bit is not None
                 and self.image_starless is None
                 and self.view_layer_mode != 2
-                and (not hasattr(self, 'mask_layers_widget') or len(getattr(self.mask_layers_widget, 'layers', [])) == 0)
+                and (not has_img_layers)
                 and (self.image_32bit.shape[0] * self.image_32bit.shape[1]) >= 1_048_576
             )
             if can_wgpu_fit:
                 state_wgpu = DeveloperState.from_dict(self._capture_state(include_mask_layers=False))
+                has_post_layer_detail = (
+                    int(getattr(state_wgpu, "sharp_amount", 0)) > 0
+                    or bool(getattr(state_wgpu, "sharp_mask_preview", False))
+                    or int(getattr(state_wgpu, "ond_est_val", 0)) != 0
+                    or int(getattr(state_wgpu, "ond_bg_val", 0)) > 0
+                    or int(getattr(state_wgpu, "clarity_log_val", 0)) != 0
+                    or int(getattr(state_wgpu, "texture_log_val", 0)) != 0
+                )
+                if active_layers and has_post_layer_detail:
+                    can_wgpu_fit = False
+            if can_wgpu_fit:
                 c_luts = self._collect_active_curve_luts()
                 proxy_img = getattr(self, "preview_proxy", None)
                 if proxy_img is not None:
@@ -1661,6 +1678,14 @@ class RenderMixin:
                 wgpu_fit = self._try_wgpu_resident_chain(
                     base_fit, mask_fit, state_wgpu, c_luts, preview_max_dim=p_max_dim
                 )
+                if wgpu_fit is not None and active_layers:
+                    from core.mask_layers import apply_all_mask_layers
+                    wgpu_fit = apply_all_mask_layers(
+                        wgpu_fit,
+                        active_layers,
+                        master_sky_mask=mask_fit,
+                        full_image_shape=self.image_32bit.shape[:2],
+                    )
                 if wgpu_fit is not None:
                     if getattr(self, 'async_pipeline', None) is not None:
                         self.async_pipeline.cancel_pending()
