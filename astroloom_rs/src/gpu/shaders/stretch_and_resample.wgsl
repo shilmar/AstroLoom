@@ -82,3 +82,24 @@ fn resample_bilinear(@builtin(global_invocation_id) gid: vec3<u32>) {
         r_dst[o + c] = top * (1.0 - wy) + bot * wy;
     }
 }
+
+@compute @workgroup_size(16, 16, 1)
+fn resample_1ch_bilinear(@builtin(global_invocation_id) gid: vec3<u32>) {
+    if (gid.x >= rparams.dst_w || gid.y >= rparams.dst_h) {
+        return;
+    }
+    let scale_x = f32(rparams.src_w) / f32(rparams.dst_w);
+    let scale_y = f32(rparams.src_h) / f32(rparams.dst_h);
+    let fx_c = clamp((f32(gid.x) + 0.5) * scale_x - 0.5, 0.0, f32(rparams.src_w - 1u));
+    let fy_c = clamp((f32(gid.y) + 0.5) * scale_y - 0.5, 0.0, f32(rparams.src_h - 1u));
+    let x0 = u32(fx_c);
+    let y0 = u32(fy_c);
+    let x1 = min(x0 + 1u, rparams.src_w - 1u);
+    let y1 = min(y0 + 1u, rparams.src_h - 1u);
+    let wx = fx_c - f32(x0);
+    let wy = fy_c - f32(y0);
+
+    let top = r_src[y0 * rparams.src_w + x0] * (1.0 - wx) + r_src[y0 * rparams.src_w + x1] * wx;
+    let bot = r_src[y1 * rparams.src_w + x0] * (1.0 - wx) + r_src[y1 * rparams.src_w + x1] * wx;
+    r_dst[gid.y * rparams.dst_w + gid.x] = top * (1.0 - wy) + bot * wy;
+}

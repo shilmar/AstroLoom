@@ -5,13 +5,13 @@ pub mod vram_pool;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use numpy::ndarray::{Array2, Array3};
-use numpy::{IntoPyArray, PyArray2, PyArray3, PyReadonlyArray2, PyReadonlyArray3};
+use numpy::{IntoPyArray, PyArray2, PyArray3, PyReadonlyArray1, PyReadonlyArray2, PyReadonlyArray3};
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
 use gpu_context::GpuContext;
-use kernels::ComputeEngine;
+use kernels::{ComputeEngine, ResidentChainParams};
 
 static GLOBAL_ENGINE: OnceLock<Mutex<Option<Arc<ComputeEngine>>>> = OnceLock::new();
 
@@ -485,7 +485,38 @@ impl WgpuSessionRs {
         clarity_strength=0.0,
         atrous_structure=0.0,
         atrous_step_scale=1,
-        preview_max_dim=None
+        preview_max_dim=None,
+        gnd_ev=0.0,
+        gnd_sh=0.0,
+        gnd_bp=0.0,
+        use_ghs=false,
+        ghs_luma_mode=true,
+        ghs_lut=None,
+        curve_rgb_lut=None,
+        curve_hue_lut=None,
+        curve_luma_lut=None,
+        contrast_starless=0.0,
+        contrast_global=0.0,
+        orton_strength=0.0,
+        orton_radius=24.0,
+        orton_threshold=0.05,
+        orton_tint=(1.0, 0.925, 0.775),
+        orton_blend_mode=0,
+        star_diff_strength=0.0,
+        star_diff_radius=16.0,
+        star_diff_threshold=0.45,
+        star_diff_color=0.5,
+        star_diff_mode=1,
+        sharp_amount=0.0,
+        sharp_radius=1.0,
+        sharp_masking=0.0,
+        sharp_detail=25.0,
+        sharp_scope=0,
+        sharp_mask_preview=false,
+        atrous_bg=0.0,
+        atrous_scope=1,
+        fit_scale=1.0,
+        ref_min_dim=None
     ))]
     #[allow(clippy::too_many_arguments)]
     fn run_developer_chain<'py>(
@@ -506,11 +537,57 @@ impl WgpuSessionRs {
         atrous_structure: f32,
         atrous_step_scale: usize,
         preview_max_dim: Option<usize>,
+        gnd_ev: f32,
+        gnd_sh: f32,
+        gnd_bp: f32,
+        use_ghs: bool,
+        ghs_luma_mode: bool,
+        ghs_lut: Option<PyReadonlyArray1<'py, f32>>,
+        curve_rgb_lut: Option<PyReadonlyArray1<'py, f32>>,
+        curve_hue_lut: Option<PyReadonlyArray1<'py, f32>>,
+        curve_luma_lut: Option<PyReadonlyArray1<'py, f32>>,
+        contrast_starless: f32,
+        contrast_global: f32,
+        orton_strength: f32,
+        orton_radius: f32,
+        orton_threshold: f32,
+        orton_tint: (f32, f32, f32),
+        orton_blend_mode: u32,
+        star_diff_strength: f32,
+        star_diff_radius: f32,
+        star_diff_threshold: f32,
+        star_diff_color: f32,
+        star_diff_mode: u32,
+        sharp_amount: f32,
+        sharp_radius: f32,
+        sharp_masking: f32,
+        sharp_detail: f32,
+        sharp_scope: u32,
+        sharp_mask_preview: bool,
+        atrous_bg: f32,
+        atrous_scope: u32,
+        fit_scale: f32,
+        ref_min_dim: Option<usize>,
     ) -> PyResult<Bound<'py, PyArray3<f32>>> {
+        let ghs_vec = match ghs_lut {
+            Some(ref a) => Some(a.as_slice()?.to_vec()),
+            None => None,
+        };
+        let crgb_vec = match curve_rgb_lut {
+            Some(ref a) => Some(a.as_slice()?.to_vec()),
+            None => None,
+        };
+        let chue_vec = match curve_hue_lut {
+            Some(ref a) => Some(a.as_slice()?.to_vec()),
+            None => None,
+        };
+        let clum_vec = match curve_luma_lut {
+            Some(ref a) => Some(a.as_slice()?.to_vec()),
+            None => None,
+        };
         let (out_vec, oh, ow, oc) = py
             .allow_threads(|| {
-                self.engine.run_resident_chain(
-                    image_id,
+                let params = ResidentChainParams {
                     temp_val,
                     tint_val,
                     scnr_amount,
@@ -518,14 +595,46 @@ impl WgpuSessionRs {
                     sat_sky,
                     sat_gnd,
                     vibrance,
+                    gnd_ev,
+                    gnd_sh,
+                    gnd_bp,
+                    use_ghs,
+                    ghs_luma_mode,
+                    ghs_lut: ghs_vec.as_deref(),
                     black_point,
                     midtone,
                     highlight_protection,
+                    curve_rgb_lut: crgb_vec.as_deref(),
+                    curve_hue_lut: chue_vec.as_deref(),
+                    curve_luma_lut: clum_vec.as_deref(),
+                    contrast_starless,
+                    contrast_global,
                     clarity_strength,
+                    orton_strength,
+                    orton_radius,
+                    orton_threshold,
+                    orton_tint: [orton_tint.0, orton_tint.1, orton_tint.2],
+                    orton_blend_mode,
+                    star_diff_strength,
+                    star_diff_radius,
+                    star_diff_threshold,
+                    star_diff_color,
+                    star_diff_mode,
+                    sharp_amount,
+                    sharp_radius,
+                    sharp_masking,
+                    sharp_detail,
+                    sharp_scope,
+                    sharp_mask_preview,
                     atrous_structure,
+                    atrous_bg,
                     atrous_step_scale,
+                    atrous_scope,
+                    fit_scale,
+                    ref_min_dim,
                     preview_max_dim,
-                )
+                };
+                self.engine.run_resident_chain(image_id, &params)
             })
             .map_err(PyRuntimeError::new_err)?;
 

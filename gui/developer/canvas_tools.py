@@ -2228,11 +2228,21 @@ class CanvasToolsMixin:
 
     def on_split_view_toggled(self, checked: bool) -> None:
         """Manejador al conmutar el modo comparador Antes / Después."""
-        if checked and (self.canvas.before_pixmap is None or self.canvas.before_pixmap.isNull()):
-            self._generate_before_reference()
+        if checked:
+            size_mismatch = (
+                self.canvas.before_pixmap is None
+                or self.canvas.before_pixmap.isNull()
+                or (
+                    self.canvas.base_pixmap is not None
+                    and not self.canvas.base_pixmap.isNull()
+                    and self.canvas.before_pixmap.size() != self.canvas.base_pixmap.size()
+                )
+            )
+            if self.is_zoomed_100 or size_mismatch:
+                self._generate_before_reference()
         self.canvas.set_split_view_enabled(checked)
         self._update_split_orientation_ui()
-        if checked and self.is_zoomed_100:
+        if checked and self.is_zoomed_100 and (self.canvas.before_pixmap is None or self.canvas.before_pixmap.isNull()):
             self.update_stretch_preview()
         estado = "ACTIVADO (Arrastra la línea divisoria para comparar)" if checked else "DESACTIVADO"
         self.log_message(f"[CANVAS] Modo Comparador Antes / Después: {estado}")

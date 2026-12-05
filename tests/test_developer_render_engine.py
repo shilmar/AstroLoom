@@ -198,5 +198,68 @@ def test_zoom_100_reentry_preserves_fit_fallback_display_u8(qapp):
     tab.on_canvas_zoom_toggled(False, 0.5, 0.5)
 
 
+def test_split_view_before_after_zoom_100_and_fit_sync(qapp):
+    """Split view in Zoom 1:1 and Fit must materialize non-black pixels and never confuse Fit vs 1:1 crops."""
+    from gui.tab_developer import DeveloperTab
+    from PySide6.QtGui import QImage
+
+    class _DummyGpuViewport:
+        def __init__(self):
+            self.before = None
+            self.after = None
+            self._gl_ready = True
+        def set_after_image(self, arr, lut_u8=None):
+            self.after = arr
+        def set_before_image(self, arr, lut_u8=None):
+            self.before = arr
+        def has_after_texture(self):
+            return self.after is not None
+        def update(self):
+            pass
+
+    tab = DeveloperTab()
+    tab.canvas.resize(400, 300)
+    # Simulate active GPU viewport backend to catch stale-before / black-pixmap bugs
+    tab.canvas._viewport_backend = "gpu"
+    tab.canvas._viewport = _DummyGpuViewport()
+
+    img = np.full((1200, 1600, 3), 0.25, dtype=np.float32)
+    img[:600, :800] = 0.85
+    tab.image_32bit = img
+    tab.initial_bp = 0.0
+    tab.initial_mtf = 0.5
+    tab._generate_preview_proxy()
+    tab.update_stretch_preview(immediate=True)
+    fit_h, fit_w = tab.preview_proxy.shape[:2]
+
+    # Enter Zoom 1:1 at bright top-left quadrant, wait for tiles, then toggle Comparar ON inside Zoom 1:1
+    tab.on_canvas_zoom_toggled(True, 0.2, 0.2)
+    t0 = time.perf_counter()
+    while tab.tile_manager._pending_visible and (time.perf_counter() - t0) < 5.0:
+        qapp.processEvents()
+        time.sleep(0.01)
+
+    tab.on_split_view_toggled(True)
+    assert tab.canvas.split_view_enabled is True
+    assert not tab.canvas._is_gl_base_drawn()
+    tab.canvas._ensure_before_pixmap()
+    assert tab.canvas.before_pixmap is not None and not tab.canvas.before_pixmap.isNull()
+    assert (tab.canvas.before_pixmap.width(), tab.canvas.before_pixmap.height()) == (
+        tab.canvas.base_pixmap.width(),
+        tab.canvas.base_pixmap.height(),
+    )
+    qimg_zoom = tab.canvas.before_pixmap.toImage().convertToFormat(QImage.Format_RGB888)
+    ptr = qimg_zoom.constBits()
+    arr_zoom = np.frombuffer(ptr, dtype=np.uint8, count=qimg_zoom.height() * qimg_zoom.bytesPerLine())
+    arr_zoom = arr_zoom.reshape((qimg_zoom.height(), qimg_zoom.bytesPerLine()))[:, : qimg_zoom.width() * 3]
+    assert float(np.mean(arr_zoom)) > 150.0, "Split-view ANTES in Zoom 1:1 must not be black"
+
+    # Exit back to Fit (fast restore path): before image must also revert to Fit resolution
+    tab.on_canvas_zoom_toggled(False, 0.5, 0.5)
+    assert tab.canvas.before_pixmap.width() == fit_w and tab.canvas.before_pixmap.height() == fit_h
+    assert tab.canvas._viewport.before is not None and tab.canvas._viewport.before.shape[:2] == (fit_h, fit_w)
+
+
+
 
 

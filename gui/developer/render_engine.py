@@ -1342,6 +1342,18 @@ class RenderMixin:
                 return None
         return src_u16
 
+    def _collect_active_curve_luts(self) -> Optional[Dict[str, np.ndarray]]:
+        """Recopila las LUTs activas no identidad desde curve_widget."""
+        if not hasattr(self, "curve_widget"):
+            return None
+        c_luts: Dict[str, np.ndarray] = {}
+        for ck in ("rgb", "hue_sat", "luma_sat"):
+            if not self.curve_widget.is_identity(ck):
+                lut = self.curve_widget.get_lut(ck)
+                if lut is not None:
+                    c_luts[ck] = lut
+        return c_luts or None
+
     def _try_wgpu_resident_chain(
         self,
         img: np.ndarray,
@@ -1355,8 +1367,6 @@ class RenderMixin:
             return None
         if self.image_starless is not None or int(getattr(self, "view_layer_mode", 0)) == 2:
             return None
-        if curve_luts:
-            return None
         if getattr(state, "dust_spots", None) or getattr(state, "dust_visualize", False):
             return None
         if getattr(state, "dualband_mode", "none") != "none" or getattr(state, "unclip_stars_val", 0) != 0:
@@ -1365,34 +1375,17 @@ class RenderMixin:
             return None
         if (
             getattr(state, "lp_val", 0) != 0
-            or getattr(state, "gnd_ev_val", 0) != 0
-            or getattr(state, "gnd_sh_val", 0) != 0
-            or getattr(state, "gnd_bp_val", 0) != 0
             or getattr(state, "gnd_dn_val", 0) != 0
             or getattr(state, "gnd_antihalo_val", 0) != 0
             or getattr(state, "denoise_val", 0) != 0
             or getattr(state, "banding_val", 0) != 0
         ):
             return None
-        if getattr(state, "stretch_mode", "mtf") != "mtf":
-            return None
-        if getattr(state, "contrast_starless_val", 0) != 0 or getattr(state, "contrast_val", 0) != 0:
-            return None
-        if (
-            getattr(state, "deconv_iterations", 0) != 0
-            or getattr(state, "orton_strength", 0) != 0
-            or getattr(state, "star_diff_strength", 0) != 0
-            or getattr(state, "sharp_amount", 0) != 0
-            or getattr(state, "sharp_mask_preview", False)
-            or getattr(state, "ond_bg_val", 0) != 0
-        ):
-            return None
-        ond_est = float(getattr(state, "ond_est_val", 0)) / 100.0
-        if abs(ond_est) > 1e-4 and sky_mask_2d is not None and int(getattr(state, "sharp_scope_idx", 0)) != 1:
+        if getattr(state, "deconv_iterations", 0) != 0:
             return None
 
         try:
-            from core.gpu_backend import get_wgpu_session, get_wgpu_info, disable_wgpu_runtime
+            from core.gpu_backend import get_wgpu_session, get_wgpu_info
             sess = get_wgpu_session()
             if sess is None:
                 return None
@@ -1420,8 +1413,53 @@ class RenderMixin:
                 self._wgpu_resident_id = sess.upload_rgb(img_c, m_c)
                 self._wgpu_resident_key = res_key
 
+            use_ghs = getattr(state, "stretch_mode", "mtf") == "ghs"
+            ghs_lut = None
+            ghs_luma_mode = getattr(state, "ghs_color_mode", "luma") == "luma"
+            if use_ghs:
+                from core.ghs import compute_ghs_lut
+                ghs_lut = np.ascontiguousarray(
+                    compute_ghs_lut(
+                        sp=float(getattr(state, "ghs_sp_val", 0.02)),
+                        d=float(getattr(state, "ghs_d_val", 5.0)),
+                        b=float(getattr(state, "ghs_b_val", 2.0)),
+                        hp=float(getattr(state, "ghs_hp_val", 0.0)),
+                        lp=float(getattr(state, "ghs_lp_val", 0.0)),
+                        bp=float(getattr(state, "ghs_bp_val", 0.0)),
+                        lut_size=65536,
+                    ),
+                    dtype=np.float32,
+                )
+
+            c_rgb = np.ascontiguousarray(curve_luts["rgb"], dtype=np.float32) if (curve_luts and curve_luts.get("rgb") is not None) else None
+            c_hue = np.ascontiguousarray(curve_luts["hue_sat"], dtype=np.float32) if (curve_luts and curve_luts.get("hue_sat") is not None) else None
+            c_lum = np.ascontiguousarray(curve_luts["luma_sat"], dtype=np.float32) if (curve_luts and curve_luts.get("luma_sat") is not None) else None
+
+            orton_str = float(getattr(state, "orton_strength", 0)) / 100.0
+            orton_tint_tuple = (1.0, 0.925, 0.775)
+            if orton_str > 1e-4:
+                from core.orton import ORTON_PRESET_TINTS
+                t_names = ["warm_gold", "neutral", "cool_blue", "halpha"]
+                t_idx = int(getattr(state, "orton_tint_idx", 0))
+                t_key = t_names[t_idx] if 0 <= t_idx < len(t_names) else "warm_gold"
+                t_arr = np.array(ORTON_PRESET_TINTS.get(t_key, (1.0, 0.85, 0.55)), dtype=np.float32)
+                t_norm = t_arr / max(1e-4, float(np.max(t_arr)))
+                c_eff = 0.5 + 0.5 * t_norm
+                c_eff /= max(1e-4, float(np.max(c_eff)))
+                orton_tint_tuple = (float(c_eff[0]), float(c_eff[1]), float(c_eff[2]))
+
+            sd_mode_map = [1, 0, 2]
+            sd_idx = int(getattr(state, "star_diff_mode_idx", 0))
+            sd_mode = sd_mode_map[sd_idx] if 0 <= sd_idx < len(sd_mode_map) else 1
+
             fit_scale = max(1.0, float(max(img.shape[:2])) / 1600.0) if preview_max_dim is None else 1.0
             step_scale = max(1, min(3, int(round(fit_scale))))
+            ref_min_dim = (
+                int(min(self.image_32bit.shape[:2]))
+                if getattr(self, "image_32bit", None) is not None
+                else int(min(img.shape[:2]))
+            )
+            scope_idx = int(getattr(state, "sharp_scope_idx", 0))
             return sess.run_developer_chain(
                 self._wgpu_resident_id,
                 temp_val=float(state.temp_val / 1000.0),
@@ -1435,9 +1473,40 @@ class RenderMixin:
                 midtone=float(state.mtf_val),
                 highlight_protection=float(getattr(state, "mtf_hp_val", 0.0)),
                 clarity_strength=0.0,
-                atrous_structure=float(ond_est),
+                atrous_structure=float(getattr(state, "ond_est_val", 0)) / 100.0,
                 atrous_step_scale=int(step_scale),
                 preview_max_dim=preview_max_dim,
+                gnd_ev=float(getattr(state, "gnd_ev_val", 0)) / 100.0,
+                gnd_sh=float(getattr(state, "gnd_sh_val", 0)) / 100.0,
+                gnd_bp=-(float(getattr(state, "gnd_bp_val", 0)) / 1000.0),
+                use_ghs=bool(use_ghs),
+                ghs_luma_mode=bool(ghs_luma_mode),
+                ghs_lut=ghs_lut,
+                curve_rgb_lut=c_rgb,
+                curve_hue_lut=c_hue,
+                curve_luma_lut=c_lum,
+                contrast_starless=float(getattr(state, "contrast_starless_val", 0)) / 100.0,
+                contrast_global=float(getattr(state, "contrast_val", 0)) / 100.0,
+                orton_strength=orton_str,
+                orton_radius=float(getattr(state, "orton_radius", 24.0)),
+                orton_threshold=float(getattr(state, "orton_threshold", 5)) / 100.0,
+                orton_tint=orton_tint_tuple,
+                orton_blend_mode=int(getattr(state, "orton_mode_idx", 0)),
+                star_diff_strength=float(getattr(state, "star_diff_strength", 0)) / 100.0,
+                star_diff_radius=float(getattr(state, "star_diff_radius", 16.0)),
+                star_diff_threshold=float(getattr(state, "star_diff_threshold", 45)) / 100.0,
+                star_diff_color=float(getattr(state, "star_diff_color", 50)) / 100.0,
+                star_diff_mode=int(sd_mode),
+                sharp_amount=float(getattr(state, "sharp_amount", 0)),
+                sharp_radius=float(getattr(state, "sharp_radius", 10)) / 10.0,
+                sharp_masking=float(getattr(state, "sharp_masking", 0)),
+                sharp_detail=float(getattr(state, "sharp_detail", 25)),
+                sharp_scope=int(scope_idx),
+                sharp_mask_preview=bool(getattr(state, "sharp_mask_preview", False)),
+                atrous_bg=float(getattr(state, "ond_bg_val", 0)) / 100.0,
+                atrous_scope=int(scope_idx),
+                fit_scale=float(fit_scale),
+                ref_min_dim=ref_min_dim,
             )
         except Exception as gpu_err:
             from core.gpu_backend import disable_wgpu_runtime
@@ -1549,31 +1618,58 @@ class RenderMixin:
                     self._request_zoom_100_tiles()
                 return
 
-            is_scrub_fit = (
+            can_wgpu_fit = (
                 (not self.is_zoomed_100)
                 and (not synchronous)
                 and self.image_32bit is not None
                 and self.image_starless is None
                 and self.view_layer_mode != 2
-                and (getattr(self, '_is_slider_pressed', False) or getattr(self, '_is_scrubbing_heavy_slider', False))
                 and (not hasattr(self, 'mask_layers_widget') or len(getattr(self.mask_layers_widget, 'layers', [])) == 0)
                 and (self.image_32bit.shape[0] * self.image_32bit.shape[1]) >= 1_048_576
             )
-            if is_scrub_fit:
+            if can_wgpu_fit:
                 state_wgpu = DeveloperState.from_dict(self._capture_state(include_mask_layers=False))
-                c_luts = {}
-                if hasattr(self, 'curve_widget'):
-                    for ck in ("rgb", "hue_sat", "luma_sat"):
-                        if not self.curve_widget.is_identity(ck):
-                            c_luts[ck] = True
+                c_luts = self._collect_active_curve_luts()
+                proxy_img = getattr(self, "preview_proxy", None)
+                if proxy_img is not None:
+                    base_fit = proxy_img
+                    mask_fit = getattr(self, "proxy_mask", None)
+                    p_max_dim = None
+                else:
+                    base_fit = self.image_32bit
+                    mask_fit = getattr(self, "current_mask", None)
+                    p_max_dim = 1600
                 wgpu_fit = self._try_wgpu_resident_chain(
-                    self.image_32bit, getattr(self, 'current_mask', None), state_wgpu, c_luts or None, preview_max_dim=1600
+                    base_fit, mask_fit, state_wgpu, c_luts, preview_max_dim=p_max_dim
                 )
                 if wgpu_fit is not None:
+                    if getattr(self, 'async_pipeline', None) is not None:
+                        self.async_pipeline.cancel_pending()
+                    is_active_scrub = bool(
+                        getattr(self, '_is_slider_pressed', False)
+                        or getattr(self, '_is_scrubbing_heavy_slider', False)
+                    )
+                    if not is_active_scrub:
+                        self._cache_ms_linear_img = None
+                        self._cache_ms_linear_key = None
+                        self._cache_ms_linear_u16 = None
+                        self._cache_ms_linear_u16_key = None
+                    full_shape = self.image_32bit.shape[:2]
+                    self.canvas.set_external_crop(None, full_shape)
                     self._last_rendered_preview = wgpu_fit
-                    self.canvas.set_external_crop(None, self.image_32bit.shape[:2])
-                    self.canvas.load_image(self.image_32bit, display_stretched=wgpu_fit)
+                    self._cached_rendered_image = wgpu_fit
+                    self.canvas.load_image(base_fit, display_stretched=wgpu_fit)
+                    if hasattr(self, '_hist_throttle_timer') and not self._hist_throttle_timer.isActive():
+                        self._hist_throttle_timer.start(50)
                     self._update_canvas_info_label()
+                    if (
+                        not is_active_scrub
+                        and not self._is_undoing_or_redoing
+                        and not getattr(self, '_is_applying_preset', False)
+                        and not getattr(self, '_is_previewing_preset', False)
+                        and hasattr(self, '_undo_debounce_timer')
+                    ):
+                        self._undo_debounce_timer.start(500)
                     return
 
             use_async = (not synchronous and getattr(self, 'async_pipeline', None) is not None and self.view_layer_mode != 2)
@@ -2151,15 +2247,22 @@ class RenderMixin:
             self.canvas.set_external_crop(mosaic_rect, (h_f, w_f), sensor_center=sensor_center)
             raw_slice = self.image_32bit[y1:y2, x1:x2]
             self.canvas.load_image(raw_slice, display_stretched=mosaic_u8)
-            if self.canvas.split_view_enabled:
-                stretched_before = self._compute_before_image()
-                if stretched_before is not None:
-                    self.canvas.set_before_image(stretched_before)
         else:
             if is_new_rect:
                 self.canvas.set_external_crop(mosaic_rect, (h_f, w_f), sensor_center=sensor_center)
             # Ruta rápida (<1 ms): actualiza solo los píxeles del mosaico sin recopiar orig_rgb
             self.canvas.update_display_u8(mosaic_u8)
+
+        if self.canvas.split_view_enabled:
+            before_size_mismatch = (
+                self.canvas.before_pixmap is None
+                or self.canvas.before_pixmap.isNull()
+                or self.canvas.before_pixmap.size() != self.canvas.base_pixmap.size()
+            )
+            if rect_changed or before_size_mismatch:
+                stretched_before = self._compute_before_image()
+                if stretched_before is not None:
+                    self.canvas.set_before_image(stretched_before)
 
         self._update_canvas_info_label()
 
@@ -2268,6 +2371,7 @@ class RenderMixin:
                 self._fit_view_orig_rgb = None
                 self._fit_view_mask_overlay = None
                 self._fit_view_display_u8 = None
+                self._generate_before_reference()
                 self._update_canvas_info_label()
                 return
 

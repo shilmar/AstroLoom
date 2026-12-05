@@ -108,8 +108,10 @@ fn atrous_reconstruct(@builtin(global_invocation_id) gid: vec3<u32>) {
     let p = gid.y * params.w + gid.x;
     let i = p * 3u;
     var d = out_b[p];
-    if (params.has_mask != 0u) {
-        d = d * sky_mask[p];
+    if (params.has_mask == 1u) {
+        d = d * clamp(sky_mask[p], 0.0, 1.0);
+    } else if (params.has_mask == 2u) {
+        d = d * (1.0 - clamp(sky_mask[p], 0.0, 1.0));
     }
     let l = buf_b[p];
     let ratio = (l + d) / (l + 1e-6);

@@ -115,6 +115,100 @@ pub struct QuantileParams {
     pub h: u32,
     pub stride: u32,
     pub quantile: f32,
+    pub has_mask: u32,
+    pub _p0: u32,
+    pub _p1: u32,
+    pub _p2: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+pub struct ToneParams {
+    pub w: u32,
+    pub h: u32,
+    pub has_mask: u32,
+    pub flags: u32,
+    pub lut_a_len: u32,
+    pub ghs_luma_mode: u32,
+    pub has_hue_lut: u32,
+    pub has_luma_lut: u32,
+    pub gnd_ev_mul: f32,
+    pub gnd_sh: f32,
+    pub gnd_bp: f32,
+    pub contrast_starless: f32,
+    pub contrast_global: f32,
+    pub use_q_pivot: u32,
+    pub _pad0: f32,
+    pub _pad1: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+pub struct FxParams {
+    pub w: u32,
+    pub h: u32,
+    pub has_mask: u32,
+    pub scope: u32,
+    pub radius: i32,
+    pub blend_mode: u32,
+    pub preview_mask: u32,
+    pub flags: u32,
+    pub sigma: f32,
+    pub param0: f32,
+    pub param1: f32,
+    pub param2: f32,
+    pub tint_r: f32,
+    pub tint_g: f32,
+    pub tint_b: f32,
+    pub strength: f32,
+}
+
+pub struct ResidentChainParams<'a> {
+    pub temp_val: f32,
+    pub tint_val: f32,
+    pub scnr_amount: f32,
+    pub unpurple_amount: f32,
+    pub sat_sky: f32,
+    pub sat_gnd: f32,
+    pub vibrance: f32,
+    pub gnd_ev: f32,
+    pub gnd_sh: f32,
+    pub gnd_bp: f32,
+    pub use_ghs: bool,
+    pub ghs_luma_mode: bool,
+    pub ghs_lut: Option<&'a [f32]>,
+    pub black_point: f32,
+    pub midtone: f32,
+    pub highlight_protection: f32,
+    pub curve_rgb_lut: Option<&'a [f32]>,
+    pub curve_hue_lut: Option<&'a [f32]>,
+    pub curve_luma_lut: Option<&'a [f32]>,
+    pub contrast_starless: f32,
+    pub contrast_global: f32,
+    pub clarity_strength: f32,
+    pub orton_strength: f32,
+    pub orton_radius: f32,
+    pub orton_threshold: f32,
+    pub orton_tint: [f32; 3],
+    pub orton_blend_mode: u32,
+    pub star_diff_strength: f32,
+    pub star_diff_radius: f32,
+    pub star_diff_threshold: f32,
+    pub star_diff_color: f32,
+    pub star_diff_mode: u32,
+    pub sharp_amount: f32,
+    pub sharp_radius: f32,
+    pub sharp_masking: f32,
+    pub sharp_detail: f32,
+    pub sharp_scope: u32,
+    pub sharp_mask_preview: bool,
+    pub atrous_structure: f32,
+    pub atrous_bg: f32,
+    pub atrous_step_scale: usize,
+    pub atrous_scope: u32,
+    pub fit_scale: f32,
+    pub ref_min_dim: Option<usize>,
+    pub preview_max_dim: Option<usize>,
 }
 
 #[repr(C)]
@@ -174,6 +268,7 @@ pub struct ComputeEngine {
     sr_bgl: BindGroupLayout,
     stretch_pipe: ComputePipeline,
     resample_pipe: ComputePipeline,
+    resample_1ch_pipe: ComputePipeline,
 
     rl_bgl: BindGroupLayout,
     rl_fwd_pipe: ComputePipeline,
@@ -195,7 +290,29 @@ pub struct ComputeEngine {
 
     quantile_bgl: BindGroupLayout,
     quantile_hist_pipe: ComputePipeline,
+    quantile_rgb_hist_pipe: ComputePipeline,
     quantile_resolve_pipe: ComputePipeline,
+
+    tone_bgl: BindGroupLayout,
+    tone_gnd_pipe: ComputePipeline,
+    tone_ghs_pipe: ComputePipeline,
+    tone_curves_pipe: ComputePipeline,
+
+    fx_bgl: BindGroupLayout,
+    fx_luma299_pipe: ComputePipeline,
+    fx_luma2126_pipe: ComputePipeline,
+    fx_gauss1_h_pipe: ComputePipeline,
+    fx_gauss1_v_pipe: ComputePipeline,
+    fx_gauss_rgb_h_pipe: ComputePipeline,
+    fx_gauss_rgb_v_pipe: ComputePipeline,
+    fx_sobel_pipe: ComputePipeline,
+    fx_usm_pipe: ComputePipeline,
+    fx_morph1_pipe: ComputePipeline,
+    fx_orton_src_pipe: ComputePipeline,
+    fx_sd_uv_pipe: ComputePipeline,
+    fx_sd_seed_pipe: ComputePipeline,
+    fx_sd_dilate_pipe: ComputePipeline,
+    fx_blend_bloom_pipe: ComputePipeline,
 
     resident_images: Mutex<HashMap<u64, ResidentImage>>,
     next_image_id: Mutex<u64>,
@@ -385,6 +502,14 @@ impl ComputeEngine {
             compilation_options: Default::default(),
             cache: None,
         });
+        let resample_1ch_pipe = ctx.device.create_compute_pipeline(&ComputePipelineDescriptor {
+            label: Some("resample_1ch_bilinear"),
+            layout: Some(&sr_pl),
+            module: &sr_shader,
+            entry_point: "resample_1ch_bilinear",
+            compilation_options: Default::default(),
+            cache: None,
+        });
 
         // 5. Richardson-Lucy Deconvolution
         let rl_shader = ctx.device.create_shader_module(ShaderModuleDescriptor {
@@ -482,6 +607,7 @@ impl ComputeEngine {
                 uniform_entry(0),
                 storage_entry(1, true),
                 storage_entry(2, false),
+                storage_entry(3, true),
             ],
         });
         let quantile_pl = ctx.device.create_pipeline_layout(&PipelineLayoutDescriptor {
@@ -497,6 +623,14 @@ impl ComputeEngine {
             compilation_options: Default::default(),
             cache: None,
         });
+        let quantile_rgb_hist_pipe = ctx.device.create_compute_pipeline(&ComputePipelineDescriptor {
+            label: Some("hist_sample_rgb_masked"),
+            layout: Some(&quantile_pl),
+            module: &quantile_shader,
+            entry_point: "hist_sample_rgb_masked",
+            compilation_options: Default::default(),
+            cache: None,
+        });
         let quantile_resolve_pipe = ctx.device.create_compute_pipeline(&ComputePipelineDescriptor {
             label: Some("resolve_quantile"),
             layout: Some(&quantile_pl),
@@ -505,6 +639,91 @@ impl ComputeEngine {
             compilation_options: Default::default(),
             cache: None,
         });
+
+        // 8. Tone, Ground, GHS & Curves
+        let tone_shader = ctx.device.create_shader_module(ShaderModuleDescriptor {
+            label: Some("tone_curves.wgsl"),
+            source: ShaderSource::Wgsl(include_str!("shaders/tone_curves.wgsl").into()),
+        });
+        let tone_bgl = ctx.device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: Some("tone_bgl"),
+            entries: &[
+                uniform_entry(0),
+                storage_entry(1, true),
+                storage_entry(2, true),
+                storage_entry(3, true),
+                storage_entry(4, true),
+                storage_entry(5, true),
+                storage_entry(6, true),
+                storage_entry(7, false),
+            ],
+        });
+        let tone_pl = ctx.device.create_pipeline_layout(&PipelineLayoutDescriptor {
+            label: Some("tone_pl"),
+            bind_group_layouts: &[&tone_bgl],
+            push_constant_ranges: &[],
+        });
+        let mk_tone = |entry: &str| {
+            ctx.device.create_compute_pipeline(&ComputePipelineDescriptor {
+                label: Some(entry),
+                layout: Some(&tone_pl),
+                module: &tone_shader,
+                entry_point: entry,
+                compilation_options: Default::default(),
+                cache: None,
+            })
+        };
+        let tone_gnd_pipe = mk_tone("ground_tone");
+        let tone_ghs_pipe = mk_tone("ghs_stretch");
+        let tone_curves_pipe = mk_tone("curves_and_contrast");
+
+        // 9. Sharpen, Orton & Star Diffusion
+        let fx_shader = ctx.device.create_shader_module(ShaderModuleDescriptor {
+            label: Some("sharpen_and_fx.wgsl"),
+            source: ShaderSource::Wgsl(include_str!("shaders/sharpen_and_fx.wgsl").into()),
+        });
+        let fx_bgl = ctx.device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: Some("fx_bgl"),
+            entries: &[
+                uniform_entry(0),
+                storage_entry(1, true),
+                storage_entry(2, true),
+                storage_entry(3, true),
+                storage_entry(4, true),
+                storage_entry(5, false),
+                storage_entry(6, false),
+                storage_entry(7, false),
+            ],
+        });
+        let fx_pl = ctx.device.create_pipeline_layout(&PipelineLayoutDescriptor {
+            label: Some("fx_pl"),
+            bind_group_layouts: &[&fx_bgl],
+            push_constant_ranges: &[],
+        });
+        let mk_fx = |entry: &str| {
+            ctx.device.create_compute_pipeline(&ComputePipelineDescriptor {
+                label: Some(entry),
+                layout: Some(&fx_pl),
+                module: &fx_shader,
+                entry_point: entry,
+                compilation_options: Default::default(),
+                cache: None,
+            })
+        };
+        let fx_luma299_pipe = mk_fx("extract_luma_299");
+        let fx_luma2126_pipe = mk_fx("extract_luma_2126");
+        let fx_gauss1_h_pipe = mk_fx("gauss_1ch_h");
+        let fx_gauss1_v_pipe = mk_fx("gauss_1ch_v");
+        let fx_gauss_rgb_h_pipe = mk_fx("gauss_rgb_h");
+        let fx_gauss_rgb_v_pipe = mk_fx("gauss_rgb_v");
+        let fx_sobel_pipe = mk_fx("sobel_mag");
+        let fx_usm_pipe = mk_fx("usm_apply");
+        let fx_morph1_pipe = mk_fx("morph_ellipse_1ch");
+        let fx_orton_src_pipe = mk_fx("orton_glow_source");
+        let fx_sd_uv_pipe = mk_fx("sd_build_uv");
+        let fx_sd_seed_pipe = mk_fx("sd_seed_color");
+        let fx_sd_dilate_pipe = mk_fx("sd_dilate_cross");
+        let fx_blend_bloom_pipe = mk_fx("fx_blend_bloom");
 
         Ok(Self {
             ctx,
@@ -528,6 +747,7 @@ impl ComputeEngine {
             sr_bgl,
             stretch_pipe,
             resample_pipe,
+            resample_1ch_pipe,
             rl_bgl,
             rl_fwd_pipe,
             rl_bwd_pipe,
@@ -546,10 +766,49 @@ impl ComputeEngine {
             denoise_recon_pipe,
             quantile_bgl,
             quantile_hist_pipe,
+            quantile_rgb_hist_pipe,
             quantile_resolve_pipe,
+            tone_bgl,
+            tone_gnd_pipe,
+            tone_ghs_pipe,
+            tone_curves_pipe,
+            fx_bgl,
+            fx_luma299_pipe,
+            fx_luma2126_pipe,
+            fx_gauss1_h_pipe,
+            fx_gauss1_v_pipe,
+            fx_gauss_rgb_h_pipe,
+            fx_gauss_rgb_v_pipe,
+            fx_sobel_pipe,
+            fx_usm_pipe,
+            fx_morph1_pipe,
+            fx_orton_src_pipe,
+            fx_sd_uv_pipe,
+            fx_sd_seed_pipe,
+            fx_sd_dilate_pipe,
+            fx_blend_bloom_pipe,
             resident_images: Mutex::new(HashMap::new()),
             next_image_id: Mutex::new(1),
         })
+    }
+
+    pub fn with_error_scopes<F, R>(&self, f: F) -> Result<R, String>
+    where
+        F: FnOnce() -> Result<R, String>,
+    {
+        self.ensure_healthy()?;
+        self.ctx.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        self.ctx.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        self.ctx.device.push_error_scope(wgpu::ErrorFilter::Internal);
+        let res = f();
+        self.ctx.device.poll(wgpu::Maintain::Wait);
+        let err_int = super::gpu_context::block_on(self.ctx.device.pop_error_scope());
+        let err_oom = super::gpu_context::block_on(self.ctx.device.pop_error_scope());
+        let err_val = super::gpu_context::block_on(self.ctx.device.pop_error_scope());
+        if let Some(e) = err_val.or(err_oom).or(err_int) {
+            return Err(format!("wgpu error scope caught: {e:?}"));
+        }
+        res
     }
 
     pub fn ensure_healthy(&self) -> Result<(), String> {
@@ -991,6 +1250,7 @@ impl ComputeEngine {
         reduccion_fondo: f32,
         global_pedestal: Option<f32>,
         step_scale: usize,
+        scope_mode: u32,
         keep_alive: &mut Vec<PooledBuffer>,
     ) {
         let plane_bytes = (h * w * std::mem::size_of::<f32>()) as u64;
@@ -1004,11 +1264,19 @@ impl ComputeEngine {
         let wg_x = Self::wg_dim(w);
         let wg_y = Self::wg_dim(h);
 
+        let recon_mask_mode = if mask_buf.is_none() || scope_mode == 2 {
+            0u32
+        } else if scope_mode == 0 {
+            2u32
+        } else {
+            1u32
+        };
+
         let p0 = AtrousParams {
             w: w as u32,
             h: h as u32,
             step_s: 1,
-            has_mask: u32::from(mask_buf.is_some()),
+            has_mask: recon_mask_mode,
             w_delta: 0.0,
             bg_scale: 0.0,
             pedestal: 0.0,
@@ -1122,6 +1390,10 @@ impl ComputeEngine {
                     h: h as u32,
                     stride: stride as u32,
                     quantile: 0.05,
+                    has_mask: 0,
+                    _p0: 0,
+                    _p1: 0,
+                    _p2: 0,
                 };
                 let u_q = self.make_uniform(&q_params, "atrous_uq");
                 let bg_q = self.ctx.device.create_bind_group(&BindGroupDescriptor {
@@ -1131,6 +1403,7 @@ impl ComputeEngine {
                         BindGroupEntry { binding: 0, resource: u_q.buffer().as_entire_binding() },
                         BindGroupEntry { binding: 1, resource: cur.buffer().as_entire_binding() },
                         BindGroupEntry { binding: 2, resource: hist_buf.buffer().as_entire_binding() },
+                        BindGroupEntry { binding: 3, resource: self.dummy_ro_a.as_entire_binding() },
                     ],
                 });
                 let sw = (w + stride - 1) / stride;
@@ -1448,6 +1721,7 @@ impl ComputeEngine {
             reduccion_fondo,
             global_pedestal,
             step_scale,
+            1,
             &mut keep_alive,
         );
         self.ctx.queue.submit(Some(encoder.finish()));
@@ -1871,26 +2145,885 @@ impl ComputeEngine {
         self.readback_f32(dst_buf.buffer(), h * w * c)
     }
 
+    pub fn encode_resample_1ch_bilinear(
+        &self,
+        encoder: &mut CommandEncoder,
+        src_buf: &Buffer,
+        dst_buf: &Buffer,
+        src_h: usize,
+        src_w: usize,
+        dst_h: usize,
+        dst_w: usize,
+        keep_alive: &mut Vec<PooledBuffer>,
+    ) {
+        let params = ResampleParams {
+            src_w: src_w as u32,
+            src_h: src_h as u32,
+            dst_w: dst_w as u32,
+            dst_h: dst_h as u32,
+        };
+        let u_buf = self.make_uniform(&params, "resample1_params");
+        let bg = self.ctx.device.create_bind_group(&BindGroupDescriptor {
+            label: Some("resample1_bg"),
+            layout: &self.sr_bgl,
+            entries: &[
+                BindGroupEntry { binding: 0, resource: u_buf.buffer().as_entire_binding() },
+                BindGroupEntry { binding: 1, resource: src_buf.as_entire_binding() },
+                BindGroupEntry { binding: 2, resource: dst_buf.as_entire_binding() },
+            ],
+        });
+        {
+            let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
+                label: Some("resample_1ch_pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.resample_1ch_pipe);
+            pass.set_bind_group(0, &bg, &[]);
+            pass.dispatch_workgroups(Self::wg_dim(dst_w), Self::wg_dim(dst_h), 1);
+        }
+        keep_alive.push(u_buf);
+    }
+
     #[allow(clippy::too_many_arguments)]
+    fn encode_quantile_hist(
+        &self,
+        encoder: &mut CommandEncoder,
+        src_buf: &Buffer,
+        mask_buf: Option<&Buffer>,
+        h: usize,
+        w: usize,
+        stride: usize,
+        quantile: f32,
+        is_rgb: bool,
+        keep_alive: &mut Vec<PooledBuffer>,
+    ) -> PooledBuffer {
+        let hist_bytes = (4098 * std::mem::size_of::<u32>()) as u64;
+        let hist_buf = self.alloc_storage(
+            hist_bytes,
+            BufferUsages::STORAGE | BufferUsages::COPY_DST | BufferUsages::COPY_SRC,
+            "quantile_hist",
+        );
+        encoder.clear_buffer(hist_buf.buffer(), 0, Some(hist_bytes));
+        let st = stride.max(1);
+        let q_params = QuantileParams {
+            w: w as u32,
+            h: h as u32,
+            stride: st as u32,
+            quantile,
+            has_mask: u32::from(mask_buf.is_some()),
+            _p0: 0,
+            _p1: 0,
+            _p2: 0,
+        };
+        let u_q = self.make_uniform(&q_params, "quantile_u");
+        let bg_q = self.ctx.device.create_bind_group(&BindGroupDescriptor {
+            label: Some("quantile_bg"),
+            layout: &self.quantile_bgl,
+            entries: &[
+                BindGroupEntry { binding: 0, resource: u_q.buffer().as_entire_binding() },
+                BindGroupEntry { binding: 1, resource: src_buf.as_entire_binding() },
+                BindGroupEntry { binding: 2, resource: hist_buf.buffer().as_entire_binding() },
+                BindGroupEntry {
+                    binding: 3,
+                    resource: mask_buf.unwrap_or(&self.dummy_ro_a).as_entire_binding(),
+                },
+            ],
+        });
+        let sw = (w + st - 1) / st;
+        let sh = (h + st - 1) / st;
+        {
+            let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
+                label: Some("quantile_pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(if is_rgb {
+                &self.quantile_rgb_hist_pipe
+            } else {
+                &self.quantile_hist_pipe
+            });
+            pass.set_bind_group(0, &bg_q, &[]);
+            pass.dispatch_workgroups(Self::wg_dim(sw), Self::wg_dim(sh), 1);
+
+            pass.set_pipeline(&self.quantile_resolve_pipe);
+            pass.set_bind_group(0, &bg_q, &[]);
+            pass.dispatch_workgroups(1, 1, 1);
+        }
+        keep_alive.push(u_q);
+        hist_buf
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn dispatch_fx(
+        &self,
+        encoder: &mut CommandEncoder,
+        pipe: &ComputePipeline,
+        params: &FxParams,
+        buf_a: &Buffer,
+        buf_b: &Buffer,
+        buf_c: &Buffer,
+        q_u32: &Buffer,
+        dst_a: &Buffer,
+        dst_b: &Buffer,
+        dst_c: &Buffer,
+        w: usize,
+        h: usize,
+        label: &str,
+        keep_alive: &mut Vec<PooledBuffer>,
+    ) {
+        let u = self.make_uniform(params, label);
+        let bg = self.ctx.device.create_bind_group(&BindGroupDescriptor {
+            label: Some(label),
+            layout: &self.fx_bgl,
+            entries: &[
+                BindGroupEntry { binding: 0, resource: u.buffer().as_entire_binding() },
+                BindGroupEntry { binding: 1, resource: buf_a.as_entire_binding() },
+                BindGroupEntry { binding: 2, resource: buf_b.as_entire_binding() },
+                BindGroupEntry { binding: 3, resource: buf_c.as_entire_binding() },
+                BindGroupEntry { binding: 4, resource: q_u32.as_entire_binding() },
+                BindGroupEntry { binding: 5, resource: dst_a.as_entire_binding() },
+                BindGroupEntry { binding: 6, resource: dst_b.as_entire_binding() },
+                BindGroupEntry { binding: 7, resource: dst_c.as_entire_binding() },
+            ],
+        });
+        {
+            let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
+                label: Some(label),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(pipe);
+            pass.set_bind_group(0, &bg, &[]);
+            pass.dispatch_workgroups(Self::wg_dim(w), Self::wg_dim(h), 1);
+        }
+        keep_alive.push(u);
+    }
+
+    fn fx_params_base(w: usize, h: usize) -> FxParams {
+        FxParams {
+            w: w as u32,
+            h: h as u32,
+            has_mask: 0,
+            scope: 0,
+            radius: 0,
+            blend_mode: 0,
+            preview_mask: 0,
+            flags: 0,
+            sigma: 1.0,
+            param0: 0.0,
+            param1: 0.0,
+            param2: 0.0,
+            tint_r: 1.0,
+            tint_g: 1.0,
+            tint_b: 1.0,
+            strength: 1.0,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn encode_gauss_1ch(
+        &self,
+        encoder: &mut CommandEncoder,
+        src: &Buffer,
+        dst: &Buffer,
+        h: usize,
+        w: usize,
+        sigma: f32,
+        fixed_radius: Option<i32>,
+        keep_alive: &mut Vec<PooledBuffer>,
+    ) {
+        let sig = sigma.max(0.05);
+        let r = fixed_radius.unwrap_or_else(|| ((sig * 2.8).ceil() as i32).clamp(1, 36));
+        let tmp = self.alloc_storage(
+            (h * w * std::mem::size_of::<f32>()) as u64,
+            BufferUsages::STORAGE | BufferUsages::COPY_SRC,
+            "gauss1_tmp",
+        );
+        let mut p = Self::fx_params_base(w, h);
+        p.radius = r;
+        p.sigma = sig;
+        self.dispatch_fx(
+            encoder,
+            &self.fx_gauss1_h_pipe,
+            &p,
+            src,
+            &self.dummy_ro_a,
+            &self.dummy_ro_b,
+            &self.dummy_ro_a,
+            tmp.buffer(),
+            &self.dummy_rw,
+            &self.dummy_rw,
+            w,
+            h,
+            "gauss1_h",
+            keep_alive,
+        );
+        self.dispatch_fx(
+            encoder,
+            &self.fx_gauss1_v_pipe,
+            &p,
+            tmp.buffer(),
+            &self.dummy_ro_a,
+            &self.dummy_ro_b,
+            &self.dummy_ro_a,
+            dst,
+            &self.dummy_rw,
+            &self.dummy_rw,
+            w,
+            h,
+            "gauss1_v",
+            keep_alive,
+        );
+        keep_alive.push(tmp);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn encode_gauss_rgb(
+        &self,
+        encoder: &mut CommandEncoder,
+        src: &Buffer,
+        dst: &Buffer,
+        h: usize,
+        w: usize,
+        sigma: f32,
+        fixed_radius: Option<i32>,
+        keep_alive: &mut Vec<PooledBuffer>,
+    ) {
+        let sig = sigma.max(0.05);
+        let r = fixed_radius.unwrap_or_else(|| ((sig * 2.8).ceil() as i32).clamp(1, 48));
+        let tmp = self.alloc_storage(
+            (h * w * 3 * std::mem::size_of::<f32>()) as u64,
+            BufferUsages::STORAGE | BufferUsages::COPY_SRC,
+            "gaussrgb_tmp",
+        );
+        let mut p = Self::fx_params_base(w, h);
+        p.radius = r;
+        p.sigma = sig;
+        self.dispatch_fx(
+            encoder,
+            &self.fx_gauss_rgb_h_pipe,
+            &p,
+            src,
+            &self.dummy_ro_a,
+            &self.dummy_ro_b,
+            &self.dummy_ro_a,
+            tmp.buffer(),
+            &self.dummy_rw,
+            &self.dummy_rw,
+            w,
+            h,
+            "gaussrgb_h",
+            keep_alive,
+        );
+        self.dispatch_fx(
+            encoder,
+            &self.fx_gauss_rgb_v_pipe,
+            &p,
+            tmp.buffer(),
+            &self.dummy_ro_a,
+            &self.dummy_ro_b,
+            &self.dummy_ro_a,
+            dst,
+            &self.dummy_rw,
+            &self.dummy_rw,
+            w,
+            h,
+            "gaussrgb_v",
+            keep_alive,
+        );
+        keep_alive.push(tmp);
+    }
+
+    fn encode_morph_open_luma(
+        &self,
+        encoder: &mut CommandEncoder,
+        src_rgb: &Buffer,
+        h: usize,
+        w: usize,
+        k_size: usize,
+        keep_alive: &mut Vec<PooledBuffer>,
+    ) -> PooledBuffer {
+        let rw = BufferUsages::STORAGE | BufferUsages::COPY_SRC;
+        let out_luma = self.alloc_storage((h * w * 4) as u64, rw, "morph_open_out");
+
+        let (mw, mh, ks, luma_src) = if k_size >= 7 && h.min(w) >= 256 {
+            let sw = (w / 2).max(32);
+            let sh = (h / 2).max(32);
+            let small_rgb = self.alloc_storage((sh * sw * 3 * 4) as u64, rw, "morph_rgb_half");
+            self.encode_resample_bilinear(encoder, src_rgb, small_rgb.buffer(), h, w, sh, sw, keep_alive);
+            let small_lum = self.alloc_storage((sh * sw * 4) as u64, rw, "morph_lum_half");
+            let p_lum = Self::fx_params_base(sw, sh);
+            self.dispatch_fx(
+                encoder,
+                &self.fx_luma2126_pipe,
+                &p_lum,
+                small_rgb.buffer(),
+                &self.dummy_ro_a,
+                &self.dummy_ro_b,
+                &self.dummy_ro_a,
+                small_lum.buffer(),
+                &self.dummy_rw,
+                &self.dummy_rw,
+                sw,
+                sh,
+                "morph_lum2126",
+                keep_alive,
+            );
+            keep_alive.push(small_rgb);
+            (sw, sh, ((k_size / 2) | 1).max(3), small_lum)
+        } else {
+            let full_lum = self.alloc_storage((h * w * 4) as u64, rw, "morph_lum_full");
+            let p_lum = Self::fx_params_base(w, h);
+            self.dispatch_fx(
+                encoder,
+                &self.fx_luma2126_pipe,
+                &p_lum,
+                src_rgb,
+                &self.dummy_ro_a,
+                &self.dummy_ro_b,
+                &self.dummy_ro_a,
+                full_lum.buffer(),
+                &self.dummy_rw,
+                &self.dummy_rw,
+                w,
+                h,
+                "morph_lum2126_full",
+                keep_alive,
+            );
+            (w, h, k_size, full_lum)
+        };
+
+        let rad = ((ks - 1) / 2) as i32;
+        let eroded = self.alloc_storage((mh * mw * 4) as u64, rw, "morph_eroded");
+        let mut p_er = Self::fx_params_base(mw, mh);
+        p_er.radius = rad;
+        p_er.flags = 0;
+        self.dispatch_fx(
+            encoder,
+            &self.fx_morph1_pipe,
+            &p_er,
+            luma_src.buffer(),
+            &self.dummy_ro_a,
+            &self.dummy_ro_b,
+            &self.dummy_ro_a,
+            eroded.buffer(),
+            &self.dummy_rw,
+            &self.dummy_rw,
+            mw,
+            mh,
+            "morph_erode",
+            keep_alive,
+        );
+
+        let opened = if mw == w && mh == h {
+            None
+        } else {
+            Some(self.alloc_storage((mh * mw * 4) as u64, rw, "morph_opened_half"))
+        };
+        let dil_dst = opened.as_ref().map_or_else(|| out_luma.buffer(), |b| b.buffer());
+        let mut p_dl = Self::fx_params_base(mw, mh);
+        p_dl.radius = rad;
+        p_dl.flags = 1;
+        self.dispatch_fx(
+            encoder,
+            &self.fx_morph1_pipe,
+            &p_dl,
+            eroded.buffer(),
+            &self.dummy_ro_a,
+            &self.dummy_ro_b,
+            &self.dummy_ro_a,
+            dil_dst,
+            &self.dummy_rw,
+            &self.dummy_rw,
+            mw,
+            mh,
+            "morph_dilate",
+            keep_alive,
+        );
+        if let Some(op) = opened {
+            self.encode_resample_1ch_bilinear(encoder, op.buffer(), out_luma.buffer(), mh, mw, h, w, keep_alive);
+            keep_alive.push(op);
+        }
+        keep_alive.push(luma_src);
+        keep_alive.push(eroded);
+        out_luma
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn blur_rgb_downscaled(
+        &self,
+        encoder: &mut CommandEncoder,
+        src_rgb: &Buffer,
+        h: usize,
+        w: usize,
+        scale: f32,
+        sigma: f32,
+        keep_alive: &mut Vec<PooledBuffer>,
+    ) -> PooledBuffer {
+        let rw = BufferUsages::STORAGE | BufferUsages::COPY_SRC;
+        let out_full = self.alloc_storage((h * w * 3 * 4) as u64, rw, "blur_up_full");
+        if scale < 0.999 {
+            let sw = ((w as f32) * scale).round().max(32.0) as usize;
+            let sh = ((h as f32) * scale).round().max(32.0) as usize;
+            let src_s = self.alloc_storage((sh * sw * 3 * 4) as u64, rw, "blur_down");
+            let blur_s = self.alloc_storage((sh * sw * 3 * 4) as u64, rw, "blur_down_out");
+            self.encode_resample_bilinear(encoder, src_rgb, src_s.buffer(), h, w, sh, sw, keep_alive);
+            self.encode_gauss_rgb(encoder, src_s.buffer(), blur_s.buffer(), sh, sw, sigma * scale, None, keep_alive);
+            self.encode_resample_bilinear(encoder, blur_s.buffer(), out_full.buffer(), sh, sw, h, w, keep_alive);
+            keep_alive.push(src_s);
+            keep_alive.push(blur_s);
+        } else {
+            self.encode_gauss_rgb(encoder, src_rgb, out_full.buffer(), h, w, sigma, None, keep_alive);
+        }
+        out_full
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn dispatch_tone(
+        &self,
+        encoder: &mut CommandEncoder,
+        pipe: &ComputePipeline,
+        params: &ToneParams,
+        src_rgb: &Buffer,
+        mask_buf: Option<&Buffer>,
+        lut_a: &Buffer,
+        lut_b: &Buffer,
+        lut_c: &Buffer,
+        q_u32: &Buffer,
+        dst_rgb: &Buffer,
+        w: usize,
+        h: usize,
+        label: &str,
+        keep_alive: &mut Vec<PooledBuffer>,
+    ) {
+        let u = self.make_uniform(params, label);
+        let bg = self.ctx.device.create_bind_group(&BindGroupDescriptor {
+            label: Some(label),
+            layout: &self.tone_bgl,
+            entries: &[
+                BindGroupEntry { binding: 0, resource: u.buffer().as_entire_binding() },
+                BindGroupEntry { binding: 1, resource: src_rgb.as_entire_binding() },
+                BindGroupEntry {
+                    binding: 2,
+                    resource: mask_buf.unwrap_or(&self.dummy_ro_a).as_entire_binding(),
+                },
+                BindGroupEntry { binding: 3, resource: lut_a.as_entire_binding() },
+                BindGroupEntry { binding: 4, resource: lut_b.as_entire_binding() },
+                BindGroupEntry { binding: 5, resource: lut_c.as_entire_binding() },
+                BindGroupEntry { binding: 6, resource: q_u32.as_entire_binding() },
+                BindGroupEntry { binding: 7, resource: dst_rgb.as_entire_binding() },
+            ],
+        });
+        {
+            let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
+                label: Some(label),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(pipe);
+            pass.set_bind_group(0, &bg, &[]);
+            pass.dispatch_workgroups(Self::wg_dim(w), Self::wg_dim(h), 1);
+        }
+        keep_alive.push(u);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn encode_usm(
+        &self,
+        encoder: &mut CommandEncoder,
+        src_rgb: &Buffer,
+        mask_buf: Option<&Buffer>,
+        dst_rgb: &Buffer,
+        h: usize,
+        w: usize,
+        amount: f32,
+        radius: f32,
+        masking: f32,
+        detail: f32,
+        scope: u32,
+        preview_mask: bool,
+        fit_scale: f32,
+        keep_alive: &mut Vec<PooledBuffer>,
+    ) {
+        let rw = BufferUsages::STORAGE | BufferUsages::COPY_SRC;
+        let luma = self.alloc_storage((h * w * 4) as u64, rw, "usm_luma");
+        let p_lum = Self::fx_params_base(w, h);
+        self.dispatch_fx(
+            encoder,
+            &self.fx_luma299_pipe,
+            &p_lum,
+            src_rgb,
+            &self.dummy_ro_a,
+            &self.dummy_ro_b,
+            &self.dummy_ro_a,
+            luma.buffer(),
+            &self.dummy_rw,
+            &self.dummy_rw,
+            w,
+            h,
+            "usm_luma299",
+            keep_alive,
+        );
+
+        let s_fit = fit_scale.max(0.25);
+        let luma_grad = if s_fit > 1.05 {
+            let lg = self.alloc_storage((h * w * 4) as u64, rw, "usm_luma_grad");
+            self.encode_gauss_1ch(encoder, luma.buffer(), lg.buffer(), h, w, 0.55 * s_fit, None, keep_alive);
+            Some(lg)
+        } else {
+            None
+        };
+        let mag_raw = self.alloc_storage((h * w * 4) as u64, rw, "usm_mag_raw");
+        let mut p_sob = Self::fx_params_base(w, h);
+        p_sob.param0 = if s_fit > 1.05 { s_fit } else { 1.0 };
+        self.dispatch_fx(
+            encoder,
+            &self.fx_sobel_pipe,
+            &p_sob,
+            luma_grad.as_ref().map_or(luma.buffer(), |b| b.buffer()),
+            &self.dummy_ro_a,
+            &self.dummy_ro_b,
+            &self.dummy_ro_a,
+            mag_raw.buffer(),
+            &self.dummy_rw,
+            &self.dummy_rw,
+            w,
+            h,
+            "usm_sobel",
+            keep_alive,
+        );
+        let mag_smooth = self.alloc_storage((h * w * 4) as u64, rw, "usm_mag_smooth");
+        let blur_sig = if s_fit > 1.05 { 0.8 * s_fit } else { 0.8 };
+        self.encode_gauss_1ch(encoder, mag_raw.buffer(), mag_smooth.buffer(), h, w, blur_sig, None, keep_alive);
+
+        let p99_buf = if masking > 1e-4 {
+            let stride = if h * w >= 16384 { 4 } else { 1 };
+            Some(self.encode_quantile_hist(
+                encoder,
+                mag_smooth.buffer(),
+                None,
+                h,
+                w,
+                stride,
+                0.995,
+                false,
+                keep_alive,
+            ))
+        } else {
+            None
+        };
+
+        let luma_blur = self.alloc_storage((h * w * 4) as u64, rw, "usm_luma_blur");
+        if !preview_mask {
+            let sig_usm = (radius * s_fit).clamp(0.1, 12.0);
+            self.encode_gauss_1ch(encoder, luma.buffer(), luma_blur.buffer(), h, w, sig_usm, None, keep_alive);
+        }
+
+        let mut p_usm = Self::fx_params_base(w, h);
+        p_usm.has_mask = u32::from(mask_buf.is_some());
+        p_usm.scope = scope;
+        p_usm.preview_mask = u32::from(preview_mask);
+        p_usm.param0 = masking;
+        p_usm.param1 = (100.0 - detail) / 100.0 * 0.015;
+        p_usm.strength = amount / 50.0;
+        self.dispatch_fx(
+            encoder,
+            &self.fx_usm_pipe,
+            &p_usm,
+            src_rgb,
+            mag_smooth.buffer(),
+            mask_buf.unwrap_or(&self.dummy_ro_a),
+            p99_buf.as_ref().map_or(&self.dummy_ro_b, |b| b.buffer()),
+            dst_rgb,
+            &self.dummy_rw,
+            luma_blur.buffer(),
+            w,
+            h,
+            "usm_apply",
+            keep_alive,
+        );
+
+        if let Some(lg) = luma_grad {
+            keep_alive.push(lg);
+        }
+        if let Some(pb) = p99_buf {
+            keep_alive.push(pb);
+        }
+        keep_alive.push(luma);
+        keep_alive.push(mag_raw);
+        keep_alive.push(mag_smooth);
+        keep_alive.push(luma_blur);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn encode_orton(
+        &self,
+        encoder: &mut CommandEncoder,
+        src_rgb: &Buffer,
+        mask_buf: Option<&Buffer>,
+        dst_rgb: &Buffer,
+        h: usize,
+        w: usize,
+        p: &ResidentChainParams<'_>,
+        keep_alive: &mut Vec<PooledBuffer>,
+    ) {
+        let base_dim = p.ref_min_dim.unwrap_or_else(|| h.min(w));
+        let k_size = (((base_dim as f32 * 0.005).round() as usize) | 1).clamp(3, 21);
+        let diffuse_luma = self.encode_morph_open_luma(encoder, src_rgb, h, w, k_size, keep_alive);
+
+        let rw = BufferUsages::STORAGE | BufferUsages::COPY_SRC;
+        let glow_source = self.alloc_storage((h * w * 3 * 4) as u64, rw, "orton_glow_src");
+        let mut po = Self::fx_params_base(w, h);
+        po.param0 = p.orton_threshold.max(0.0);
+        self.dispatch_fx(
+            encoder,
+            &self.fx_orton_src_pipe,
+            &po,
+            src_rgb,
+            diffuse_luma.buffer(),
+            &self.dummy_ro_b,
+            &self.dummy_ro_a,
+            glow_source.buffer(),
+            &self.dummy_rw,
+            &self.dummy_rw,
+            w,
+            h,
+            "orton_src",
+            keep_alive,
+        );
+
+        let sigma1 = p.orton_radius.max(1.0);
+        let sigma2 = (p.orton_radius * 2.5).max(2.5);
+        let min_dim = h.min(w);
+        let scale1 = if min_dim > 400 && sigma1 > 12.0 {
+            0.25
+        } else if min_dim > 250 && sigma1 > 3.0 {
+            0.5
+        } else {
+            1.0
+        };
+        let scale2 = if min_dim > 512 && sigma2 > 32.0 {
+            0.125
+        } else if min_dim > 400 && sigma2 > 12.0 {
+            0.25
+        } else {
+            scale1
+        };
+        let b1 = self.blur_rgb_downscaled(encoder, glow_source.buffer(), h, w, scale1, sigma1, keep_alive);
+        let b2 = self.blur_rgb_downscaled(encoder, glow_source.buffer(), h, w, scale2, sigma2, keep_alive);
+
+        let mut pb = Self::fx_params_base(w, h);
+        pb.has_mask = u32::from(mask_buf.is_some());
+        pb.blend_mode = p.orton_blend_mode;
+        pb.param0 = 0.65;
+        pb.param1 = 0.35;
+        pb.param2 = 1.0;
+        pb.tint_r = p.orton_tint[0];
+        pb.tint_g = p.orton_tint[1];
+        pb.tint_b = p.orton_tint[2];
+        pb.strength = p.orton_strength;
+        self.dispatch_fx(
+            encoder,
+            &self.fx_blend_bloom_pipe,
+            &pb,
+            src_rgb,
+            b1.buffer(),
+            mask_buf.unwrap_or(&self.dummy_ro_a),
+            &self.dummy_ro_b,
+            dst_rgb,
+            &self.dummy_rw,
+            b2.buffer(),
+            w,
+            h,
+            "orton_blend",
+            keep_alive,
+        );
+
+        keep_alive.push(diffuse_luma);
+        keep_alive.push(glow_source);
+        keep_alive.push(b1);
+        keep_alive.push(b2);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn encode_star_diffusion(
+        &self,
+        encoder: &mut CommandEncoder,
+        src_rgb: &Buffer,
+        mask_buf: Option<&Buffer>,
+        dst_rgb: &Buffer,
+        h: usize,
+        w: usize,
+        p: &ResidentChainParams<'_>,
+        keep_alive: &mut Vec<PooledBuffer>,
+    ) {
+        let base_dim = p.ref_min_dim.unwrap_or_else(|| h.min(w));
+        let k_size = (((base_dim as f32 * 0.007).round() as usize) | 1).clamp(5, 19);
+        let diffuse_luma = self.encode_morph_open_luma(encoder, src_rgb, h, w, k_size, keep_alive);
+
+        let rw = BufferUsages::STORAGE | BufferUsages::COPY_SRC | BufferUsages::COPY_DST;
+        let full_rgb_bytes = (h * w * 3 * 4) as u64;
+        let plane_bytes = (h * w * 4) as u64;
+        let luma = self.alloc_storage(plane_bytes, rw, "sd_luma");
+        let p_lum = Self::fx_params_base(w, h);
+        self.dispatch_fx(
+            encoder,
+            &self.fx_luma2126_pipe,
+            &p_lum,
+            src_rgb,
+            &self.dummy_ro_a,
+            &self.dummy_ro_b,
+            &self.dummy_ro_a,
+            luma.buffer(),
+            &self.dummy_rw,
+            &self.dummy_rw,
+            w,
+            h,
+            "sd_luma2126",
+            keep_alive,
+        );
+
+        let weights = self.alloc_storage(plane_bytes, rw, "sd_weights");
+        let peaks = self.alloc_storage(plane_bytes, rw, "sd_peaks");
+        let uv_buf = self.alloc_storage(full_rgb_bytes, rw, "sd_uv");
+        encoder.copy_buffer_to_buffer(src_rgb, 0, uv_buf.buffer(), 0, full_rgb_bytes);
+
+        let mut p_uv = Self::fx_params_base(w, h);
+        p_uv.has_mask = u32::from(mask_buf.is_some());
+        p_uv.param0 = p.star_diff_threshold;
+        p_uv.param1 = p.star_diff_color;
+        self.dispatch_fx(
+            encoder,
+            &self.fx_sd_uv_pipe,
+            &p_uv,
+            luma.buffer(),
+            diffuse_luma.buffer(),
+            mask_buf.unwrap_or(&self.dummy_ro_a),
+            &self.dummy_ro_b,
+            weights.buffer(),
+            peaks.buffer(),
+            uv_buf.buffer(),
+            w,
+            h,
+            "sd_build_uv",
+            keep_alive,
+        );
+
+        let uv_blurred = if p.star_diff_color > 1e-4 {
+            let ub = self.alloc_storage(full_rgb_bytes, rw, "sd_uv_blur");
+            self.encode_gauss_rgb(encoder, uv_buf.buffer(), ub.buffer(), h, w, 1.5, Some(3), keep_alive);
+            Some(ub)
+        } else {
+            None
+        };
+
+        let seed_pre = self.alloc_storage(full_rgb_bytes, rw, "sd_seed_pre");
+        self.dispatch_fx(
+            encoder,
+            &self.fx_sd_seed_pipe,
+            &p_uv,
+            src_rgb,
+            weights.buffer(),
+            uv_blurred.as_ref().map_or(&self.dummy_ro_b, |b| b.buffer()),
+            &self.dummy_ro_a,
+            seed_pre.buffer(),
+            &self.dummy_rw,
+            peaks.buffer(),
+            w,
+            h,
+            "sd_seed_color",
+            keep_alive,
+        );
+
+        let seed_dil = self.alloc_storage(full_rgb_bytes, rw, "sd_seed_dil");
+        self.dispatch_fx(
+            encoder,
+            &self.fx_sd_dilate_pipe,
+            &p_uv,
+            seed_pre.buffer(),
+            &self.dummy_ro_a,
+            &self.dummy_ro_b,
+            &self.dummy_ro_a,
+            seed_dil.buffer(),
+            &self.dummy_rw,
+            &self.dummy_rw,
+            w,
+            h,
+            "sd_dilate",
+            keep_alive,
+        );
+
+        let sigma1 = (p.star_diff_radius * 0.55).max(1.0);
+        let sigma2 = (p.star_diff_radius * 1.75).max(2.5);
+        let min_dim = h.min(w);
+        let scale1 = if min_dim > 400 && sigma1 > 10.0 {
+            0.25
+        } else if min_dim > 250 && sigma1 > 3.0 {
+            0.5
+        } else {
+            1.0
+        };
+        let scale2 = if min_dim > 512 && sigma2 > 28.0 {
+            0.125
+        } else if min_dim > 400 && sigma2 > 10.0 {
+            0.25
+        } else {
+            scale1
+        };
+        let b1 = self.blur_rgb_downscaled(encoder, seed_dil.buffer(), h, w, scale1, sigma1, keep_alive);
+        let b2 = self.blur_rgb_downscaled(encoder, seed_dil.buffer(), h, w, scale2, sigma2, keep_alive);
+
+        let mut pb = Self::fx_params_base(w, h);
+        pb.has_mask = u32::from(mask_buf.is_some());
+        pb.blend_mode = p.star_diff_mode;
+        pb.param0 = 0.60;
+        pb.param1 = 0.40;
+        pb.param2 = 3.8;
+        pb.tint_r = 1.0;
+        pb.tint_g = 1.0;
+        pb.tint_b = 1.0;
+        pb.strength = p.star_diff_strength;
+        self.dispatch_fx(
+            encoder,
+            &self.fx_blend_bloom_pipe,
+            &pb,
+            src_rgb,
+            b1.buffer(),
+            mask_buf.unwrap_or(&self.dummy_ro_a),
+            &self.dummy_ro_b,
+            dst_rgb,
+            &self.dummy_rw,
+            b2.buffer(),
+            w,
+            h,
+            "sd_blend",
+            keep_alive,
+        );
+
+        if let Some(ub) = uv_blurred {
+            keep_alive.push(ub);
+        }
+        keep_alive.push(diffuse_luma);
+        keep_alive.push(luma);
+        keep_alive.push(weights);
+        keep_alive.push(peaks);
+        keep_alive.push(uv_buf);
+        keep_alive.push(seed_pre);
+        keep_alive.push(seed_dil);
+        keep_alive.push(b1);
+        keep_alive.push(b2);
+    }
+
     pub fn run_resident_chain(
         &self,
         image_id: u64,
-        temp_val: f32,
-        tint_val: f32,
-        scnr_amount: f32,
-        unpurple_amount: f32,
-        sat_sky: f32,
-        sat_gnd: f32,
-        vibrance: f32,
-        black_point: f32,
-        midtone: f32,
-        highlight_protection: f32,
-        clarity_strength: f32,
-        atrous_structure: f32,
-        atrous_step_scale: usize,
-        preview_max_dim: Option<usize>,
+        p: &ResidentChainParams<'_>,
     ) -> Result<(Vec<f32>, usize, usize, usize), String> {
-        self.ensure_healthy()?;
+        self.with_error_scopes(|| self.run_resident_chain_inner(image_id, p))
+    }
+
+    fn run_resident_chain_inner(
+        &self,
+        image_id: u64,
+        p: &ResidentChainParams<'_>,
+    ) -> Result<(Vec<f32>, usize, usize, usize), String> {
         let res = self
             .resident_images
             .lock()
@@ -1905,79 +3038,293 @@ impl ComputeEngine {
 
         let mut cur_buf = self.alloc_storage(full_bytes, rw_rgb, "chain_ping");
         let mut next_buf = self.alloc_storage(full_bytes, rw_rgb, "chain_pong");
-        let mut keep_alive = Vec::new();
+        let mut keep_alive: Vec<PooledBuffer> = Vec::new();
         let mask_ref = res.mask_buffer.as_ref().map(|b| b.buffer());
+        let has_mask_u32 = u32::from(mask_ref.is_some());
 
-        let mut encoder = self.ctx.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("resident_chain"),
-        });
+        let mut batch = BatchSubmitter::new(self, "resident_chain", 8);
 
         self.encode_proxy_fused(
-            &mut encoder,
+            batch.encoder_mut(),
             res.buffer.buffer(),
             mask_ref,
             cur_buf.buffer(),
             h,
             w,
-            temp_val,
-            tint_val,
-            scnr_amount,
-            unpurple_amount,
-            sat_sky,
-            sat_gnd,
-            vibrance,
+            p.temp_val,
+            p.tint_val,
+            p.scnr_amount,
+            p.unpurple_amount,
+            p.sat_sky,
+            p.sat_gnd,
+            p.vibrance,
             0.0,
             0.20,
             None,
             0.0,
             &mut keep_alive,
         );
+        batch.submit_batch(1);
 
-        self.encode_manual_stretch(
-            &mut encoder,
-            cur_buf.buffer(),
-            next_buf.buffer(),
-            h,
-            w,
-            black_point,
-            midtone,
-            highlight_protection,
-            &mut keep_alive,
-        );
-        std::mem::swap(&mut cur_buf, &mut next_buf);
+        if mask_ref.is_some()
+            && (p.gnd_ev.abs() > 1e-4 || p.gnd_sh > 1e-4 || p.gnd_bp.abs() > 1e-4)
+        {
+            let tp_gnd = ToneParams {
+                w: w as u32,
+                h: h as u32,
+                has_mask: 1,
+                flags: 0,
+                lut_a_len: 0,
+                ghs_luma_mode: 0,
+                has_hue_lut: 0,
+                has_luma_lut: 0,
+                gnd_ev_mul: 2.0f32.powf(p.gnd_ev),
+                gnd_sh: p.gnd_sh,
+                gnd_bp: p.gnd_bp,
+                contrast_starless: 0.0,
+                contrast_global: 0.0,
+                use_q_pivot: 0,
+                _pad0: 0.0,
+                _pad1: 0.0,
+            };
+            self.dispatch_tone(
+                batch.encoder_mut(),
+                &self.tone_gnd_pipe,
+                &tp_gnd,
+                cur_buf.buffer(),
+                mask_ref,
+                &self.dummy_ro_a,
+                &self.dummy_ro_a,
+                &self.dummy_ro_a,
+                &self.dummy_ro_b,
+                next_buf.buffer(),
+                w,
+                h,
+                "ground_tone",
+                &mut keep_alive,
+            );
+            std::mem::swap(&mut cur_buf, &mut next_buf);
+            batch.submit_batch(1);
+        }
 
-        if clarity_strength.abs() > 1e-4 {
-            self.encode_clarity(
-                &mut encoder,
+        if p.use_ghs {
+            if let Some(ghs) = p.ghs_lut {
+                let ghs_buf = self.upload_f32(ghs, BufferUsages::empty(), "ghs_lut")?;
+                let tp_ghs = ToneParams {
+                    w: w as u32,
+                    h: h as u32,
+                    has_mask: has_mask_u32,
+                    flags: 0,
+                    lut_a_len: ghs.len() as u32,
+                    ghs_luma_mode: u32::from(p.ghs_luma_mode),
+                    has_hue_lut: 0,
+                    has_luma_lut: 0,
+                    gnd_ev_mul: 1.0,
+                    gnd_sh: 0.0,
+                    gnd_bp: 0.0,
+                    contrast_starless: 0.0,
+                    contrast_global: 0.0,
+                    use_q_pivot: 0,
+                    _pad0: 0.0,
+                    _pad1: 0.0,
+                };
+                self.dispatch_tone(
+                    batch.encoder_mut(),
+                    &self.tone_ghs_pipe,
+                    &tp_ghs,
+                    cur_buf.buffer(),
+                    mask_ref,
+                    ghs_buf.buffer(),
+                    &self.dummy_ro_a,
+                    &self.dummy_ro_a,
+                    &self.dummy_ro_b,
+                    next_buf.buffer(),
+                    w,
+                    h,
+                    "ghs_stretch",
+                    &mut keep_alive,
+                );
+                keep_alive.push(ghs_buf);
+                std::mem::swap(&mut cur_buf, &mut next_buf);
+                batch.submit_batch(1);
+            }
+        } else {
+            self.encode_manual_stretch(
+                batch.encoder_mut(),
                 cur_buf.buffer(),
                 next_buf.buffer(),
                 h,
                 w,
-                clarity_strength,
-                None,
+                p.black_point,
+                p.midtone,
+                p.highlight_protection,
                 &mut keep_alive,
             );
             std::mem::swap(&mut cur_buf, &mut next_buf);
+            batch.submit_batch(1);
         }
 
-        if atrous_structure.abs() > 1e-4 {
-            self.encode_atrous_wavelets(
-                &mut encoder,
+        let has_rgb_curve = p.curve_rgb_lut.map_or(false, |l| l.len() >= 2);
+        let has_hue_curve = p.curve_hue_lut.map_or(false, |l| l.len() == 256);
+        let has_luma_curve = p.curve_luma_lut.map_or(false, |l| l.len() == 256);
+        let has_c_starless = p.contrast_starless.abs() > 1e-4;
+        let has_c_global = p.contrast_global.abs() > 1e-4;
+        if has_rgb_curve || has_hue_curve || has_luma_curve || has_c_starless || has_c_global {
+            let rgb_buf = match p.curve_rgb_lut {
+                Some(l) if l.len() >= 2 => Some(self.upload_f32(l, BufferUsages::empty(), "curve_rgb")?),
+                _ => None,
+            };
+            let hue_buf = match p.curve_hue_lut {
+                Some(l) if l.len() == 256 => Some(self.upload_f32(l, BufferUsages::empty(), "curve_hue")?),
+                _ => None,
+            };
+            let lum_buf = match p.curve_luma_lut {
+                Some(l) if l.len() == 256 => Some(self.upload_f32(l, BufferUsages::empty(), "curve_lum")?),
+                _ => None,
+            };
+            let q_sky_buf = if has_c_starless {
+                Some(self.encode_quantile_hist(
+                    batch.encoder_mut(),
+                    cur_buf.buffer(),
+                    mask_ref,
+                    h,
+                    w,
+                    4,
+                    0.5,
+                    true,
+                    &mut keep_alive,
+                ))
+            } else {
+                None
+            };
+            let tp_curves = ToneParams {
+                w: w as u32,
+                h: h as u32,
+                has_mask: has_mask_u32,
+                flags: u32::from(has_rgb_curve),
+                lut_a_len: p.curve_rgb_lut.map_or(0, |l| l.len() as u32),
+                ghs_luma_mode: 0,
+                has_hue_lut: u32::from(has_hue_curve),
+                has_luma_lut: u32::from(has_luma_curve),
+                gnd_ev_mul: 1.0,
+                gnd_sh: 0.0,
+                gnd_bp: 0.0,
+                contrast_starless: p.contrast_starless,
+                contrast_global: p.contrast_global,
+                use_q_pivot: u32::from(q_sky_buf.is_some()),
+                _pad0: 0.0,
+                _pad1: 0.0,
+            };
+            self.dispatch_tone(
+                batch.encoder_mut(),
+                &self.tone_curves_pipe,
+                &tp_curves,
+                cur_buf.buffer(),
+                mask_ref,
+                rgb_buf.as_ref().map_or(&self.dummy_ro_a, |b| b.buffer()),
+                hue_buf.as_ref().map_or(&self.dummy_ro_a, |b| b.buffer()),
+                lum_buf.as_ref().map_or(&self.dummy_ro_a, |b| b.buffer()),
+                q_sky_buf.as_ref().map_or(&self.dummy_ro_b, |b| b.buffer()),
+                next_buf.buffer(),
+                w,
+                h,
+                "curves_and_contrast",
+                &mut keep_alive,
+            );
+            if let Some(b) = rgb_buf { keep_alive.push(b); }
+            if let Some(b) = hue_buf { keep_alive.push(b); }
+            if let Some(b) = lum_buf { keep_alive.push(b); }
+            if let Some(b) = q_sky_buf { keep_alive.push(b); }
+            std::mem::swap(&mut cur_buf, &mut next_buf);
+            batch.submit_batch(2);
+        }
+
+        if p.clarity_strength.abs() > 1e-4 {
+            self.encode_clarity(
+                batch.encoder_mut(),
+                cur_buf.buffer(),
+                next_buf.buffer(),
+                h,
+                w,
+                p.clarity_strength,
+                p.ref_min_dim,
+                &mut keep_alive,
+            );
+            std::mem::swap(&mut cur_buf, &mut next_buf);
+            batch.submit_batch(8);
+        }
+
+        if p.orton_strength > 1e-4 {
+            self.encode_orton(
+                batch.encoder_mut(),
                 cur_buf.buffer(),
                 mask_ref,
                 next_buf.buffer(),
                 h,
                 w,
-                atrous_structure,
-                0.0,
-                None,
-                atrous_step_scale,
+                p,
                 &mut keep_alive,
             );
             std::mem::swap(&mut cur_buf, &mut next_buf);
+            batch.submit_batch(8);
         }
 
-        let (out_h, out_w, preview_holder) = if let Some(max_d) = preview_max_dim {
+        if p.star_diff_strength > 1e-4 {
+            self.encode_star_diffusion(
+                batch.encoder_mut(),
+                cur_buf.buffer(),
+                mask_ref,
+                next_buf.buffer(),
+                h,
+                w,
+                p,
+                &mut keep_alive,
+            );
+            std::mem::swap(&mut cur_buf, &mut next_buf);
+            batch.submit_batch(10);
+        }
+
+        if p.sharp_amount > 1e-4 || p.sharp_mask_preview {
+            self.encode_usm(
+                batch.encoder_mut(),
+                cur_buf.buffer(),
+                mask_ref,
+                next_buf.buffer(),
+                h,
+                w,
+                p.sharp_amount,
+                p.sharp_radius,
+                p.sharp_masking,
+                p.sharp_detail,
+                p.sharp_scope,
+                p.sharp_mask_preview,
+                p.fit_scale,
+                &mut keep_alive,
+            );
+            std::mem::swap(&mut cur_buf, &mut next_buf);
+            batch.submit_batch(8);
+        }
+
+        if !p.sharp_mask_preview && (p.atrous_structure.abs() > 1e-4 || p.atrous_bg > 1e-4) {
+            self.encode_atrous_wavelets(
+                batch.encoder_mut(),
+                cur_buf.buffer(),
+                mask_ref,
+                next_buf.buffer(),
+                h,
+                w,
+                p.atrous_structure,
+                p.atrous_bg,
+                None,
+                p.atrous_step_scale,
+                p.atrous_scope,
+                &mut keep_alive,
+            );
+            std::mem::swap(&mut cur_buf, &mut next_buf);
+            batch.submit_batch(8);
+        }
+
+        let (out_h, out_w, preview_holder) = if let Some(max_d) = p.preview_max_dim {
             if h.max(w) > max_d && max_d >= 32 {
                 let scale = (max_d as f32) / (h.max(w) as f32);
                 let dh = ((h as f32) * scale).round().max(16.0) as usize;
@@ -1985,7 +3332,7 @@ impl ComputeEngine {
                 let pbytes = (dh * dw * c * std::mem::size_of::<f32>()) as u64;
                 let pbuf = self.alloc_storage(pbytes, BufferUsages::STORAGE | BufferUsages::COPY_SRC, "preview_out");
                 self.encode_resample_bilinear(
-                    &mut encoder,
+                    batch.encoder_mut(),
                     cur_buf.buffer(),
                     pbuf.buffer(),
                     h,
@@ -2002,13 +3349,57 @@ impl ComputeEngine {
             (h, w, None)
         };
 
-        self.ctx.queue.submit(Some(encoder.finish()));
+        batch.finish();
 
         let final_buf = match preview_holder {
-            Some(ref p) => p.buffer(),
+            Some(ref ph) => ph.buffer(),
             None => cur_buf.buffer(),
         };
         let out_vec = self.readback_f32(final_buf, out_h * out_w * c)?;
         Ok((out_vec, out_h, out_w, c))
+    }
+}
+
+struct BatchSubmitter<'a> {
+    engine: &'a ComputeEngine,
+    encoder: CommandEncoder,
+    passes: usize,
+    max_passes: usize,
+    label: &'static str,
+}
+
+impl<'a> BatchSubmitter<'a> {
+    fn new(engine: &'a ComputeEngine, label: &'static str, max_passes: usize) -> Self {
+        let encoder = engine.ctx.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some(label),
+        });
+        Self {
+            engine,
+            encoder,
+            passes: 0,
+            max_passes,
+            label,
+        }
+    }
+
+    fn encoder_mut(&mut self) -> &mut CommandEncoder {
+        &mut self.encoder
+    }
+
+    fn submit_batch(&mut self, added_passes: usize) {
+        self.passes += added_passes;
+        if self.passes >= self.max_passes {
+            let next = self.engine.ctx.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some(self.label),
+            });
+            let done = std::mem::replace(&mut self.encoder, next);
+            self.engine.ctx.queue.submit(Some(done.finish()));
+            self.engine.ctx.device.poll(wgpu::Maintain::Poll);
+            self.passes = 0;
+        }
+    }
+
+    fn finish(self) {
+        self.engine.ctx.queue.submit(Some(self.encoder.finish()));
     }
 }

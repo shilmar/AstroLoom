@@ -165,6 +165,10 @@ class MaskCanvas(QWidget):
         self.split_position: float = 0.5   # Coordenada normalizada (0.0 a 1.0)
         self.split_orientation: str = "vertical"  # "vertical" u "horizontal"
         self.before_pixmap: Optional[QPixmap] = None
+        self._cached_before_arr: Optional[np.ndarray] = None
+        self._cached_before_u16: Optional[np.ndarray] = None
+        self._cached_lut_before_u8: Optional[np.ndarray] = None
+        self._before_pixmap_stale: bool = False
         self.is_dragging_split: bool = False
 
         # Pipeta de Balance de Blancos (Eyedropper)
@@ -386,6 +390,10 @@ class MaskCanvas(QWidget):
         self._before_render_buf = None
         self.base_pixmap = None
         self.before_pixmap = None
+        self._cached_before_arr = None
+        self._cached_before_u16 = None
+        self._cached_lut_before_u8 = None
+        self._before_pixmap_stale = False
         self._gpu_base_active = False
         self._base_pixmap_stale = False
         if self._viewport_backend == "gpu" and self._viewport is not None and hasattr(self._viewport, "set_after_image"):
@@ -479,6 +487,27 @@ class MaskCanvas(QWidget):
 
         self.update()
 
+    def _materialize_pixmap_u8(
+        self,
+        arr_u8: np.ndarray,
+        buf_attr: str,
+        show_shadows: bool = False,
+        show_highlights: bool = False,
+    ) -> QPixmap:
+        h, w = arr_u8.shape[:2]
+        total_bytes = w * h * 4
+        out_buf = getattr(self, buf_attr, None)
+        if out_buf is None or len(out_buf) != total_bytes:
+            out_buf = bytearray(total_bytes)
+            setattr(self, buf_attr, out_buf)
+        rendered = astroloom_rs.render_canvas_frame_rs(
+            np.ascontiguousarray(arr_u8, dtype=np.uint8),
+            show_shadows=show_shadows,
+            show_highlights=show_highlights,
+            out=out_buf,
+        )
+        return QPixmap.fromImage(QImage(rendered, w, h, 4 * w, QImage.Format_RGB32))
+
     def _ensure_base_pixmap(self) -> None:
         """Materializa self.base_pixmap bajo demanda (p. ej. para lupa o snapshot) si se omitió en GPU."""
         if not getattr(self, "_base_pixmap_stale", False):
@@ -492,19 +521,32 @@ class MaskCanvas(QWidget):
 
         if self._cached_display_u8 is None or self._cached_display_u8.size == 0:
             return
-        h, w = self._cached_display_u8.shape[:2]
-        total_bytes = w * h * 4
-        if self._render_buf is None or len(self._render_buf) != total_bytes:
-            self._render_buf = bytearray(total_bytes)
-        buf = astroloom_rs.render_canvas_frame_rs(
+        self.base_pixmap = self._materialize_pixmap_u8(
             self._cached_display_u8,
+            "_render_buf",
             show_shadows=self.show_clipping_shadows,
             show_highlights=self.show_clipping_highlights,
-            out=self._render_buf,
         )
-        qimg = QImage(buf, w, h, 4 * w, QImage.Format_RGB32)
-        self.base_pixmap = QPixmap.fromImage(qimg)
         self._base_pixmap_stale = False
+
+    def _ensure_before_pixmap(self) -> None:
+        """Materializa self.before_pixmap bajo demanda cuando la ruta OpenGL no está activa (p. ej. Zoom 1:1)."""
+        if not getattr(self, "_before_pixmap_stale", False):
+            return
+        if self._cached_before_u16 is not None and self._cached_lut_before_u8 is not None:
+            from core.display_transfer import apply_display_lut16
+            bh, bw = self._cached_before_u16.shape[:2]
+            before_u8 = np.empty((bh, bw, 3), dtype=np.uint8)
+            apply_display_lut16(self._cached_before_u16, self._cached_lut_before_u8, before_u8)
+            self._cached_before_arr = before_u8
+
+        if self._cached_before_arr is None or self._cached_before_arr.size == 0:
+            return
+        arr = self._cached_before_arr
+        if arr.dtype != np.uint8:
+            arr = cv2.convertScaleAbs(np.clip(arr, 0.0, 1.0), alpha=255.0)
+        self.before_pixmap = self._materialize_pixmap_u8(arr, "_before_render_buf")
+        self._before_pixmap_stale = False
 
     def update_display_u16_lut(
         self,
@@ -528,6 +570,13 @@ class MaskCanvas(QWidget):
             self._base_pixmap_stale = True
             self._viewport.set_after_image(img_u16, lut_u8=lut_after)
             if self.split_view_enabled and before_u16 is not None:
+                bh, bw = before_u16.shape[:2]
+                self._cached_before_u16 = before_u16
+                self._cached_lut_before_u8 = lut_before
+                self._cached_before_arr = None
+                if self.before_pixmap is None or self.before_pixmap.isNull() or (self.before_pixmap.width(), self.before_pixmap.height()) != (bw, bh):
+                    self.before_pixmap = QPixmap(bw, bh)
+                self._before_pixmap_stale = True
                 self._viewport.set_before_image(before_u16, lut_u8=lut_before)
             self._gpu_base_active = True
             self.clipping_overlay = None
@@ -562,6 +611,13 @@ class MaskCanvas(QWidget):
             self._viewport.set_after_image(self._cached_display_u8)
             if before_u8 is not None and self.split_view_enabled:
                 b_u8 = np.ascontiguousarray(before_u8, dtype=np.uint8)
+                bh, bw = b_u8.shape[:2]
+                self._cached_before_arr = b_u8
+                self._cached_before_u16 = None
+                self._cached_lut_before_u8 = None
+                if self.before_pixmap is None or self.before_pixmap.isNull() or (self.before_pixmap.width(), self.before_pixmap.height()) != (bw, bh):
+                    self.before_pixmap = QPixmap(bw, bh)
+                self._before_pixmap_stale = True
                 self._viewport.set_before_image(b_u8)
             self._gpu_base_active = True
             self.clipping_overlay = None
@@ -646,6 +702,10 @@ class MaskCanvas(QWidget):
     def set_before_pixmap(self, pixmap: Optional[QPixmap]) -> None:
         """Establece la imagen de referencia previa ('Antes') para el comparador."""
         self.before_pixmap = pixmap
+        self._cached_before_arr = None
+        self._cached_before_u16 = None
+        self._cached_lut_before_u8 = None
+        self._before_pixmap_stale = False
         if self._viewport_backend == "gpu" and self._viewport is not None and hasattr(self._viewport, "set_before_image"):
             if pixmap is None or pixmap.isNull():
                 self._viewport.set_before_image(None)
@@ -665,30 +725,30 @@ class MaskCanvas(QWidget):
         """
         if self._viewport_backend == "gpu" and self._viewport is not None and hasattr(self._viewport, "set_before_image"):
             self._viewport.set_before_image(img)
+            self._cached_before_u16 = None
+            self._cached_lut_before_u8 = None
             if img is None:
                 self.before_pixmap = None
+                self._cached_before_arr = None
+                self._before_pixmap_stale = False
             else:
                 bh, bw = img.shape[:2]
+                self._cached_before_arr = np.ascontiguousarray(img)
                 if self.before_pixmap is None or self.before_pixmap.isNull() or (self.before_pixmap.width(), self.before_pixmap.height()) != (bw, bh):
                     self.before_pixmap = QPixmap(bw, bh)
+                self._before_pixmap_stale = True
             if self.split_view_enabled:
                 self.update()
             return
 
+        self._cached_before_u16 = None
+        self._cached_lut_before_u8 = None
+        self._cached_before_arr = np.ascontiguousarray(img) if img is not None else None
+        self._before_pixmap_stale = False
         if img is None:
             self.before_pixmap = None
         else:
-            h, w = img.shape[:2]
-            total_bytes = w * h * 4
-            if self._before_render_buf is None or len(self._before_render_buf) != total_bytes:
-                self._before_render_buf = bytearray(total_bytes)
-            buf = astroloom_rs.render_canvas_frame_rs(
-                np.ascontiguousarray(img),
-                show_clipping=False,
-                out=self._before_render_buf,
-            )
-            qimg = QImage(buf, w, h, 4 * w, QImage.Format_RGB32)
-            self.before_pixmap = QPixmap.fromImage(qimg)
+            self.before_pixmap = self._materialize_pixmap_u8(np.ascontiguousarray(img), "_before_render_buf")
 
         if self.split_view_enabled:
             self.update()
@@ -2279,6 +2339,8 @@ class MaskCanvas(QWidget):
         gl_base_drawn = self._is_gl_base_drawn()
         if not gl_base_drawn:
             self._ensure_base_pixmap()
+            if self.split_view_enabled:
+                self._ensure_before_pixmap()
             painter.fillRect(self.rect(), QColor(BG_CANVAS))
         if not self.base_pixmap or self.base_pixmap.isNull():
             painter.setPen(QColor(130, 130, 130))

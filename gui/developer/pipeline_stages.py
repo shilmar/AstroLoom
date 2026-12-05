@@ -68,7 +68,7 @@ def _apply_star_diffusion_to_stars(
     """Aplica difusión estelar sobre la capa de estrellas, usando borrador si is_scrubbing."""
     if star_diff_strength <= 1e-4:
         return st_stretched
-    mask_2d = precomputed_mask[..., 0] if precomputed_mask is not None else None
+    mask_2d = (precomputed_mask[..., 0] if precomputed_mask.ndim == 3 else precomputed_mask) if precomputed_mask is not None else None
     sh_s, sw_s = st_stretched.shape[:2]
     if is_scrubbing and max(sh_s, sw_s) > 800:
         sc_s = 800.0 / float(max(sh_s, sw_s))
@@ -212,7 +212,7 @@ def run_linear_stage(
     # 4. Reducción Paramétrica 2D de Cúpula de Contaminación Lumínica
     lp_strength = state.lp_val / 100.0
     if lp_strength > 1e-4:
-        mask_2d = precomputed_mask[..., 0] if precomputed_mask is not None else None
+        mask_2d = (precomputed_mask[..., 0] if precomputed_mask.ndim == 3 else precomputed_mask) if precomputed_mask is not None else None
         lp_tints = ["sodium", "warm_led", "cold_led", "neutral", "custom"]
         tint_key = lp_tints[state.lp_tint_idx] if 0 <= state.lp_tint_idx < len(lp_tints) else "sodium"
         tint_rgb = state.lp_custom_tint if tint_key == "custom" else LP_PRESET_TINTS.get(tint_key, (1.0, 1.0, 1.0))
@@ -553,7 +553,7 @@ def run_spatial_stage(
         else:
             in_ort, in_mask_ort = stretched, precomputed_mask
 
-        mask_2d = in_mask_ort[..., 0] if in_mask_ort is not None else None
+        mask_2d = (in_mask_ort[..., 0] if in_mask_ort.ndim == 3 else in_mask_ort) if in_mask_ort is not None else None
         orton_tints = ["warm_gold", "neutral", "cool_blue", "halpha"]
         orton_tint = orton_tints[state.orton_tint_idx] if 0 <= state.orton_tint_idx < len(orton_tints) else "warm_gold"
         orton_modes = ["soft_light", "screen", "additive"]
@@ -601,7 +601,7 @@ def run_spatial_stage(
         else:
             in_sd, in_mask_sd = stretched, precomputed_mask
 
-        mask_2d = in_mask_sd[..., 0] if in_mask_sd is not None else None
+        mask_2d = (in_mask_sd[..., 0] if in_mask_sd.ndim == 3 else in_mask_sd) if in_mask_sd is not None else None
         res_sd = apply_star_diffusion(
             in_sd,
             strength=star_diff_strength,
