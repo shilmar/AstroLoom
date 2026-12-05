@@ -1,5 +1,7 @@
 pub mod gpu_context;
 pub mod kernels;
+pub mod paging;
+pub mod prefix_cache;
 pub mod vram_pool;
 
 use std::sync::{Arc, Mutex, OnceLock};
@@ -470,6 +472,20 @@ impl WgpuSessionRs {
         self.engine.clear_pool();
     }
 
+    fn prefix_stats<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        let s = self.engine.prefix_stats();
+        let d = PyDict::new(py);
+        d.set_item("hits", s.hits)?;
+        d.set_item("misses", s.misses)?;
+        d.set_item("stage0_hits", s.stage0_hits)?;
+        d.set_item("stage1_hits", s.stage1_hits)?;
+        d.set_item("stage2_hits", s.stage2_hits)?;
+        d.set_item("cached_entries", s.cached_entries)?;
+        d.set_item("cached_bytes", s.cached_bytes)?;
+        d.set_item("evictions", s.evictions)?;
+        Ok(d)
+    }
+
     #[pyo3(signature = (
         image_id,
         temp_val=0.0,
@@ -648,6 +664,216 @@ impl WgpuSessionRs {
             .map_err(PyRuntimeError::new_err)?;
 
         Ok(Array3::from_shape_vec((oh, ow, oc), out_vec)
+            .unwrap()
+            .into_pyarray(py))
+    }
+
+    #[pyo3(signature = (
+        img_rgb,
+        sky_mask=None,
+        temp_val=0.0,
+        tint_val=0.0,
+        scnr_amount=0.0,
+        unpurple_amount=0.0,
+        sat_sky=1.0,
+        sat_gnd=1.0,
+        vibrance=0.0,
+        black_point=0.0,
+        midtone=0.2,
+        highlight_protection=0.0,
+        clarity_strength=0.0,
+        atrous_structure=0.0,
+        atrous_step_scale=1,
+        gnd_ev=0.0,
+        gnd_sh=0.0,
+        gnd_bp=0.0,
+        use_ghs=false,
+        ghs_luma_mode=true,
+        ghs_lut=None,
+        curve_rgb_lut=None,
+        curve_hue_lut=None,
+        curve_luma_lut=None,
+        contrast_starless=0.0,
+        contrast_global=0.0,
+        orton_strength=0.0,
+        orton_radius=24.0,
+        orton_threshold=0.05,
+        orton_tint=(1.0, 0.925, 0.775),
+        orton_blend_mode=0,
+        star_diff_strength=0.0,
+        star_diff_radius=16.0,
+        star_diff_threshold=0.45,
+        star_diff_color=0.5,
+        star_diff_mode=1,
+        sharp_amount=0.0,
+        sharp_radius=1.0,
+        sharp_masking=0.0,
+        sharp_detail=25.0,
+        sharp_scope=0,
+        sharp_mask_preview=false,
+        atrous_bg=0.0,
+        atrous_scope=1,
+        clarity_log=0.0,
+        texture_log=0.0,
+        clarity_log_scope=2,
+        fit_scale=1.0,
+        ref_min_dim=None,
+        chunk_size=1024
+    ))]
+    #[allow(clippy::too_many_arguments)]
+    fn run_chunked_developer_chain<'py>(
+        &self,
+        py: Python<'py>,
+        img_rgb: PyReadonlyArray3<'py, f32>,
+        sky_mask: Option<PyReadonlyArray2<'py, f32>>,
+        temp_val: f32,
+        tint_val: f32,
+        scnr_amount: f32,
+        unpurple_amount: f32,
+        sat_sky: f32,
+        sat_gnd: f32,
+        vibrance: f32,
+        black_point: f32,
+        midtone: f32,
+        highlight_protection: f32,
+        clarity_strength: f32,
+        atrous_structure: f32,
+        atrous_step_scale: usize,
+        gnd_ev: f32,
+        gnd_sh: f32,
+        gnd_bp: f32,
+        use_ghs: bool,
+        ghs_luma_mode: bool,
+        ghs_lut: Option<PyReadonlyArray1<'py, f32>>,
+        curve_rgb_lut: Option<PyReadonlyArray1<'py, f32>>,
+        curve_hue_lut: Option<PyReadonlyArray1<'py, f32>>,
+        curve_luma_lut: Option<PyReadonlyArray1<'py, f32>>,
+        contrast_starless: f32,
+        contrast_global: f32,
+        orton_strength: f32,
+        orton_radius: f32,
+        orton_threshold: f32,
+        orton_tint: (f32, f32, f32),
+        orton_blend_mode: u32,
+        star_diff_strength: f32,
+        star_diff_radius: f32,
+        star_diff_threshold: f32,
+        star_diff_color: f32,
+        star_diff_mode: u32,
+        sharp_amount: f32,
+        sharp_radius: f32,
+        sharp_masking: f32,
+        sharp_detail: f32,
+        sharp_scope: u32,
+        sharp_mask_preview: bool,
+        atrous_bg: f32,
+        atrous_scope: u32,
+        clarity_log: f32,
+        texture_log: f32,
+        clarity_log_scope: u32,
+        fit_scale: f32,
+        ref_min_dim: Option<usize>,
+        chunk_size: usize,
+    ) -> PyResult<Bound<'py, PyArray3<f32>>> {
+        let view = img_rgb.as_array();
+        let (h, w, c) = view.dim();
+        if c != 3 {
+            return Err(PyValueError::new_err("Expected (H, W, 3) float32 array"));
+        }
+        let slice = view
+            .as_slice()
+            .ok_or_else(|| PyValueError::new_err("img_rgb must be C-contiguous"))?;
+        let mask_view = sky_mask.as_ref().map(|m| m.as_array());
+        let mask_owned;
+        let mask_slice = match mask_view.as_ref() {
+            Some(mv) => {
+                if mv.dim() != (h, w) {
+                    return Err(PyValueError::new_err("sky_mask shape mismatch"));
+                }
+                if let Some(s) = mv.as_slice() {
+                    Some(s)
+                } else {
+                    mask_owned = mv.iter().copied().collect::<Vec<f32>>();
+                    Some(mask_owned.as_slice())
+                }
+            }
+            None => None,
+        };
+        let ghs_vec = match ghs_lut {
+            Some(ref a) => Some(a.as_slice()?.to_vec()),
+            None => None,
+        };
+        let crgb_vec = match curve_rgb_lut {
+            Some(ref a) => Some(a.as_slice()?.to_vec()),
+            None => None,
+        };
+        let chue_vec = match curve_hue_lut {
+            Some(ref a) => Some(a.as_slice()?.to_vec()),
+            None => None,
+        };
+        let clum_vec = match curve_luma_lut {
+            Some(ref a) => Some(a.as_slice()?.to_vec()),
+            None => None,
+        };
+
+        let (out_vec, _pstats) = py
+            .allow_threads(|| {
+                let params = ResidentChainParams {
+                    temp_val,
+                    tint_val,
+                    scnr_amount,
+                    unpurple_amount,
+                    sat_sky,
+                    sat_gnd,
+                    vibrance,
+                    gnd_ev,
+                    gnd_sh,
+                    gnd_bp,
+                    use_ghs,
+                    ghs_luma_mode,
+                    ghs_lut: ghs_vec.as_deref(),
+                    black_point,
+                    midtone,
+                    highlight_protection,
+                    curve_rgb_lut: crgb_vec.as_deref(),
+                    curve_hue_lut: chue_vec.as_deref(),
+                    curve_luma_lut: clum_vec.as_deref(),
+                    contrast_starless,
+                    contrast_global,
+                    clarity_strength,
+                    orton_strength,
+                    orton_radius,
+                    orton_threshold,
+                    orton_tint: [orton_tint.0, orton_tint.1, orton_tint.2],
+                    orton_blend_mode,
+                    star_diff_strength,
+                    star_diff_radius,
+                    star_diff_threshold,
+                    star_diff_color,
+                    star_diff_mode,
+                    sharp_amount,
+                    sharp_radius,
+                    sharp_masking,
+                    sharp_detail,
+                    sharp_scope,
+                    sharp_mask_preview,
+                    atrous_structure,
+                    atrous_bg,
+                    atrous_step_scale,
+                    atrous_scope,
+                    clarity_log,
+                    texture_log,
+                    clarity_log_scope,
+                    fit_scale,
+                    ref_min_dim,
+                    preview_max_dim: None,
+                };
+                self.engine
+                    .run_chunked_chain(slice, mask_slice, h, w, &params, chunk_size)
+            })
+            .map_err(PyRuntimeError::new_err)?;
+
+        Ok(Array3::from_shape_vec((h, w, 3), out_vec)
             .unwrap()
             .into_pyarray(py))
     }

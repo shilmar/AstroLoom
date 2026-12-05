@@ -12,6 +12,11 @@ use wgpu::{
 };
 
 use super::gpu_context::GpuContext;
+use super::paging::{
+    compute_chunk_pad_margin, downsample_for_global_proxy, extract_padded_chunk,
+    write_chunk_interior, PagedGpuSurface, PagingStats,
+};
+use super::prefix_cache::{compute_prefix_sigs, PrefixCache, PrefixCacheStats};
 use super::vram_pool::{PoolStats, PooledBuffer, VramBufferPool};
 
 #[repr(C)]
@@ -327,6 +332,7 @@ pub struct ComputeEngine {
 
     resident_images: Mutex<HashMap<u64, ResidentImage>>,
     next_image_id: Mutex<u64>,
+    prefix_cache: Mutex<PrefixCache>,
 }
 
 fn storage_entry(binding: u32, read_only: bool) -> BindGroupLayoutEntry {
@@ -816,6 +822,7 @@ impl ComputeEngine {
             fx_guided_recon_pipe,
             resident_images: Mutex::new(HashMap::new()),
             next_image_id: Mutex::new(1),
+            prefix_cache: Mutex::new(PrefixCache::new((vram_budget_bytes / 4).max(128 * 1024 * 1024))),
         })
     }
 
@@ -851,11 +858,20 @@ impl ComputeEngine {
     }
 
     pub fn clear_pool(&self) {
+        self.prefix_cache.lock().unwrap().clear();
         self.pool.clear();
+    }
+
+    pub fn prefix_stats(&self) -> PrefixCacheStats {
+        self.prefix_cache.lock().unwrap().stats.clone()
     }
 
     pub fn set_vram_budget(&self, budget_bytes: u64) {
         self.pool.set_budget(budget_bytes);
+        self.prefix_cache
+            .lock()
+            .unwrap()
+            .set_budget((budget_bytes / 4).max(128 * 1024 * 1024));
     }
 
     fn alloc_storage(&self, bytes: u64, usage: BufferUsages, label: &str) -> PooledBuffer {
@@ -961,6 +977,7 @@ impl ComputeEngine {
     }
 
     pub fn release_resident_image(&self, id: u64) -> bool {
+        self.prefix_cache.lock().unwrap().invalidate_image(id);
         self.resident_images.lock().unwrap().remove(&id).is_some()
     }
 
@@ -3004,6 +3021,7 @@ impl ComputeEngine {
         scope: u32,
         preview_mask: bool,
         fit_scale: f32,
+        global_edge_q: Option<&Buffer>,
         keep_alive: &mut Vec<PooledBuffer>,
     ) {
         let rw = BufferUsages::STORAGE | BufferUsages::COPY_SRC;
@@ -3057,7 +3075,7 @@ impl ComputeEngine {
         let blur_sig = if s_fit > 1.05 { 0.8 * s_fit } else { 0.8 };
         self.encode_gauss_1ch(encoder, mag_raw.buffer(), mag_smooth.buffer(), h, w, blur_sig, None, keep_alive);
 
-        let p99_buf = if masking > 1e-4 {
+        let p99_buf = if masking > 1e-4 && global_edge_q.is_none() {
             let stride = if h * w >= 16384 { 4 } else { 1 };
             Some(self.encode_quantile_hist(
                 encoder,
@@ -3073,6 +3091,9 @@ impl ComputeEngine {
         } else {
             None
         };
+        let p99_ref = global_edge_q
+            .or_else(|| p99_buf.as_ref().map(|b| b.buffer()))
+            .unwrap_or(&self.dummy_ro_b);
 
         let luma_blur = self.alloc_storage((h * w * 4) as u64, rw, "usm_luma_blur");
         if !preview_mask {
@@ -3094,7 +3115,7 @@ impl ComputeEngine {
             src_rgb,
             mag_smooth.buffer(),
             mask_buf.unwrap_or(&self.dummy_ro_a),
-            p99_buf.as_ref().map_or(&self.dummy_ro_b, |b| b.buffer()),
+            p99_ref,
             dst_rgb,
             &self.dummy_rw,
             luma_blur.buffer(),
@@ -3383,6 +3404,365 @@ impl ComputeEngine {
         self.with_error_scopes(|| self.run_resident_chain_inner(image_id, p))
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn encode_chain_stages(
+        &self,
+        batch: &mut BatchSubmitter<'_>,
+        src_buf: &Buffer,
+        mask_ref: Option<&Buffer>,
+        cur_buf: &mut PooledBuffer,
+        next_buf: &mut PooledBuffer,
+        h: usize,
+        w: usize,
+        full_bytes: u64,
+        p: &ResidentChainParams<'_>,
+        start_stage: u8,
+        prefix_save: Option<(u64, (u64, u64, u64))>,
+        global_q_sky: Option<&Buffer>,
+        global_q_edge: Option<&Buffer>,
+        global_ond_pedestal: Option<f32>,
+        keep_alive: &mut Vec<PooledBuffer>,
+    ) -> Result<(), String> {
+        let has_mask_u32 = u32::from(mask_ref.is_some());
+        let rw_rgb = BufferUsages::STORAGE | BufferUsages::COPY_SRC | BufferUsages::COPY_DST;
+        let can_cache_prefix = prefix_save.is_some() && full_bytes <= 96 * 1024 * 1024;
+
+        let save_ckpt = |batch: &mut BatchSubmitter<'_>, cur: &PooledBuffer, stage: u8| {
+            if can_cache_prefix {
+                if let Some((img_id, sigs)) = prefix_save {
+                    let sig = match stage {
+                        0 => sigs.0,
+                        1 => sigs.1,
+                        _ => sigs.2,
+                    };
+                    let ckpt = Arc::new(self.alloc_storage(full_bytes, rw_rgb, "prefix_ckpt"));
+                    batch
+                        .encoder_mut()
+                        .copy_buffer_to_buffer(cur.buffer(), 0, ckpt.buffer(), 0, full_bytes);
+                    self.prefix_cache
+                        .lock()
+                        .unwrap()
+                        .insert(img_id, stage, sig, ckpt, full_bytes);
+                }
+            }
+        };
+
+        // Stage 0: Linear / Proxy WB + SCNR + Unpurple + Saturation + Vibrance
+        if start_stage == 0 {
+            self.encode_proxy_fused(
+                batch.encoder_mut(),
+                src_buf,
+                mask_ref,
+                cur_buf.buffer(),
+                h,
+                w,
+                p.temp_val,
+                p.tint_val,
+                p.scnr_amount,
+                p.unpurple_amount,
+                p.sat_sky,
+                p.sat_gnd,
+                p.vibrance,
+                0.0,
+                0.20,
+                None,
+                0.0,
+                keep_alive,
+            );
+            save_ckpt(batch, cur_buf, 0);
+            batch.submit_batch(1);
+        }
+
+        // Stage 1: Ground Tone + GHS/MTF Stretch + Tone Curves + Contrast
+        if start_stage <= 1 {
+            if mask_ref.is_some()
+                && (p.gnd_ev.abs() > 1e-4 || p.gnd_sh > 1e-4 || p.gnd_bp.abs() > 1e-4)
+            {
+                let tp_gnd = ToneParams {
+                    w: w as u32,
+                    h: h as u32,
+                    has_mask: 1,
+                    flags: 0,
+                    lut_a_len: 0,
+                    ghs_luma_mode: 0,
+                    has_hue_lut: 0,
+                    has_luma_lut: 0,
+                    gnd_ev_mul: 2.0f32.powf(p.gnd_ev),
+                    gnd_sh: p.gnd_sh,
+                    gnd_bp: p.gnd_bp,
+                    contrast_starless: 0.0,
+                    contrast_global: 0.0,
+                    use_q_pivot: 0,
+                    _pad0: 0.0,
+                    _pad1: 0.0,
+                };
+                self.dispatch_tone(
+                    batch.encoder_mut(),
+                    &self.tone_gnd_pipe,
+                    &tp_gnd,
+                    cur_buf.buffer(),
+                    mask_ref,
+                    &self.dummy_ro_a,
+                    &self.dummy_ro_a,
+                    &self.dummy_ro_a,
+                    &self.dummy_ro_b,
+                    next_buf.buffer(),
+                    w,
+                    h,
+                    "ground_tone",
+                    keep_alive,
+                );
+                std::mem::swap(cur_buf, next_buf);
+                batch.submit_batch(1);
+            }
+
+            if p.use_ghs {
+                if let Some(ghs) = p.ghs_lut {
+                    let ghs_buf = self.upload_f32(ghs, BufferUsages::empty(), "ghs_lut")?;
+                    let tp_ghs = ToneParams {
+                        w: w as u32,
+                        h: h as u32,
+                        has_mask: has_mask_u32,
+                        flags: 0,
+                        lut_a_len: ghs.len() as u32,
+                        ghs_luma_mode: u32::from(p.ghs_luma_mode),
+                        has_hue_lut: 0,
+                        has_luma_lut: 0,
+                        gnd_ev_mul: 1.0,
+                        gnd_sh: 0.0,
+                        gnd_bp: 0.0,
+                        contrast_starless: 0.0,
+                        contrast_global: 0.0,
+                        use_q_pivot: 0,
+                        _pad0: 0.0,
+                        _pad1: 0.0,
+                    };
+                    self.dispatch_tone(
+                        batch.encoder_mut(),
+                        &self.tone_ghs_pipe,
+                        &tp_ghs,
+                        cur_buf.buffer(),
+                        mask_ref,
+                        ghs_buf.buffer(),
+                        &self.dummy_ro_a,
+                        &self.dummy_ro_a,
+                        &self.dummy_ro_b,
+                        next_buf.buffer(),
+                        w,
+                        h,
+                        "ghs_stretch",
+                        keep_alive,
+                    );
+                    keep_alive.push(ghs_buf);
+                    std::mem::swap(cur_buf, next_buf);
+                    batch.submit_batch(1);
+                }
+            } else {
+                self.encode_manual_stretch(
+                    batch.encoder_mut(),
+                    cur_buf.buffer(),
+                    next_buf.buffer(),
+                    h,
+                    w,
+                    p.black_point,
+                    p.midtone,
+                    p.highlight_protection,
+                    keep_alive,
+                );
+                std::mem::swap(cur_buf, next_buf);
+                batch.submit_batch(1);
+            }
+
+            let has_rgb_curve = p.curve_rgb_lut.map_or(false, |l| l.len() >= 2);
+            let has_hue_curve = p.curve_hue_lut.map_or(false, |l| l.len() == 256);
+            let has_luma_curve = p.curve_luma_lut.map_or(false, |l| l.len() == 256);
+            let has_c_starless = p.contrast_starless.abs() > 1e-4;
+            let has_c_global = p.contrast_global.abs() > 1e-4;
+            if has_rgb_curve || has_hue_curve || has_luma_curve || has_c_starless || has_c_global {
+                let rgb_buf = match p.curve_rgb_lut {
+                    Some(l) if l.len() >= 2 => Some(self.upload_f32(l, BufferUsages::empty(), "curve_rgb")?),
+                    _ => None,
+                };
+                let hue_buf = match p.curve_hue_lut {
+                    Some(l) if l.len() == 256 => Some(self.upload_f32(l, BufferUsages::empty(), "curve_hue")?),
+                    _ => None,
+                };
+                let lum_buf = match p.curve_luma_lut {
+                    Some(l) if l.len() == 256 => Some(self.upload_f32(l, BufferUsages::empty(), "curve_lum")?),
+                    _ => None,
+                };
+                let q_sky_local = if has_c_starless && global_q_sky.is_none() {
+                    Some(self.encode_quantile_hist(
+                        batch.encoder_mut(),
+                        cur_buf.buffer(),
+                        mask_ref,
+                        h,
+                        w,
+                        4,
+                        0.5,
+                        true,
+                        keep_alive,
+                    ))
+                } else {
+                    None
+                };
+                let q_sky_ref = global_q_sky
+                    .or_else(|| q_sky_local.as_ref().map(|b| b.buffer()));
+                let tp_curves = ToneParams {
+                    w: w as u32,
+                    h: h as u32,
+                    has_mask: has_mask_u32,
+                    flags: u32::from(has_rgb_curve),
+                    lut_a_len: p.curve_rgb_lut.map_or(0, |l| l.len() as u32),
+                    ghs_luma_mode: 0,
+                    has_hue_lut: u32::from(has_hue_curve),
+                    has_luma_lut: u32::from(has_luma_curve),
+                    gnd_ev_mul: 1.0,
+                    gnd_sh: 0.0,
+                    gnd_bp: 0.0,
+                    contrast_starless: p.contrast_starless,
+                    contrast_global: p.contrast_global,
+                    use_q_pivot: u32::from(q_sky_ref.is_some()),
+                    _pad0: 0.0,
+                    _pad1: 0.0,
+                };
+                self.dispatch_tone(
+                    batch.encoder_mut(),
+                    &self.tone_curves_pipe,
+                    &tp_curves,
+                    cur_buf.buffer(),
+                    mask_ref,
+                    rgb_buf.as_ref().map_or(&self.dummy_ro_a, |b| b.buffer()),
+                    hue_buf.as_ref().map_or(&self.dummy_ro_a, |b| b.buffer()),
+                    lum_buf.as_ref().map_or(&self.dummy_ro_a, |b| b.buffer()),
+                    q_sky_ref.unwrap_or(&self.dummy_ro_b),
+                    next_buf.buffer(),
+                    w,
+                    h,
+                    "curves_and_contrast",
+                    keep_alive,
+                );
+                if let Some(b) = rgb_buf { keep_alive.push(b); }
+                if let Some(b) = hue_buf { keep_alive.push(b); }
+                if let Some(b) = lum_buf { keep_alive.push(b); }
+                if let Some(b) = q_sky_local { keep_alive.push(b); }
+                std::mem::swap(cur_buf, next_buf);
+                batch.submit_batch(2);
+            }
+            save_ckpt(batch, cur_buf, 1);
+        }
+
+        // Stage 2: Legacy Clarity + Orton + Star Diffusion
+        if start_stage <= 2 {
+            if p.clarity_strength.abs() > 1e-4 {
+                self.encode_clarity(
+                    batch.encoder_mut(),
+                    cur_buf.buffer(),
+                    next_buf.buffer(),
+                    h,
+                    w,
+                    p.clarity_strength,
+                    p.ref_min_dim,
+                    keep_alive,
+                );
+                std::mem::swap(cur_buf, next_buf);
+                batch.submit_batch(8);
+            }
+
+            if p.orton_strength > 1e-4 {
+                self.encode_orton(
+                    batch.encoder_mut(),
+                    cur_buf.buffer(),
+                    mask_ref,
+                    next_buf.buffer(),
+                    h,
+                    w,
+                    p,
+                    keep_alive,
+                );
+                std::mem::swap(cur_buf, next_buf);
+                batch.submit_batch(8);
+            }
+
+            if p.star_diff_strength > 1e-4 {
+                self.encode_star_diffusion(
+                    batch.encoder_mut(),
+                    cur_buf.buffer(),
+                    mask_ref,
+                    next_buf.buffer(),
+                    h,
+                    w,
+                    p,
+                    keep_alive,
+                );
+                std::mem::swap(cur_buf, next_buf);
+                batch.submit_batch(10);
+            }
+            save_ckpt(batch, cur_buf, 2);
+        }
+
+        // Stage 3: Final Detail (USM + Atrous Wavelets + Multi-scale log2Y Guided Clarity/Texture)
+        if p.sharp_amount > 1e-4 || p.sharp_mask_preview {
+            self.encode_usm(
+                batch.encoder_mut(),
+                cur_buf.buffer(),
+                mask_ref,
+                next_buf.buffer(),
+                h,
+                w,
+                p.sharp_amount,
+                p.sharp_radius,
+                p.sharp_masking,
+                p.sharp_detail,
+                p.sharp_scope,
+                p.sharp_mask_preview,
+                p.fit_scale,
+                global_q_edge,
+                keep_alive,
+            );
+            std::mem::swap(cur_buf, next_buf);
+            batch.submit_batch(8);
+        }
+
+        if !p.sharp_mask_preview && (p.atrous_structure.abs() > 1e-4 || p.atrous_bg > 1e-4) {
+            self.encode_atrous_wavelets(
+                batch.encoder_mut(),
+                cur_buf.buffer(),
+                mask_ref,
+                next_buf.buffer(),
+                h,
+                w,
+                p.atrous_structure,
+                p.atrous_bg,
+                global_ond_pedestal,
+                p.atrous_step_scale,
+                p.atrous_scope,
+                keep_alive,
+            );
+            std::mem::swap(cur_buf, next_buf);
+            batch.submit_batch(8);
+        }
+
+        if !p.sharp_mask_preview && (p.clarity_log.abs() >= 1e-4 || p.texture_log.abs() >= 1e-4) {
+            self.encode_guided_log_clarity_texture(
+                batch,
+                cur_buf.buffer(),
+                mask_ref,
+                next_buf.buffer(),
+                h,
+                w,
+                p.clarity_log,
+                p.texture_log,
+                p.clarity_log_scope,
+                p.fit_scale,
+                keep_alive,
+            );
+            std::mem::swap(cur_buf, next_buf);
+            batch.submit_batch(8);
+        }
+        Ok(())
+    }
+
     fn run_resident_chain_inner(
         &self,
         image_id: u64,
@@ -3404,307 +3784,37 @@ impl ComputeEngine {
         let mut next_buf = self.alloc_storage(full_bytes, rw_rgb, "chain_pong");
         let mut keep_alive: Vec<PooledBuffer> = Vec::new();
         let mask_ref = res.mask_buffer.as_ref().map(|b| b.buffer());
-        let has_mask_u32 = u32::from(mask_ref.is_some());
 
+        let sigs = compute_prefix_sigs(image_id, p);
+        let hit = self.prefix_cache.lock().unwrap().lookup_deepest(image_id, sigs);
         let mut batch = BatchSubmitter::new(self, "resident_chain", 8);
 
-        self.encode_proxy_fused(
-            batch.encoder_mut(),
+        let (_hit_guard, start_stage) = if let Some((hit_stage, ckpt_buf)) = hit {
+            batch
+                .encoder_mut()
+                .copy_buffer_to_buffer(ckpt_buf.buffer(), 0, cur_buf.buffer(), 0, full_bytes);
+            (Some(ckpt_buf), hit_stage + 1)
+        } else {
+            (None, 0u8)
+        };
+
+        self.encode_chain_stages(
+            &mut batch,
             res.buffer.buffer(),
             mask_ref,
-            cur_buf.buffer(),
+            &mut cur_buf,
+            &mut next_buf,
             h,
             w,
-            p.temp_val,
-            p.tint_val,
-            p.scnr_amount,
-            p.unpurple_amount,
-            p.sat_sky,
-            p.sat_gnd,
-            p.vibrance,
-            0.0,
-            0.20,
+            full_bytes,
+            p,
+            start_stage,
+            Some((image_id, sigs)),
             None,
-            0.0,
+            None,
+            None,
             &mut keep_alive,
-        );
-        batch.submit_batch(1);
-
-        if mask_ref.is_some()
-            && (p.gnd_ev.abs() > 1e-4 || p.gnd_sh > 1e-4 || p.gnd_bp.abs() > 1e-4)
-        {
-            let tp_gnd = ToneParams {
-                w: w as u32,
-                h: h as u32,
-                has_mask: 1,
-                flags: 0,
-                lut_a_len: 0,
-                ghs_luma_mode: 0,
-                has_hue_lut: 0,
-                has_luma_lut: 0,
-                gnd_ev_mul: 2.0f32.powf(p.gnd_ev),
-                gnd_sh: p.gnd_sh,
-                gnd_bp: p.gnd_bp,
-                contrast_starless: 0.0,
-                contrast_global: 0.0,
-                use_q_pivot: 0,
-                _pad0: 0.0,
-                _pad1: 0.0,
-            };
-            self.dispatch_tone(
-                batch.encoder_mut(),
-                &self.tone_gnd_pipe,
-                &tp_gnd,
-                cur_buf.buffer(),
-                mask_ref,
-                &self.dummy_ro_a,
-                &self.dummy_ro_a,
-                &self.dummy_ro_a,
-                &self.dummy_ro_b,
-                next_buf.buffer(),
-                w,
-                h,
-                "ground_tone",
-                &mut keep_alive,
-            );
-            std::mem::swap(&mut cur_buf, &mut next_buf);
-            batch.submit_batch(1);
-        }
-
-        if p.use_ghs {
-            if let Some(ghs) = p.ghs_lut {
-                let ghs_buf = self.upload_f32(ghs, BufferUsages::empty(), "ghs_lut")?;
-                let tp_ghs = ToneParams {
-                    w: w as u32,
-                    h: h as u32,
-                    has_mask: has_mask_u32,
-                    flags: 0,
-                    lut_a_len: ghs.len() as u32,
-                    ghs_luma_mode: u32::from(p.ghs_luma_mode),
-                    has_hue_lut: 0,
-                    has_luma_lut: 0,
-                    gnd_ev_mul: 1.0,
-                    gnd_sh: 0.0,
-                    gnd_bp: 0.0,
-                    contrast_starless: 0.0,
-                    contrast_global: 0.0,
-                    use_q_pivot: 0,
-                    _pad0: 0.0,
-                    _pad1: 0.0,
-                };
-                self.dispatch_tone(
-                    batch.encoder_mut(),
-                    &self.tone_ghs_pipe,
-                    &tp_ghs,
-                    cur_buf.buffer(),
-                    mask_ref,
-                    ghs_buf.buffer(),
-                    &self.dummy_ro_a,
-                    &self.dummy_ro_a,
-                    &self.dummy_ro_b,
-                    next_buf.buffer(),
-                    w,
-                    h,
-                    "ghs_stretch",
-                    &mut keep_alive,
-                );
-                keep_alive.push(ghs_buf);
-                std::mem::swap(&mut cur_buf, &mut next_buf);
-                batch.submit_batch(1);
-            }
-        } else {
-            self.encode_manual_stretch(
-                batch.encoder_mut(),
-                cur_buf.buffer(),
-                next_buf.buffer(),
-                h,
-                w,
-                p.black_point,
-                p.midtone,
-                p.highlight_protection,
-                &mut keep_alive,
-            );
-            std::mem::swap(&mut cur_buf, &mut next_buf);
-            batch.submit_batch(1);
-        }
-
-        let has_rgb_curve = p.curve_rgb_lut.map_or(false, |l| l.len() >= 2);
-        let has_hue_curve = p.curve_hue_lut.map_or(false, |l| l.len() == 256);
-        let has_luma_curve = p.curve_luma_lut.map_or(false, |l| l.len() == 256);
-        let has_c_starless = p.contrast_starless.abs() > 1e-4;
-        let has_c_global = p.contrast_global.abs() > 1e-4;
-        if has_rgb_curve || has_hue_curve || has_luma_curve || has_c_starless || has_c_global {
-            let rgb_buf = match p.curve_rgb_lut {
-                Some(l) if l.len() >= 2 => Some(self.upload_f32(l, BufferUsages::empty(), "curve_rgb")?),
-                _ => None,
-            };
-            let hue_buf = match p.curve_hue_lut {
-                Some(l) if l.len() == 256 => Some(self.upload_f32(l, BufferUsages::empty(), "curve_hue")?),
-                _ => None,
-            };
-            let lum_buf = match p.curve_luma_lut {
-                Some(l) if l.len() == 256 => Some(self.upload_f32(l, BufferUsages::empty(), "curve_lum")?),
-                _ => None,
-            };
-            let q_sky_buf = if has_c_starless {
-                Some(self.encode_quantile_hist(
-                    batch.encoder_mut(),
-                    cur_buf.buffer(),
-                    mask_ref,
-                    h,
-                    w,
-                    4,
-                    0.5,
-                    true,
-                    &mut keep_alive,
-                ))
-            } else {
-                None
-            };
-            let tp_curves = ToneParams {
-                w: w as u32,
-                h: h as u32,
-                has_mask: has_mask_u32,
-                flags: u32::from(has_rgb_curve),
-                lut_a_len: p.curve_rgb_lut.map_or(0, |l| l.len() as u32),
-                ghs_luma_mode: 0,
-                has_hue_lut: u32::from(has_hue_curve),
-                has_luma_lut: u32::from(has_luma_curve),
-                gnd_ev_mul: 1.0,
-                gnd_sh: 0.0,
-                gnd_bp: 0.0,
-                contrast_starless: p.contrast_starless,
-                contrast_global: p.contrast_global,
-                use_q_pivot: u32::from(q_sky_buf.is_some()),
-                _pad0: 0.0,
-                _pad1: 0.0,
-            };
-            self.dispatch_tone(
-                batch.encoder_mut(),
-                &self.tone_curves_pipe,
-                &tp_curves,
-                cur_buf.buffer(),
-                mask_ref,
-                rgb_buf.as_ref().map_or(&self.dummy_ro_a, |b| b.buffer()),
-                hue_buf.as_ref().map_or(&self.dummy_ro_a, |b| b.buffer()),
-                lum_buf.as_ref().map_or(&self.dummy_ro_a, |b| b.buffer()),
-                q_sky_buf.as_ref().map_or(&self.dummy_ro_b, |b| b.buffer()),
-                next_buf.buffer(),
-                w,
-                h,
-                "curves_and_contrast",
-                &mut keep_alive,
-            );
-            if let Some(b) = rgb_buf { keep_alive.push(b); }
-            if let Some(b) = hue_buf { keep_alive.push(b); }
-            if let Some(b) = lum_buf { keep_alive.push(b); }
-            if let Some(b) = q_sky_buf { keep_alive.push(b); }
-            std::mem::swap(&mut cur_buf, &mut next_buf);
-            batch.submit_batch(2);
-        }
-
-        if p.clarity_strength.abs() > 1e-4 {
-            self.encode_clarity(
-                batch.encoder_mut(),
-                cur_buf.buffer(),
-                next_buf.buffer(),
-                h,
-                w,
-                p.clarity_strength,
-                p.ref_min_dim,
-                &mut keep_alive,
-            );
-            std::mem::swap(&mut cur_buf, &mut next_buf);
-            batch.submit_batch(8);
-        }
-
-        if p.orton_strength > 1e-4 {
-            self.encode_orton(
-                batch.encoder_mut(),
-                cur_buf.buffer(),
-                mask_ref,
-                next_buf.buffer(),
-                h,
-                w,
-                p,
-                &mut keep_alive,
-            );
-            std::mem::swap(&mut cur_buf, &mut next_buf);
-            batch.submit_batch(8);
-        }
-
-        if p.star_diff_strength > 1e-4 {
-            self.encode_star_diffusion(
-                batch.encoder_mut(),
-                cur_buf.buffer(),
-                mask_ref,
-                next_buf.buffer(),
-                h,
-                w,
-                p,
-                &mut keep_alive,
-            );
-            std::mem::swap(&mut cur_buf, &mut next_buf);
-            batch.submit_batch(10);
-        }
-
-        if p.sharp_amount > 1e-4 || p.sharp_mask_preview {
-            self.encode_usm(
-                batch.encoder_mut(),
-                cur_buf.buffer(),
-                mask_ref,
-                next_buf.buffer(),
-                h,
-                w,
-                p.sharp_amount,
-                p.sharp_radius,
-                p.sharp_masking,
-                p.sharp_detail,
-                p.sharp_scope,
-                p.sharp_mask_preview,
-                p.fit_scale,
-                &mut keep_alive,
-            );
-            std::mem::swap(&mut cur_buf, &mut next_buf);
-            batch.submit_batch(8);
-        }
-
-        if !p.sharp_mask_preview && (p.atrous_structure.abs() > 1e-4 || p.atrous_bg > 1e-4) {
-            self.encode_atrous_wavelets(
-                batch.encoder_mut(),
-                cur_buf.buffer(),
-                mask_ref,
-                next_buf.buffer(),
-                h,
-                w,
-                p.atrous_structure,
-                p.atrous_bg,
-                None,
-                p.atrous_step_scale,
-                p.atrous_scope,
-                &mut keep_alive,
-            );
-            std::mem::swap(&mut cur_buf, &mut next_buf);
-            batch.submit_batch(8);
-        }
-
-        if !p.sharp_mask_preview && (p.clarity_log.abs() >= 1e-4 || p.texture_log.abs() >= 1e-4) {
-            self.encode_guided_log_clarity_texture(
-                &mut batch,
-                cur_buf.buffer(),
-                mask_ref,
-                next_buf.buffer(),
-                h,
-                w,
-                p.clarity_log,
-                p.texture_log,
-                p.clarity_log_scope,
-                p.fit_scale,
-                &mut keep_alive,
-            );
-            std::mem::swap(&mut cur_buf, &mut next_buf);
-            batch.submit_batch(8);
-        }
+        )?;
 
         let (out_h, out_w, preview_holder) = if let Some(max_d) = p.preview_max_dim {
             if h.max(w) > max_d && max_d >= 32 {
@@ -3739,6 +3849,335 @@ impl ComputeEngine {
         };
         let out_vec = self.readback_f32(final_buf, out_h * out_w * c)?;
         Ok((out_vec, out_h, out_w, c))
+    }
+
+    /// Executes the full GPU developer chain over arbitrarily large (60–120+ MP) images
+    /// using `Rgba32Float` paged surfaces + padded chunks (<=1024 px) and global proxy quantiles,
+    /// avoiding `max_storage_buffer_binding_size` limits and Windows TDR timeouts.
+    #[allow(clippy::too_many_arguments)]
+    pub fn run_chunked_chain(
+        &self,
+        src_rgb: &[f32],
+        sky_mask: Option<&[f32]>,
+        h: usize,
+        w: usize,
+        p: &ResidentChainParams<'_>,
+        chunk_size: usize,
+    ) -> Result<(Vec<f32>, PagingStats), String> {
+        self.with_error_scopes(|| self.run_chunked_chain_inner(src_rgb, sky_mask, h, w, p, chunk_size))
+    }
+
+    fn run_chunked_chain_inner(
+        &self,
+        src_rgb: &[f32],
+        sky_mask: Option<&[f32]>,
+        h: usize,
+        w: usize,
+        p: &ResidentChainParams<'_>,
+        chunk_size: usize,
+    ) -> Result<(Vec<f32>, PagingStats), String> {
+        let max_bind = self.ctx.limits.max_storage_buffer_binding_size as u64;
+        let max_chunk_by_bind = if max_bind < 64 * 1024 * 1024 { 512 } else { 1024 };
+        let eff_chunk = chunk_size.clamp(512, max_chunk_by_bind);
+        let pad = compute_chunk_pad_margin(p);
+        let rw_rgb = BufferUsages::STORAGE | BufferUsages::COPY_SRC | BufferUsages::COPY_DST;
+
+        // 1. Global statistics pass on <=1600px proxy so chunk borders share identical quantiles
+        let need_q_sky = p.contrast_starless.abs() > 1e-4;
+        let need_q_edge = (p.sharp_amount > 1e-4 || p.sharp_mask_preview) && p.sharp_masking > 1e-4;
+        let need_ond_ped = !p.sharp_mask_preview && p.atrous_bg > 1e-4;
+
+        let mut global_keep: Vec<PooledBuffer> = Vec::new();
+        let mut global_q_sky: Option<PooledBuffer> = None;
+        let mut global_q_edge: Option<PooledBuffer> = None;
+        let mut global_ond_pedestal: Option<f32> = None;
+
+        if need_q_sky || need_q_edge || need_ond_ped {
+            let (prgb, pmask, ph, pw) = downsample_for_global_proxy(src_rgb, sky_mask, h, w, 1600);
+            let p_bytes = (ph * pw * 3 * std::mem::size_of::<f32>()) as u64;
+            let p_src = self.upload_f32(&prgb, BufferUsages::COPY_SRC, "chunk_proxy_src")?;
+            let p_mask_buf = match pmask.as_deref() {
+                Some(m) => Some(self.upload_f32(m, BufferUsages::empty(), "chunk_proxy_mask")?),
+                None => None,
+            };
+            let p_mask_ref = p_mask_buf.as_ref().map(|b| b.buffer());
+            let mut p_cur = self.alloc_storage(p_bytes, rw_rgb, "chunk_proxy_ping");
+            let mut p_next = self.alloc_storage(p_bytes, rw_rgb, "chunk_proxy_pong");
+            let mut p_batch = BatchSubmitter::new(self, "chunk_global_stats", 8);
+
+            // Run Stage 0 + stretch to measure global sky median if needed
+            let mut p_proxy = ResidentChainParams {
+                temp_val: p.temp_val,
+                tint_val: p.tint_val,
+                scnr_amount: p.scnr_amount,
+                unpurple_amount: p.unpurple_amount,
+                sat_sky: p.sat_sky,
+                sat_gnd: p.sat_gnd,
+                vibrance: p.vibrance,
+                gnd_ev: p.gnd_ev,
+                gnd_sh: p.gnd_sh,
+                gnd_bp: p.gnd_bp,
+                use_ghs: p.use_ghs,
+                ghs_luma_mode: p.ghs_luma_mode,
+                ghs_lut: p.ghs_lut,
+                black_point: p.black_point,
+                midtone: p.midtone,
+                highlight_protection: p.highlight_protection,
+                curve_rgb_lut: None,
+                curve_hue_lut: None,
+                curve_luma_lut: None,
+                contrast_starless: 0.0,
+                contrast_global: 0.0,
+                clarity_strength: 0.0,
+                orton_strength: 0.0,
+                orton_radius: p.orton_radius,
+                orton_threshold: p.orton_threshold,
+                orton_tint: p.orton_tint,
+                orton_blend_mode: p.orton_blend_mode,
+                star_diff_strength: 0.0,
+                star_diff_radius: p.star_diff_radius,
+                star_diff_threshold: p.star_diff_threshold,
+                star_diff_color: p.star_diff_color,
+                star_diff_mode: p.star_diff_mode,
+                sharp_amount: 0.0,
+                sharp_radius: p.sharp_radius,
+                sharp_masking: 0.0,
+                sharp_detail: p.sharp_detail,
+                sharp_scope: p.sharp_scope,
+                sharp_mask_preview: false,
+                atrous_structure: 0.0,
+                atrous_bg: 0.0,
+                atrous_step_scale: 1,
+                atrous_scope: p.atrous_scope,
+                clarity_log: 0.0,
+                texture_log: 0.0,
+                clarity_log_scope: p.clarity_log_scope,
+                fit_scale: 1.0,
+                ref_min_dim: Some(ph.min(pw)),
+                preview_max_dim: None,
+            };
+
+            self.encode_chain_stages(
+                &mut p_batch,
+                p_src.buffer(),
+                p_mask_ref,
+                &mut p_cur,
+                &mut p_next,
+                ph,
+                pw,
+                p_bytes,
+                &p_proxy,
+                0,
+                None,
+                None,
+                None,
+                None,
+                &mut global_keep,
+            )?;
+
+            if need_q_sky {
+                global_q_sky = Some(self.encode_quantile_hist(
+                    p_batch.encoder_mut(),
+                    p_cur.buffer(),
+                    p_mask_ref,
+                    ph,
+                    pw,
+                    4,
+                    0.5,
+                    true,
+                    &mut global_keep,
+                ));
+            }
+
+            // Finish curves/contrast + Orton/StarDiff on proxy if needed for edge_p99 or ond_pedestal
+            if need_q_edge || need_ond_ped {
+                p_proxy.curve_rgb_lut = p.curve_rgb_lut;
+                p_proxy.curve_hue_lut = p.curve_hue_lut;
+                p_proxy.curve_luma_lut = p.curve_luma_lut;
+                p_proxy.contrast_starless = p.contrast_starless;
+                p_proxy.contrast_global = p.contrast_global;
+                p_proxy.clarity_strength = p.clarity_strength;
+                p_proxy.orton_strength = p.orton_strength;
+                p_proxy.star_diff_strength = p.star_diff_strength;
+                // Re-run stage 1+2 cleanly on proxy using global_q_sky
+                self.encode_chain_stages(
+                    &mut p_batch,
+                    p_src.buffer(),
+                    p_mask_ref,
+                    &mut p_cur,
+                    &mut p_next,
+                    ph,
+                    pw,
+                    p_bytes,
+                    &p_proxy,
+                    0,
+                    None,
+                    global_q_sky.as_ref().map(|b| b.buffer()),
+                    None,
+                    None,
+                    &mut global_keep,
+                )?;
+
+                if need_q_edge {
+                    let rw1 = BufferUsages::STORAGE | BufferUsages::COPY_SRC;
+                    let luma = self.alloc_storage((ph * pw * 4) as u64, rw1, "gstat_luma");
+                    let p_ext = Self::fx_params_base(pw, ph);
+                    self.dispatch_fx(
+                        p_batch.encoder_mut(),
+                        &self.fx_luma299_pipe,
+                        &p_ext,
+                        p_cur.buffer(),
+                        &self.dummy_ro_a,
+                        &self.dummy_ro_b,
+                        &self.dummy_ro_a,
+                        luma.buffer(),
+                        &self.dummy_rw,
+                        &self.dummy_rw,
+                        pw,
+                        ph,
+                        "gstat_luma299",
+                        &mut global_keep,
+                    );
+                    let mag_raw = self.alloc_storage((ph * pw * 4) as u64, rw1, "gstat_mag");
+                    let mut p_sob = Self::fx_params_base(pw, ph);
+                    p_sob.param0 = 1.0;
+                    self.dispatch_fx(
+                        p_batch.encoder_mut(),
+                        &self.fx_sobel_pipe,
+                        &p_sob,
+                        luma.buffer(),
+                        &self.dummy_ro_a,
+                        &self.dummy_ro_b,
+                        &self.dummy_ro_a,
+                        mag_raw.buffer(),
+                        &self.dummy_rw,
+                        &self.dummy_rw,
+                        pw,
+                        ph,
+                        "gstat_sobel",
+                        &mut global_keep,
+                    );
+                    let mag_s = self.alloc_storage((ph * pw * 4) as u64, rw1, "gstat_mags");
+                    self.encode_gauss_1ch(p_batch.encoder_mut(), mag_raw.buffer(), mag_s.buffer(), ph, pw, 0.8, None, &mut global_keep);
+                    global_q_edge = Some(self.encode_quantile_hist(
+                        p_batch.encoder_mut(),
+                        mag_s.buffer(),
+                        None,
+                        ph,
+                        pw,
+                        4,
+                        0.995,
+                        false,
+                        &mut global_keep,
+                    ));
+                    global_keep.push(luma);
+                    global_keep.push(mag_raw);
+                    global_keep.push(mag_s);
+                }
+            }
+
+            p_batch.finish();
+
+            if need_ond_ped {
+                let proxy_out = self.readback_f32(p_cur.buffer(), ph * pw * 3)?;
+                let mut sample = Vec::with_capacity((ph / 4 + 1) * (pw / 4 + 1));
+                for y in (0..ph).step_by(4) {
+                    for x in (0..pw).step_by(4) {
+                        let i = (y * pw + x) * 3;
+                        sample.push(
+                            (0.2126 * proxy_out[i] + 0.7152 * proxy_out[i + 1] + 0.0722 * proxy_out[i + 2])
+                                .clamp(0.0, 1.0),
+                        );
+                    }
+                }
+                if !sample.is_empty() {
+                    let k = (((sample.len() as f32) * 0.05).round() as usize).min(sample.len() - 1);
+                    sample.select_nth_unstable_by(k, |a, b| a.total_cmp(b));
+                    global_ond_pedestal = Some(sample[k]);
+                }
+            }
+
+            global_keep.push(p_src);
+            if let Some(m) = p_mask_buf {
+                global_keep.push(m);
+            }
+            global_keep.push(p_cur);
+            global_keep.push(p_next);
+        }
+
+        // 2. Paged Rgba32Float surface + chunked GPU dispatch
+        let pool_budget = self.pool.stats().budget_bytes;
+        let mut paged = PagedGpuSurface::new(
+            h,
+            w,
+            sky_mask.is_some(),
+            eff_chunk,
+            (pool_budget / 2).max(128 * 1024 * 1024),
+        );
+        let mut out_rgb = vec![0.0f32; h * w * 3];
+
+        let ny = (h + eff_chunk - 1) / eff_chunk;
+        let nx = (w + eff_chunk - 1) / eff_chunk;
+
+        for cy in 0..ny {
+            let iy1 = cy * eff_chunk;
+            let iy2 = (iy1 + eff_chunk).min(h);
+            let py1 = iy1.saturating_sub(pad);
+            let py2 = (iy2 + pad).min(h);
+            let ch = py2 - py1;
+            let oy1 = iy1 - py1;
+
+            for cx in 0..nx {
+                let ix1 = cx * eff_chunk;
+                let ix2 = (ix1 + eff_chunk).min(w);
+                let px1 = ix1.saturating_sub(pad);
+                let px2 = (ix2 + pad).min(w);
+                let cw = px2 - px1;
+                let ox1 = ix1 - px1;
+
+                // Maintain Rgba32Float VRAM page residency under unified LRU budget
+                paged.ensure_page_rgba32f(&self.ctx.device, &self.ctx.queue, src_rgb, sky_mask, cx, cy);
+
+                let (c_rgb, c_mask) = extract_padded_chunk(src_rgb, sky_mask, h, w, px1, py1, px2, py2);
+                let c_bytes = (ch * cw * 3 * std::mem::size_of::<f32>()) as u64;
+                let c_src = self.upload_f32(&c_rgb, BufferUsages::COPY_SRC, "chunk_src")?;
+                let c_mask_buf = match c_mask.as_deref() {
+                    Some(m) => Some(self.upload_f32(m, BufferUsages::empty(), "chunk_mask")?),
+                    None => None,
+                };
+                let mut cur_buf = self.alloc_storage(c_bytes, rw_rgb, "chunk_ping");
+                let mut next_buf = self.alloc_storage(c_bytes, rw_rgb, "chunk_pong");
+                let mut keep_alive: Vec<PooledBuffer> = Vec::new();
+
+                let mut batch = BatchSubmitter::new(self, "chunked_chain", 8);
+                self.encode_chain_stages(
+                    &mut batch,
+                    c_src.buffer(),
+                    c_mask_buf.as_ref().map(|b| b.buffer()),
+                    &mut cur_buf,
+                    &mut next_buf,
+                    ch,
+                    cw,
+                    c_bytes,
+                    p,
+                    0,
+                    None,
+                    global_q_sky.as_ref().map(|b| b.buffer()),
+                    global_q_edge.as_ref().map(|b| b.buffer()),
+                    global_ond_pedestal,
+                    &mut keep_alive,
+                )?;
+                batch.finish();
+
+                let chunk_out = self.readback_f32(cur_buf.buffer(), ch * cw * 3)?;
+                write_chunk_interior(&mut out_rgb, &chunk_out, w, cw, ix1, iy1, ix2, iy2, ox1, oy1);
+                self.ctx.device.poll(wgpu::Maintain::Poll);
+            }
+        }
+
+        let stats = paged.stats.clone();
+        paged.destroy_all();
+        Ok((out_rgb, stats))
     }
 }
 

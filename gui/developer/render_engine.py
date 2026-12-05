@@ -1398,7 +1398,8 @@ class RenderMixin:
             if sess is None:
                 return None
             max_bind = int(get_wgpu_info().get("max_storage_buffer_binding_size", 0))
-            if (img.shape[0] * img.shape[1] * 12) > max_bind:
+            need_chunked = (img.shape[0] * img.shape[1] * 12) > max_bind
+            if need_chunked and preview_max_dim is not None:
                 return None
 
             m_c = None
@@ -1412,14 +1413,15 @@ class RenderMixin:
                     m2 = m2.astype(np.float32) * (1.0 / 255.0)
                 m_c = np.ascontiguousarray(m2, dtype=np.float32)
 
-            res_key = (id(img), img.shape, id(sky_mask_2d), m_c.shape if m_c is not None else None)
-            if getattr(self, "_wgpu_resident_key", None) != res_key or getattr(self, "_wgpu_resident_id", None) is None:
-                old_id = getattr(self, "_wgpu_resident_id", None)
-                if old_id is not None:
-                    sess.release_image(old_id)
-                img_c = np.ascontiguousarray(img, dtype=np.float32)
-                self._wgpu_resident_id = sess.upload_rgb(img_c, m_c)
-                self._wgpu_resident_key = res_key
+            if not need_chunked:
+                res_key = (id(img), img.shape, id(sky_mask_2d), m_c.shape if m_c is not None else None)
+                if getattr(self, "_wgpu_resident_key", None) != res_key or getattr(self, "_wgpu_resident_id", None) is None:
+                    old_id = getattr(self, "_wgpu_resident_id", None)
+                    if old_id is not None:
+                        sess.release_image(old_id)
+                    img_c = np.ascontiguousarray(img, dtype=np.float32)
+                    self._wgpu_resident_id = sess.upload_rgb(img_c, m_c)
+                    self._wgpu_resident_key = res_key
 
             use_ghs = getattr(state, "stretch_mode", "mtf") == "ghs"
             ghs_lut = None
@@ -1468,8 +1470,7 @@ class RenderMixin:
                 else int(min(img.shape[:2]))
             )
             scope_idx = int(getattr(state, "sharp_scope_idx", 0))
-            return sess.run_developer_chain(
-                self._wgpu_resident_id,
+            chain_kwargs = dict(
                 temp_val=float(state.temp_val / 1000.0),
                 tint_val=float(state.tint_val / 1000.0),
                 scnr_amount=float(getattr(state, "scnr_green_val", 0) / 100.0),
@@ -1483,7 +1484,6 @@ class RenderMixin:
                 clarity_strength=0.0,
                 atrous_structure=float(getattr(state, "ond_est_val", 0)) / 100.0,
                 atrous_step_scale=int(step_scale),
-                preview_max_dim=preview_max_dim,
                 gnd_ev=float(getattr(state, "gnd_ev_val", 0)) / 100.0,
                 gnd_sh=float(getattr(state, "gnd_sh_val", 0)) / 100.0,
                 gnd_bp=-(float(getattr(state, "gnd_bp_val", 0)) / 1000.0),
@@ -1518,6 +1518,14 @@ class RenderMixin:
                 clarity_log_scope=int(scope_idx),
                 fit_scale=float(fit_scale),
                 ref_min_dim=ref_min_dim,
+            )
+            if need_chunked:
+                img_c = np.ascontiguousarray(img, dtype=np.float32)
+                return sess.run_chunked_developer_chain(img_c, m_c, **chain_kwargs)
+            return sess.run_developer_chain(
+                self._wgpu_resident_id,
+                preview_max_dim=preview_max_dim,
+                **chain_kwargs,
             )
         except Exception as gpu_err:
             from core.gpu_backend import disable_wgpu_runtime
