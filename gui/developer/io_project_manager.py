@@ -24,7 +24,7 @@ from core.mask_layers import MaskLayer, MASK_TYPE_GRADIENT_RADIAL, MASK_TYPE_IMA
 from gui.developer.developer_state import DeveloperState
 from gui.developer.pipeline import apply_developer_pipeline
 from gui.developer.pipeline_stages import process_starless_base_array
-from gui.developer.async_worker import CallableTaskWorker
+from gui.developer.async_worker import CallableTaskWorker, run_callable_task_modal
 
 
 def _execute_export_job(job: Dict[str, Any], emit_progress) -> tuple[str, str, List[str]]:
@@ -50,7 +50,7 @@ def _execute_export_job(job: Dict[str, Any], emit_progress) -> tuple[str, str, L
         elif float(m_clean0.max()) > 1.05:
             m_clean0 = m_clean0 / 255.0
         m_f0 = cv2.resize(m_clean0, (w_full, h_full), interpolation=cv2.INTER_LINEAR) if m_clean0.shape[:2] != (h_full, w_full) else m_clean0
-        raw_mask_3d = np.ascontiguousarray(np.repeat(m_f0[..., np.newaxis], 3, axis=2), dtype=np.float32)
+        raw_mask_3d = np.ascontiguousarray(m_f0, dtype=np.float32)
 
     view_mode = job["view_layer_mode"]
     if sl_img is None or st_img is None:
@@ -89,7 +89,7 @@ def _execute_export_job(job: Dict[str, Any], emit_progress) -> tuple[str, str, L
         if ksize % 2 == 0:
             ksize += 1
         sm = cv2.GaussianBlur(clean_m, (ksize, ksize), sigmaX=ksize / 3.0)
-        full_mask = np.ascontiguousarray(np.repeat(sm[..., np.newaxis], 3, axis=2), dtype=np.float32)
+        full_mask = np.ascontiguousarray(sm, dtype=np.float32)
 
     emit_progress(18, "Renderizando compuesto base...")
 
@@ -311,6 +311,7 @@ class ProjectIOMixin:
         geometry_corrected: bool = False,
         lens_profile_name: str = "",
         auto_stretch: bool = True,
+        preloaded_raw: Optional[tuple] = None,
     ):
         if getattr(self, "_is_saving_project", False):
             return
@@ -382,27 +383,32 @@ class ProjectIOMixin:
         self.slider_ond_bg.setEnabled(False)
         
         try:
-            from core.config_manager import get_config_val
-            from core.icc_manager import (
-                extract_icc_profile,
-                identify_colorspace_from_icc,
-                normalize_colorspace_name
-            )
-            configured_cs = normalize_colorspace_name(get_config_val("icc_profile", "srgb"))
-            embedded_icc = extract_icc_profile(filepath) if filepath.lower().endswith(('.tif', '.tiff')) else None
-            if embedded_icc:
-                self.current_color_space = identify_colorspace_from_icc(embedded_icc)
+            if preloaded_raw is not None:
+                raw_clip, cs_loaded = preloaded_raw
+                self.current_color_space = cs_loaded
+                self.image_32bit = raw_clip
             else:
-                self.current_color_space = configured_cs
+                from core.config_manager import get_config_val
+                from core.icc_manager import (
+                    extract_icc_profile,
+                    identify_colorspace_from_icc,
+                    normalize_colorspace_name
+                )
+                configured_cs = normalize_colorspace_name(get_config_val("icc_profile", "srgb"))
+                embedded_icc = extract_icc_profile(filepath) if filepath.lower().endswith(('.tif', '.tiff')) else None
+                if embedded_icc:
+                    self.current_color_space = identify_colorspace_from_icc(embedded_icc)
+                else:
+                    self.current_color_space = configured_cs
 
-            raw_img = load_image_as_float32(filepath, color_space=self.current_color_space)
-            
-            # Saneamiento preventivo de NaNs e infinitos
-            if np.isnan(raw_img).any() or np.isinf(raw_img).any():
-                self.log_message("[AVISO] La imagen contenía píxeles indefinidos (NaN/Inf). Han sido saneados automáticamente.")
-                raw_img = np.nan_to_num(raw_img, nan=0.0, posinf=1.0, neginf=0.0)
+                raw_img = load_image_as_float32(filepath, color_space=self.current_color_space)
 
-            self.image_32bit = np.clip(raw_img, 0.0, 1.0).astype(np.float32)
+                # Saneamiento preventivo de NaNs e infinitos
+                if np.isnan(raw_img).any() or np.isinf(raw_img).any():
+                    self.log_message("[AVISO] La imagen contenía píxeles indefinidos (NaN/Inf). Han sido saneados automáticamente.")
+                    raw_img = np.nan_to_num(raw_img, nan=0.0, posinf=1.0, neginf=0.0)
+
+                self.image_32bit = np.clip(raw_img, 0.0, 1.0).astype(np.float32)
             self.canvas.set_native_image_size((self.image_32bit.shape[1], self.image_32bit.shape[0]))
 
             is_loading = getattr(self, '_is_loading_project', False)
@@ -1006,7 +1012,7 @@ class ProjectIOMixin:
                 if ksize % 2 == 0:
                     ksize += 1
                 sm = cv2.GaussianBlur(clean_m, (ksize, ksize), sigmaX=ksize / 3.0)
-                full_mask = np.ascontiguousarray(np.repeat(sm[..., np.newaxis], 3, axis=2), dtype=np.float32)
+                full_mask = np.ascontiguousarray(sm, dtype=np.float32)
 
             if sl_img_snap is not None and st_img_snap is not None:
                 if view_mode_snap == 2:
@@ -1171,44 +1177,19 @@ class ProjectIOMixin:
                     progress_callback=emit_progress,
                 ))
 
-            loop = QEventLoop(self)
-            done_box = {"done": False, "ok": False, "err": None}
-            worker = CallableTaskWorker(_save_job, pass_progress=True, parent=self)
-            self._save_worker = worker
-
             def _on_prog(pct: int, msg: str):
                 self.set_canvas_progress(pct, msg)
                 self.log_message(f"[PROYECTO] {msg}")
 
-            def _on_ok(res):
-                done_box["ok"] = bool(res)
-                done_box["done"] = True
-                loop.quit()
+            ok = bool(run_callable_task_modal(
+                self,
+                _save_job,
+                pass_progress=True,
+                on_progress=_on_prog,
+                worker_holder=(self, "_save_worker"),
+            ))
 
-            def _on_err(err_msg: str):
-                done_box["err"] = err_msg
-                done_box["done"] = True
-                loop.quit()
-
-            def _on_thread_end():
-                done_box["done"] = True
-                loop.quit()
-
-            worker.progress_changed.connect(_on_prog)
-            worker.finished_success.connect(_on_ok)
-            worker.error_occurred.connect(_on_err)
-            worker.finished.connect(_on_thread_end)
-            worker.start()
-
-            if not done_box["done"]:
-                loop.exec()
-            worker.wait(2000)
-            self._save_worker = None
-
-            if done_box["err"] is not None:
-                raise RuntimeError(done_box["err"])
-
-            if done_box["ok"]:
+            if ok:
                 self.current_project_path = os.path.abspath(filepath)
                 self._is_dirty = False
                 self._update_project_ui_status()
@@ -1253,33 +1234,57 @@ class ProjectIOMixin:
             self.load_project(filepath)
 
     def load_project(self, filepath: str) -> bool:
-        """Carga una sesión completa de desarrollo desde un archivo .devloom con barra de progreso."""
-        if getattr(self, "_is_saving_project", False):
+        """Carga una sesión completa de desarrollo desde un archivo .devloom en hilo secundario con progreso."""
+        if getattr(self, "_is_saving_project", False) or getattr(self, "_is_loading_project", False):
             return False
         from core.project_io import load_devloom_project, resolve_source_image_path
         self._is_loading_project = True
         progress = None
+        cancel_flag = [False]
         try:
             self.setCursor(Qt.WaitCursor)
             self.log_message(f"--- Abriendo proyecto: {os.path.basename(filepath)} ---")
 
-            progress = QProgressDialog("Abriendo proyecto...", None, 0, 100, self)
+            progress = QProgressDialog("Abriendo proyecto...", "Cancelar", 0, 100, self)
             progress.setWindowTitle("Cargar Proyecto AstroLoom")
             progress.setWindowModality(Qt.WindowModal)
             progress.setMinimumDuration(0)
-            progress.setCancelButton(None)
+            progress.setAutoReset(False)
+            progress.setAutoClose(False)
             progress.setValue(5)
+
+            def _on_cancel():
+                cancel_flag[0] = True
+                w = getattr(self, "_load_worker", None)
+                if w is not None:
+                    w.cancel()
+
+            progress.canceled.connect(_on_cancel)
             progress.show()
-            QCoreApplication.processEvents()
 
             def on_progress(pct: int, msg: str):
-                if progress:
+                if progress and not cancel_flag[0] and not progress.wasCanceled():
                     progress.setValue(pct)
                     progress.setLabelText(msg)
                 self.log_message(f"[PROYECTO] {msg}")
-                QCoreApplication.processEvents()
 
-            proj_data = load_devloom_project(filepath, progress_callback=on_progress)
+            def _load_devloom_job(worker, emit_prog):
+                data = load_devloom_project(filepath, progress_callback=emit_prog)
+                if worker.is_cancelled():
+                    raise InterruptedError("Carga de proyecto cancelada.")
+                return data
+
+            proj_data = run_callable_task_modal(
+                self,
+                _load_devloom_job,
+                pass_progress=True,
+                pass_worker=True,
+                on_progress=on_progress,
+                worker_holder=(self, "_load_worker"),
+            )
+            if cancel_flag[0] or (progress is not None and progress.wasCanceled()):
+                raise InterruptedError("Carga de proyecto cancelada.")
+
             source_info = proj_data.get("source_image", {})
             img_filename = source_info.get("filename") or "desconocida"
 
@@ -1322,10 +1327,48 @@ class ProjectIOMixin:
                     progress.show()
                 self.setCursor(Qt.WaitCursor)
 
-            # 2. Cargar imagen base para inicializar canvas, ICC y proxies
+            # 2. Cargar imagen base en segundo plano (ICC + FITS/TIFF/RAW) para no congelar UI
             on_progress(45, f"Cargando imagen en memoria ({img_filename})...")
+
+            def _load_base_job(worker):
+                from core.icc_manager import (
+                    extract_icc_profile,
+                    identify_colorspace_from_icc,
+                    normalize_colorspace_name,
+                )
+                configured_cs = normalize_colorspace_name(get_config_val("icc_profile", "srgb"))
+                embedded_icc = (
+                    extract_icc_profile(resolved_img_path)
+                    if resolved_img_path.lower().endswith((".tif", ".tiff"))
+                    else None
+                )
+                cs_loaded = identify_colorspace_from_icc(embedded_icc) if embedded_icc else configured_cs
+                raw_img = load_image_as_float32(resolved_img_path, color_space=cs_loaded)
+                if worker.is_cancelled():
+                    raise InterruptedError("Carga de proyecto cancelada.")
+                had_nan = bool(np.isnan(raw_img).any() or np.isinf(raw_img).any())
+                if had_nan:
+                    raw_img = np.nan_to_num(raw_img, nan=0.0, posinf=1.0, neginf=0.0)
+                raw_clip = np.clip(raw_img, 0.0, 1.0).astype(np.float32)
+                return raw_clip, cs_loaded, had_nan
+
+            raw_clip, cs_loaded, had_nan = run_callable_task_modal(
+                self,
+                _load_base_job,
+                pass_worker=True,
+                worker_holder=(self, "_load_worker"),
+            )
+            if cancel_flag[0] or (progress is not None and progress.wasCanceled()):
+                raise InterruptedError("Carga de proyecto cancelada.")
+            if had_nan:
+                self.log_message("[AVISO] La imagen contenía píxeles indefinidos (NaN/Inf). Han sido saneados automáticamente.")
+
             master_mask = proj_data.get("master_sky_mask")
-            self.load_image_direct(resolved_img_path, mask=master_mask)
+            self.load_image_direct(
+                resolved_img_path,
+                mask=master_mask,
+                preloaded_raw=(raw_clip, cs_loaded),
+            )
 
             # Restaurar base recortada previa si existía en el contenedor
             cropped_base = proj_data.get("cropped_base_image")
@@ -1426,12 +1469,17 @@ class ProjectIOMixin:
             self.log_message(f"✓ Proyecto cargado con éxito: {os.path.basename(filepath)}")
             return True
 
+        except InterruptedError:
+            self.log_message("[AVISO] Carga de proyecto cancelada por el usuario.")
+            return False
         except Exception as e:
             self.log_message(f"[ERROR] Error al cargar proyecto: {e}")
             QMessageBox.critical(self, "Error al cargar proyecto", f"No se pudo cargar el archivo:\n{e}")
             return False
         finally:
             self._is_loading_project = False
+            self._load_worker = None
             if progress:
                 progress.close()
+                progress.deleteLater()
             self.unsetCursor()

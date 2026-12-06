@@ -6,21 +6,35 @@ echo [1/4] Verificando entorno virtual...
 if not exist ".venv\Scripts\activate.bat" (
     echo Creando entorno virtual .venv...
     python -m venv .venv
+    if errorlevel 1 goto :error
 )
 call .venv\Scripts\activate.bat
+if errorlevel 1 goto :error
 
 echo [2/4] Instalando dependencias...
 python -m pip install --upgrade pip
+if errorlevel 1 goto :error
 pip install -r requirements.txt maturin pyinstaller
+if errorlevel 1 goto :error
 
 echo [3/4] Compilando motor Rust (astroloom_rs)...
-cd astroloom_rs
+pushd astroloom_rs
 maturin develop --release
-cd ..
+set "BUILD_ERR=%ERRORLEVEL%"
+popd
+if not "%BUILD_ERR%"=="0" goto :error
 
 echo [4/4] Empaquetando AstroLoom con PyInstaller...
 pyinstaller --clean Astroloom.spec
+if errorlevel 1 goto :error
 
 echo.
-echo Compilacion completada. Ejecutable disponible en dist/AstroLoom.exe
+echo Compilacion completada. Ejecutable disponible en dist\AstroLoom\AstroLoom.exe
 pause
+exit /b 0
+
+:error
+echo.
+echo [ERROR] La compilacion fallo. Revisa los mensajes anteriores.
+pause
+exit /b 1

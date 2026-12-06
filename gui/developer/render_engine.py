@@ -130,16 +130,8 @@ class RenderMixin:
         self._cache_ms_graded_key = None
         self._cache_ms_graded_img = None
         self._cache_ms_graded_sig = None
-        self._cache_ms_spatial_key = None
-        self._cache_ms_spatial_img = None
-        self._cache_ms_stars_key = None
-        self._cache_ms_stars_img = None
-        self._cache_pre_layers_key = None
-        self._cache_pre_layers_stretched = None
-        self._cache_pre_layers_stars = None
         self._cached_base_stretched = None
         self._cached_stars_stretched = None
-        self._cached_sky_mask = None
         self._cached_rendered_image = None
         self._last_rendered_preview = None
         self._fit_view_pixmap = None
@@ -220,7 +212,7 @@ class RenderMixin:
             if ksize % 2 == 0: 
                 ksize += 1
             sm = cv2.GaussianBlur(m_small, (ksize, ksize), sigmaX=ksize / 3.0)
-            self.proxy_mask = np.ascontiguousarray(np.repeat(sm[..., np.newaxis], 3, axis=2), dtype=np.float32)
+            self.proxy_mask = np.ascontiguousarray(sm, dtype=np.float32)
 
             # Máscara nivel Draft (Level 2)
             dh, dw = self.draft_proxy.shape[:2]
@@ -229,7 +221,7 @@ class RenderMixin:
             if ksize_d % 2 == 0:
                 ksize_d += 1
             sm_d = cv2.GaussianBlur(m_draft, (ksize_d, ksize_d), sigmaX=ksize_d / 3.0)
-            self.draft_mask = np.ascontiguousarray(np.repeat(sm_d[..., np.newaxis], 3, axis=2), dtype=np.float32)
+            self.draft_mask = np.ascontiguousarray(sm_d, dtype=np.float32)
         else:
             self.proxy_mask = None
             self.draft_mask = None
@@ -373,7 +365,7 @@ class RenderMixin:
                 elif m_clean.max() > 1.05:
                     m_clean = m_clean / 255.0
                 m_f = cv2.resize(m_clean, (w_f, h_f), interpolation=cv2.INTER_LINEAR) if m_clean.shape[:2] != (h_f, w_f) else m_clean
-                mask_3d = np.ascontiguousarray(np.repeat(m_f[..., np.newaxis], 3, axis=2), dtype=np.float32)
+                mask_3d = np.ascontiguousarray(m_f, dtype=np.float32)
             crop_active = False
             self._zoom_crop_rect = None
         elif self.is_zoomed_100 and self.image_32bit is not None:
@@ -463,8 +455,7 @@ class RenderMixin:
                         m_sub = (m_sub / 255.0).astype(np.float32) if m_sub.dtype == np.uint8 else m_sub.astype(np.float32)
                     elif float(m_sub.max()) > 1.05:
                         m_sub = m_sub / 255.0
-                    m_sub = np.ascontiguousarray(m_sub, dtype=np.float32)
-                    mask_3d = np.ascontiguousarray(np.repeat(m_sub[..., np.newaxis], 3, axis=2), dtype=np.float32)
+                    mask_3d = np.ascontiguousarray(m_sub, dtype=np.float32)
                 else:
                     mask_3d = None
                 self._zoom_crop_cache = (zc_key, (base, starless, stars, mask_3d))
@@ -500,13 +491,13 @@ class RenderMixin:
         if stars is not None and stars.shape[:2] != (bh, bw):
             stars = cv2.resize(stars, (bw, bh), interpolation=cv2.INTER_AREA)
         if mask_3d is not None:
+            if mask_3d.ndim == 3:
+                mask_3d = mask_3d[..., 0]
             if mask_3d.shape[:2] != (bh, bw):
-                mask_3d = cv2.resize(mask_3d, (bw, bh), interpolation=cv2.INTER_LINEAR)
-            if base.ndim == 3:
-                if mask_3d.ndim == 2:
-                    mask_3d = np.repeat(mask_3d[..., np.newaxis], 3, axis=2)
-                elif mask_3d.ndim == 3 and mask_3d.shape[2] == 1:
-                    mask_3d = np.repeat(mask_3d, 3, axis=2)
+                mask_3d = np.ascontiguousarray(
+                    cv2.resize(mask_3d, (bw, bh), interpolation=cv2.INTER_LINEAR),
+                    dtype=np.float32,
+                )
 
         return base, starless, stars, mask_3d, crop_active
 
@@ -674,7 +665,6 @@ class RenderMixin:
         if not is_zoomed:
             self._cached_base_stretched = out_spt
             self._cached_stars_stretched = out_stars
-            self._cached_sky_mask = precomputed_mask
             self._cached_rendered_image = final_img
 
     def _put_preview_buffer_cache(
@@ -2212,7 +2202,7 @@ class RenderMixin:
                     if float(m_sub.max()) > 1.05:
                         m_sub = m_sub * (1.0 / 255.0)
                     m_rs = cv2.resize(m_sub, (dw, dh), interpolation=cv2.INTER_AREA)
-                    mask_d = np.ascontiguousarray(np.repeat(m_rs[..., np.newaxis], 3, axis=2), dtype=np.float32)
+                    mask_d = np.ascontiguousarray(m_rs, dtype=np.float32)
 
             self._zoom_draft_crop_cache = (dc_key, (base_d, starless_d, stars_d, mask_d))
 

@@ -337,3 +337,147 @@ def test_subtask_1d_save_project_and_raster_horizon_off_ui_thread(qapp, tmp_path
     tab.close()
     tab.deleteLater()
     qapp.processEvents()
+
+
+def test_c3_masks_stay_2d_without_3ch_expansion(qapp):
+    """Verifica C3: proxy_mask, draft_mask, _select_base_inputs y process_starless_base_array operan en 2D."""
+    from gui.tab_developer import DeveloperTab
+    from gui.developer.pipeline_stages import process_starless_base_array
+
+    tab = DeveloperTab()
+    h, w = 96, 128
+    rng = np.random.default_rng(19)
+    tab.image_32bit = rng.uniform(0.05, 0.4, (h, w, 3)).astype(np.float32)
+    tab.image_starless = rng.uniform(0.05, 0.3, (h, w, 3)).astype(np.float32)
+    tab.image_stars = rng.uniform(0.0, 0.15, (h, w, 3)).astype(np.float32)
+    tab.current_mask = rng.uniform(0.0, 1.0, (h, w)).astype(np.float32)
+    tab._generate_preview_proxy()
+
+    assert tab.proxy_mask is not None and tab.proxy_mask.ndim == 2
+    assert tab.draft_mask is not None and tab.draft_mask.ndim == 2
+
+    _, _, _, exp_mask, _ = tab._select_base_inputs(for_export=True)
+    assert exp_mask is not None and exp_mask.shape == (h, w)
+
+    tab.is_zoomed_100 = True
+    _, _, _, zoom_mask, _ = tab._select_base_inputs(for_export=False)
+    assert zoom_mask is not None and zoom_mask.ndim == 2
+
+    proc_sl, _, _ = process_starless_base_array(
+        tab.image_starless,
+        exp_mask,
+        denoise_strength=0.2,
+        texture_clarity_starless_val=0.2,
+        dehaze_starless_val=0.1,
+        orton_strength=0.1,
+        full_shape=(h, w),
+    )
+    assert proc_sl is not None and proc_sl.shape == (h, w, 3)
+    assert not hasattr(tab, "_cached_sky_mask")
+    assert not hasattr(tab, "_cache_ms_spatial_img")
+    assert not hasattr(tab, "_cache_pre_layers_stretched")
+
+    tab.close()
+    tab.deleteLater()
+    qapp.processEvents()
+
+
+def test_c1_load_project_and_astro_reveal_run_off_ui_thread(qapp, tmp_path):
+    """Verifica C1: load_project y start_astro_reveal ejecutan cargas/cálculo pesado en CallableTaskWorker."""
+    import tifffile
+    import core.project_io as project_io_mod
+    import gui.developer.io_project_manager as iopm
+    import gui.developer.ai_workers_controller as awc
+    from gui.tab_developer import DeveloperTab
+
+    tab = DeveloperTab()
+    img_path = str(tmp_path / "c1_base.tif")
+    proj_path = str(tmp_path / "c1_proj.devloom")
+    img = np.full((64, 64, 3), 0.15, dtype=np.float32)
+    img[:32, :, :] = 0.04
+    tifffile.imwrite(img_path, (img * 65535.0).astype(np.uint16))
+
+    tab.load_image_direct(img_path, auto_stretch=False)
+    assert tab._do_save_project(proj_path) is True
+
+    main_tid = threading.get_ident()
+    load_proj_tids = []
+    load_img_tids = []
+    orig_load_proj = project_io_mod.load_devloom_project
+    orig_load_img = iopm.load_image_as_float32
+
+    def _spy_load_proj(*args, **kwargs):
+        load_proj_tids.append(threading.get_ident())
+        return orig_load_proj(*args, **kwargs)
+
+    def _spy_load_img(*args, **kwargs):
+        load_img_tids.append(threading.get_ident())
+        return orig_load_img(*args, **kwargs)
+
+    with patch("core.project_io.load_devloom_project", side_effect=_spy_load_proj), \
+         patch("gui.developer.io_project_manager.load_image_as_float32", side_effect=_spy_load_img):
+        ok = tab.load_project(proj_path)
+
+    assert ok is True
+    assert len(load_proj_tids) == 1 and load_proj_tids[0] != main_tid
+    assert len(load_img_tids) == 1 and load_img_tids[0] != main_tid
+    assert tab._is_loading_project is False
+    assert tab.image_32bit is not None and tab.image_32bit.shape == (64, 64, 3)
+
+    reveal_tids = []
+    orig_detect = awc.auto_detect_sky_mask
+
+    def _spy_detect(arr, **kwargs):
+        reveal_tids.append(threading.get_ident())
+        m = np.zeros(arr.shape[:2], dtype=np.float32)
+        m[:32, :] = 1.0
+        return m, "MockReveal"
+
+    tab.current_mask = None
+    with patch("gui.developer.ai_workers_controller.auto_detect_sky_mask", side_effect=_spy_detect):
+        tab.start_astro_reveal()
+
+    assert len(reveal_tids) == 1 and reveal_tids[0] != main_tid
+    assert tab._is_running_astro_reveal is False
+    assert tab.current_mask is not None
+    assert -1.0 <= tab.temp_val <= 1.0
+
+    tab.close()
+    tab.deleteLater()
+    qapp.processEvents()
+
+
+def test_c1_apply_crop_runs_off_ui_thread_and_preserves_undo(qapp):
+    """Verifica C1: _apply_crop ejecuta rotaciones/recortes Lanczos4 fuera del hilo UI."""
+    import cv2
+    from PySide6.QtCore import QRectF
+    from gui.tab_developer import DeveloperTab
+
+    tab = DeveloperTab()
+    tab.image_32bit = np.full((96, 96, 3), 0.35, dtype=np.float32)
+    tab.current_mask = np.ones((96, 96), dtype=np.float32)
+    tab._generate_preview_proxy()
+    tab.canvas.crop_rect_norm = QRectF(0.0, 0.25, 1.0, 0.5)
+    tab.canvas.crop_angle = 1.5
+
+    main_tid = threading.get_ident()
+    warp_tids = []
+    orig_warp = cv2.warpAffine
+
+    def _spy_warp(*args, **kwargs):
+        warp_tids.append(threading.get_ident())
+        return orig_warp(*args, **kwargs)
+
+    with patch("cv2.warpAffine", side_effect=_spy_warp):
+        tab._apply_crop()
+
+    assert len(warp_tids) >= 2 and all(t != main_tid for t in warp_tids)
+    assert tab._is_cropping is False
+    assert tab.image_32bit.shape == (48, 96, 3)
+
+    tab.undo()
+    assert tab.image_32bit.shape == (96, 96, 3)
+
+    tab.close()
+    tab.deleteLater()
+    qapp.processEvents()

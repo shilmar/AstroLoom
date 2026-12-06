@@ -331,14 +331,6 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
         self._cache_ms_stretch_img: Optional[np.ndarray] = None
         self._cache_ms_graded_key: Optional[tuple] = None
         self._cache_ms_graded_img: Optional[np.ndarray] = None
-        self._cache_ms_spatial_key: Optional[tuple] = None
-        self._cache_ms_spatial_img: Optional[np.ndarray] = None
-        self._cache_ms_stars_key: Optional[tuple] = None
-        self._cache_ms_stars_img: Optional[np.ndarray] = None
-
-        self._cache_pre_layers_key: Optional[tuple] = None
-        self._cache_pre_layers_stretched: Optional[np.ndarray] = None
-        self._cache_pre_layers_stars: Optional[np.ndarray] = None
         self._is_scrubbing_heavy_slider: bool = False
         self._is_scrubbing_lut_slider: bool = False
         self._is_scrubbing_layer_slider: bool = False

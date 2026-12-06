@@ -487,7 +487,8 @@ def _process_starless_tile(
         return starless
 
     proc = starless.copy()
-    m2 = mask_3d[..., 0] if mask_3d is not None else None
+    m2 = (mask_3d[..., 0] if mask_3d.ndim == 3 else mask_3d) if mask_3d is not None else None
+    m_b = m2[..., np.newaxis] if m2 is not None else None
     gstats = ctx.global_stats
     ref_dim = int(gstats["ref_min_dim"]) if "ref_min_dim" in gstats else None
 
@@ -511,7 +512,7 @@ def _process_starless_tile(
                 is_draft=False,
                 is_full_res=True,
             )
-        proc = (denoised * mask_3d) + (proc * (1.0 - mask_3d)) if mask_3d is not None else denoised
+        proc = (denoised * m_b) + (proc * (1.0 - m_b)) if m_b is not None else denoised
 
     # 2. Texture Clarity & Dehaze (with global airlight for zero tile seams)
     from gui.developer.pipeline_stages import compute_scale_vs_fit
@@ -521,7 +522,7 @@ def _process_starless_tile(
         from core.sharpening import apply_texture_clarity
 
         t_clarified = apply_texture_clarity(proc, strength=tex_clarity_v, fit_scale=tile_fit_scale)
-        proc = (t_clarified * mask_3d) + (proc * (1.0 - mask_3d)) if mask_3d is not None else t_clarified
+        proc = (t_clarified * m_b) + (proc * (1.0 - m_b)) if m_b is not None else t_clarified
 
     if abs(dehaze_v) > 1e-4:
         dehazed = apply_dehaze(
@@ -530,7 +531,7 @@ def _process_starless_tile(
             ref_min_dim=ref_dim,
             global_airlight_p95=gstats.get("airlight_p95"),
         )
-        proc = (dehazed * mask_3d) + (proc * (1.0 - mask_3d)) if mask_3d is not None else dehazed
+        proc = (dehazed * m_b) + (proc * (1.0 - m_b)) if m_b is not None else dehazed
 
     # 3. Multiscale wavelets
     if abs(ond_est) > 1e-4 or ond_bg > 1e-4:
@@ -782,7 +783,7 @@ def render_single_tile(
         if m_sub is not None:
             if float(m_sub.max()) > 1.05:
                 m_sub = m_sub * (1.0 / 255.0)
-            mask_3d = np.ascontiguousarray(np.repeat(m_sub[..., np.newaxis], 3, axis=2), dtype=np.float32)
+            mask_3d = np.ascontiguousarray(m_sub, dtype=np.float32)
 
     if abort_flag and abort_flag():
         return None

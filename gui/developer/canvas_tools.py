@@ -23,7 +23,7 @@ from gui.theme import (
 from gui.widgets.viewer_toolbar import CanvasFooterBar
 from gui.widgets.precision_slider import PrecisionSliderRow
 from gui.developer.panels.panel_crop import CropToolbar
-from gui.developer.async_worker import CallableTaskWorker
+from gui.developer.async_worker import CallableTaskWorker, run_callable_task_modal
 from core.log_hub import log_hub
 from core.i18n import tr
 from core.config_manager import load_config
@@ -417,9 +417,11 @@ class CanvasToolsMixin:
         self.log_message("Recorte cancelado.")
 
     def _apply_crop(self) -> None:
-        """Aplica permanentemente el recorte y la nivelación a la imagen en memoria con Undo/Redo."""
+        """Aplica permanentemente el recorte y la nivelación en hilo secundario con progreso y Undo/Redo."""
         if self.image_32bit is None:
             self.btn_crop.setChecked(False)
+            return
+        if getattr(self, "_is_cropping", False):
             return
 
         orig_h, orig_w = self.image_32bit.shape[:2]
@@ -427,144 +429,265 @@ class CanvasToolsMixin:
         norm = self.canvas.crop_rect_norm
 
         no_angle = abs(angle) < 1e-3
-        full_frame = (norm.x() <= 0.002 and norm.y() <= 0.002 and 
+        full_frame = (norm.x() <= 0.002 and norm.y() <= 0.002 and
                       norm.width() >= 0.996 and norm.height() >= 0.996)
         if no_angle and full_frame:
             self.log_message("El marco abarca el 100% de la toma sin rotación. Sin cambios.")
             self.btn_crop.setChecked(False)
             return
 
-        # Registrar estado previo en la pila de deshacer (Undo)
-        undo_item = {
-            "type": "crop",
-            "image_32bit": self.image_32bit.copy(),
-            "image_starless": self.image_starless.copy() if self.image_starless is not None else None,
-            "raw_linear_starless": self.raw_linear_starless.copy() if getattr(self, "raw_linear_starless", None) is not None else None,
-            "starless_is_stretched": getattr(self, "starless_is_stretched", False),
-            "image_stars": self.image_stars.copy() if self.image_stars is not None else None,
-            "current_mask": self.current_mask.copy() if self.current_mask is not None else None,
-            "_cache_starless_ai": self._cache_starless_ai.copy() if getattr(self, "_cache_starless_ai", None) is not None else None,
-            "_cache_ground_ai": self._cache_ground_ai.copy() if getattr(self, "_cache_ground_ai", None) is not None else None,
-            "mask_layers": [l.shallow_snapshot() for l in self.mask_layers_widget.layers] if hasattr(self, 'mask_layers_widget') else [],
-            "dust_spots": [dict(s) for s in self.canvas.get_dust_spots()] if hasattr(self, 'canvas') else [],
-        }
-        self.undo_stack.append(undo_item)
-        if len(self.undo_stack) > self.MAX_UNDO_STEPS:
-            self.undo_stack.pop(0)
-        self.redo_stack.clear()
+        self._is_cropping = True
+        self.setCursor(Qt.WaitCursor)
+        if hasattr(self, "set_canvas_progress"):
+            self.set_canvas_progress(5, "Preparando recorte...")
 
-        # Transformación rotación y corte
-        def rotate_and_crop(arr: np.ndarray, is_mask: bool = False) -> np.ndarray:
-            h, w = arr.shape[:2]
-            if not no_angle:
-                center = (w / 2.0, h / 2.0)
-                rot_mat = cv2.getRotationMatrix2D(center, -angle, 1.0)
-                interp = cv2.INTER_LINEAR if is_mask else cv2.INTER_LANCZOS4
-                arr = cv2.warpAffine(arr, rot_mat, (w, h), flags=interp, borderMode=cv2.BORDER_REFLECT)
+        norm_x, norm_y, norm_w, norm_h = float(norm.x()), float(norm.y()), float(norm.width()), float(norm.height())
+        src_32 = self.image_32bit
+        src_sl = self.image_starless
+        src_raw_sl = getattr(self, "raw_linear_starless", None)
+        sl_stretched_flag = getattr(self, "starless_is_stretched", False)
+        src_st = self.image_stars
+        src_mask = self.current_mask
+        src_sl_ai = getattr(self, "_cache_starless_ai", None)
+        src_gnd_ai = getattr(self, "_cache_ground_ai", None)
 
-            px_x = int(round(norm.x() * w))
-            px_y = int(round(norm.y() * h))
-            px_w = int(round(norm.width() * w))
-            px_h = int(round(norm.height() * h))
-            px_x = max(0, min(w - 1, px_x))
-            px_y = max(0, min(h - 1, px_y))
-            px_w = max(10, min(w - px_x, px_w))
-            px_h = max(10, min(h - px_y, px_h))
-            return np.ascontiguousarray(arr[px_y:px_y + px_h, px_x:px_x + px_w], dtype=np.float32)
+        layers_ref = list(self.mask_layers_widget.layers) if hasattr(self, 'mask_layers_widget') else []
+        mask_layers_snap = [l.shallow_snapshot() for l in layers_ref]
+        dust_spots_snap = [dict(s) for s in self.canvas.get_dust_spots()] if hasattr(self, 'canvas') else []
 
-        self.image_32bit = rotate_and_crop(self.image_32bit)
-        new_h, new_w = self.image_32bit.shape[:2]
+        layer_jobs = []
+        for idx, l in enumerate(layers_ref):
+            img_d = getattr(l, 'image_data', None)
+            bm = getattr(l, 'brush_mask', None)
+            cm = getattr(l, 'custom_mask', None)
+            if img_d is None and bm is None and cm is None:
+                continue
+            layer_jobs.append({
+                "idx": idx,
+                "image_data": img_d,
+                "is_identity": bool(getattr(l, 'is_transform_identity', lambda: True)()),
+                "scale_x": float(getattr(l, 'scale_x', getattr(l, 'scale', 1.0))),
+                "scale_y": float(getattr(l, 'scale_y', getattr(l, 'scale', 1.0))),
+                "angle": float(getattr(l, 'angle', 0.0)),
+                "offset_x": float(getattr(l, 'offset_x', 0.0)),
+                "offset_y": float(getattr(l, 'offset_y', 0.0)),
+                "brush_mask": bm,
+                "custom_mask": cm,
+            })
 
-        if self.image_starless is not None:
-            self.image_starless = rotate_and_crop(self.image_starless)
-        if getattr(self, "raw_linear_starless", None) is not None:
-            self.raw_linear_starless = rotate_and_crop(self.raw_linear_starless)
-        if self.image_stars is not None:
-            self.image_stars = rotate_and_crop(self.image_stars)
-        if self.current_mask is not None:
-            self.current_mask = rotate_and_crop(self.current_mask, is_mask=True)
-            self.canvas.set_refined_mask(self.current_mask, mode="bicolor")
-        if getattr(self, "_cache_starless_ai", None) is not None:
-            if self._cache_starless_ai.shape[:2] == (orig_h, orig_w):
-                self._cache_starless_ai = rotate_and_crop(self._cache_starless_ai)
-            else:
-                self._cache_starless_ai = None
-        if getattr(self, "_cache_ground_ai", None) is not None:
-            if self._cache_ground_ai.shape[:2] == (orig_h, orig_w):
-                self._cache_ground_ai = rotate_and_crop(self._cache_ground_ai)
-            else:
-                self._cache_ground_ai = None
+        def _crop_job(worker, emit_prog):
+            def rotate_and_crop(arr: np.ndarray, is_mask: bool = False) -> np.ndarray:
+                if hasattr(arr, "to_dense"):
+                    arr = arr.to_dense()
+                h, w = arr.shape[:2]
+                if not no_angle:
+                    center = (w / 2.0, h / 2.0)
+                    rot_mat = cv2.getRotationMatrix2D(center, -angle, 1.0)
+                    interp = cv2.INTER_LINEAR if is_mask else cv2.INTER_LANCZOS4
+                    arr = cv2.warpAffine(arr, rot_mat, (w, h), flags=interp, borderMode=cv2.BORDER_REFLECT)
 
-        def transform_norm_pt(px: float, py: float) -> Tuple[float, float]:
-            if no_angle:
-                return (px - norm.x()) / max(1e-6, norm.width()), (py - norm.y()) / max(1e-6, norm.height())
-            x_px = px * orig_w
-            y_px = py * orig_h
-            center_pt = (orig_w / 2.0, orig_h / 2.0)
-            rot_mat = cv2.getRotationMatrix2D(center_pt, -angle, 1.0)
-            pt_rot = rot_mat @ np.array([x_px, y_px, 1.0])
-            crop_x = norm.x() * orig_w
-            crop_y = norm.y() * orig_h
-            return float((pt_rot[0] - crop_x) / float(new_w)), float((pt_rot[1] - crop_y) / float(new_h))
+                px_x = int(round(norm_x * w))
+                px_y = int(round(norm_y * h))
+                px_w = int(round(norm_w * w))
+                px_h = int(round(norm_h * h))
+                px_x = max(0, min(w - 1, px_x))
+                px_y = max(0, min(h - 1, px_y))
+                px_w = max(10, min(w - px_x, px_w))
+                px_h = max(10, min(h - px_y, px_h))
+                return np.ascontiguousarray(arr[px_y:px_y + px_h, px_x:px_x + px_w], dtype=np.float32)
 
-        if hasattr(self, 'mask_layers_widget') and self.mask_layers_widget.layers:
-            for l in self.mask_layers_widget.layers:
-                # 1. Capas ráster con datos de imagen (l.image_data)
-                if getattr(l, 'image_data', None) is not None:
-                    if getattr(l, 'is_transform_identity', lambda: True)():
-                        if l.image_data.shape[:2] == (orig_h, orig_w):
-                            l.set_image_data(rotate_and_crop(l.image_data))
+            emit_prog(15, "Guardando punto de historial...")
+            undo_item = {
+                "type": "crop",
+                "image_32bit": src_32.copy(),
+                "image_starless": src_sl.copy() if src_sl is not None else None,
+                "raw_linear_starless": src_raw_sl.copy() if src_raw_sl is not None else None,
+                "starless_is_stretched": sl_stretched_flag,
+                "image_stars": src_st.copy() if src_st is not None else None,
+                "current_mask": src_mask.copy() if src_mask is not None else None,
+                "_cache_starless_ai": src_sl_ai.copy() if src_sl_ai is not None else None,
+                "_cache_ground_ai": src_gnd_ai.copy() if src_gnd_ai is not None else None,
+                "mask_layers": mask_layers_snap,
+                "dust_spots": dust_spots_snap,
+            }
+            if worker.is_cancelled():
+                raise InterruptedError("Recorte cancelado.")
+
+            emit_prog(35, "Recortando imagen base...")
+            new_32 = rotate_and_crop(src_32)
+            new_h, new_w = new_32.shape[:2]
+
+            new_sl = rotate_and_crop(src_sl) if src_sl is not None else None
+            if worker.is_cancelled():
+                raise InterruptedError("Recorte cancelado.")
+            new_raw_sl = rotate_and_crop(src_raw_sl) if src_raw_sl is not None else None
+            new_st = rotate_and_crop(src_st) if src_st is not None else None
+            new_mask = rotate_and_crop(src_mask, is_mask=True) if src_mask is not None else None
+            if worker.is_cancelled():
+                raise InterruptedError("Recorte cancelado.")
+
+            emit_prog(65, "Recortando cachés IA y capas...")
+            new_sl_ai = None
+            if src_sl_ai is not None and src_sl_ai.shape[:2] == (orig_h, orig_w):
+                new_sl_ai = rotate_and_crop(src_sl_ai)
+            new_gnd_ai = None
+            if src_gnd_ai is not None and src_gnd_ai.shape[:2] == (orig_h, orig_w):
+                new_gnd_ai = rotate_and_crop(src_gnd_ai)
+
+            layer_results = {}
+            for lj in layer_jobs:
+                if worker.is_cancelled():
+                    raise InterruptedError("Recorte cancelado.")
+                res_l: Dict[str, Any] = {}
+                img_d = lj["image_data"]
+                if img_d is not None:
+                    if lj["is_identity"]:
+                        if img_d.shape[:2] == (orig_h, orig_w):
+                            res_l["image_data"] = rotate_and_crop(img_d)
                         else:
-                            resized = cv2.resize(l.image_data, (orig_w, orig_h), interpolation=cv2.INTER_LINEAR)
-                            l.set_image_data(rotate_and_crop(resized))
+                            resized = cv2.resize(img_d, (orig_w, orig_h), interpolation=cv2.INTER_LINEAR)
+                            res_l["image_data"] = rotate_and_crop(resized)
                     else:
-                        # Hornear la transformación 2D previa en el lienzo original y resetear a identidad
-                        scale_x = max(0.01, float(getattr(l, 'scale_x', getattr(l, 'scale', 1.0))))
-                        scale_y = max(0.01, float(getattr(l, 'scale_y', getattr(l, 'scale', 1.0))))
-                        angle_val = float(getattr(l, 'angle', 0.0))
-                        theta = np.deg2rad(angle_val)
+                        scale_x = max(0.01, lj["scale_x"])
+                        scale_y = max(0.01, lj["scale_y"])
+                        theta = np.deg2rad(lj["angle"])
                         cos_t, sin_t = np.cos(theta), np.sin(theta)
                         a = scale_x * cos_t
                         b = -scale_y * sin_t
                         c = scale_x * sin_t
                         d = scale_y * cos_t
-                        h_r, w_r = l.image_data.shape[:2]
+                        h_r, w_r = img_d.shape[:2]
                         cx = orig_w / 2.0
                         cy = orig_h / 2.0
-                        tx = float(getattr(l, 'offset_x', 0.0)) * orig_w
-                        ty = float(getattr(l, 'offset_y', 0.0)) * orig_h
+                        tx = lj["offset_x"] * orig_w
+                        ty = lj["offset_y"] * orig_h
                         M = np.array([
                             [a * (orig_w / float(w_r)), b * (orig_h / float(h_r)), cx - a * cx - b * cy + tx],
                             [c * (orig_w / float(w_r)), d * (orig_h / float(h_r)), cy - c * cx - d * cy + ty]
                         ], dtype=np.float32)
                         baked = cv2.warpAffine(
-                            l.image_data, M, (orig_w, orig_h),
+                            img_d, M, (orig_w, orig_h),
                             flags=cv2.INTER_LINEAR,
                             borderMode=cv2.BORDER_CONSTANT,
                             borderValue=(0.0, 0.0, 0.0)
                         )
-                        l.offset_x = 0.0
-                        l.offset_y = 0.0
-                        l.scale_x = 1.0
-                        l.scale_y = 1.0
-                        l.scale = 1.0
-                        l.angle = 0.0
-                        l.set_image_data(rotate_and_crop(baked))
-                    l._cached_resized = None
+                        res_l["image_data"] = rotate_and_crop(baked)
+                        res_l["reset_transform"] = True
 
-                # 2. Máscara de pincel (l.brush_mask)
-                if getattr(l, 'brush_mask', None) is not None:
-                    if l.brush_mask.shape[:2] == (orig_h, orig_w):
-                        l.brush_mask = rotate_and_crop(l.brush_mask, is_mask=True)
+                bm = lj["brush_mask"]
+                if bm is not None:
+                    if bm.shape[:2] == (orig_h, orig_w):
+                        res_l["brush_mask"] = rotate_and_crop(bm, is_mask=True)
+                    else:
+                        res_l["clear_brush_mask"] = True
+
+                cm = lj["custom_mask"]
+                if cm is not None:
+                    if cm.shape[:2] == (orig_h, orig_w):
+                        res_l["custom_mask"] = rotate_and_crop(cm, is_mask=True)
+                    else:
+                        res_l["clear_custom_mask"] = True
+
+                layer_results[lj["idx"]] = res_l
+
+            emit_prog(92, "Finalizando recorte...")
+            return {
+                "undo_item": undo_item,
+                "new_32": new_32,
+                "new_h": new_h,
+                "new_w": new_w,
+                "new_sl": new_sl,
+                "new_raw_sl": new_raw_sl,
+                "new_st": new_st,
+                "new_mask": new_mask,
+                "new_sl_ai": new_sl_ai,
+                "new_gnd_ai": new_gnd_ai,
+                "layer_results": layer_results,
+            }
+
+        try:
+            def _on_prog(pct: int, msg: str):
+                if hasattr(self, "set_canvas_progress"):
+                    self.set_canvas_progress(pct, msg)
+
+            crop_res = run_callable_task_modal(
+                self,
+                _crop_job,
+                pass_progress=True,
+                pass_worker=True,
+                on_progress=_on_prog,
+                worker_holder=(self, "_crop_worker"),
+            )
+        except InterruptedError:
+            self.log_message("[RECORTE] Operación cancelada.")
+            return
+        except Exception as e:
+            self.log_message(f"[ERROR RECORTE] {e}")
+            QMessageBox.warning(self, "Recorte", f"No se pudo aplicar el recorte:\n{e}")
+            return
+        finally:
+            self._is_cropping = False
+            self._crop_worker = None
+            if hasattr(self, "hide_canvas_progress"):
+                self.hide_canvas_progress()
+            self.unsetCursor()
+
+        self.undo_stack.append(crop_res["undo_item"])
+        if len(self.undo_stack) > self.MAX_UNDO_STEPS:
+            self.undo_stack.pop(0)
+        self.redo_stack.clear()
+
+        self.image_32bit = crop_res["new_32"]
+        new_h, new_w = crop_res["new_h"], crop_res["new_w"]
+        if src_sl is not None:
+            self.image_starless = crop_res["new_sl"]
+        if src_raw_sl is not None:
+            self.raw_linear_starless = crop_res["new_raw_sl"]
+        if src_st is not None:
+            self.image_stars = crop_res["new_st"]
+        if src_mask is not None:
+            self.current_mask = crop_res["new_mask"]
+            self.canvas.set_refined_mask(self.current_mask, mode="bicolor")
+        if src_sl_ai is not None:
+            self._cache_starless_ai = crop_res["new_sl_ai"]
+        if src_gnd_ai is not None:
+            self._cache_ground_ai = crop_res["new_gnd_ai"]
+
+        def transform_norm_pt(px: float, py: float) -> Tuple[float, float]:
+            if no_angle:
+                return (px - norm_x) / max(1e-6, norm_w), (py - norm_y) / max(1e-6, norm_h)
+            x_px = px * orig_w
+            y_px = py * orig_h
+            center_pt = (orig_w / 2.0, orig_h / 2.0)
+            rot_mat = cv2.getRotationMatrix2D(center_pt, -angle, 1.0)
+            pt_rot = rot_mat @ np.array([x_px, y_px, 1.0])
+            crop_x = norm_x * orig_w
+            crop_y = norm_y * orig_h
+            return float((pt_rot[0] - crop_x) / float(new_w)), float((pt_rot[1] - crop_y) / float(new_h))
+
+        if hasattr(self, 'mask_layers_widget') and self.mask_layers_widget.layers:
+            layer_results = crop_res["layer_results"]
+            for idx, l in enumerate(self.mask_layers_widget.layers):
+                res_l = layer_results.get(idx)
+                if res_l is not None:
+                    if "image_data" in res_l:
+                        if res_l.get("reset_transform"):
+                            l.offset_x = 0.0
+                            l.offset_y = 0.0
+                            l.scale_x = 1.0
+                            l.scale_y = 1.0
+                            l.scale = 1.0
+                            l.angle = 0.0
+                        l.set_image_data(res_l["image_data"])
+                        l._cached_resized = None
+                    if "brush_mask" in res_l:
+                        l.brush_mask = res_l["brush_mask"]
                         l.invalidate_brush_proxies()
-                    else:
+                    elif res_l.get("clear_brush_mask"):
                         l.set_brush_mask(None)
-
-                # 3. Máscara personalizada en memoria (l.custom_mask)
-                if getattr(l, 'custom_mask', None) is not None:
-                    if l.custom_mask.shape[:2] == (orig_h, orig_w):
-                        l.custom_mask = rotate_and_crop(l.custom_mask, is_mask=True)
-                    else:
+                    if "custom_mask" in res_l:
+                        l.custom_mask = res_l["custom_mask"]
+                    elif res_l.get("clear_custom_mask"):
                         l.custom_mask = None
 
                 # 4. Gradientes vectoriales (remapear coordenadas al marco recortado)

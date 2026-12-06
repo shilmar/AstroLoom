@@ -30,7 +30,7 @@ from core.stretch import (
 from core.ghs import estimate_ghs_params
 from core.ai_horizon import auto_detect_sky_mask
 from gui.worker import StarNetWorker, AIDenoiseWorker, ModelDownloadWorker
-from gui.developer.async_worker import CallableTaskWorker
+from gui.developer.async_worker import CallableTaskWorker, run_callable_task_modal
 
 
 class AIWorkersMixin:
@@ -879,42 +879,111 @@ class AIWorkersMixin:
 
     def start_astro_reveal(self) -> None:
         """
-        Ejecuta el arranque inteligente '1-Click Start Astro-Reveal':
+        Ejecuta el arranque inteligente '1-Click Start Astro-Reveal' en CallableTaskWorker:
         1. Detección automática de máscara de horizonte por IA (U²-Net + Guided Filter).
         2. Neutralización del fondo celestial (Balance de blancos sobre cielo libre de nebulosas).
-        3. Auto-estirado asimétrico del cielo (MTF con Target=0.12).
+        3. Auto-estirado asimétrico del cielo (MTF / GHS).
         4. Evaluación fotométrica del suelo y compensación controlada (Smart Ground Lift).
         """
         if self.image_32bit is None:
             self.log_message("[ASTRO-REVEAL] No hay imagen cargada para realizar el arranque.")
             return
+        if getattr(self, "_is_running_astro_reveal", False):
+            return
 
+        self._is_running_astro_reveal = True
+        if hasattr(self, "btn_start_reveal") and self.btn_start_reveal is not None:
+            self.btn_start_reveal.setEnabled(False)
         self.setCursor(Qt.WaitCursor)
         self.log_message("[ASTRO-REVEAL] ✨ Iniciando '1-Click Start Astro-Reveal'...")
-        QCoreApplication.processEvents()
+        if hasattr(self, "set_canvas_progress"):
+            self.set_canvas_progress(5, "Iniciando Astro-Reveal...")
+
+        img_full = self.image_32bit
+        proxy_img = self.preview_proxy
+        existing_mask = self.current_mask
 
         try:
-            from core.ai_horizon import auto_detect_sky_mask
-            from core.ghs import estimate_ghs_params
+            def _reveal_job(worker, emit_prog):
+                mask_new = None
+                mask_method = None
+                mask_warn = None
+                sky_mask = existing_mask
 
-            # 1. Máscara de Horizonte (Cielo / Suelo)
-            if self.current_mask is None:
-                self.log_message("[ASTRO-REVEAL] Paso 1/4: Segmentando horizonte con IA...")
-                QCoreApplication.processEvents()
-                try:
-                    mask, method = auto_detect_sky_mask(self.image_32bit, force_algorithmic=False)
-                    self._apply_loaded_mask(mask, source_desc=f"1-Click Reveal ({method})")
-                except Exception as e_mask:
-                    self.log_message(f"[ASTRO-REVEAL] Aviso al detectar horizonte: {e_mask}")
-            else:
-                self.log_message("[ASTRO-REVEAL] Paso 1/4: Utilizando máscara de horizonte existente.")
+                # 1. Máscara de Horizonte (Cielo / Suelo)
+                if sky_mask is None:
+                    emit_prog(15, "[ASTRO-REVEAL] Paso 1/4: Segmentando horizonte con IA...")
+                    try:
+                        mask_new, mask_method = auto_detect_sky_mask(img_full, force_algorithmic=False)
+                        sky_mask = mask_new
+                    except Exception as e_mask:
+                        mask_warn = str(e_mask)
+                else:
+                    emit_prog(25, "[ASTRO-REVEAL] Paso 1/4: Utilizando máscara de horizonte existente.")
 
-            sky_mask = self.current_mask
-            target_img = self.preview_proxy if self.preview_proxy is not None else self.image_32bit
+                if worker.is_cancelled():
+                    raise InterruptedError("Astro-Reveal cancelado.")
 
-            # 2. Neutralización del Fondo Celestial
-            self.log_message("[ASTRO-REVEAL] Paso 2/4: Neutralizando fondo celestial...")
-            temp_calc, tint_calc = calculate_sky_neutral_wb(target_img, sky_mask)
+                target_img = proxy_img if proxy_img is not None else img_full
+
+                # 2. Neutralización del Fondo Celestial
+                emit_prog(45, "[ASTRO-REVEAL] Paso 2/4: Neutralizando fondo celestial...")
+                temp_calc, tint_calc = calculate_sky_neutral_wb(target_img, sky_mask)
+                if worker.is_cancelled():
+                    raise InterruptedError("Astro-Reveal cancelado.")
+
+                # Muestra con balance aplicado para cálculo exacto de estirado y suelo
+                balanced_sample = apply_white_balance(target_img, temp_calc, tint_calc)
+
+                # 3. Auto-Estirado Óptimo del Cielo (Calibración Dual MTF + GHS)
+                emit_prog(70, "[ASTRO-REVEAL] Paso 3/4: Calculando auto-estirado óptimo de cielo...")
+                bp_mtf, m_mtf = calculate_sky_mtf_params(balanced_sample, sky_mask, target_background=0.20)
+                ghs_params = estimate_ghs_params(balanced_sample, target_background=0.18, sky_mask=sky_mask)
+                if worker.is_cancelled():
+                    raise InterruptedError("Astro-Reveal cancelado.")
+
+                # 4. Evaluación y Smart Lift del Suelo
+                emit_prog(90, "[ASTRO-REVEAL] Paso 4/4: Evaluando condiciones fotométricas del suelo...")
+                gnd_ev, gnd_sh, gnd_dn, diag_str = calculate_smart_ground_lift(balanced_sample, sky_mask)
+                if worker.is_cancelled():
+                    raise InterruptedError("Astro-Reveal cancelado.")
+
+                return {
+                    "mask_new": mask_new,
+                    "mask_method": mask_method,
+                    "mask_warn": mask_warn,
+                    "temp_calc": temp_calc,
+                    "tint_calc": tint_calc,
+                    "bp_mtf": bp_mtf,
+                    "m_mtf": m_mtf,
+                    "ghs_params": ghs_params,
+                    "gnd_ev": gnd_ev,
+                    "gnd_sh": gnd_sh,
+                    "gnd_dn": gnd_dn,
+                    "diag_str": diag_str,
+                }
+
+            def _on_prog(pct: int, msg: str):
+                if hasattr(self, "set_canvas_progress"):
+                    self.set_canvas_progress(pct, msg)
+                self.log_message(msg)
+
+            res = run_callable_task_modal(
+                self,
+                _reveal_job,
+                pass_progress=True,
+                pass_worker=True,
+                on_progress=_on_prog,
+                worker_holder=(self, "_astro_reveal_worker"),
+            )
+
+            if res["mask_new"] is not None:
+                self._apply_loaded_mask(res["mask_new"], source_desc=f"1-Click Reveal ({res['mask_method']})")
+            elif res["mask_warn"] is not None:
+                self.log_message(f"[ASTRO-REVEAL] Aviso al detectar horizonte: {res['mask_warn']}")
+
+            temp_calc = res["temp_calc"]
+            tint_calc = res["tint_calc"]
             temp_int = int(round(temp_calc * 1000.0))
             tint_int = int(round(tint_calc * 1000.0))
             if hasattr(self, 'slider_temp'):
@@ -925,15 +994,9 @@ class AIWorkersMixin:
             self.tint_val = tint_calc
             self.log_message(f"[ASTRO-REVEAL] ✓ Fondo neutralizado: Temp={temp_calc:+.3f}, Tinte={tint_calc:+.3f}")
 
-            # Muestra con balance aplicado para cálculo exacto de estirado y suelo
-            balanced_sample = apply_white_balance(target_img, temp_calc, tint_calc)
-
-            # 3. Auto-Estirado Óptimo del Cielo (Calibración Dual MTF + GHS)
-            self.log_message("[ASTRO-REVEAL] Paso 3/4: Calculando auto-estirado óptimo de cielo (MTF Target=0.20 / GHS Target=0.18)...")
-            bp_mtf, m_mtf = calculate_sky_mtf_params(balanced_sample, sky_mask, target_background=0.20)
-            ghs_params = estimate_ghs_params(balanced_sample, target_background=0.18, sky_mask=sky_mask)
-
-            # Sincronizar ambos modos en el panel de estirado
+            bp_mtf = res["bp_mtf"]
+            m_mtf = res["m_mtf"]
+            ghs_params = res["ghs_params"]
             self.sync_controls(bp_mtf, m_mtf)
             if hasattr(self, 'panel_stretch') and self.panel_stretch is not None:
                 self.panel_stretch.set_state({
@@ -945,16 +1008,13 @@ class AIWorkersMixin:
                     "ghs_bp_val": ghs_params["bp"],
                 })
 
-            # Respetar el modo activo elegido por el usuario (o mantener coherencia si ya usaba GHS)
             current_mode = getattr(self, 'stretch_mode', 'mtf')
             if current_mode == 'ghs':
                 self.log_message(f"[ASTRO-REVEAL] ✓ Estirado GHS aplicado: SP={ghs_params['sp']:.5f}, D={ghs_params['d']:.2f}, BP={ghs_params['bp']:.5f} (HP={ghs_params['hp']:.2f})")
             else:
                 self.log_message(f"[ASTRO-REVEAL] ✓ Estirado MTF aplicado: BP={bp_mtf:.5f}, MTF m={m_mtf:.5f} (Target=0.20)")
 
-            # 4. Evaluación y Smart Lift del Suelo
-            self.log_message("[ASTRO-REVEAL] Paso 4/4: Evaluando condiciones fotométricas del suelo...")
-            gnd_ev, gnd_sh, gnd_dn, diag_str = calculate_smart_ground_lift(balanced_sample, sky_mask)
+            gnd_ev, gnd_sh, gnd_dn, diag_str = res["gnd_ev"], res["gnd_sh"], res["gnd_dn"], res["diag_str"]
             if hasattr(self, 'slider_gnd_ev'):
                 self.slider_gnd_ev.setValue(int(round(gnd_ev * 100.0)))
             if hasattr(self, 'slider_gnd_sh'):
@@ -963,14 +1023,23 @@ class AIWorkersMixin:
                 self.panel_ground_sky.slider_gnd_dn.setValue(int(round(gnd_dn)))
             self.log_message(f"[ASTRO-REVEAL] ✓ {diag_str}")
 
-            # 5. Actualización final
+            if hasattr(self, "set_canvas_progress"):
+                self.set_canvas_progress(100, "Astro-Reveal completado")
             self.update_stretch_preview(immediate=True)
             self._commit_action()
             self.log_message("✓ [ASTRO-REVEAL] 1-Click Start Astro-Reveal completado con éxito.")
+        except InterruptedError:
+            self.log_message("[ASTRO-REVEAL] Operación cancelada.")
         except Exception as e:
             self.log_message(f"[ERROR ASTRO-REVEAL] {e}")
             QMessageBox.warning(self, "Astro-Reveal", f"No se pudo completar el auto-revelado:\n{e}")
         finally:
+            self._is_running_astro_reveal = False
+            self._astro_reveal_worker = None
+            if hasattr(self, "btn_start_reveal") and self.btn_start_reveal is not None:
+                self.btn_start_reveal.setEnabled(True)
+            if hasattr(self, "hide_canvas_progress"):
+                self.hide_canvas_progress()
             self.unsetCursor()
 
     def apply_auto_mtf(self):

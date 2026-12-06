@@ -351,14 +351,89 @@ class CallableTaskWorker(QThread):
         super().__init__(parent)
         self._fn = fn
         self._pass_progress = pass_progress
+        self._is_cancelled = False
+
+    def cancel(self):
+        self._is_cancelled = True
+
+    def is_cancelled(self) -> bool:
+        return self._is_cancelled
 
     def run(self):
         try:
+            if self._is_cancelled:
+                raise InterruptedError("Operación cancelada.")
             if self._pass_progress:
                 result = self._fn(lambda pct, msg="": self.progress_changed.emit(int(pct), str(msg)))
             else:
                 result = self._fn()
             self.finished_success.emit(result)
         except Exception as e:
-            logger.error(f"Error en CallableTaskWorker: {e}", exc_info=True)
+            if not isinstance(e, InterruptedError):
+                logger.error(f"Error en CallableTaskWorker: {e}", exc_info=True)
             self.error_occurred.emit(str(e))
+
+
+def run_callable_task_modal(
+    parent: Optional[QObject],
+    fn: Callable[..., Any],
+    *,
+    pass_progress: bool = False,
+    pass_worker: bool = False,
+    on_progress: Optional[Callable[[int, str], None]] = None,
+    worker_holder: Optional[Tuple[Any, str]] = None,
+) -> Any:
+    """Ejecuta `fn` en un CallableTaskWorker sin congelar el loop de eventos Qt."""
+    from PySide6.QtCore import QEventLoop
+
+    loop = QEventLoop(parent)
+    done_box: Dict[str, Any] = {"done": False, "res": None, "err": None}
+    worker_ref: List[Optional[CallableTaskWorker]] = [None]
+
+    if pass_worker:
+        def _wrapped(*args):
+            return fn(worker_ref[0], *args)
+        target_fn = _wrapped
+    else:
+        target_fn = fn
+
+    worker = CallableTaskWorker(target_fn, pass_progress=pass_progress, parent=parent)
+    worker_ref[0] = worker
+    if worker_holder is not None:
+        setattr(worker_holder[0], worker_holder[1], worker)
+
+    if on_progress is not None:
+        worker.progress_changed.connect(on_progress)
+
+    def _on_ok(res):
+        done_box["res"] = res
+        done_box["done"] = True
+        loop.quit()
+
+    def _on_err(err_msg: str):
+        done_box["err"] = err_msg
+        done_box["done"] = True
+        loop.quit()
+
+    def _on_end():
+        done_box["done"] = True
+        loop.quit()
+
+    worker.finished_success.connect(_on_ok)
+    worker.error_occurred.connect(_on_err)
+    worker.finished.connect(_on_end)
+    worker.start()
+
+    try:
+        if not done_box["done"]:
+            loop.exec()
+        worker.wait(2000)
+    finally:
+        if worker_holder is not None:
+            setattr(worker_holder[0], worker_holder[1], None)
+
+    if worker.is_cancelled():
+        raise InterruptedError(done_box["err"] or "Operación cancelada.")
+    if done_box["err"] is not None:
+        raise RuntimeError(done_box["err"])
+    return done_box["res"]

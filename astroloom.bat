@@ -2,24 +2,24 @@
 cd /d "%~dp0"
 
 if exist ".venv\Scripts\pythonw.exe" (
-    start "" ".venv\Scripts\pythonw.exe" "run_app.py"
+    start "" ".venv\Scripts\pythonw.exe" "run_app.py" %*
     exit /b 0
 )
 
 if exist "venv\Scripts\pythonw.exe" (
-    start "" "venv\Scripts\pythonw.exe" "run_app.py"
+    start "" "venv\Scripts\pythonw.exe" "run_app.py" %*
     exit /b 0
 )
 
 where pythonw >nul 2>&1
 if %ERRORLEVEL% equ 0 (
-    start "" pythonw "run_app.py"
+    start "" pythonw "run_app.py" %*
     exit /b 0
 )
 
 where python >nul 2>&1
 if %ERRORLEVEL% equ 0 (
-    start "" python "run_app.py"
+    start "" python "run_app.py" %*
     exit /b 0
 )
 

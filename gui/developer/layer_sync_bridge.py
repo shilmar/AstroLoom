@@ -142,11 +142,6 @@ class LayerSyncMixin:
             if w is not None:
                 w.blockSignals(False)
 
-        # Invalidar caché de estrellas para forzar recálculo
-        self._cache_ms_stars_key = None
-        self._cache_ms_stars_img = None
-        self._cache_pre_layers_key = None
-
         if hasattr(self, 'mask_layers_widget'):
             self.mask_layers_widget.set_stars_special_values(
                 presence=100,

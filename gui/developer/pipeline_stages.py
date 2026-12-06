@@ -859,21 +859,24 @@ def process_starless_base_array(
 
     if pre_starless_img is not None:
         proc_starless = pre_starless_img.copy()
-        proc_mask_3d = mask_3d
+        proc_mask_2d = (mask_3d[..., 0] if mask_3d.ndim == 3 else mask_3d) if mask_3d is not None else None
     else:
+        mask_2d = (mask_3d[..., 0] if mask_3d.ndim == 3 else mask_3d) if mask_3d is not None else None
         if is_draft and max(orig_w, orig_h) > 800:
             scale_d = 800.0 / float(max(orig_w, orig_h))
             draft_w = max(32, int(orig_w * scale_d))
             draft_h = max(32, int(orig_h * scale_d))
             proc_starless = cv2.resize(starless, (draft_w, draft_h), interpolation=cv2.INTER_AREA)
-            proc_mask_3d = (
-                cv2.resize(mask_3d, (draft_w, draft_h), interpolation=cv2.INTER_AREA)
-                if mask_3d is not None
+            proc_mask_2d = (
+                cv2.resize(mask_2d, (draft_w, draft_h), interpolation=cv2.INTER_AREA)
+                if mask_2d is not None
                 else None
             )
         else:
             proc_starless = starless.copy()
-            proc_mask_3d = mask_3d
+            proc_mask_2d = mask_2d
+
+        m_b = proc_mask_2d[..., np.newaxis] if proc_mask_2d is not None else None
 
         if denoise_strength > 1e-4:
             use_ai = bool(starless_ai_enabled) and (cached_starless_ai is not None)
@@ -916,12 +919,12 @@ def process_starless_base_array(
                     strength=denoise_strength,
                     color_strength=dn_color,
                     masking=denoise_masking,
-                    sky_mask=proc_mask_3d[..., 0] if proc_mask_3d is not None else None,
+                    sky_mask=proc_mask_2d,
                     is_draft=is_draft,
                     is_full_res=(is_full_res and not is_draft),
                 )
-            if proc_mask_3d is not None:
-                proc_starless = (denoised * proc_mask_3d) + (proc_starless * (1.0 - proc_mask_3d))
+            if m_b is not None:
+                proc_starless = (denoised * m_b) + (proc_starless * (1.0 - m_b))
             else:
                 proc_starless = denoised
 
@@ -930,11 +933,11 @@ def process_starless_base_array(
         if abs(texture_clarity_starless_val) > 1e-4:
             from core.sharpening import apply_texture_clarity
             t_clarified = apply_texture_clarity(proc_starless, strength=texture_clarity_starless_val, fit_scale=sl_fit_scale)
-            proc_starless = (t_clarified * proc_mask_3d) + (proc_starless * (1.0 - proc_mask_3d)) if proc_mask_3d is not None else t_clarified
+            proc_starless = (t_clarified * m_b) + (proc_starless * (1.0 - m_b)) if m_b is not None else t_clarified
 
         if abs(dehaze_starless_val) > 1e-4:
             dehazed = apply_dehaze(proc_starless, strength=dehaze_starless_val)
-            proc_starless = (dehazed * proc_mask_3d) + (proc_starless * (1.0 - proc_mask_3d)) if proc_mask_3d is not None else dehazed
+            proc_starless = (dehazed * m_b) + (proc_starless * (1.0 - m_b)) if m_b is not None else dehazed
 
         if abs(multiescala_estructura) > 1e-4 or multiescala_fondo > 1e-4:
             sl_step_scale = max(1, min(3, int(round(sl_fit_scale))))
@@ -942,7 +945,7 @@ def process_starless_base_array(
                 proc_starless,
                 fuerza_estructura=multiescala_estructura,
                 reduccion_fondo=multiescala_fondo,
-                sky_mask=proc_mask_3d[..., 0] if proc_mask_3d is not None else None,
+                sky_mask=proc_mask_2d,
                 step_scale=sl_step_scale,
             )
 
@@ -959,7 +962,7 @@ def process_starless_base_array(
             custom_tint=orton_custom_tint,
             tint_strength=orton_tint_strength,
             blend_mode=orton_mode,
-            sky_mask=proc_mask_3d[..., 0] if proc_mask_3d is not None else None,
+            sky_mask=proc_mask_2d,
             is_starless=True,
         )
 
