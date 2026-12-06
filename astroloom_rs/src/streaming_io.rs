@@ -19,7 +19,7 @@ use rayon::prelude::*;
 // ----------------------------------------------------------------------------
 
 #[pyfunction]
-#[pyo3(signature = (raw_cfa_u16, master_dark=None, master_flat=None, master_bias=None, black_level=0.0, dark_pedestal=0.0))]
+#[pyo3(signature = (raw_cfa_u16, master_dark=None, master_flat=None, master_bias=None, black_level=0.0, dark_pedestal=0.0, bias_pedestal=0.0))]
 pub fn calibrate_raw_cfa_inplace_rs(
     py: Python<'_>,
     mut raw_cfa_u16: PyReadwriteArray2<u16>,
@@ -28,8 +28,12 @@ pub fn calibrate_raw_cfa_inplace_rs(
     master_bias: Option<PyReadonlyArray2<f32>>,
     black_level: f32,
     dark_pedestal: f32,
+    bias_pedestal: f32,
 ) -> PyResult<()> {
-    let (_h, w) = raw_cfa_u16.as_array().dim();
+    let (h, w) = raw_cfa_u16.as_array().dim();
+    if h == 0 || w == 0 {
+        return Ok(());
+    }
     let cfa_slice = raw_cfa_u16.as_slice_mut().map_err(|e| {
         pyo3::exceptions::PyValueError::new_err(format!("raw_cfa_u16 must be C-contiguous: {:?}", e))
     })?;
@@ -81,6 +85,12 @@ pub fn calibrate_raw_cfa_inplace_rs(
         None => None,
     };
 
+    let eff_bias_ped = if dark_slice.is_none() && bias_pedestal == 0.0 && dark_pedestal != 0.0 {
+        dark_pedestal
+    } else {
+        bias_pedestal
+    };
+
     py.allow_threads(|| {
         cfa_slice
             .par_chunks_mut(w)
@@ -91,13 +101,12 @@ pub fn calibrate_raw_cfa_inplace_rs(
                     let idx = row_offset + c;
                     let mut val = row[c] as f32;
 
-                    // 1. Sustracción térmica / píxeles calientes
+                    // 1. Sustracción térmica / bias preservando el nivel negro del sensor
                     if let Some(dark) = dark_slice {
-                        let d = dark[idx];
-                        val -= d - dark_pedestal;
-                    } else if let Some(bias) = bias_slice {
-                        let b = bias[idx];
-                        val -= b - dark_pedestal;
+                        val -= dark[idx] - dark_pedestal;
+                    }
+                    if let Some(bias) = bias_slice {
+                        val -= bias[idx] - eff_bias_ped;
                     }
 
                     // 2. Corrección de Flat en espacio de fotositos CFA

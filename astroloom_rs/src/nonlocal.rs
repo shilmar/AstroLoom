@@ -292,9 +292,9 @@ pub fn inpaint_nonlocal_poisson_rs<'py>(
     let img_view = img_rgb.as_array();
     let mask_view = hole_mask.as_array();
     let (full_h, full_w, c) = img_view.dim();
-    if c != 3 || mask_view.dim() != (full_h, full_w) {
+    if full_h == 0 || full_w == 0 || c != 3 || mask_view.dim() != (full_h, full_w) {
         return Err(PyValueError::new_err(
-            "Expected (H, W, 3) img_rgb and (H, W) hole_mask",
+            "Expected non-empty (H, W, 3) img_rgb and (H, W) hole_mask",
         ));
     }
     let img_slice = img_view
@@ -356,7 +356,6 @@ pub fn inpaint_nonlocal_poisson_rs<'py>(
         // 1. Onion-peel initialization for boundary-aware patch matching
         let mut roi_work = roi_orig.clone();
         onion_peel_init(&mut roi_work, &roi_hole, rh, rw);
-        let feat = build_texture_features(&roi_work, rh, rw);
 
         // Collect all hole coordinates inside ROI
         let mut hole_list: Vec<(usize, usize)> = Vec::new();
@@ -369,112 +368,116 @@ pub fn inpaint_nonlocal_poisson_rs<'py>(
             }
         }
 
-        // 2. Initialize NNF (Nearest-Neighbor Field) strictly to valid donor coordinates
-        let mut nnf_x = vec![0i32; rh * rw];
-        let mut nnf_y = vec![0i32; rh * rw];
-        let mut nnf_cost = vec![f32::INFINITY; rh * rw];
-        let mut rng = 0x9e3779b9u32 ^ ((rh as u32) << 16) ^ (rw as u32);
-        let pri = pr as isize;
-        let sri = sr as isize;
+        let mut roi_guide = roi_work;
+        if rw >= 2 * pr + 1 && rh >= 2 * pr + 1 {
+            let feat = build_texture_features(&roi_guide, rh, rw);
 
-        for &(y, x) in &hole_list {
-            let p = y * rw + x;
-            let mut best_c = f32::INFINITY;
-            let mut best_sx = x as i32;
-            let mut best_sy = y as i32;
+            // 2. Initialize NNF (Nearest-Neighbor Field) strictly to valid donor coordinates
+            let mut nnf_x = vec![0i32; rh * rw];
+            let mut nnf_y = vec![0i32; rh * rw];
+            let mut nnf_cost = vec![f32::INFINITY; rh * rw];
+            let mut rng = 0x9e3779b9u32 ^ ((rh as u32) << 16) ^ (rw as u32);
+            let pri = pr as isize;
+            let sri = sr as isize;
 
-            // Sample valid ring/random candidates around (y, x)
-            for _ in 0..24 {
-                let ox = (xorshift32(&mut rng) % (2 * sr as u32 + 1)) as isize - sri;
-                let oy = (xorshift32(&mut rng) % (2 * sr as u32 + 1)) as isize - sri;
-                let sx = (x as isize + ox).clamp(pri, (rw as isize) - 1 - pri);
-                let sy = (y as isize + oy).clamp(pri, (rh as isize) - 1 - pri);
-                let c = patch_cost(&roi_work, &feat, &roi_hole, rh, rw, y as isize, x as isize, sy, sx, pri);
-                if c < best_c {
-                    best_c = c;
-                    best_sx = sx as i32;
-                    best_sy = sy as i32;
-                }
-            }
-            nnf_x[p] = best_sx;
-            nnf_y[p] = best_sy;
-            nnf_cost[p] = best_c;
-        }
-
-        // 3. Multi-pass PatchMatch propagation + exponentially shrinking random search
-        for pass in 0..4usize {
-            let rev = (pass & 1) == 1;
-            let iter_indices: Box<dyn Iterator<Item = usize>> = if rev {
-                Box::new((0..hole_list.len()).rev())
-            } else {
-                Box::new(0..hole_list.len())
-            };
-
-            for idx in iter_indices {
-                let (y, x) = hole_list[idx];
+            for &(y, x) in &hole_list {
                 let p = y * rw + x;
-                let mut best_c = nnf_cost[p];
-                let mut best_sx = nnf_x[p] as isize;
-                let mut best_sy = nnf_y[p] as isize;
+                let mut best_c = f32::INFINITY;
+                let mut best_sx = x as i32;
+                let mut best_sy = y as i32;
 
-                // Spatial propagation from already-visited neighbors
-                let step: isize = if rev { 1 } else { -1 };
-                for &(ny_off, nx_off) in &[(0isize, step), (step, 0isize)] {
-                    let ny = y as isize + ny_off;
-                    let nx = x as isize + nx_off;
-                    if ny >= 0 && ny < rh as isize && nx >= 0 && nx < rw as isize {
-                        let np = (ny as usize) * rw + (nx as usize);
-                        if roi_hole[np] && nnf_cost[np].is_finite() {
-                            let cand_sx = nnf_x[np] as isize - nx_off;
-                            let cand_sy = nnf_y[np] as isize - ny_off;
-                            let c = patch_cost(
-                                &roi_work, &feat, &roi_hole, rh, rw, y as isize, x as isize, cand_sy, cand_sx, pri,
-                            );
-                            if c < best_c {
-                                best_c = c;
-                                best_sx = cand_sx;
-                                best_sy = cand_sy;
+                // Sample valid ring/random candidates around (y, x)
+                for _ in 0..24 {
+                    let ox = (xorshift32(&mut rng) % (2 * sr as u32 + 1)) as isize - sri;
+                    let oy = (xorshift32(&mut rng) % (2 * sr as u32 + 1)) as isize - sri;
+                    let sx = (x as isize + ox).clamp(pri, (rw as isize) - 1 - pri);
+                    let sy = (y as isize + oy).clamp(pri, (rh as isize) - 1 - pri);
+                    let c = patch_cost(&roi_guide, &feat, &roi_hole, rh, rw, y as isize, x as isize, sy, sx, pri);
+                    if c < best_c {
+                        best_c = c;
+                        best_sx = sx as i32;
+                        best_sy = sy as i32;
+                    }
+                }
+                nnf_x[p] = best_sx;
+                nnf_y[p] = best_sy;
+                nnf_cost[p] = best_c;
+            }
+
+            // 3. Multi-pass PatchMatch propagation + exponentially shrinking random search
+            for pass in 0..4usize {
+                let rev = (pass & 1) == 1;
+                let iter_indices: Box<dyn Iterator<Item = usize>> = if rev {
+                    Box::new((0..hole_list.len()).rev())
+                } else {
+                    Box::new(0..hole_list.len())
+                };
+
+                for idx in iter_indices {
+                    let (y, x) = hole_list[idx];
+                    let p = y * rw + x;
+                    let mut best_c = nnf_cost[p];
+                    let mut best_sx = nnf_x[p] as isize;
+                    let mut best_sy = nnf_y[p] as isize;
+
+                    // Spatial propagation from already-visited neighbors
+                    let step: isize = if rev { 1 } else { -1 };
+                    for &(ny_off, nx_off) in &[(0isize, step), (step, 0isize)] {
+                        let ny = y as isize + ny_off;
+                        let nx = x as isize + nx_off;
+                        if ny >= 0 && ny < rh as isize && nx >= 0 && nx < rw as isize {
+                            let np = (ny as usize) * rw + (nx as usize);
+                            if roi_hole[np] && nnf_cost[np].is_finite() {
+                                let cand_sx = nnf_x[np] as isize - nx_off;
+                                let cand_sy = nnf_y[np] as isize - ny_off;
+                                let c = patch_cost(
+                                    &roi_guide, &feat, &roi_hole, rh, rw, y as isize, x as isize, cand_sy, cand_sx, pri,
+                                );
+                                if c < best_c {
+                                    best_c = c;
+                                    best_sx = cand_sx;
+                                    best_sy = cand_sy;
+                                }
                             }
                         }
                     }
-                }
 
-                // Random search around current best offset with shrinking radius
-                let mut rad = sri;
-                while rad >= 2 {
-                    let span = (2 * rad + 1) as u32;
-                    let ox = (xorshift32(&mut rng) % span) as isize - rad;
-                    let oy = (xorshift32(&mut rng) % span) as isize - rad;
-                    let cand_sx = (best_sx + ox).clamp(pri, (rw as isize) - 1 - pri);
-                    let cand_sy = (best_sy + oy).clamp(pri, (rh as isize) - 1 - pri);
-                    let c = patch_cost(
-                        &roi_work, &feat, &roi_hole, rh, rw, y as isize, x as isize, cand_sy, cand_sx, pri,
-                    );
-                    if c < best_c {
-                        best_c = c;
-                        best_sx = cand_sx;
-                        best_sy = cand_sy;
+                    // Random search around current best offset with shrinking radius
+                    let mut rad = sri;
+                    while rad >= 2 {
+                        let span = (2 * rad + 1) as u32;
+                        let ox = (xorshift32(&mut rng) % span) as isize - rad;
+                        let oy = (xorshift32(&mut rng) % span) as isize - rad;
+                        let cand_sx = (best_sx + ox).clamp(pri, (rw as isize) - 1 - pri);
+                        let cand_sy = (best_sy + oy).clamp(pri, (rh as isize) - 1 - pri);
+                        let c = patch_cost(
+                            &roi_guide, &feat, &roi_hole, rh, rw, y as isize, x as isize, cand_sy, cand_sx, pri,
+                        );
+                        if c < best_c {
+                            best_c = c;
+                            best_sx = cand_sx;
+                            best_sy = cand_sy;
+                        }
+                        rad /= 2;
                     }
-                    rad /= 2;
+
+                    nnf_x[p] = best_sx as i32;
+                    nnf_y[p] = best_sy as i32;
+                    nnf_cost[p] = best_c;
                 }
-
-                nnf_x[p] = best_sx as i32;
-                nnf_y[p] = best_sy as i32;
-                nnf_cost[p] = best_c;
             }
-        }
 
-        // 4. Grain-preserving best-patch copy (copies exact donor pixel, no averaging blur)
-        let mut roi_guide = roi_work;
-        for &(y, x) in &hole_list {
-            let p = y * rw + x;
-            if nnf_cost[p].is_finite() {
-                let sp = (nnf_y[p] as usize) * rw + (nnf_x[p] as usize);
-                let si = sp * 3;
-                let di = p * 3;
-                roi_guide[di] = roi_orig[si];
-                roi_guide[di + 1] = roi_orig[si + 1];
-                roi_guide[di + 2] = roi_orig[si + 2];
+            // 4. Grain-preserving best-patch copy (copies exact donor pixel, no averaging blur)
+            for &(y, x) in &hole_list {
+                let p = y * rw + x;
+                if nnf_cost[p].is_finite() {
+                    let sp = (nnf_y[p] as usize) * rw + (nnf_x[p] as usize);
+                    let si = sp * 3;
+                    let di = p * 3;
+                    roi_guide[di] = roi_orig[si];
+                    roi_guide[di + 1] = roi_orig[si + 1];
+                    roi_guide[di + 2] = roi_orig[si + 2];
+                }
             }
         }
 

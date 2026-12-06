@@ -20,6 +20,15 @@ def get_fits_dimensions(filepath: str) -> Tuple[int, int]:
     return astroloom_rs.get_fits_dimensions_rs(filepath)
 
 
+def get_fits_bitpix(filepath: str) -> int:
+    """Devuelve el valor BITPIX de la HDU de imagen sin leer los píxeles."""
+    if not os.path.exists(filepath):
+        raise FileNotFoundError(f"Archivo FITS no encontrado: {filepath}")
+    if hasattr(astroloom_rs, "get_fits_bitpix_rs"):
+        return int(astroloom_rs.get_fits_bitpix_rs(filepath))
+    return -32
+
+
 def read_fits(filepath: str) -> np.ndarray:
     """
     Lee un archivo astronómico FITS (.fits, .fit, .fts) y devuelve la matriz en float32 nativo.

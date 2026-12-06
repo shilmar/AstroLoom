@@ -192,7 +192,7 @@ pub fn suppress_cmos_banding_rs<'py>(
     protect_sigma: f32,
     smooth_sigma: f32,
     sky_mask: Option<PyReadonlyArray2<'py, f32>>,
-) -> Bound<'py, PyArrayDyn<f32>> {
+) -> PyResult<Bound<'py, PyArrayDyn<f32>>> {
     let img_view = image.as_array();
     let shape = img_view.shape();
     let dir_lower = direction.trim().to_lowercase();
@@ -204,8 +204,16 @@ pub fn suppress_cmos_banding_rs<'py>(
     } else if shape.len() == 3 {
         (shape[0], shape[1], shape[2], false)
     } else {
-        panic!("Image must be 2D or 3D");
+        return Err(pyo3::exceptions::PyValueError::new_err("Image must be 2D or 3D"));
     };
+    if h == 0 || w == 0 || c == 0 {
+        return Err(pyo3::exceptions::PyValueError::new_err("Image must be non-empty"));
+    }
+    if let Some(ref m) = mask_opt {
+        if m.dim() != (h, w) {
+            return Err(pyo3::exceptions::PyValueError::new_err("sky_mask shape mismatch"));
+        }
+    }
 
     let out_vec = py.allow_threads(|| {
         let total = h * w * c;
@@ -306,8 +314,9 @@ pub fn suppress_cmos_banding_rs<'py>(
     } else {
         vec![h, w, c]
     };
-    let out_arr = ArrayD::from_shape_vec(IxDyn(&shape_dyn), out_vec).unwrap();
-    out_arr.into_pyarray(py)
+    let out_arr = ArrayD::from_shape_vec(IxDyn(&shape_dyn), out_vec)
+        .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("Shape error: {}", e)))?;
+    Ok(out_arr.into_pyarray(py))
 }
 
 // ----------------------------------------------------------------------------
@@ -456,13 +465,19 @@ pub fn compose_sky_ground_sdf_rs<'py>(
     raw_mask: PyReadonlyArray2<'py, f32>,
     boundary_radius: f32,
     tree_sensitivity: f32,
-) -> Bound<'py, PyArray3<f32>> {
+) -> PyResult<Bound<'py, PyArray3<f32>>> {
     let sky = sky_stacked.as_array();
     let gnd = ground_layer.as_array();
     let sdf = sdf_map.as_array();
     let mask = raw_mask.as_array();
 
     let (h, w, c) = sky.dim();
+    if h == 0 || w == 0 || c != 3 {
+        return Err(pyo3::exceptions::PyValueError::new_err("sky_stacked must be non-empty (H, W, 3)"));
+    }
+    if gnd.dim() != (h, w, 3) || sdf.dim() != (h, w) || mask.dim() != (h, w) {
+        return Err(pyo3::exceptions::PyValueError::new_err("compose_sky_ground_sdf_rs shape mismatch"));
+    }
 
     let out_vec = py.allow_threads(|| {
         let total = h * w;
@@ -487,8 +502,9 @@ pub fn compose_sky_ground_sdf_rs<'py>(
         buf
     });
 
-    let out_arr = Array3::from_shape_vec((h, w, c), out_vec).unwrap();
-    out_arr.into_pyarray(py)
+    let out_arr = Array3::from_shape_vec((h, w, c), out_vec)
+        .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("Shape error: {}", e)))?;
+    Ok(out_arr.into_pyarray(py))
 }
 
 #[pyfunction]
@@ -567,13 +583,18 @@ pub fn suppress_horizon_halos_rs<'py>(
     radius: i32,
     strength: f32,
     suppress_dark_halos: bool,
-) -> Bound<'py, PyArray3<f32>> {
+) -> PyResult<Bound<'py, PyArray3<f32>>> {
     let img = image_rgb.as_array();
     let mask = sky_mask.as_array();
     let (h, w, c) = img.dim();
+    if h == 0 || w == 0 || c != 3 || mask.dim() != (h, w) {
+        return Err(pyo3::exceptions::PyValueError::new_err(
+            "image_rgb must be non-empty (H, W, 3) and sky_mask must match (H, W)",
+        ));
+    }
 
     if strength <= 1e-4 || radius < 1 {
-        return img.to_owned().into_pyarray(py);
+        return Ok(img.to_owned().into_pyarray(py));
     }
 
     let out_vec = py.allow_threads(|| {
@@ -768,8 +789,9 @@ pub fn suppress_horizon_halos_rs<'py>(
         buf
     });
 
-    let out_arr = Array3::from_shape_vec((h, w, c), out_vec).unwrap();
-    out_arr.into_pyarray(py)
+    let out_arr = Array3::from_shape_vec((h, w, c), out_vec)
+        .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("Shape error: {}", e)))?;
+    Ok(out_arr.into_pyarray(py))
 }
 
 
@@ -903,11 +925,21 @@ pub fn atrous_wavelets_enhance_rs<'py>(
     sky_mask: Option<PyReadonlyArray2<'py, f32>>,
     global_pedestal: Option<f32>,
     step_scale: usize,
-) -> Bound<'py, PyArray3<f32>> {
+) -> PyResult<Bound<'py, PyArray3<f32>>> {
     let img_view = img_rgb.as_array();
     let (h, w, c) = img_view.dim();
-    let img_slice = img_view.as_slice().expect("img_rgb must be C-contiguous float32");
+    if h == 0 || w == 0 || c != 3 {
+        return Err(pyo3::exceptions::PyValueError::new_err("img_rgb must be non-empty (H, W, 3)"));
+    }
+    let img_slice = img_view
+        .as_slice()
+        .ok_or_else(|| pyo3::exceptions::PyValueError::new_err("img_rgb must be C-contiguous float32"))?;
     let mask_view = sky_mask.as_ref().map(|m| m.as_array());
+    if let Some(ref mv) = mask_view {
+        if mv.dim() != (h, w) {
+            return Err(pyo3::exceptions::PyValueError::new_err("sky_mask shape mismatch"));
+        }
+    }
     let mask_slice_opt: Option<&[f32]> = mask_view.as_ref().and_then(|v| v.as_slice());
     let mask_owned: Option<Vec<f32>> = if mask_slice_opt.is_none() {
         mask_view.as_ref().map(|v| v.iter().copied().collect())
@@ -1033,7 +1065,9 @@ pub fn atrous_wavelets_enhance_rs<'py>(
         out
     });
 
-    Array3::from_shape_vec((h, w, c), out_vec).unwrap().into_pyarray(py)
+    Ok(Array3::from_shape_vec((h, w, c), out_vec)
+        .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("Shape error: {}", e)))?
+        .into_pyarray(py))
 }
 
 /// Contraste local (Claridad) en Rust con desenfoque Gaussiano O(1) y reconstrucción RGB fusionada.
@@ -1044,10 +1078,15 @@ pub fn apply_clarity_rs<'py>(
     img_rgb: PyReadonlyArray3<'py, f32>,
     strength: f32,
     ref_min_dim: Option<usize>,
-) -> Bound<'py, PyArray3<f32>> {
+) -> PyResult<Bound<'py, PyArray3<f32>>> {
     let img_view = img_rgb.as_array();
     let (h, w, c) = img_view.dim();
-    let img_slice = img_view.as_slice().expect("img_rgb must be C-contiguous float32");
+    if h == 0 || w == 0 || c != 3 {
+        return Err(pyo3::exceptions::PyValueError::new_err("img_rgb must be non-empty (H, W, 3)"));
+    }
+    let img_slice = img_view
+        .as_slice()
+        .ok_or_else(|| pyo3::exceptions::PyValueError::new_err("img_rgb must be C-contiguous float32"))?;
 
     let out_vec = py.allow_threads(|| {
         let npix = h * w;
@@ -1088,7 +1127,9 @@ pub fn apply_clarity_rs<'py>(
         out
     });
 
-    Array3::from_shape_vec((h, w, c), out_vec).unwrap().into_pyarray(py)
+    Ok(Array3::from_shape_vec((h, w, c), out_vec)
+        .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("Shape error: {}", e)))?
+        .into_pyarray(py))
 }
 
 /// Extrae el plano de detalle espacial en espacio log-luminancia: `ln(L) - blur(ln(L))`.
@@ -1240,10 +1281,15 @@ pub fn apply_dehaze_rs<'py>(
     strength: f32,
     ref_min_dim: Option<usize>,
     global_airlight_p95: Option<f32>,
-) -> Bound<'py, PyArray3<f32>> {
+) -> PyResult<Bound<'py, PyArray3<f32>>> {
     let img_view = img_rgb.as_array();
     let (h, w, c) = img_view.dim();
-    let img_slice = img_view.as_slice().expect("img_rgb must be C-contiguous float32");
+    if h == 0 || w == 0 || c != 3 {
+        return Err(pyo3::exceptions::PyValueError::new_err("img_rgb must be non-empty (H, W, 3)"));
+    }
+    let img_slice = img_view
+        .as_slice()
+        .ok_or_else(|| pyo3::exceptions::PyValueError::new_err("img_rgb must be C-contiguous float32"))?;
 
     let out_vec = py.allow_threads(|| {
         let npix = h * w;
@@ -1326,7 +1372,9 @@ pub fn apply_dehaze_rs<'py>(
         out
     });
 
-    Array3::from_shape_vec((h, w, c), out_vec).unwrap().into_pyarray(py)
+    Ok(Array3::from_shape_vec((h, w, c), out_vec)
+        .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("Shape error: {}", e)))?
+        .into_pyarray(py))
 }
 
 /// Contraste sigmoidal suave con LUT de 4096 niveles (interpolación lineal) y mezcla opcional por máscara.
@@ -1338,11 +1386,21 @@ pub fn adjust_contrast_masked_rs<'py>(
     contrast: f32,
     pivot: f32,
     sky_mask: Option<PyReadonlyArray2<'py, f32>>,
-) -> Bound<'py, PyArray3<f32>> {
+) -> PyResult<Bound<'py, PyArray3<f32>>> {
     let img_view = img_rgb.as_array();
     let (h, w, c) = img_view.dim();
-    let img_slice = img_view.as_slice().expect("img_rgb must be C-contiguous float32");
+    if h == 0 || w == 0 || c != 3 {
+        return Err(pyo3::exceptions::PyValueError::new_err("img_rgb must be non-empty (H, W, 3)"));
+    }
+    let img_slice = img_view
+        .as_slice()
+        .ok_or_else(|| pyo3::exceptions::PyValueError::new_err("img_rgb must be C-contiguous float32"))?;
     let mask_view = sky_mask.as_ref().map(|m| m.as_array());
+    if let Some(ref mv) = mask_view {
+        if mv.dim() != (h, w) {
+            return Err(pyo3::exceptions::PyValueError::new_err("sky_mask shape mismatch"));
+        }
+    }
     let mask_slice_opt: Option<&[f32]> = mask_view.as_ref().and_then(|v| v.as_slice());
     let mask_owned: Option<Vec<f32>> = if mask_slice_opt.is_none() {
         mask_view.as_ref().map(|v| v.iter().copied().collect())
@@ -1414,7 +1472,9 @@ pub fn adjust_contrast_masked_rs<'py>(
         out
     });
 
-    Array3::from_shape_vec((h, w, c), out_vec).unwrap().into_pyarray(py)
+    Ok(Array3::from_shape_vec((h, w, c), out_vec)
+        .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("Shape error: {}", e)))?
+        .into_pyarray(py))
 }
 
 /// Helper interno: filtro auto-guiado O(1) paralelo con Rayon.
@@ -1720,12 +1780,22 @@ pub fn astro_denoise_rs<'py>(
     sky_mask: Option<PyReadonlyArray2<'py, f32>>,
     is_draft: bool,
     is_full_res: bool,
-) -> Bound<'py, PyArray3<f32>> {
+) -> PyResult<Bound<'py, PyArray3<f32>>> {
     let img_view = img_rgb.as_array();
     let (h, w, c) = img_view.dim();
-    let img_slice = img_view.as_slice().expect("img_rgb must be C-contiguous float32");
+    if h == 0 || w == 0 || c != 3 {
+        return Err(pyo3::exceptions::PyValueError::new_err("img_rgb must be non-empty (H, W, 3)"));
+    }
+    let img_slice = img_view
+        .as_slice()
+        .ok_or_else(|| pyo3::exceptions::PyValueError::new_err("img_rgb must be C-contiguous float32"))?;
 
     let mask_view = sky_mask.as_ref().map(|m| m.as_array());
+    if let Some(ref mv) = mask_view {
+        if mv.dim() != (h, w) {
+            return Err(pyo3::exceptions::PyValueError::new_err("sky_mask shape mismatch"));
+        }
+    }
     let mask_slice_opt: Option<&[f32]> = mask_view.as_ref().and_then(|v| v.as_slice());
     let mask_owned: Option<Vec<f32>> = if mask_slice_opt.is_none() {
         mask_view.as_ref().map(|v| v.iter().copied().collect())
@@ -1874,7 +1944,9 @@ pub fn astro_denoise_rs<'py>(
         out
     });
 
-    Array3::from_shape_vec((h, w, c), out_vec).unwrap().into_pyarray(py)
+    Ok(Array3::from_shape_vec((h, w, c), out_vec)
+        .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("Shape error: {}", e)))?
+        .into_pyarray(py))
 }
 
 #[inline(always)]
@@ -1928,14 +2000,29 @@ pub fn prepare_star_diffusion_seed_rs<'py>(
     threshold: f32,
     color_boost: f32,
     sky_mask: Option<PyReadonlyArray2<'py, f32>>,
-) -> Option<Bound<'py, PyArray3<f32>>> {
+) -> PyResult<Option<Bound<'py, PyArray3<f32>>>> {
     let em_view = emission_rgb.as_array();
     let (h, w, c) = em_view.dim();
-    let em_slice = em_view.as_slice().expect("emission_rgb must be C-contiguous float32");
+    if h == 0 || w == 0 || c != 3 {
+        return Err(pyo3::exceptions::PyValueError::new_err("emission_rgb must be non-empty (H, W, 3)"));
+    }
+    let em_slice = em_view
+        .as_slice()
+        .ok_or_else(|| pyo3::exceptions::PyValueError::new_err("emission_rgb must be C-contiguous float32"))?;
     let pk_view = star_peaks.as_array();
-    let pk_slice = pk_view.as_slice().expect("star_peaks must be C-contiguous float32");
+    if pk_view.dim() != (h, w) {
+        return Err(pyo3::exceptions::PyValueError::new_err("star_peaks shape mismatch"));
+    }
+    let pk_slice = pk_view
+        .as_slice()
+        .ok_or_else(|| pyo3::exceptions::PyValueError::new_err("star_peaks must be C-contiguous float32"))?;
 
     let mask_view = sky_mask.as_ref().map(|m| m.as_array());
+    if let Some(ref mv) = mask_view {
+        if mv.dim() != (h, w) {
+            return Err(pyo3::exceptions::PyValueError::new_err("sky_mask shape mismatch"));
+        }
+    }
     let mask_slice_opt: Option<&[f32]> = mask_view.as_ref().and_then(|v| v.as_slice());
     let mask_owned: Option<Vec<f32>> = if mask_slice_opt.is_none() {
         mask_view.as_ref().map(|v| v.iter().copied().collect())
@@ -2113,7 +2200,7 @@ pub fn prepare_star_diffusion_seed_rs<'py>(
         Some(seed)
     });
 
-    out_opt.map(|vec| Array3::from_shape_vec((h, w, 3), vec).unwrap().into_pyarray(py))
+    Ok(out_opt.map(|vec| Array3::from_shape_vec((h, w, 3), vec).unwrap().into_pyarray(py)))
 }
 
 #[inline]

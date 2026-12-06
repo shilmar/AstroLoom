@@ -169,16 +169,34 @@ pub fn richardson_lucy_deconv_wgpu_rs<'py>(
 ) -> PyResult<Bound<'py, PyArray2<f32>>> {
     let wv = work_channel.as_array();
     let (h, w) = wv.dim();
+    if h == 0 || w == 0 {
+        return Err(PyValueError::new_err("work_channel must be non-empty"));
+    }
     let pv = psf_kernel.as_array();
     let (kh, kw) = pv.dim();
-    if kh != kw {
-        return Err(PyValueError::new_err("PSF kernel must be square"));
+    if kh != kw || kh == 0 || kh % 2 == 0 {
+        return Err(PyValueError::new_err("PSF kernel must be non-empty, square, and odd-sized"));
     }
 
     let eng = get_existing_engine().map_err(PyRuntimeError::new_err)?;
     let sm_view = bright_star_mask.as_ref().map(|m| m.as_array());
+    if let Some(ref sm) = sm_view {
+        if sm.dim() != (h, w) {
+            return Err(PyValueError::new_err("bright_star_mask shape mismatch"));
+        }
+    }
     let df_view = deringing_floor.as_ref().map(|m| m.as_array());
+    if let Some(ref df) = df_view {
+        if df.dim() != (h, w) {
+            return Err(PyValueError::new_err("deringing_floor shape mismatch"));
+        }
+    }
     let init_view = est_initial.as_ref().map(|m| m.as_array());
+    if let Some(ref iv) = init_view {
+        if iv.dim() != (h, w) {
+            return Err(PyValueError::new_err("est_initial shape mismatch"));
+        }
+    }
 
     let out_vec = py.allow_threads(|| -> PyResult<Vec<f32>> {
         let work_flat = copy_view2_flat(&wv, h, w);
@@ -234,18 +252,28 @@ pub fn richardson_lucy_deconv_rgb_wgpu_rs<'py>(
 ) -> PyResult<Bound<'py, PyArray3<f32>>> {
     let wv = work_rgb.as_array();
     let (h, w, c) = wv.dim();
-    if c != 3 {
-        return Err(PyValueError::new_err("work_rgb must have 3 channels"));
+    if h == 0 || w == 0 || c != 3 {
+        return Err(PyValueError::new_err("work_rgb must be non-empty (H, W, 3)"));
     }
     let pv = psf_kernel.as_array();
     let (kh, kw) = pv.dim();
-    if kh != kw {
-        return Err(PyValueError::new_err("PSF kernel must be square"));
+    if kh != kw || kh == 0 || kh % 2 == 0 {
+        return Err(PyValueError::new_err("PSF kernel must be non-empty, square, and odd-sized"));
     }
 
     let eng = get_existing_engine().map_err(PyRuntimeError::new_err)?;
     let sm_view = bright_star_mask_rgb.as_ref().map(|m| m.as_array());
+    if let Some(ref sm) = sm_view {
+        if sm.dim() != (h, w, 3) {
+            return Err(PyValueError::new_err("bright_star_mask_rgb shape mismatch"));
+        }
+    }
     let df_view = deringing_floor_rgb.as_ref().map(|m| m.as_array());
+    if let Some(ref df) = df_view {
+        if df.dim() != (h, w, 3) {
+            return Err(PyValueError::new_err("deringing_floor_rgb shape mismatch"));
+        }
+    }
 
     let out_vec = py.allow_threads(|| -> PyResult<Vec<f32>> {
         let total = h * w;
@@ -320,11 +348,19 @@ pub fn atrous_wavelets_enhance_wgpu_rs<'py>(
 ) -> PyResult<Bound<'py, PyArray3<f32>>> {
     let view = img_rgb.as_array();
     let (h, w, c) = view.dim();
+    if h == 0 || w == 0 || c != 3 {
+        return Err(PyValueError::new_err("img_rgb must be non-empty (H, W, 3)"));
+    }
     let img_slice = view
         .as_slice()
         .ok_or_else(|| PyValueError::new_err("img_rgb must be C-contiguous"))?;
     let eng = get_existing_engine().map_err(PyRuntimeError::new_err)?;
     let mask_view = sky_mask.as_ref().map(|m| m.as_array());
+    if let Some(ref mv) = mask_view {
+        if mv.dim() != (h, w) {
+            return Err(PyValueError::new_err("sky_mask shape mismatch"));
+        }
+    }
     let mask_owned;
     let mask_slice = match mask_view.as_ref() {
         Some(mv) => {
@@ -374,11 +410,19 @@ pub fn astro_denoise_wgpu_rs<'py>(
 ) -> PyResult<Bound<'py, PyArray3<f32>>> {
     let view = img_rgb.as_array();
     let (h, w, c) = view.dim();
+    if h == 0 || w == 0 || c != 3 {
+        return Err(PyValueError::new_err("img_rgb must be non-empty (H, W, 3)"));
+    }
     let img_slice = view
         .as_slice()
         .ok_or_else(|| PyValueError::new_err("img_rgb must be C-contiguous"))?;
     let eng = get_existing_engine().map_err(PyRuntimeError::new_err)?;
     let mask_view = sky_mask.as_ref().map(|m| m.as_array());
+    if let Some(ref mv) = mask_view {
+        if mv.dim() != (h, w) {
+            return Err(PyValueError::new_err("sky_mask shape mismatch"));
+        }
+    }
     let mask_owned;
     let mask_slice = match mask_view.as_ref() {
         Some(mv) => {

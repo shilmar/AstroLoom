@@ -144,13 +144,24 @@ fn locate_image_hdu(filepath: &str) -> Result<(File, FitsHduHeader), String> {
                     // Si este HDU tampoco tiene datos válidos, saltar su bloque de datos si lo tuviera
                     if next_hdu.naxis > 0 {
                         let bytes_per_elem = (next_hdu.bitpix.unsigned_abs() as usize) / 8;
-                        let count = next_hdu.naxis1
-                            * next_hdu.naxis2
-                            * if next_hdu.naxis >= 3 { next_hdu.naxis3 } else { 1 };
-                        let raw_bytes = count * bytes_per_elem;
+                        let count = next_hdu
+                            .naxis1
+                            .checked_mul(next_hdu.naxis2)
+                            .and_then(|v| v.checked_mul(if next_hdu.naxis >= 3 { next_hdu.naxis3 } else { 1 }))
+                            .ok_or_else(|| "Overflow de dimensiones en extensión FITS".to_string())?;
+                        let raw_bytes = count
+                            .checked_mul(bytes_per_elem)
+                            .ok_or_else(|| "Overflow de tamaño en extensión FITS".to_string())?;
                         let pad = (2880 - (raw_bytes % 2880)) % 2880;
-                        let skip = (raw_bytes + pad) as i64;
-                        let _ = file.seek(SeekFrom::Current(skip));
+                        let skip_u = raw_bytes
+                            .checked_add(pad)
+                            .ok_or_else(|| "Overflow de desplazamiento en extensión FITS".to_string())?;
+                        let skip = i64::try_from(skip_u)
+                            .map_err(|_| "Desplazamiento de extensión FITS fuera de rango".to_string())?;
+                        if skip > 0 {
+                            file.seek(SeekFrom::Current(skip))
+                                .map_err(|e| format!("Error buscando siguiente HDU FITS: {}", e))?;
+                        }
                     }
                 }
                 Err(_) => {
@@ -176,6 +187,12 @@ pub fn get_fits_dimensions_rs(filepath: &str) -> PyResult<(usize, usize)> {
 }
 
 #[pyfunction]
+pub fn get_fits_bitpix_rs(filepath: &str) -> PyResult<i32> {
+    let (_, hdu) = locate_image_hdu(filepath).map_err(PyValueError::new_err)?;
+    Ok(hdu.bitpix)
+}
+
+#[pyfunction]
 pub fn read_fits_f32<'py>(py: Python<'py>, filepath: &str) -> PyResult<Bound<'py, PyAny>> {
     let (mut file, hdu) = locate_image_hdu(filepath)
         .map_err(|e| PyValueError::new_err(e))?;
@@ -183,20 +200,34 @@ pub fn read_fits_f32<'py>(py: Python<'py>, filepath: &str) -> PyResult<Bound<'py
     let w = hdu.naxis1;
     let h = hdu.naxis2;
     let c = if hdu.naxis >= 3 { hdu.naxis3 } else { 1 };
-    let total_pixels = w * h * c;
+    let total_pixels = w
+        .checked_mul(h)
+        .and_then(|v| v.checked_mul(c))
+        .ok_or_else(|| PyValueError::new_err("Overflow de dimensiones FITS"))?;
 
     file.seek(SeekFrom::Start(hdu.data_offset))
         .map_err(|e| PyIOError::new_err(format!("Fallo de seek: {}", e)))?;
 
-    let bytes_per_elem = match hdu.bitpix.abs() {
-        8 => 1,
-        16 => 2,
-        32 => 4,
-        64 => 8,
+    let bytes_per_elem = match hdu.bitpix {
+        8 => 1usize,
+        16 => 2usize,
+        32 | -32 => 4usize,
+        -64 => 8usize,
         _ => return Err(PyValueError::new_err(format!("BITPIX {} no soportado", hdu.bitpix))),
     };
 
-    let total_bytes = total_pixels * bytes_per_elem;
+    let total_bytes = total_pixels
+        .checked_mul(bytes_per_elem)
+        .ok_or_else(|| PyValueError::new_err("Overflow de bytes FITS"))?;
+    let file_len = file
+        .metadata()
+        .map_err(|e| PyIOError::new_err(format!("No se pudo leer tamaño de FITS: {}", e)))?
+        .len();
+    if hdu.data_offset.saturating_add(total_bytes as u64) > file_len {
+        return Err(PyValueError::new_err(
+            "Cabecera FITS declara más bytes de píxeles que el tamaño real del archivo",
+        ));
+    }
     let mut raw_bytes = vec![0u8; total_bytes];
 
     let mut reader = BufReader::with_capacity(1024 * 1024, file);

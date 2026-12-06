@@ -189,6 +189,9 @@ pub fn rank_filter_fenwick_2d_rs<'py>(
 ) -> PyResult<Bound<'py, PyArray2<f32>>> {
     let view = img_2d.as_array();
     let (h, w) = view.dim();
+    if h == 0 || w == 0 {
+        return Ok(Array2::zeros((h, w)).into_pyarray(py));
+    }
     let slice = view
         .as_slice()
         .ok_or_else(|| PyValueError::new_err("img_2d must be C-contiguous float32"))?;
@@ -213,6 +216,9 @@ pub fn rank_filter_fenwick_rgb_rs<'py>(
     let (h, w, c) = view.dim();
     if c != 3 {
         return Err(PyValueError::new_err("Expected (H, W, 3) float32 array"));
+    }
+    if h == 0 || w == 0 {
+        return Ok(Array3::zeros((h, w, 3)).into_pyarray(py));
     }
     let slice = view
         .as_slice()

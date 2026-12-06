@@ -11,6 +11,11 @@ use super::hdr::percentile_exact_f32;
 use super::median_f32;
 
 #[inline(always)]
+fn sanitize_01(v: f32) -> f32 {
+    if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 }
+}
+
+#[inline(always)]
 fn fast_ndtr(x: f32) -> f32 {
     let z = (x.abs() / std::f32::consts::SQRT_2) as f64;
     let p = 0.3275911f64;
@@ -176,8 +181,16 @@ impl RealFft2DHelper {
             .for_each(|(y, r_real)| {
                 let r_spec = &row_spec[y * spec_w..(y + 1) * spec_w];
                 let mut s_in = r_spec.to_vec();
+                // realfft C2R requiere parte imaginaria exactamente 0 en DC (y Nyquist si pw es par)
+                s_in[0].im = 0.0;
+                if pw % 2 == 0 {
+                    s_in[spec_w - 1].im = 0.0;
+                }
                 let mut scratch = vec![Complex::new(0.0f32, 0.0f32); self.c2r.get_scratch_len()];
-                let _ = self.c2r.process_with_scratch(&mut s_in, r_real, &mut scratch);
+                if self.c2r.process_with_scratch(&mut s_in, r_real, &mut scratch).is_err() {
+                    r_real.fill(0.0);
+                    return;
+                }
                 for v in r_real.iter_mut() {
                     *v *= inv_norm;
                 }
@@ -261,6 +274,11 @@ pub fn apply_nafe_rs<'py>(
     let shape = image.shape().to_vec();
     let is_3d = shape.len() == 3;
     let (h, w) = if is_3d {
+        if shape[2] != 3 {
+            return Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(
+                "3D image must have 3 channels",
+            ));
+        }
         (shape[0], shape[1])
     } else if shape.len() == 2 {
         (shape[0], shape[1])
@@ -269,6 +287,11 @@ pub fn apply_nafe_rs<'py>(
             "image must have 2 or 3 dimensions",
         ));
     };
+    if h == 0 || w == 0 || n == 0 {
+        return Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(
+            "image dimensions and n must be > 0",
+        ));
+    }
 
     let img_slice = image.as_slice().map_err(|_| pyo3::exceptions::PyValueError::new_err("Array must be C-contiguous"))?;
 
@@ -282,15 +305,15 @@ pub fn apply_nafe_rs<'py>(
                     let base_idx = y * w * 3;
                     for x in 0..w {
                         let idx3 = base_idx + x * 3;
-                        let r = img_slice[idx3].clamp(0.0, 1.0);
-                        let g = img_slice[idx3 + 1].clamp(0.0, 1.0);
-                        let b = img_slice[idx3 + 2].clamp(0.0, 1.0);
+                        let r = sanitize_01(img_slice[idx3]);
+                        let g = sanitize_01(img_slice[idx3 + 1]);
+                        let b = sanitize_01(img_slice[idx3 + 2]);
                         lum_row[x] = 0.2126 * r + 0.7152 * g + 0.0722 * b;
                     }
                 });
         } else {
             for i in 0..n_pixels {
-                lum[i] = img_slice[i].clamp(0.0, 1.0);
+                lum[i] = sanitize_01(img_slice[i]);
             }
         }
 
@@ -323,7 +346,7 @@ pub fn apply_nafe_rs<'py>(
         }
 
         let sigma_val = match sigma {
-            Some(s) if s > 0.0 => s,
+            Some(s) if s.is_finite() && s > 0.0 => s.max(1e-4),
             _ => {
                 let mut dist_samples: Vec<f32> = dist
                     .iter()
@@ -389,9 +412,11 @@ pub fn apply_nafe_rs<'py>(
         let hi = v_vals.iter().copied().fold(f64::NEG_INFINITY, f64::max);
 
         let mut t = vec![lo - sigma_val as f64];
-        while t.last().copied().unwrap() < hi || t.len() < 2 {
+        while (t.last().copied().unwrap() < hi || t.len() < 2) && t.len() < 16384 {
             let last = *t.last().unwrap();
-            let step = (sigma_val as f64 / 2.0).max((level_step as f64) * (last - lo));
+            let step = ((sigma_val as f64) / 2.0)
+                .max((level_step.max(0.0) as f64) * (last - lo))
+                .max(1e-6);
             t.push(last + step);
         }
 
@@ -484,7 +509,7 @@ pub fn apply_nafe_rs<'py>(
                                 if !is_valid {
                                     row_out[x * 3 + c] = 0.0;
                                 } else {
-                                    let orig = img_slice[src_idx + c].clamp(0.0, 1.0);
+                                    let orig = sanitize_01(img_slice[src_idx + c]);
                                     let ov = if orig < 0.5 {
                                         2.0 * orig * eq
                                     } else {
@@ -509,7 +534,7 @@ pub fn apply_nafe_rs<'py>(
                             if !is_valid {
                                 row_out[x] = 0.0;
                             } else {
-                                let orig = img_slice[pix_idx].clamp(0.0, 1.0);
+                                let orig = sanitize_01(img_slice[pix_idx]);
                                 let ov = if orig < 0.5 {
                                     2.0 * orig * eq
                                 } else {
@@ -539,7 +564,7 @@ pub fn apply_nafe_rs<'py>(
                                 if !is_valid {
                                     row_out[x * 3 + c] = 0.0;
                                 } else {
-                                    let orig = img_slice[src_idx + c].clamp(0.0, 1.0);
+                                    let orig = sanitize_01(img_slice[src_idx + c]);
                                     let fin = (1.0 - blend) * orig + blend * eq;
                                     row_out[x * 3 + c] = fin.clamp(0.0, 1.0);
                                 }
@@ -559,7 +584,7 @@ pub fn apply_nafe_rs<'py>(
                             if !is_valid {
                                 row_out[x] = 0.0;
                             } else {
-                                let orig = img_slice[pix_idx].clamp(0.0, 1.0);
+                                let orig = sanitize_01(img_slice[pix_idx]);
                                 let fin = (1.0 - blend) * orig + blend * eq;
                                 row_out[x] = fin.clamp(0.0, 1.0);
                             }
@@ -575,4 +600,37 @@ pub fn apply_nafe_rs<'py>(
         PyErr::new::<pyo3::exceptions::PyValueError, _>(format!("Failed to create ArrayD: {}", e))
     })?;
     Ok(arr.into_pyarray(py))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn real_fft_2d_inverse_recovers_even_and_odd_widths_with_non_zero_dc_imag_drift() {
+        for &(ph, pw) in &[(16usize, 16usize), (16usize, 15usize)] {
+            let helper = RealFft2DHelper::new(ph, pw);
+            let mut spatial = vec![0.0f32; ph * pw];
+            for y in 0..ph {
+                for x in 0..pw {
+                    spatial[y * pw + x] = ((x + y) as f32) * 0.02 + 0.1;
+                }
+            }
+            let mut spec = vec![Complex::new(0.0f32, 0.0f32); ph * helper.spec_w];
+            helper.forward_2d(&spatial, &mut spec);
+            // Inject small numerical drift on DC/Nyquist imaginary components
+            spec[0].im = 1e-6;
+            if pw % 2 == 0 {
+                spec[helper.spec_w - 1].im = -1e-6;
+            }
+            let mut recovered = vec![0.0f32; ph * pw];
+            helper.inverse_2d(&spec, &mut recovered);
+            let max_err = spatial
+                .iter()
+                .zip(recovered.iter())
+                .map(|(a, b)| (a - b).abs())
+                .fold(0.0f32, f32::max);
+            assert!(max_err < 1e-4, "max_err={} for {}x{}", max_err, ph, pw);
+        }
+    }
 }

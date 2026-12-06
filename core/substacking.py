@@ -88,8 +88,7 @@ def _detect_single_frame_features(
             master_flat=master_flat,
             master_bias=master_bias,
         )
-        calibrated = calibrate_light(raw_f32, master_dark=master_dark, master_flat=master_flat, master_bias=master_bias)
-        del raw_f32
+        calibrated = raw_f32
 
         if lens_config is not None:
             from core.lens_profiles import apply_lens_correction_to_frame
@@ -433,14 +432,12 @@ def run_rolling_substack(
             # Carga, calibración y redimensionado de tomas faltantes directamente a (tw, th)
             for idx in curr_window_indices:
                 if idx not in frame_cache:
-                    f_raw = load_image_as_float32(
+                    f_cal = load_image_as_float32(
                         files[idx],
                         master_dark=master_dark,
                         master_flat=master_flat,
                         master_bias=master_bias,
                     )
-                    f_cal = calibrate_light(f_raw, master_dark=master_dark, master_flat=master_flat, master_bias=master_bias)
-                    del f_raw
                     if lens_cfg is not None:
                         from core.lens_profiles import apply_lens_correction_to_frame
                         f_cal = apply_lens_correction_to_frame(f_cal, lens_cfg)

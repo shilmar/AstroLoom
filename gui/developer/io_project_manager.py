@@ -130,162 +130,173 @@ def _execute_export_job(job: Dict[str, Any], emit_progress) -> tuple[str, str, L
         processed = _run_pipe(full_base, full_mask, True)
     emit_progress(35, "Compuesto listo")
 
-    if is_psd:
-        from core.psd_export import export_developer_psd
+    tmp_p = os.path.join(os.path.dirname(p), f".~tmp_{os.getpid()}_{os.path.basename(p)}")
+    try:
+        if is_psd:
+            from core.psd_export import export_developer_psd
 
-        emit_progress(40, "Preparando capas 16-bit...")
-        logs.append("[PSD] Preparando capas reveladas y estiradas en 16-bit...")
+            emit_progress(40, "Preparando capas 16-bit...")
+            logs.append("[PSD] Preparando capas reveladas y estiradas en 16-bit...")
 
-        def _render_base():
-            spt = shared_spatial if (sl_img is None and full_mask is None) else None
-            return _run_pipe(base_img, None, False, precomputed_spatial=spt)
+            def _render_base():
+                spt = shared_spatial if (sl_img is None and full_mask is None) else None
+                return _run_pipe(base_img, None, False, precomputed_spatial=spt)
 
-        def _render_ground():
-            if clean_m is not None and full_mask is not None:
-                return _run_pipe(base_img, np.zeros_like(full_mask), False)
-            return None
+            def _render_ground():
+                if clean_m is not None and full_mask is not None:
+                    return _run_pipe(base_img, np.zeros_like(full_mask), False)
+                return None
 
-        def _render_starless():
-            if sl_img is not None:
-                if raw_mask_3d is None and full_mask is None:
-                    starless_full = proc_sl
-                else:
-                    starless_full, _, _ = process_starless_base_array(
-                        sl_img,
-                        full_mask,
-                        is_full_res=True,
-                        is_draft=False,
-                        crop_rect=None,
-                        full_shape=(h_full, w_full),
-                        cached_starless_ai=job["cached_starless_ai"],
-                        starless_ai_enabled=job["starless_ai_enabled"],
-                        **job["starless_params"],
-                    )
-                spt = shared_spatial if (starless_full is full_base and full_mask is None) else None
-                return _run_pipe(starless_full, full_mask, False, precomputed_spatial=spt)
-            return None
-
-        def _render_stars():
-            if sl_img is not None and st_img is not None:
-                st_copy = st_img.copy()
-                st_params = job["st_params"]
-                stretch_mode = st_params.get("stretch_mode", "mtf")
-                if stretch_mode == "ghs":
-                    st_stretched = np.clip(
-                        apply_ghs_stretch(
-                            st_copy,
-                            sp=st_params.get("ghs_sp_val", 0.02),
-                            d=st_params.get("ghs_d_val", 5.0),
-                            b=st_params.get("ghs_b_val", 2.0),
-                            hp=st_params.get("ghs_hp_val", 0.0),
-                            lp=st_params.get("ghs_lp_val", 0.0),
-                            bp=0.0,
-                            color_mode="rgb",
-                        ) * job["star_intensity"],
-                        0.0, 1.0,
-                    )
-                else:
-                    st_stretched = np.clip(
-                        manual_stretch(st_copy, black_point=0.0, midtone=st_params.get("mtf_val", 0.15)) * job["star_intensity"],
-                        0.0, 1.0,
-                    )
-
-                sd = job["star_diff_params"]
-                if sd["strength"] > 1e-4:
-                    st_stretched = apply_star_diffusion(
-                        st_stretched,
-                        strength=sd["strength"],
-                        radius=sd["radius"],
-                        threshold=sd["threshold"],
-                        color_boost=sd["color_boost"],
-                        halo_mode=sd["mode"],
-                        sky_mask=clean_m,
-                        stars_layer=st_stretched,
-                    )
-
-                stars_layer = job["stars_layer"]
-                if stars_layer is not None:
-                    has_adj = (
-                        abs(stars_layer.temp) > 1e-4 or abs(stars_layer.tint) > 1e-4
-                        or abs(stars_layer.exposure) > 1e-3 or abs(stars_layer.contrast) > 1e-3
-                        or abs(stars_layer.saturation - 1.0) > 1e-3
-                    )
-                    if has_adj:
-                        st_stretched = apply_local_adjustments_to_image(
-                            st_stretched, np.ones((h_full, w_full), dtype=np.float32), stars_layer
+            def _render_starless():
+                if sl_img is not None:
+                    if raw_mask_3d is None and full_mask is None:
+                        starless_full = proc_sl
+                    else:
+                        starless_full, _, _ = process_starless_base_array(
+                            sl_img,
+                            full_mask,
+                            is_full_res=True,
+                            is_draft=False,
+                            crop_rect=None,
+                            full_shape=(h_full, w_full),
+                            cached_starless_ai=job["cached_starless_ai"],
+                            starless_ai_enabled=job["starless_ai_enabled"],
+                            **job["starless_params"],
                         )
-                if clean_m is not None:
-                    st_stretched = st_stretched * clean_m[..., np.newaxis]
-                return np.ascontiguousarray(st_stretched, dtype=np.float32)
-            return None
+                    spt = shared_spatial if (starless_full is full_base and full_mask is None) else None
+                    return _run_pipe(starless_full, full_mask, False, precomputed_spatial=spt)
+                return None
 
-        tasks = {"base": _render_base}
-        if clean_m is not None and full_mask is not None:
-            tasks["ground"] = _render_ground
-        if sl_img is not None:
-            tasks["starless"] = _render_starless
-            if st_img is not None:
-                tasks["stars"] = _render_stars
+            def _render_stars():
+                if sl_img is not None and st_img is not None:
+                    st_copy = st_img.copy()
+                    st_params = job["st_params"]
+                    stretch_mode = st_params.get("stretch_mode", "mtf")
+                    if stretch_mode == "ghs":
+                        st_stretched = np.clip(
+                            apply_ghs_stretch(
+                                st_copy,
+                                sp=st_params.get("ghs_sp_val", 0.02),
+                                d=st_params.get("ghs_d_val", 5.0),
+                                b=st_params.get("ghs_b_val", 2.0),
+                                hp=st_params.get("ghs_hp_val", 0.0),
+                                lp=st_params.get("ghs_lp_val", 0.0),
+                                bp=0.0,
+                                color_mode="rgb",
+                            ) * job["star_intensity"],
+                            0.0, 1.0,
+                        )
+                    else:
+                        st_stretched = np.clip(
+                            manual_stretch(st_copy, black_point=0.0, midtone=st_params.get("mtf_val", 0.15)) * job["star_intensity"],
+                            0.0, 1.0,
+                        )
 
-        task_names = {
-            "base": "Capa base",
-            "ground": "Capa suelo",
-            "starless": "Fondo starless",
-            "stars": "Capa estrellas",
-        }
-        results = {}
-        with ThreadPoolExecutor(max_workers=min(4, len(tasks))) as executor:
-            fut_map = {executor.submit(fn): k for k, fn in tasks.items()}
-            done = 0
-            for fut in as_completed(fut_map):
-                k = fut_map[fut]
-                results[k] = fut.result()
-                done += 1
-                pct = 40 + int(28 * (done / len(tasks)))
-                emit_progress(pct, f"Listo: {task_names.get(k, k)}")
+                    sd = job["star_diff_params"]
+                    if sd["strength"] > 1e-4:
+                        st_stretched = apply_star_diffusion(
+                            st_stretched,
+                            strength=sd["strength"],
+                            radius=sd["radius"],
+                            threshold=sd["threshold"],
+                            color_boost=sd["color_boost"],
+                            halo_mode=sd["mode"],
+                            sky_mask=clean_m,
+                            stars_layer=st_stretched,
+                        )
 
-        icc_bytes = get_icc_profile_bytes(target_cs)
-        ok, desc, _n_layers = export_developer_psd(
-            p,
-            composite_image=processed,
-            base_image=results.get("base"),
-            starless_image=results.get("starless"),
-            stars_image=results.get("stars"),
-            sky_mask=clean_m if cur_mask is not None else None,
-            ground_image=results.get("ground"),
-            adjustment_layers=job["mask_layers"],
-            depth=16,
-            icc_profile_bytes=icc_bytes,
-            log_fn=logs.append,
-            progress_fn=emit_progress,
-        )
-        if not ok:
-            raise RuntimeError(desc)
-        return desc, icc_desc_str, logs
+                    stars_layer = job["stars_layer"]
+                    if stars_layer is not None:
+                        has_adj = (
+                            abs(stars_layer.temp) > 1e-4 or abs(stars_layer.tint) > 1e-4
+                            or abs(stars_layer.exposure) > 1e-3 or abs(stars_layer.contrast) > 1e-3
+                            or abs(stars_layer.saturation - 1.0) > 1e-3
+                        )
+                        if has_adj:
+                            st_stretched = apply_local_adjustments_to_image(
+                                st_stretched, np.ones((h_full, w_full), dtype=np.float32), stars_layer
+                            )
+                    if clean_m is not None:
+                        st_stretched = st_stretched * clean_m[..., np.newaxis]
+                    return np.ascontiguousarray(st_stretched, dtype=np.float32)
+                return None
 
-    if ext in ['.jpg', '.jpeg']:
-        emit_progress(75, "Guardando JPEG...")
-        bgr8 = cv2.cvtColor((np.clip(processed, 0.0, 1.0) * 255.0).astype(np.uint8), cv2.COLOR_RGB2BGR)
-        cv2.imwrite(p, bgr8, [cv2.IMWRITE_JPEG_QUALITY, 96])
-        desc = "JPEG 8-bit"
-    elif ext == '.png' or "PNG" in selected_filter:
-        emit_progress(75, "Guardando PNG 16-bit...")
-        u16 = np.empty(processed.shape, dtype=np.uint16)
-        np.clip(processed * 65535.0 + 0.5, 0, 65535, out=u16, casting='unsafe')
-        bgr16 = cv2.cvtColor(u16, cv2.COLOR_RGB2BGR) if u16.ndim == 3 else u16
-        cv2.imwrite(p, bgr16, [cv2.IMWRITE_PNG_COMPRESSION, 6])
-        desc = "PNG 16-bit"
-    elif "32-bit" in selected_filter:
-        emit_progress(75, "Guardando TIFF 32-bit...")
-        out32 = np.ascontiguousarray(np.clip(processed, 0.0, 1.0), dtype=np.float32)
-        save_tiff_with_icc(p, out32, compression='zlib', photometric='rgb', source_color_space=target_cs)
-        desc = "TIFF 32-bit float (ICC)"
-    else:
-        emit_progress(75, "Guardando TIFF 16-bit...")
-        u16 = np.empty(processed.shape, dtype=np.uint16)
-        np.clip(processed * 65535.0 + 0.5, 0, 65535, out=u16, casting='unsafe')
-        save_tiff_with_icc(p, u16, compression='zlib', photometric='rgb', source_color_space=target_cs)
-        desc = "TIFF 16-bit (ICC)"
+            tasks = {"base": _render_base}
+            if clean_m is not None and full_mask is not None:
+                tasks["ground"] = _render_ground
+            if sl_img is not None:
+                tasks["starless"] = _render_starless
+                if st_img is not None:
+                    tasks["stars"] = _render_stars
+
+            task_names = {
+                "base": "Capa base",
+                "ground": "Capa suelo",
+                "starless": "Fondo starless",
+                "stars": "Capa estrellas",
+            }
+            results = {}
+            with ThreadPoolExecutor(max_workers=min(4, len(tasks))) as executor:
+                fut_map = {executor.submit(fn): k for k, fn in tasks.items()}
+                done = 0
+                for fut in as_completed(fut_map):
+                    k = fut_map[fut]
+                    results[k] = fut.result()
+                    done += 1
+                    pct = 40 + int(28 * (done / len(tasks)))
+                    emit_progress(pct, f"Listo: {task_names.get(k, k)}")
+
+            icc_bytes = get_icc_profile_bytes(target_cs)
+            ok, desc, _n_layers = export_developer_psd(
+                tmp_p,
+                composite_image=processed,
+                base_image=results.get("base"),
+                starless_image=results.get("starless"),
+                stars_image=results.get("stars"),
+                sky_mask=clean_m if cur_mask is not None else None,
+                ground_image=results.get("ground"),
+                adjustment_layers=job["mask_layers"],
+                depth=16,
+                icc_profile_bytes=icc_bytes,
+                log_fn=logs.append,
+                progress_fn=emit_progress,
+            )
+            if not ok:
+                raise RuntimeError(desc)
+        elif ext in ['.jpg', '.jpeg']:
+            emit_progress(75, "Guardando JPEG...")
+            bgr8 = cv2.cvtColor((np.clip(processed, 0.0, 1.0) * 255.0).astype(np.uint8), cv2.COLOR_RGB2BGR)
+            if not cv2.imwrite(tmp_p, bgr8, [cv2.IMWRITE_JPEG_QUALITY, 96]):
+                raise RuntimeError(f"cv2.imwrite falló escribiendo {tmp_p}")
+            desc = "JPEG 8-bit"
+        elif ext == '.png' or "PNG" in selected_filter:
+            emit_progress(75, "Guardando PNG 16-bit...")
+            u16 = np.empty(processed.shape, dtype=np.uint16)
+            np.clip(processed * 65535.0 + 0.5, 0, 65535, out=u16, casting='unsafe')
+            bgr16 = cv2.cvtColor(u16, cv2.COLOR_RGB2BGR) if u16.ndim == 3 else u16
+            if not cv2.imwrite(tmp_p, bgr16, [cv2.IMWRITE_PNG_COMPRESSION, 6]):
+                raise RuntimeError(f"cv2.imwrite falló escribiendo {tmp_p}")
+            desc = "PNG 16-bit"
+        elif "32-bit" in selected_filter:
+            emit_progress(75, "Guardando TIFF 32-bit...")
+            out32 = np.ascontiguousarray(np.clip(processed, 0.0, 1.0), dtype=np.float32)
+            save_tiff_with_icc(tmp_p, out32, compression='zlib', photometric='rgb', source_color_space=target_cs)
+            desc = "TIFF 32-bit float (ICC)"
+        else:
+            emit_progress(75, "Guardando TIFF 16-bit...")
+            u16 = np.empty(processed.shape, dtype=np.uint16)
+            np.clip(processed * 65535.0 + 0.5, 0, 65535, out=u16, casting='unsafe')
+            save_tiff_with_icc(tmp_p, u16, compression='zlib', photometric='rgb', source_color_space=target_cs)
+            desc = "TIFF 16-bit (ICC)"
+
+        os.replace(tmp_p, p)
+    except Exception:
+        if os.path.exists(tmp_p):
+            try:
+                os.remove(tmp_p)
+            except OSError:
+                pass
+        raise
 
     return desc, icc_desc_str, logs
 
@@ -841,16 +852,6 @@ class ProjectIOMixin:
             else:
                 ext = ".tif"
             p += ext
-
-        if os.path.exists(p):
-            try:
-                os.remove(p)
-            except OSError as err:
-                QMessageBox.critical(
-                    self, "Error de Exportación",
-                    f"No se puede sobreescribir el archivo destino porque está abierto en otro programa:\n{p}\n\nDetalle: {err}"
-                )
-                return
 
         if getattr(self, "_export_worker", None) is not None and self._export_worker.isRunning():
             return

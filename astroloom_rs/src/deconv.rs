@@ -614,16 +614,36 @@ pub fn richardson_lucy_deconv_rs<'py>(
 ) -> PyResult<Bound<'py, PyArray2<f32>>> {
     let work_view = work_channel.as_array();
     let (h, w) = work_view.dim();
+    if h == 0 || w == 0 {
+        return Err(pyo3::exceptions::PyValueError::new_err("work_channel must be non-empty"));
+    }
     let total_pixels = h * w;
 
     let psf_view = psf_kernel.as_array();
     let (kh, kw) = psf_view.dim();
-    assert_eq!(kh, kw, "PSF kernel must be square");
+    if kh != kw || kh == 0 || kh % 2 == 0 {
+        return Err(pyo3::exceptions::PyValueError::new_err("PSF kernel must be non-empty, square, and odd-sized"));
+    }
     let ksize = kh;
 
     let star_mask_view = bright_star_mask.as_ref().map(|sm| sm.as_array());
+    if let Some(ref sm) = star_mask_view {
+        if sm.dim() != (h, w) {
+            return Err(pyo3::exceptions::PyValueError::new_err("bright_star_mask shape mismatch"));
+        }
+    }
     let floor_view = deringing_floor.as_ref().map(|df| df.as_array());
+    if let Some(ref df) = floor_view {
+        if df.dim() != (h, w) {
+            return Err(pyo3::exceptions::PyValueError::new_err("deringing_floor shape mismatch"));
+        }
+    }
     let init_view = est_initial.as_ref().map(|iv| iv.as_array());
+    if let Some(ref iv) = init_view {
+        if iv.dim() != (h, w) {
+            return Err(pyo3::exceptions::PyValueError::new_err("est_initial shape mismatch"));
+        }
+    }
 
     let out_vec = py.allow_threads(|| -> PyResult<Vec<f32>> {
         let mut psf_flat = Vec::with_capacity(ksize * ksize);
@@ -702,16 +722,30 @@ pub fn richardson_lucy_deconv_rgb_rs<'py>(
 ) -> PyResult<Bound<'py, PyArray3<f32>>> {
     let work_view = work_rgb.as_array();
     let (h, w, c) = work_view.dim();
-    assert_eq!(c, 3, "work_rgb must have 3 channels");
+    if h == 0 || w == 0 || c != 3 {
+        return Err(pyo3::exceptions::PyValueError::new_err("work_rgb must be non-empty (H, W, 3)"));
+    }
     let total_pixels = h * w;
 
     let psf_view = psf_kernel.as_array();
     let (kh, kw) = psf_view.dim();
-    assert_eq!(kh, kw, "PSF kernel must be square");
+    if kh != kw || kh == 0 || kh % 2 == 0 {
+        return Err(pyo3::exceptions::PyValueError::new_err("PSF kernel must be non-empty, square, and odd-sized"));
+    }
     let ksize = kh;
 
     let sm_view = bright_star_mask_rgb.as_ref().map(|sm| sm.as_array());
+    if let Some(ref sm) = sm_view {
+        if sm.dim() != (h, w, 3) {
+            return Err(pyo3::exceptions::PyValueError::new_err("bright_star_mask_rgb shape mismatch"));
+        }
+    }
     let df_view = deringing_floor_rgb.as_ref().map(|df| df.as_array());
+    if let Some(ref df) = df_view {
+        if df.dim() != (h, w, 3) {
+            return Err(pyo3::exceptions::PyValueError::new_err("deringing_floor_rgb shape mismatch"));
+        }
+    }
 
     let out_vec = py.allow_threads(|| -> PyResult<Vec<f32>> {
         let mut psf_flat = Vec::with_capacity(ksize * ksize);
@@ -810,12 +844,23 @@ pub fn reconstruct_deconv_color_rs<'py>(
     work_luma: PyReadonlyArray2<'py, f32>,
     star_mask: Option<PyReadonlyArray2<'py, f32>>,
     target_scope: &str,
-) -> Bound<'py, PyArray3<f32>> {
+) -> PyResult<Bound<'py, PyArray3<f32>>> {
     let img_view = image_rgb.as_array();
     let est_view = est_luma.as_array();
     let work_view = work_luma.as_array();
     let mask_view = star_mask.as_ref().map(|sm| sm.as_array());
     let (h, w, c) = img_view.dim();
+    if h == 0 || w == 0 || c == 0 {
+        return Err(pyo3::exceptions::PyValueError::new_err("image_rgb must be non-empty"));
+    }
+    if est_view.dim() != (h, w) || work_view.dim() != (h, w) {
+        return Err(pyo3::exceptions::PyValueError::new_err("est_luma/work_luma shape mismatch"));
+    }
+    if let Some(ref sm) = mask_view {
+        if sm.dim() != (h, w) {
+            return Err(pyo3::exceptions::PyValueError::new_err("star_mask shape mismatch"));
+        }
+    }
 
     let scope_mode = match target_scope {
         "stars_only" => 1,
@@ -874,6 +919,7 @@ pub fn reconstruct_deconv_color_rs<'py>(
         buf
     });
 
-    let arr = Array3::from_shape_vec((h, w, c), out_vec).unwrap();
-    arr.into_pyarray(py)
+    let arr = Array3::from_shape_vec((h, w, c), out_vec)
+        .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("Shape error: {}", e)))?;
+    Ok(arr.into_pyarray(py))
 }

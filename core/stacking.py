@@ -167,37 +167,34 @@ def load_image_as_float32(
         with rawpy.imread(filepath) as raw:
             # Calibración pre-debayer sobre el sensor (CFA) si hay tomas maestras
             if master_dark is not None or master_flat is not None or master_bias is not None:
-                if HAS_RUST and hasattr(astroloom_rs, "calibrate_raw_cfa_inplace_rs"):
-                    if master_dark is not None and master_dark.ndim == 2:
-                        dark_ped = 0.0 if (master_bias is not None and master_bias.ndim == 2) else float(np.median(master_dark))
-                    elif master_bias is not None and master_bias.ndim == 2:
-                        dark_ped = float(np.median(master_bias))
-                    else:
-                        dark_ped = 0.0
-                    black_ped = float(raw.black_level_per_channel[0]) if hasattr(raw, 'black_level_per_channel') else float(np.median(raw.raw_image))
+                has_dark_2d = master_dark is not None and master_dark.ndim == 2
+                has_bias_2d = master_bias is not None and master_bias.ndim == 2
+                dark_ped = float(np.median(master_dark)) if has_dark_2d else 0.0
+                bias_ped = float(np.median(master_bias)) if has_bias_2d else 0.0
+                black_ped = float(raw.black_level_per_channel[0]) if hasattr(raw, 'black_level_per_channel') else float(np.median(raw.raw_image))
+                # Si el master_dark ya tiene el bias restado (mediana ~ 0), aplicar también master_bias;
+                # si no (mediana ~ black_level), master_dark ya incluye el patrón de bias.
+                dark_already_bias_sub = has_dark_2d and has_bias_2d and abs(dark_ped) < 0.25 * max(1.0, abs(bias_ped))
+                apply_bias_2d = has_bias_2d and (not has_dark_2d or dark_already_bias_sub)
 
+                if HAS_RUST and hasattr(astroloom_rs, "calibrate_raw_cfa_inplace_rs"):
                     astroloom_rs.calibrate_raw_cfa_inplace_rs(
                         raw.raw_image,
-                        master_dark=np.ascontiguousarray(master_dark, dtype=np.float32) if (master_dark is not None and master_dark.ndim == 2) else None,
+                        master_dark=np.ascontiguousarray(master_dark, dtype=np.float32) if has_dark_2d else None,
                         master_flat=np.ascontiguousarray(master_flat, dtype=np.float32) if (master_flat is not None and master_flat.ndim == 2) else None,
-                        master_bias=np.ascontiguousarray(master_bias, dtype=np.float32) if (master_bias is not None and master_bias.ndim == 2) else None,
+                        master_bias=np.ascontiguousarray(master_bias, dtype=np.float32) if apply_bias_2d else None,
                         black_level=black_ped,
-                        dark_pedestal=dark_ped
+                        dark_pedestal=dark_ped,
+                        bias_pedestal=bias_ped if apply_bias_2d else 0.0,
                     )
                 else:
                     cfa = raw.raw_image.astype(np.float32)
 
-                    # 1. Sustracción de exceso térmico / píxeles calientes
-                    if master_dark is not None and master_dark.ndim == 2:
-                        if master_bias is not None and master_bias.ndim == 2:
-                            thermal_excess = master_dark
-                        else:
-                            pedestal = float(np.median(master_dark))
-                            thermal_excess = master_dark - pedestal
-                        cfa -= thermal_excess
-                    elif master_bias is not None and master_bias.ndim == 2:
-                        pedestal = float(np.median(master_bias))
-                        cfa -= (master_bias - pedestal)
+                    # 1. Sustracción de exceso térmico / píxeles calientes sin perder el pedestal negro del sensor
+                    if has_dark_2d:
+                        cfa -= (master_dark - dark_ped)
+                    if apply_bias_2d:
+                        cfa -= (master_bias - bias_ped)
 
                     # 2. Corrección de Flat en espacio CFA sobre señal óptica
                     if master_flat is not None and master_flat.ndim == 2:
@@ -229,17 +226,32 @@ def load_image_as_float32(
             return img_f32
 
     elif ext in ['.fits', '.fit', '.fts']:
-        from core.fits_io import read_fits
+        from core.fits_io import read_fits, get_fits_bitpix
         data = read_fits(filepath)
         if data.ndim == 2:
             data = np.stack([data] * 3, axis=-1)
         elif data.ndim == 3 and data.shape[0] in [3, 4]:
             data = np.transpose(data[:3], (1, 2, 0))
-        d_min, d_max = float(data.min()), float(data.max())
-        denom = d_max - d_min + 1e-8
-        data -= d_min
-        data /= denom
-        res = data
+        bitpix = get_fits_bitpix(filepath)
+        if bitpix == 8:
+            data = data / 255.0
+        elif bitpix == 16:
+            data = data / 65535.0
+        elif bitpix == 32:
+            d_max = float(np.nanmax(data)) if data.size else 0.0
+            if d_max > 65535.0:
+                data = data / 4294967295.0
+            elif d_max > 1.05:
+                data = data / 65535.0
+        else:
+            d_min = float(np.nanmin(data)) if data.size else 0.0
+            d_max = float(np.nanmax(data)) if data.size else 0.0
+            if d_max > 1.05 or d_min < -0.05:
+                if d_min >= -0.05 and d_max <= 65535.0:
+                    data = data / 65535.0
+                else:
+                    data = (data - d_min) / (d_max - d_min + 1e-8)
+        res = np.clip(data, 0.0, 1.0).astype(np.float32, copy=False)
 
     elif ext == '.xisf':
         from xisf import XISF
@@ -262,15 +274,26 @@ def load_image_as_float32(
         res = np.clip(data, 0.0, 1.0)
 
     elif ext in ['.tif', '.tiff']:
-        data = tifffile.imread(filepath).astype(np.float32)
+        raw_tiff = tifffile.imread(filepath)
+        orig_dtype = raw_tiff.dtype
+        data = raw_tiff.astype(np.float32)
+        del raw_tiff
         if data.ndim == 2:
             data = np.stack([data] * 3, axis=-1)
-        d_max = float(data.max())
-        if d_max <= 1.05 and float(data.min()) >= 0.0:
+        if orig_dtype == np.uint8:
+            data /= 255.0
+            res = np.clip(data, 0.0, 1.0)
+        elif orig_dtype == np.uint16:
+            data /= 65535.0
+            res = np.clip(data, 0.0, 1.0)
+        elif np.issubdtype(orig_dtype, np.integer):
+            data /= float(np.iinfo(orig_dtype).max)
             res = np.clip(data, 0.0, 1.0)
         else:
-            max_val = 65535.0 if d_max > 255.0 else 255.0
-            data /= max_val
+            d_max = float(np.nanmax(data)) if data.size else 0.0
+            d_min = float(np.nanmin(data)) if data.size else 0.0
+            if d_max > 255.0 and d_min >= 0.0 and d_max <= 65535.0:
+                data /= 65535.0
             res = np.clip(data, 0.0, 1.0)
 
         # Si se solicita un espacio de color destino y el TIFF tiene perfil ICC incrustado, convertir
@@ -1091,7 +1114,9 @@ def _process_single_chunk_cpu(args):
             chunk_result = np.empty((actual_rows, w, c), dtype=np.float32)
             for ch in range(c):
                 channel_data = sub_stack[:, :, :, ch].reshape((n_frames, -1))
-                res = np.percentile(channel_data, target_p, axis=0)
+                masked = np.where(channel_data > -0.5, channel_data, np.nan)
+                res = np.nanpercentile(masked, target_p, axis=0)
+                res = np.nan_to_num(res, nan=0.0)
                 chunk_result[:, :, ch] = res.reshape((actual_rows, w))
         del sub_stack
         return y_start, y_end, chunk_result

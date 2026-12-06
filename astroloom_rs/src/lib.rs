@@ -152,6 +152,7 @@ fn astroloom_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(system_info::get_system_memory, m)?)?;
     m.add_function(wrap_pyfunction!(fits_io::read_fits_f32, m)?)?;
     m.add_function(wrap_pyfunction!(fits_io::get_fits_dimensions_rs, m)?)?;
+    m.add_function(wrap_pyfunction!(fits_io::get_fits_bitpix_rs, m)?)?;
     m.add_function(wrap_pyfunction!(psd_writer::write_psd_file, m)?)?;
 
     // 14. Puente de Renderizado Directo a Qt - Prioridad 12 (gui/canvas.py)

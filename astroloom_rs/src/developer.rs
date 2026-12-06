@@ -105,10 +105,18 @@ pub fn apply_layer_adjustments_fused<'py>(
     gain_r: Option<f32>,
     gain_g: Option<f32>,
     gain_b: Option<f32>,
-) -> Bound<'py, PyArray3<f32>> {
+) -> PyResult<Bound<'py, PyArray3<f32>>> {
     let img_view = orig_img.as_array();
     let mask_view = mask.as_ref().map(|m| m.as_array());
     let (h, w, c) = img_view.dim();
+    if h == 0 || w == 0 || c != 3 {
+        return Err(pyo3::exceptions::PyValueError::new_err("orig_img must be non-empty (H, W, 3)"));
+    }
+    if let Some(ref m) = mask_view {
+        if m.dim() != (h, w) {
+            return Err(pyo3::exceptions::PyValueError::new_err("mask shape mismatch"));
+        }
+    }
 
     let (g_r, g_g, g_b) = if let (Some(gr), Some(gg), Some(gb)) = (gain_r, gain_g, gain_b) {
         (gr, gg, gb)
@@ -227,8 +235,9 @@ pub fn apply_layer_adjustments_fused<'py>(
         buf
     });
 
-    let out_array = Array3::from_shape_vec((h, w, c), out_vec).unwrap();
-    out_array.into_pyarray(py)
+    let out_array = Array3::from_shape_vec((h, w, c), out_vec)
+        .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("Shape error: {}", e)))?;
+    Ok(out_array.into_pyarray(py))
 }
 
 #[pyfunction]
@@ -285,10 +294,13 @@ pub fn screen_blend<'py>(
     canvas: PyReadonlyArray3<'py, f32>,
     stars: PyReadonlyArray3<'py, f32>,
     opacity: f32,
-) -> Bound<'py, PyArray3<f32>> {
+) -> PyResult<Bound<'py, PyArray3<f32>>> {
     let c_view = canvas.as_array();
     let s_view = stars.as_array();
     let (h, w, c) = c_view.dim();
+    if h == 0 || w == 0 || c == 0 || s_view.dim() != (h, w, c) {
+        return Err(pyo3::exceptions::PyValueError::new_err("canvas/stars must be non-empty with matching shapes"));
+    }
 
     let out_vec = py.allow_threads(|| {
         let row_stride = w * c;
@@ -311,8 +323,9 @@ pub fn screen_blend<'py>(
         buf
     });
 
-    let out_array = Array3::from_shape_vec((h, w, c), out_vec).unwrap();
-    out_array.into_pyarray(py)
+    let out_array = Array3::from_shape_vec((h, w, c), out_vec)
+        .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("Shape error: {}", e)))?;
+    Ok(out_array.into_pyarray(py))
 }
 
 struct MtfParams {
@@ -376,10 +389,18 @@ pub fn auto_stretch_adaptive_starless_rs<'py>(
     shadow_clip_sigma: f32,
     saturation_boost: f32,
     unlinked: bool,
-) -> Bound<'py, PyArray3<f32>> {
+) -> PyResult<Bound<'py, PyArray3<f32>>> {
     let img_view = img_starless.as_array();
     let mask_opt = sky_mask.as_ref().map(|m| m.as_array());
     let (h, w, c) = img_view.dim();
+    if h == 0 || w == 0 || c != 3 {
+        return Err(pyo3::exceptions::PyValueError::new_err("img_starless must be non-empty (H, W, 3)"));
+    }
+    if let Some(ref m) = mask_opt {
+        if m.dim() != (h, w) {
+            return Err(pyo3::exceptions::PyValueError::new_err("sky_mask shape mismatch"));
+        }
+    }
 
     let out_vec = py.allow_threads(|| {
         let (is_all_sky, n_sky) = if let Some(ref m) = mask_opt {
@@ -522,8 +543,9 @@ pub fn auto_stretch_adaptive_starless_rs<'py>(
         buf
     });
 
-    let out_array = Array3::from_shape_vec((h, w, c), out_vec).unwrap();
-    out_array.into_pyarray(py)
+    let out_array = Array3::from_shape_vec((h, w, c), out_vec)
+        .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("Shape error: {}", e)))?;
+    Ok(out_array.into_pyarray(py))
 }
 
 // ============================================================================
@@ -1349,9 +1371,17 @@ pub fn apply_hue_luma_curves_fused_rs<'py>(
     lut_hue_sat: Option<PyReadonlyArray1<'py, f32>>,
     lut_luma_sat: Option<PyReadonlyArray1<'py, f32>>,
     sky_mask: Option<PyReadonlyArray2<'py, f32>>,
-) -> Bound<'py, PyArray3<f32>> {
+) -> PyResult<Bound<'py, PyArray3<f32>>> {
     let img_view = img_rgb.as_array();
     let (h, w, c) = img_view.dim();
+    if h == 0 || w == 0 || c != 3 {
+        return Err(pyo3::exceptions::PyValueError::new_err("img_rgb must be non-empty (H, W, 3)"));
+    }
+    if let Some(ref m) = sky_mask {
+        if m.as_array().dim() != (h, w) {
+            return Err(pyo3::exceptions::PyValueError::new_err("sky_mask shape mismatch"));
+        }
+    }
 
     let hue_lut: Option<Vec<f32>> = lut_hue_sat.as_ref().and_then(|l| {
         let s = l.as_slice().ok()?;
@@ -1372,7 +1402,7 @@ pub fn apply_hue_luma_curves_fused_rs<'py>(
     });
 
     if hue_lut.is_none() && luma_lut.is_none() {
-        return img_view.to_owned().into_pyarray(py);
+        return Ok(img_view.to_owned().into_pyarray(py));
     }
 
     let mask_view = sky_mask.as_ref().map(|m| m.as_array());
@@ -1435,8 +1465,9 @@ pub fn apply_hue_luma_curves_fused_rs<'py>(
         buf
     });
 
-    let out_array = Array3::from_shape_vec((h, w, c), out_vec).unwrap();
-    out_array.into_pyarray(py)
+    let out_array = Array3::from_shape_vec((h, w, c), out_vec)
+        .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("Shape error: {}", e)))?;
+    Ok(out_array.into_pyarray(py))
 }
 
 // ============================================================================
@@ -1627,11 +1658,19 @@ pub fn eval_developer_proxy_fused_rs<'py>(
     mtf_mid: Option<f32>,
     mtf_bp: f32,
     sky_mask: Option<PyReadonlyArray2<'py, f32>>,
-) -> Bound<'py, PyArray3<f32>> {
+) -> PyResult<Bound<'py, PyArray3<f32>>> {
     let img = img_rgb.as_array();
     let (h, w, c) = img.dim();
+    if h == 0 || w == 0 || c != 3 {
+        return Err(pyo3::exceptions::PyValueError::new_err("img_rgb must be non-empty (H, W, 3)"));
+    }
 
     let mask_arr = sky_mask.as_ref().map(|m| m.as_array());
+    if let Some(ref m) = mask_arr {
+        if m.dim() != (h, w) {
+            return Err(pyo3::exceptions::PyValueError::new_err("sky_mask shape mismatch"));
+        }
+    }
 
     let out_vec = py.allow_threads(|| {
         let mut buf = vec![0.0f32; h * w * 3];
@@ -1745,8 +1784,9 @@ pub fn eval_developer_proxy_fused_rs<'py>(
         buf
     });
 
-    let out_arr = Array3::from_shape_vec((h, w, c), out_vec).unwrap();
-    out_arr.into_pyarray(py)
+    let out_arr = Array3::from_shape_vec((h, w, c), out_vec)
+        .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("Shape error: {}", e)))?;
+    Ok(out_arr.into_pyarray(py))
 }
 
 #[pyfunction]
@@ -1782,10 +1822,18 @@ pub fn apply_parametric_light_pollution_rs<'py>(
     crop_rect: Option<(usize, usize, usize, usize)>,
     full_shape: Option<(usize, usize)>,
     exponent: f32,
-) -> Bound<'py, PyArray3<f32>> {
+) -> PyResult<Bound<'py, PyArray3<f32>>> {
     let img_view = img.as_array();
     let (h, w, c) = img_view.dim();
+    if h == 0 || w == 0 || c != 3 {
+        return Err(pyo3::exceptions::PyValueError::new_err("img must be non-empty (H, W, 3)"));
+    }
     let mask_view = sky_mask.as_ref().map(|m| m.as_array());
+    if let Some(ref m) = mask_view {
+        if m.dim() != (h, w) {
+            return Err(pyo3::exceptions::PyValueError::new_err("sky_mask shape mismatch"));
+        }
+    }
 
     let out_vec = py.allow_threads(|| {
         let (x0, x1, y0, y1) =
@@ -1793,9 +1841,9 @@ pub fn apply_parametric_light_pollution_rs<'py>(
                 if fh > 1 && fw > 1 {
                     (
                         cx1 as f32 / (fw - 1) as f32,
-                        (cx2 - 1) as f32 / (fw - 1) as f32,
+                        cx2.saturating_sub(1) as f32 / (fw - 1) as f32,
                         cy1 as f32 / (fh - 1) as f32,
-                        (cy2 - 1) as f32 / (fh - 1) as f32,
+                        cy2.saturating_sub(1) as f32 / (fh - 1) as f32,
                     )
                 } else {
                     (0.0, 1.0, 0.0, 1.0)
@@ -1862,8 +1910,9 @@ pub fn apply_parametric_light_pollution_rs<'py>(
         buf
     });
 
-    let out_arr = Array3::from_shape_vec((h, w, c), out_vec).unwrap();
-    out_arr.into_pyarray(py)
+    let out_arr = Array3::from_shape_vec((h, w, c), out_vec)
+        .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("Shape error: {}", e)))?;
+    Ok(out_arr.into_pyarray(py))
 }
 
 

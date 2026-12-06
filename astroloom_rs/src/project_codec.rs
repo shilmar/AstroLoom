@@ -186,70 +186,87 @@ pub fn write_devloom_project_rs<'py>(
         }
     }
 
-    // 1. Abrir contenedor ZIP y escribir project.json inmediatamente
-    let file = File::create(file_path).map_err(|e| {
+    // 1. Abrir contenedor ZIP temporal y escribir project.json (escritura atómica)
+    let tmp_path = format!("{}.tmp.{}", file_path, std::process::id());
+    let write_res: PyResult<()> = (|| {
+        let file = File::create(&tmp_path).map_err(|e| {
+            PyIOError::new_err(format!(
+                "No se pudo crear el archivo temporal '{}': {}",
+                tmp_path, e
+            ))
+        })?;
+        let mut zip = ZipWriter::new(BufWriter::new(file));
+
+        let deflated_opts =
+            SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+        zip.start_file("project.json", deflated_opts)
+            .map_err(|e| PyRuntimeError::new_err(format!("Error en ZIP project.json: {}", e)))?;
+        zip.write_all(manifest_json.as_bytes())
+            .map_err(|e| PyIOError::new_err(format!("Error escribiendo project.json: {}", e)))?;
+
+        let stored_opts = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+
+        // 2. Codificar y escribir en lotes acotados (DEVLOOM_CODEC_BATCH) para acotar el pico de RAM
+        for batch in images.chunks(DEVLOOM_CODEC_BATCH) {
+            let mut tasks = Vec::with_capacity(batch.len());
+            for (name, arr) in batch {
+                let shape = arr.shape();
+                let (height, width, channels) = if shape.len() == 2 {
+                    (shape[0], shape[1], 1)
+                } else {
+                    (shape[0], shape[1], shape[2])
+                };
+                let data = match arr.as_slice() {
+                    Ok(s) => s.to_vec(),
+                    Err(_) => arr.as_array().iter().copied().collect(),
+                };
+                tasks.push(PendingTask {
+                    name: name.clone(),
+                    width: width as u32,
+                    height: height as u32,
+                    channels,
+                    data,
+                });
+            }
+
+            let encoded_results: Result<Vec<(String, Vec<u8>)>, String> = py.allow_threads(|| {
+                tasks
+                    .into_par_iter()
+                    .map(|t| {
+                        let png_bytes = encode_png_16bit(&t.data, t.width, t.height, t.channels)?;
+                        Ok((t.name, png_bytes))
+                    })
+                    .collect()
+            });
+
+            let encoded_images = encoded_results.map_err(PyRuntimeError::new_err)?;
+            for (name, png_bytes) in encoded_images {
+                zip.start_file(name.as_str(), stored_opts).map_err(|e| {
+                    PyRuntimeError::new_err(format!("Error en ZIP entrada '{}': {}", name, e))
+                })?;
+                zip.write_all(&png_bytes).map_err(|e| {
+                    PyIOError::new_err(format!("Error escribiendo PNG '{}': {}", name, e))
+                })?;
+            }
+        }
+
+        zip.finish()
+            .map_err(|e| PyRuntimeError::new_err(format!("Error finalizando contenedor ZIP: {}", e)))?;
+        Ok(())
+    })();
+
+    if let Err(err) = write_res {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(err);
+    }
+
+    std::fs::rename(&tmp_path, file_path).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp_path);
         PyIOError::new_err(format!(
-            "No se pudo crear el archivo de proyecto '{}': {}",
+            "No se pudo mover el proyecto final a '{}': {}",
             file_path, e
         ))
     })?;
-    let mut zip = ZipWriter::new(BufWriter::new(file));
-
-    let deflated_opts =
-        SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
-    zip.start_file("project.json", deflated_opts)
-        .map_err(|e| PyRuntimeError::new_err(format!("Error en ZIP project.json: {}", e)))?;
-    zip.write_all(manifest_json.as_bytes())
-        .map_err(|e| PyIOError::new_err(format!("Error escribiendo project.json: {}", e)))?;
-
-    let stored_opts = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
-
-    // 2. Codificar y escribir en lotes acotados (DEVLOOM_CODEC_BATCH) para acotar el pico de RAM
-    for batch in images.chunks(DEVLOOM_CODEC_BATCH) {
-        let mut tasks = Vec::with_capacity(batch.len());
-        for (name, arr) in batch {
-            let shape = arr.shape();
-            let (height, width, channels) = if shape.len() == 2 {
-                (shape[0], shape[1], 1)
-            } else {
-                (shape[0], shape[1], shape[2])
-            };
-            let data = match arr.as_slice() {
-                Ok(s) => s.to_vec(),
-                Err(_) => arr.as_array().iter().copied().collect(),
-            };
-            tasks.push(PendingTask {
-                name: name.clone(),
-                width: width as u32,
-                height: height as u32,
-                channels,
-                data,
-            });
-        }
-
-        let encoded_results: Result<Vec<(String, Vec<u8>)>, String> = py.allow_threads(|| {
-            tasks
-                .into_par_iter()
-                .map(|t| {
-                    let png_bytes = encode_png_16bit(&t.data, t.width, t.height, t.channels)?;
-                    Ok((t.name, png_bytes))
-                })
-                .collect()
-        });
-
-        let encoded_images = encoded_results.map_err(PyRuntimeError::new_err)?;
-        for (name, png_bytes) in encoded_images {
-            zip.start_file(name.as_str(), stored_opts).map_err(|e| {
-                PyRuntimeError::new_err(format!("Error en ZIP entrada '{}': {}", name, e))
-            })?;
-            zip.write_all(&png_bytes).map_err(|e| {
-                PyIOError::new_err(format!("Error escribiendo PNG '{}': {}", name, e))
-            })?;
-        }
-    }
-
-    zip.finish()
-        .map_err(|e| PyRuntimeError::new_err(format!("Error finalizando contenedor ZIP: {}", e)))?;
 
     Ok(true)
 }

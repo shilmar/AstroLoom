@@ -1,6 +1,7 @@
 use nalgebra::{DMatrix, DVector};
 use numpy::ndarray::{Array2, Array3};
 use numpy::{IntoPyArray, PyArray3, PyReadonlyArray1, PyReadonlyArray2, PyReadonlyArray3};
+use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use rayon::prelude::*;
 
@@ -42,6 +43,14 @@ pub fn fit_and_eval_rbf_proxy<'py>(
     let pts_view = pts.as_array();
     let vals_view = vals.as_array();
     let n = pts_view.nrows();
+    if n == 0 || pts_view.ncols() < 2 || vals_view.nrows() < n || vals_view.ncols() < 3 {
+        return Err(PyValueError::new_err(
+            "pts must be (N, >=2) and vals must be (N, >=3) with N > 0",
+        ));
+    }
+    if eval_h == 0 || eval_w == 0 {
+        return Err(PyValueError::new_err("eval_h and eval_w must be > 0"));
+    }
 
     let proxy_vec = py.allow_threads(|| {
         let sys_size = n + 3;
@@ -56,7 +65,7 @@ pub fn fit_and_eval_rbf_proxy<'py>(
                 let r = (dx * dx + dy * dy).sqrt();
                 let mut val = rbf_basis(r, kernel, epsilon);
                 if i == j {
-                    val -= smoothing;
+                    val += smoothing;
                 }
                 mat[(i, j)] = val;
                 mat[(j, i)] = val;
@@ -90,15 +99,22 @@ pub fn fit_and_eval_rbf_proxy<'py>(
         for ch in 0..3 {
             for i in 0..n {
                 let v = vals_view[[i, ch]] as f32;
-                if v < min_val[ch] {
-                    min_val[ch] = v;
-                }
-                if v > max_val[ch] {
-                    max_val[ch] = v;
+                if v.is_finite() {
+                    if v < min_val[ch] {
+                        min_val[ch] = v;
+                    }
+                    if v > max_val[ch] {
+                        max_val[ch] = v;
+                    }
                 }
             }
-            min_val[ch] = (min_val[ch] * 0.90).max(0.0);
-            max_val[ch] *= 1.05;
+            if !min_val[ch].is_finite() || !max_val[ch].is_finite() {
+                min_val[ch] = 0.0;
+                max_val[ch] = 1.0;
+            } else {
+                min_val[ch] = (min_val[ch] * 0.90).max(0.0);
+                max_val[ch] = (max_val[ch] * 1.05).max(min_val[ch]);
+            }
         }
 
         let row_stride = eval_w * 3;
@@ -151,13 +167,24 @@ pub fn apply_bg_model_fused<'py>(
     pedestal: PyReadonlyArray1<'py, f32>,
     is_division: bool,
     sky_mask: Option<PyReadonlyArray2<'py, f32>>,
-) -> Bound<'py, PyArray3<f32>> {
+) -> PyResult<Bound<'py, PyArray3<f32>>> {
     let img = img_rgb.as_array();
     let bg = bg_full.as_array();
     let ped = pedestal.as_array();
     let mask_opt = sky_mask.as_ref().map(|m| m.as_array());
 
     let (h, w, c) = img.dim();
+    if h == 0 || w == 0 || c != 3 {
+        return Err(PyValueError::new_err("img_rgb must be non-empty (H, W, 3)"));
+    }
+    if bg.dim() != (h, w, 3) {
+        return Err(PyValueError::new_err("bg_full shape mismatch with img_rgb"));
+    }
+    if let Some(ref m) = mask_opt {
+        if m.dim() != (h, w) {
+            return Err(PyValueError::new_err("sky_mask shape mismatch with img_rgb"));
+        }
+    }
     let ped_rgb = if ped.len() >= 3 {
         [ped[0], ped[1], ped[2]]
     } else {
@@ -204,6 +231,49 @@ pub fn apply_bg_model_fused<'py>(
         buf
     });
 
-    let out_array = Array3::from_shape_vec((h, w, c), out_vec).unwrap();
-    out_array.into_pyarray(py)
+    let out_array = Array3::from_shape_vec((h, w, c), out_vec)
+        .map_err(|e| PyValueError::new_err(format!("Shape error: {}", e)))?;
+    Ok(out_array.into_pyarray(py))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tikhonov_gaussian_rbf_smoothing_is_positive_definite() {
+        // With smoothing = 1.0 and gaussian kernel (diag = 1.0), K + lambda*I has diag 2.0 (never singular)
+        let n = 4usize;
+        let pts = [(0.1_f64, 0.1_f64), (0.9, 0.1), (0.1, 0.9), (0.9, 0.9)];
+        let vals = [0.2_f64, 0.25, 0.3, 0.35];
+        let sys_size = n + 3;
+        let mut mat = DMatrix::<f64>::zeros(sys_size, sys_size);
+        let smoothing = 1.0;
+        let epsilon = 1.0;
+        for i in 0..n {
+            for j in i..n {
+                let dx = pts[i].0 - pts[j].0;
+                let dy = pts[i].1 - pts[j].1;
+                let r = (dx * dx + dy * dy).sqrt();
+                let mut val = rbf_basis(r, "gaussian", epsilon);
+                if i == j {
+                    val += smoothing;
+                }
+                mat[(i, j)] = val;
+                mat[(j, i)] = val;
+            }
+            mat[(i, n)] = 1.0;
+            mat[(i, n + 1)] = pts[i].0;
+            mat[(i, n + 2)] = pts[i].1;
+            mat[(n, i)] = 1.0;
+            mat[(n + 1, i)] = pts[i].0;
+            mat[(n + 2, i)] = pts[i].1;
+        }
+        let mut rhs = DVector::<f64>::zeros(sys_size);
+        for i in 0..n {
+            rhs[i] = vals[i];
+        }
+        let sol = mat.lu().solve(&rhs).expect("RBF system with +smoothing must be solvable");
+        assert!(sol.iter().all(|v| v.is_finite()));
+    }
 }

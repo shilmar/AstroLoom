@@ -215,8 +215,11 @@ pub fn extract_padded_chunk(
     px2: usize,
     py2: usize,
 ) -> (Vec<f32>, Option<Vec<f32>>) {
-    let cw = px2 - px1;
-    let ch = py2 - py1;
+    let cw = px2.saturating_sub(px1);
+    let ch = py2.saturating_sub(py1);
+    if full_h == 0 || full_w == 0 || cw == 0 || ch == 0 {
+        return (Vec::new(), src_mask.map(|_| Vec::new()));
+    }
     let mut rgb_out = vec![0.0f32; ch * cw * 3];
     for row in 0..ch {
         let sy = (py1 + row).min(full_h - 1);
@@ -269,6 +272,9 @@ pub fn downsample_for_global_proxy(
     w: usize,
     target_max: usize,
 ) -> (Vec<f32>, Option<Vec<f32>>, usize, usize) {
+    if h == 0 || w == 0 {
+        return (Vec::new(), src_mask.map(|_| Vec::new()), h, w);
+    }
     let max_d = h.max(w);
     if max_d <= target_max {
         return (src_rgb.to_vec(), src_mask.map(|m| m.to_vec()), h, w);

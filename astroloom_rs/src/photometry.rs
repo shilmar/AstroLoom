@@ -177,9 +177,12 @@ pub fn apply_pcc_gains_rs<'py>(
     k_r: f32,
     k_b: f32,
     preserve_neutral_bg: bool,
-) -> Bound<'py, PyArray3<f32>> {
+) -> PyResult<Bound<'py, PyArray3<f32>>> {
     let img = img_rgb.as_array();
     let (h, w, c) = img.dim();
+    if h == 0 || w == 0 || c != 3 {
+        return Err(pyo3::exceptions::PyValueError::new_err("img_rgb must be non-empty (H, W, 3)"));
+    }
 
     let out_vec = py.allow_threads(|| {
         let total_pixels = h * w;
@@ -237,8 +240,9 @@ pub fn apply_pcc_gains_rs<'py>(
         buf
     });
 
-    let out_arr = Array3::from_shape_vec((h, w, c), out_vec).unwrap();
-    out_arr.into_pyarray(py)
+    let out_arr = Array3::from_shape_vec((h, w, c), out_vec)
+        .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("Shape error: {}", e)))?;
+    Ok(out_arr.into_pyarray(py))
 }
 
 #[pyfunction]
@@ -248,12 +252,15 @@ pub fn unpurple_rs<'py>(
     img_rgb: PyReadonlyArray3<'py, f32>,
     amount: f32,
     protect_ha: bool,
-) -> Bound<'py, PyArray3<f32>> {
+) -> PyResult<Bound<'py, PyArray3<f32>>> {
     let img = img_rgb.as_array();
     let (h, w, c) = img.dim();
+    if h == 0 || w == 0 || c != 3 {
+        return Err(pyo3::exceptions::PyValueError::new_err("img_rgb must be non-empty (H, W, 3)"));
+    }
 
     if amount <= 1e-4 {
-        return img.to_owned().into_pyarray(py);
+        return Ok(img.to_owned().into_pyarray(py));
     }
 
     let amt = amount.clamp(0.0, 1.0);
@@ -283,8 +290,9 @@ pub fn unpurple_rs<'py>(
         buf
     });
 
-    let out_arr = Array3::from_shape_vec((h, w, c), out_vec).unwrap();
-    out_arr.into_pyarray(py)
+    let out_arr = Array3::from_shape_vec((h, w, c), out_vec)
+        .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("Shape error: {}", e)))?;
+    Ok(out_arr.into_pyarray(py))
 }
 
 // ----------------------------------------------------------------------------
@@ -320,13 +328,16 @@ pub fn apply_dualband_palette_rs<'py>(
     palette: &str,
     boost_oiii: f32,
     desat_cores: bool,
-) -> Bound<'py, PyArray3<f32>> {
+) -> PyResult<Bound<'py, PyArray3<f32>>> {
     let img = img_rgb.as_array();
     let (h, w, c) = img.dim();
+    if h == 0 || w == 0 || c != 3 {
+        return Err(pyo3::exceptions::PyValueError::new_err("img_rgb must be non-empty (H, W, 3)"));
+    }
 
     let palette_upper = palette.trim().to_uppercase();
     if palette_upper == "NONE" || palette_upper == "OFF" || palette_upper == "RGB" {
-        return img.to_owned().into_pyarray(py);
+        return Ok(img.to_owned().into_pyarray(py));
     }
 
     let out_vec = py.allow_threads(|| {
@@ -443,8 +454,9 @@ pub fn apply_dualband_palette_rs<'py>(
         buf
     });
 
-    let out_arr = Array3::from_shape_vec((h, w, c), out_vec).unwrap();
-    out_arr.into_pyarray(py)
+    let out_arr = Array3::from_shape_vec((h, w, c), out_vec)
+        .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("Shape error: {}", e)))?;
+    Ok(out_arr.into_pyarray(py))
 }
 
 // ----------------------------------------------------------------------------
@@ -457,9 +469,12 @@ pub fn unclip_stars_rs<'py>(
     img_rgb: PyReadonlyArray3<'py, f32>,
     sat_threshold: f32,
     ring_width: i32,
-) -> Bound<'py, PyArray3<f32>> {
+) -> PyResult<Bound<'py, PyArray3<f32>>> {
     let img = img_rgb.as_array();
     let (h, w, c) = img.dim();
+    if h == 0 || w == 0 || c != 3 {
+        return Err(pyo3::exceptions::PyValueError::new_err("img_rgb must be non-empty (H, W, 3)"));
+    }
 
     let out_vec = py.allow_threads(|| {
         let total = h * w;
@@ -611,8 +626,9 @@ pub fn unclip_stars_rs<'py>(
         buf
     });
 
-    let out_arr = Array3::from_shape_vec((h, w, c), out_vec).unwrap();
-    out_arr.into_pyarray(py)
+    let out_arr = Array3::from_shape_vec((h, w, c), out_vec)
+        .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("Shape error: {}", e)))?;
+    Ok(out_arr.into_pyarray(py))
 }
 
 // ----------------------------------------------------------------------------
@@ -629,14 +645,14 @@ pub fn apply_dualband_pipeline_fused<'py>(
     unclip_amount: f32,
     unpurple_amount: f32,
     sky_mask: Option<PyReadonlyArray2<'py, f32>>,
-) -> Bound<'py, PyArray3<f32>> {
+) -> PyResult<Bound<'py, PyArray3<f32>>> {
     let _ = sky_mask;
     // 1. Dual-band palette
-    let p_img = apply_dualband_palette_rs(py, img_rgb, palette, boost_oiii, desat_cores);
+    let p_img = apply_dualband_palette_rs(py, img_rgb, palette, boost_oiii, desat_cores)?;
 
     // 2. Unclip stars if requested
     let u_img = if unclip_amount > 1e-4 {
-        unclip_stars_rs(py, p_img.readonly(), 0.92, 3)
+        unclip_stars_rs(py, p_img.readonly(), 0.92, 3)?
     } else {
         p_img
     };
@@ -645,7 +661,7 @@ pub fn apply_dualband_pipeline_fused<'py>(
     if unpurple_amount > 1e-4 {
         unpurple_rs(py, u_img.readonly(), unpurple_amount, true)
     } else {
-        u_img
+        Ok(u_img)
     }
 }
 
@@ -660,12 +676,15 @@ pub fn apply_scnr_green_rs<'py>(
     amount: f32,
     use_max: bool,
     preserve_lightness: bool,
-) -> Bound<'py, PyArray3<f32>> {
+) -> PyResult<Bound<'py, PyArray3<f32>>> {
     let img = img_rgb.as_array();
     let (h, w, c) = img.dim();
+    if h == 0 || w == 0 || c != 3 {
+        return Err(pyo3::exceptions::PyValueError::new_err("img_rgb must be non-empty (H, W, 3)"));
+    }
 
     if amount <= 1e-4 {
-        return img.to_owned().into_pyarray(py);
+        return Ok(img.to_owned().into_pyarray(py));
     }
 
     let amt = amount.clamp(0.0, 1.0);
@@ -702,8 +721,9 @@ pub fn apply_scnr_green_rs<'py>(
         buf
     });
 
-    let out_arr = Array3::from_shape_vec((h, w, c), out_vec).unwrap();
-    out_arr.into_pyarray(py)
+    let out_arr = Array3::from_shape_vec((h, w, c), out_vec)
+        .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("Shape error: {}", e)))?;
+    Ok(out_arr.into_pyarray(py))
 }
 
 #[pyfunction]
