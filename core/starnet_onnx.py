@@ -12,6 +12,7 @@ import os
 import sys
 import shutil
 import logging
+import tempfile
 import zipfile
 import urllib.request
 import cv2
@@ -114,15 +115,22 @@ def download_starnet_model(
         return target_path
 
     # 2. Descarga oficial del ZIP y extracción exclusiva del archivo .onnx
-    zip_temp = target_path + ".download.zip"
+    max_starnet_bytes = 1024 * 1024 * 1024  # 1 GiB
+    target_dir = os.path.dirname(os.path.abspath(target_path))
+    zip_fd, zip_temp = tempfile.mkstemp(dir=target_dir, prefix=".starnet_", suffix=".zip.tmp")
+    os.close(zip_fd)
+    onnx_fd, onnx_temp = tempfile.mkstemp(dir=target_dir, prefix=".starnet_", suffix=".onnx.tmp")
+    os.close(onnx_fd)
     req = urllib.request.Request(
         DEFAULT_STARNET_URL,
         headers={"User-Agent": "AstroLoom/1.0 StarNetDownloader"}
     )
 
     try:
-        with urllib.request.urlopen(req) as resp, open(zip_temp, "wb") as f_out:
+        with urllib.request.urlopen(req, timeout=30) as resp, open(zip_temp, "wb") as f_out:
             total_size = int(resp.headers.get("Content-Length", 0))
+            if total_size > max_starnet_bytes:
+                raise ValueError("El archivo ZIP remoto de StarNet excede el límite seguro.")
             total_mb = total_size / (1024 * 1024) if total_size > 0 else 184.0
             downloaded = 0
             block_size = 1024 * 1024  # 1 MB
@@ -134,30 +142,45 @@ def download_starnet_model(
                 chunk = resp.read(block_size)
                 if not chunk:
                     break
-                f_out.write(chunk)
                 downloaded += len(chunk)
+                if downloaded > max_starnet_bytes:
+                    raise ValueError("La descarga de StarNet excedió el tamaño máximo permitido.")
+                f_out.write(chunk)
                 downloaded_mb = downloaded / (1024 * 1024)
                 pct = int((downloaded / total_size) * 100) if total_size > 0 else 0
                 if progress_callback:
                     progress_callback(pct, downloaded_mb, total_mb)
 
-        # 3. Extraer únicamente StarNet2_weights.onnx
+        # 3. Extraer únicamente StarNet2_weights.onnx con reemplazo atómico
         with zipfile.ZipFile(zip_temp, 'r') as zf:
             matching = [name for name in zf.namelist() if name.endswith("StarNet2_weights.onnx")]
             if not matching:
                 raise FileNotFoundError("El archivo ZIP oficial no contiene StarNet2_weights.onnx.")
-            with zf.open(matching[0]) as source_file, open(target_path, "wb") as dest_file:
-                shutil.copyfileobj(source_file, dest_file)
+            info = zf.getinfo(matching[0])
+            if info.file_size > max_starnet_bytes:
+                raise ValueError("El modelo ONNX descomprimido excede el límite seguro.")
+            extracted = 0
+            with zf.open(matching[0]) as source_file, open(onnx_temp, "wb") as dest_file:
+                while True:
+                    blk = source_file.read(1024 * 1024)
+                    if not blk:
+                        break
+                    extracted += len(blk)
+                    if extracted > max_starnet_bytes:
+                        raise ValueError("El modelo ONNX excedió el límite al descomprimir.")
+                    dest_file.write(blk)
+        os.replace(onnx_temp, target_path)
 
         logger.info(f"Modelo StarNet v2 ONNX instalado con éxito en: {target_path}")
         return target_path
 
     finally:
-        if os.path.exists(zip_temp):
-            try:
-                os.remove(zip_temp)
-            except OSError:
-                pass
+        for tmp_p in (zip_temp, onnx_temp):
+            if os.path.exists(tmp_p):
+                try:
+                    os.remove(tmp_p)
+                except OSError:
+                    pass
 
 
 def _create_inference_session(model_path: str, force_cpu: bool = False):

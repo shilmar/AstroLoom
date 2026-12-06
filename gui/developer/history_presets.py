@@ -182,9 +182,8 @@ class HistoryPresetsMixin:
             
     def clear_session(self):
         """Descarga por completo la sesión del revelador y fuerza recolección de memoria."""
-        self.reset_all_parameters()
-
         self.image_32bit = None
+        self.reset_all_parameters()
         self.image_starless = None
         self.raw_linear_starless = None
         self.starless_is_stretched = False
@@ -1200,16 +1199,22 @@ class HistoryPresetsMixin:
         self._is_previewing_preset = False
         try:
             # 1. Auto-MTF inicial si la toma es lineal o el preset solicita auto_mtf
-            curr_mtf = getattr(getattr(self, 'state', None), 'mtf_val', 0.5)
-            curr_bp = getattr(getattr(self, 'state', None), 'bp_val', 0.0)
-            if (curr_mtf >= 0.499 and curr_bp == 0.0) or (getattr(preset, "auto_mtf", False) and curr_mtf >= 0.499):
+            curr_mtf = float(base_state.get("mtf_val", 0.5))
+            curr_bp = float(base_state.get("bp_val", 0.0))
+            curr_mode = base_state.get("stretch_mode", "mtf")
+            interp_base = base_state
+            if curr_mode != "ghs" and (
+                (curr_mtf >= 0.499 and curr_bp == 0.0)
+                or (getattr(preset, "auto_mtf", False) and curr_mtf >= 0.499)
+            ):
                 self.log_message("[PRESET] Imagen lineal detectada: aplicando Auto-MTF adaptativo de arranque...")
                 self.apply_auto_mtf()
+                interp_base = self._capture_state()
 
             # 2. Modulación con el slider de intensidad y filtrado de ámbito
             from core.developer_presets import interpolate_preset_params, resolve_prepared_layers
             target_state = interpolate_preset_params(
-                base_state,
+                interp_base,
                 preset.params,
                 intensity_pct=intensity_pct,
                 scope=effective_scope

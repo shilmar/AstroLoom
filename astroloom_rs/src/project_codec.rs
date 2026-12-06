@@ -122,7 +122,17 @@ pub fn decode_png_to_f32(raw_png: &[u8]) -> Result<(usize, usize, usize, Vec<f32
         _ => return Err(format!("Profundidad de bits no soportada: {:?}", bit_depth)),
     }
 
-    let total_samples = width * height * channels;
+    let total_samples = width
+        .checked_mul(height)
+        .and_then(|px| px.checked_mul(channels))
+        .ok_or_else(|| "Overflow en dimensiones de PNG".to_string())?;
+    const MAX_DEVLOOM_IMAGE_SAMPLES: usize = 512 * 1024 * 1024;
+    if total_samples > MAX_DEVLOOM_IMAGE_SAMPLES {
+        return Err(format!(
+            "PNG excede el límite seguro de muestras ({} > {})",
+            total_samples, MAX_DEVLOOM_IMAGE_SAMPLES
+        ));
+    }
     let mut f32_out = Vec::with_capacity(total_samples);
 
     // Decodificar fila a fila para no duplicar en memoria todo el frame u16 descomprimido
@@ -291,17 +301,30 @@ pub fn read_devloom_project_rs<'py>(
     let mut archive = ZipArchive::new(BufReader::new(file))
         .map_err(|e| PyRuntimeError::new_err(format!("Error abriendo archivo ZIP: {}", e)))?;
 
-    // 1. Leer project.json
+    // 1. Leer project.json (acotado contra zip bombs)
+    const MAX_DEVLOOM_JSON_BYTES: usize = 64 * 1024 * 1024;
+    const MAX_DEVLOOM_PNG_BYTES: usize = 512 * 1024 * 1024;
     let mut manifest_json = String::new();
     {
-        let mut json_file = archive.by_name("project.json").map_err(|_| {
+        let json_file = archive.by_name("project.json").map_err(|_| {
             PyValueError::new_err(
                 "El archivo no es un contenedor .devloom válido (falta project.json)",
             )
         })?;
+        if json_file.size() > MAX_DEVLOOM_JSON_BYTES as u64 {
+            return Err(PyValueError::new_err(
+                "project.json excede el tamaño máximo permitido (64 MiB)",
+            ));
+        }
         json_file
+            .take((MAX_DEVLOOM_JSON_BYTES + 1) as u64)
             .read_to_string(&mut manifest_json)
             .map_err(|e| PyIOError::new_err(format!("Error leyendo project.json: {}", e)))?;
+        if manifest_json.len() > MAX_DEVLOOM_JSON_BYTES {
+            return Err(PyValueError::new_err(
+                "project.json excede el tamaño máximo permitido (64 MiB)",
+            ));
+        }
     }
 
     // 2. Localizar entradas .png sin cargarlas todas simultáneamente en memoria
@@ -320,17 +343,31 @@ pub fn read_devloom_project_rs<'py>(
     for idx_batch in png_indices.chunks(DEVLOOM_CODEC_BATCH) {
         let mut raw_pngs: Vec<(String, Vec<u8>)> = Vec::with_capacity(idx_batch.len());
         for &i in idx_batch {
-            let mut entry = archive.by_index(i).map_err(|e| {
+            let entry = archive.by_index(i).map_err(|e| {
                 PyRuntimeError::new_err(format!("Error accediendo a entrada ZIP {}: {}", i, e))
             })?;
             let entry_name = entry.name().map_err(|e| {
                 PyRuntimeError::new_err(format!("Error leyendo nombre de entrada: {}", e))
             })?;
             let name = entry_name.to_string();
-            let mut buf = Vec::with_capacity(entry.size() as usize);
-            entry.read_to_end(&mut buf).map_err(|e| {
-                PyIOError::new_err(format!("Error leyendo entrada '{}': {}", name, e))
-            })?;
+            let declared = entry.size();
+            if declared > MAX_DEVLOOM_PNG_BYTES as u64 {
+                return Err(PyValueError::new_err(format!(
+                    "Entrada '{}' excede tamaño máximo permitido (512 MiB)",
+                    name
+                )));
+            }
+            let mut buf = Vec::with_capacity((declared as usize).min(64 * 1024 * 1024));
+            entry
+                .take((MAX_DEVLOOM_PNG_BYTES + 1) as u64)
+                .read_to_end(&mut buf)
+                .map_err(|e| PyIOError::new_err(format!("Error leyendo entrada '{}': {}", name, e)))?;
+            if buf.len() > MAX_DEVLOOM_PNG_BYTES {
+                return Err(PyValueError::new_err(format!(
+                    "Entrada '{}' excede tamaño máximo descomprimido (512 MiB)",
+                    name
+                )));
+            }
             raw_pngs.push((name, buf));
         }
 

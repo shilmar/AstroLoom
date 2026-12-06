@@ -19,6 +19,7 @@ import os
 import re
 import shutil
 import sys
+import tempfile
 import threading
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
@@ -27,6 +28,20 @@ from typing import Any, Iterable, Literal
 
 _ST_CAMERA_NS = "http://ns.adobe.com/photoshop/1.0/camera-profile"
 _RDF_NS = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+_MAX_XML_FILE_BYTES = 32 * 1024 * 1024
+_MAX_LENSFUN_ARCHIVE_BYTES = 128 * 1024 * 1024
+_XML_UNSAFE_RE = re.compile(rb"<!(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
+
+
+def _parse_xml_safe(filepath: str) -> ET.Element:
+    """Parsea XML local bloqueando DTD/<!ENTITY> y archivos desmesurados."""
+    with open(filepath, "rb") as f:
+        raw = f.read(_MAX_XML_FILE_BYTES + 1)
+    if len(raw) > _MAX_XML_FILE_BYTES:
+        raise ValueError(f"Archivo XML excede límite seguro ({_MAX_XML_FILE_BYTES} bytes): {filepath}")
+    if _XML_UNSAFE_RE.search(raw):
+        raise ValueError(f"Declaración DTD/ENTITY prohibida en XML: {filepath}")
+    return ET.fromstring(raw)
 
 
 @dataclass
@@ -264,8 +279,7 @@ def parse_lcp_file(
     Parsea un archivo .lcp (XML RDF) devolviendo todas las entradas con modelo geométrico válido.
     Soporta tanto `<rdf:Description>` como `<rdf:li rdf:parseType="Resource">`.
     """
-    tree = ET.parse(filepath)
-    root = tree.getroot()
+    root = _parse_xml_safe(filepath)
     profiles: list[LensCorrectionProfile] = []
 
     for desc in root.iter():
@@ -410,8 +424,7 @@ def parse_lensfun_file(
     Parsea un archivo XML de Lensfun (<lensdatabase>) devolviendo entradas `LensCorrectionProfile`.
     Soporta modelos de distorsión `ptlens`, `poly3`, `poly5`, `acm`, TCA `linear`/`poly3` y viñeteo `pa`.
     """
-    tree = ET.parse(filepath)
-    root = tree.getroot()
+    root = _parse_xml_safe(filepath)
     profiles: list[LensCorrectionProfile] = []
 
     for lens_el in root.findall("lens"):
@@ -654,13 +667,17 @@ def download_lensfun_db(
     buf = io.BytesIO()
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         total = int(resp.headers.get("Content-Length") or 0)
+        if total > _MAX_LENSFUN_ARCHIVE_BYTES:
+            raise ValueError("El paquete remoto de Lensfun excede el tamaño máximo permitido.")
         downloaded = 0
         while True:
             chunk = resp.read(65536)
             if not chunk:
                 break
-            buf.write(chunk)
             downloaded += len(chunk)
+            if downloaded > _MAX_LENSFUN_ARCHIVE_BYTES:
+                raise ValueError("El paquete de Lensfun excede el límite seguro durante la descarga.")
+            buf.write(chunk)
             if progress_cb is not None:
                 progress_cb(downloaded, total)
 
@@ -674,13 +691,28 @@ def download_lensfun_db(
             if "/data/db/" not in norm_name or not norm_name.lower().endswith(".xml"):
                 continue
             fname = Path(norm_name).name
+            if not fname or fname in (".", "..") or "/" in fname or "\\" in fname:
+                continue
+            if member.size > _MAX_XML_FILE_BYTES:
+                raise ValueError(f"Entrada XML de Lensfun excede límite seguro: {fname}")
             fobj = tf.extractfile(member)
             if fobj is None:
                 continue
-            tmp_path = dest / f".{fname}.tmp"
+            xml_bytes = fobj.read(_MAX_XML_FILE_BYTES + 1)
+            if len(xml_bytes) > _MAX_XML_FILE_BYTES:
+                raise ValueError(f"Entrada XML de Lensfun excede límite seguro: {fname}")
             final_path = dest / fname
-            tmp_path.write_bytes(fobj.read())
-            tmp_path.replace(final_path)
+            tmp_fd, tmp_name = tempfile.mkstemp(dir=dest, prefix=f".{fname}.", suffix=".tmp")
+            try:
+                with os.fdopen(tmp_fd, "wb") as tfp:
+                    tfp.write(xml_bytes)
+                os.replace(tmp_name, final_path)
+            except Exception:
+                try:
+                    os.remove(tmp_name)
+                except OSError:
+                    pass
+                raise
             count += 1
 
     if count == 0:

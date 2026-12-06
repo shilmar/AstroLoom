@@ -656,6 +656,10 @@ def _try_render_tile_wgpu(
         scope_idx = int(getattr(st, "sharp_scope_idx", 0))
         gs = ctx.global_stats or {}
         m2 = np.ascontiguousarray(mask_3d[..., 0], dtype=np.float32) if mask_3d is not None else None
+        edge_shift = int(getattr(st, "gnd_edge_shift_val", 0))
+        if edge_shift != 0 and m2 is not None:
+            from core.masking import shift_mask_edge
+            m2 = np.ascontiguousarray(shift_mask_edge(m2, edge_shift), dtype=np.float32)
         img_c = np.ascontiguousarray(target_img, dtype=np.float32)
 
         return np.asarray(
@@ -712,7 +716,7 @@ def _try_render_tile_wgpu(
                 texture_log=float(getattr(st, "texture_log_val", 0)) / 100.0,
                 clarity_log_scope=int(scope_idx),
                 fit_scale=float(fit_scale),
-                ref_min_dim=int(min(ctx.full_shape)),
+                ref_min_dim=int(min(1600, min(ctx.full_shape))),
                 global_sky_median=(float(gs["sky_median"]) if "sky_median" in gs else None),
                 global_ond_pedestal=(float(gs["ond_pedestal"]) if "ond_pedestal" in gs else None),
                 global_edge_p99=(float(gs["edge_p99"]) if "edge_p99" in gs else None),
@@ -879,6 +883,7 @@ def render_single_tile(
             is_scrubbing=ctx.is_scrubbing,
             crop_rect=padded_rect,
             full_shape=ctx.full_shape,
+            is_full_res=True,
             cached_ground_ai=ctx.cached_ground_ai,
             precomputed_linear_base=pre_linear,
             precomputed_stretched_base=pre_stretched,

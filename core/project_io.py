@@ -256,16 +256,22 @@ def resolve_source_image_path(source_info: Dict[str, Any], devloom_filepath: str
     if not source_info:
         return None
 
-    proj_dir = os.path.dirname(os.path.abspath(devloom_filepath))
+    proj_dir = os.path.realpath(os.path.dirname(os.path.abspath(devloom_filepath)))
     rel_path = source_info.get("relative_path")
     filename = source_info.get("filename")
     abs_path = source_info.get("absolute_path")
 
     candidates = []
-    if rel_path:
-        candidates.append(os.path.normpath(os.path.join(proj_dir, rel_path)))
-    if filename:
-        candidates.append(os.path.join(proj_dir, filename))
+    if rel_path and not os.path.isabs(rel_path) and not os.path.splitdrive(rel_path)[0]:
+        cand_rel = os.path.realpath(os.path.join(proj_dir, rel_path))
+        try:
+            if os.path.commonpath([proj_dir, cand_rel]) == proj_dir:
+                candidates.append(cand_rel)
+        except ValueError:
+            pass
+    if filename and not os.path.isabs(filename) and not os.path.splitdrive(filename)[0]:
+        if filename == os.path.basename(filename) and "/" not in filename and "\\" not in filename and filename not in (".", ".."):
+            candidates.append(os.path.join(proj_dir, filename))
     if abs_path:
         candidates.append(abs_path)
 

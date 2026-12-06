@@ -127,6 +127,7 @@ def apply_developer_pipeline(
     cached_ground_ai: Optional[np.ndarray] = None,
     abort_flag: Optional[Callable[[], bool]] = None,
     global_stats: Optional[Dict[str, float]] = None,
+    is_full_res: Optional[bool] = None,
 ) -> Union[np.ndarray, Tuple[Any, ...]]:
     """Pure Python headless non-destructive photo development pipeline.
 
@@ -151,7 +152,7 @@ def apply_developer_pipeline(
     if image_stars is not None and image_stars.shape[:2] != (th, tw):
         image_stars = cv2.resize(image_stars, (tw, th), interpolation=cv2.INTER_AREA)
 
-    is_full_res = not is_preview
+    is_full_res = (not is_preview) if is_full_res is None else bool(is_full_res)
     st_stretched = precomputed_stretched_stars
     milestone_pre_lp = precomputed_pre_lp_base
     milestone_linear = precomputed_linear_base

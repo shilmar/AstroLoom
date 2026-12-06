@@ -14,7 +14,7 @@ use wgpu::{
 use super::gpu_context::GpuContext;
 use super::paging::{
     compute_chunk_pad_margin, downsample_for_global_proxy, extract_padded_chunk,
-    write_chunk_interior, PagedGpuSurface, PagingStats,
+    write_chunk_interior, PagingStats,
 };
 use super::prefix_cache::{compute_prefix_sigs, PrefixCache, PrefixCacheStats};
 use super::vram_pool::{PoolStats, PooledBuffer, VramBufferPool};
@@ -121,8 +121,8 @@ pub struct QuantileParams {
     pub stride: u32,
     pub quantile: f32,
     pub has_mask: u32,
-    pub _p0: u32,
-    pub _p1: u32,
+    pub scale_max: f32,
+    pub empty_fallback: f32,
     pub _p2: u32,
 }
 
@@ -945,6 +945,10 @@ impl ComputeEngine {
         self.pool.clear();
     }
 
+    pub fn clear_resident_images(&self) {
+        self.resident_images.lock().unwrap().clear();
+    }
+
     pub fn prefix_stats(&self) -> PrefixCacheStats {
         self.prefix_cache.lock().unwrap().stats.clone()
     }
@@ -1364,22 +1368,18 @@ impl ComputeEngine {
         keep_alive.push(u_buf);
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub fn encode_atrous_wavelets(
+    fn encode_atrous_lowpass_and_pedestal(
         &self,
         encoder: &mut CommandEncoder,
         src_buf: &Buffer,
-        mask_buf: Option<&Buffer>,
-        dst_buf: &Buffer,
         h: usize,
         w: usize,
         fuerza_estructura: f32,
-        reduccion_fondo: f32,
-        global_pedestal: Option<f32>,
         step_scale: usize,
-        scope_mode: u32,
+        recon_mask_mode: u32,
+        need_pedestal: bool,
         keep_alive: &mut Vec<PooledBuffer>,
-    ) {
+    ) -> (PooledBuffer, PooledBuffer, PooledBuffer, Option<PooledBuffer>) {
         let plane_bytes = (h * w * std::mem::size_of::<f32>()) as u64;
         let rw_usage = BufferUsages::STORAGE | BufferUsages::COPY_SRC | BufferUsages::COPY_DST;
         let lum = self.alloc_storage(plane_bytes, rw_usage, "atrous_lum");
@@ -1390,14 +1390,6 @@ impl ComputeEngine {
 
         let wg_x = Self::wg_dim(w);
         let wg_y = Self::wg_dim(h);
-
-        let recon_mask_mode = if mask_buf.is_none() || scope_mode == 2 {
-            0u32
-        } else if scope_mode == 0 {
-            2u32
-        } else {
-            1u32
-        };
 
         let p0 = AtrousParams {
             w: w as u32,
@@ -1499,57 +1491,73 @@ impl ComputeEngine {
             std::mem::swap(&mut cur, &mut next);
         }
 
+        let ped_buf_opt = if need_pedestal {
+            Some(self.encode_quantile_hist_scaled(
+                encoder,
+                cur.buffer(),
+                None,
+                h,
+                w,
+                4,
+                0.05,
+                false,
+                1.0,
+                0.0,
+                keep_alive,
+            ))
+        } else {
+            None
+        };
+
+        keep_alive.push(tmp);
+        keep_alive.push(next);
+        (cur, lum, delta, ped_buf_opt)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn encode_atrous_wavelets(
+        &self,
+        encoder: &mut CommandEncoder,
+        src_buf: &Buffer,
+        mask_buf: Option<&Buffer>,
+        dst_buf: &Buffer,
+        h: usize,
+        w: usize,
+        fuerza_estructura: f32,
+        reduccion_fondo: f32,
+        global_pedestal: Option<f32>,
+        step_scale: usize,
+        scope_mode: u32,
+        keep_alive: &mut Vec<PooledBuffer>,
+    ) {
+        let wg_x = Self::wg_dim(w);
+        let wg_y = Self::wg_dim(h);
+
+        let recon_mask_mode = if mask_buf.is_none() || scope_mode == 2 {
+            0u32
+        } else if scope_mode == 0 {
+            2u32
+        } else {
+            1u32
+        };
+
+        let need_local_ped = reduccion_fondo > 1e-4 && global_pedestal.is_none();
+        let (cur, lum, delta, ped_buf_opt) = self.encode_atrous_lowpass_and_pedestal(
+            encoder,
+            src_buf,
+            h,
+            w,
+            fuerza_estructura,
+            step_scale,
+            recon_mask_mode,
+            need_local_ped,
+            keep_alive,
+        );
+
         if reduccion_fondo > 1e-4 {
-            let mut ped_buf_opt: Option<PooledBuffer> = None;
             let (pedestal, apply_bg_mode) = if let Some(gp) = global_pedestal {
                 (gp, 1u32)
             } else {
-                let hist_bytes = (4098 * std::mem::size_of::<u32>()) as u64;
-                let hist_buf = self.alloc_storage(
-                    hist_bytes,
-                    BufferUsages::STORAGE | BufferUsages::COPY_DST | BufferUsages::COPY_SRC,
-                    "atrous_qhist",
-                );
-                encoder.clear_buffer(hist_buf.buffer(), 0, Some(hist_bytes));
-                let stride = 4usize;
-                let q_params = QuantileParams {
-                    w: w as u32,
-                    h: h as u32,
-                    stride: stride as u32,
-                    quantile: 0.05,
-                    has_mask: 0,
-                    _p0: 0,
-                    _p1: 0,
-                    _p2: 0,
-                };
-                let u_q = self.make_uniform(&q_params, "atrous_uq");
-                let bg_q = self.ctx.device.create_bind_group(&BindGroupDescriptor {
-                    label: Some("atrous_bg_q"),
-                    layout: &self.quantile_bgl,
-                    entries: &[
-                        BindGroupEntry { binding: 0, resource: u_q.buffer().as_entire_binding() },
-                        BindGroupEntry { binding: 1, resource: cur.buffer().as_entire_binding() },
-                        BindGroupEntry { binding: 2, resource: hist_buf.buffer().as_entire_binding() },
-                        BindGroupEntry { binding: 3, resource: self.dummy_ro_a.as_entire_binding() },
-                    ],
-                });
-                let sw = (w + stride - 1) / stride;
-                let sh = (h + stride - 1) / stride;
-                {
-                    let mut qpass = encoder.begin_compute_pass(&ComputePassDescriptor {
-                        label: Some("atrous_quantile_pass"),
-                        timestamp_writes: None,
-                    });
-                    qpass.set_pipeline(&self.quantile_hist_pipe);
-                    qpass.set_bind_group(0, &bg_q, &[]);
-                    qpass.dispatch_workgroups(Self::wg_dim(sw), Self::wg_dim(sh), 1);
-
-                    qpass.set_pipeline(&self.quantile_resolve_pipe);
-                    qpass.set_bind_group(0, &bg_q, &[]);
-                    qpass.dispatch_workgroups(1, 1, 1);
-                }
-                keep_alive.push(u_q);
-                ped_buf_opt = Some(hist_buf);
                 (0.0f32, 2u32)
             };
 
@@ -1596,7 +1604,17 @@ impl ComputeEngine {
             }
         }
 
-        let u_rec = self.make_uniform(&p0, "atrous_urec");
+        let p_rec = AtrousParams {
+            w: w as u32,
+            h: h as u32,
+            step_s: 1,
+            has_mask: recon_mask_mode,
+            w_delta: 0.0,
+            bg_scale: 0.0,
+            pedestal: 0.0,
+            apply_bg: 0,
+        };
+        let u_rec = self.make_uniform(&p_rec, "atrous_urec");
         let bg_rec = self.ctx.device.create_bind_group(&BindGroupDescriptor {
             label: Some("atrous_bg_rec"),
             layout: &self.atrous_bgl,
@@ -1624,8 +1642,6 @@ impl ComputeEngine {
         keep_alive.push(u_rec);
         keep_alive.push(lum);
         keep_alive.push(cur);
-        keep_alive.push(tmp);
-        keep_alive.push(next);
         keep_alive.push(delta);
     }
 
@@ -2312,7 +2328,7 @@ impl ComputeEngine {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn encode_quantile_hist(
+    fn encode_quantile_hist_scaled(
         &self,
         encoder: &mut CommandEncoder,
         src_buf: &Buffer,
@@ -2322,6 +2338,8 @@ impl ComputeEngine {
         stride: usize,
         quantile: f32,
         is_rgb: bool,
+        scale_max: f32,
+        empty_fallback: f32,
         keep_alive: &mut Vec<PooledBuffer>,
     ) -> PooledBuffer {
         let hist_bytes = (4098 * std::mem::size_of::<u32>()) as u64;
@@ -2338,8 +2356,8 @@ impl ComputeEngine {
             stride: st as u32,
             quantile,
             has_mask: u32::from(mask_buf.is_some()),
-            _p0: 0,
-            _p1: 0,
+            scale_max,
+            empty_fallback,
             _p2: 0,
         };
         let u_q = self.make_uniform(&q_params, "quantile_u");
@@ -3160,7 +3178,7 @@ impl ComputeEngine {
 
         let p99_buf = if masking > 1e-4 && global_edge_q.is_none() {
             let stride = if h * w >= 16384 { 4 } else { 1 };
-            Some(self.encode_quantile_hist(
+            Some(self.encode_quantile_hist_scaled(
                 encoder,
                 mag_smooth.buffer(),
                 None,
@@ -3169,6 +3187,8 @@ impl ComputeEngine {
                 stride,
                 0.995,
                 false,
+                16.0,
+                0.0,
                 keep_alive,
             ))
         } else {
@@ -3505,14 +3525,15 @@ impl ComputeEngine {
         global_q_edge: Option<&Buffer>,
         global_ond_pedestal: Option<f32>,
         keep_alive: &mut Vec<PooledBuffer>,
+        pending_ckpts: &mut Vec<(u8, u64, Arc<PooledBuffer>)>,
     ) -> Result<(), String> {
         let has_mask_u32 = u32::from(mask_ref.is_some());
         let rw_rgb = BufferUsages::STORAGE | BufferUsages::COPY_SRC | BufferUsages::COPY_DST;
         let can_cache_prefix = prefix_save.is_some() && full_bytes <= 96 * 1024 * 1024;
 
-        let save_ckpt = |batch: &mut BatchSubmitter<'_>, cur: &PooledBuffer, stage: u8| {
+        let mut save_ckpt = |batch: &mut BatchSubmitter<'_>, cur: &PooledBuffer, stage: u8| {
             if can_cache_prefix {
-                if let Some((img_id, sigs)) = prefix_save {
+                if let Some((_, sigs)) = prefix_save {
                     let sig = match stage {
                         0 => sigs.0,
                         1 => sigs.1,
@@ -3522,10 +3543,7 @@ impl ComputeEngine {
                     batch
                         .encoder_mut()
                         .copy_buffer_to_buffer(cur.buffer(), 0, ckpt.buffer(), 0, full_bytes);
-                    self.prefix_cache
-                        .lock()
-                        .unwrap()
-                        .insert(img_id, stage, sig, ckpt, full_bytes);
+                    pending_ckpts.push((stage, sig, ckpt));
                 }
             }
         };
@@ -3601,6 +3619,9 @@ impl ComputeEngine {
 
             if p.use_ghs {
                 if let Some(ghs) = p.ghs_lut {
+                    if ghs.len() < 2 {
+                        return Err("ghs_lut must have at least 2 entries".to_string());
+                    }
                     let ghs_buf = self.upload_f32(ghs, BufferUsages::empty(), "ghs_lut")?;
                     let tp_ghs = ToneParams {
                         w: w as u32,
@@ -3675,7 +3696,7 @@ impl ComputeEngine {
                     _ => None,
                 };
                 let q_sky_local = if has_c_starless && global_q_sky.is_none() {
-                    Some(self.encode_quantile_hist(
+                    Some(self.encode_quantile_hist_scaled(
                         batch.encoder_mut(),
                         cur_buf.buffer(),
                         mask_ref,
@@ -3684,6 +3705,8 @@ impl ComputeEngine {
                         4,
                         0.5,
                         true,
+                        1.0,
+                        0.20,
                         keep_alive,
                     ))
                 } else {
@@ -3881,6 +3904,7 @@ impl ComputeEngine {
             (None, 0u8)
         };
 
+        let mut pending_ckpts: Vec<(u8, u64, Arc<PooledBuffer>)> = Vec::new();
         self.encode_chain_stages(
             &mut batch,
             res.buffer.buffer(),
@@ -3897,6 +3921,7 @@ impl ComputeEngine {
             None,
             None,
             &mut keep_alive,
+            &mut pending_ckpts,
         )?;
 
         let (out_h, out_w, preview_holder) = if let Some(max_d) = p.preview_max_dim {
@@ -3925,6 +3950,13 @@ impl ComputeEngine {
         };
 
         batch.finish();
+
+        if !pending_ckpts.is_empty() {
+            let mut pc = self.prefix_cache.lock().unwrap();
+            for (stage, sig, ckpt) in pending_ckpts {
+                pc.insert(image_id, stage, sig, ckpt, full_bytes);
+            }
+        }
 
         let final_buf = match preview_holder {
             Some(ref ph) => ph.buffer(),
@@ -4040,6 +4072,7 @@ impl ComputeEngine {
                 preview_max_dim: None,
             };
 
+            let mut unused_ckpts = Vec::new();
             self.encode_chain_stages(
                 &mut p_batch,
                 p_src.buffer(),
@@ -4056,10 +4089,11 @@ impl ComputeEngine {
                 None,
                 None,
                 &mut global_keep,
+                &mut unused_ckpts,
             )?;
 
             if need_q_sky {
-                global_q_sky = Some(self.encode_quantile_hist(
+                global_q_sky = Some(self.encode_quantile_hist_scaled(
                     p_batch.encoder_mut(),
                     p_cur.buffer(),
                     p_mask_ref,
@@ -4068,11 +4102,14 @@ impl ComputeEngine {
                     4,
                     0.5,
                     true,
+                    1.0,
+                    0.20,
                     &mut global_keep,
                 ));
             }
 
             // Finish curves/contrast + Orton/StarDiff on proxy if needed for edge_p99 or ond_pedestal
+            let mut ond_ped_q_buf: Option<PooledBuffer> = None;
             if need_q_edge || need_ond_ped {
                 p_proxy.curve_rgb_lut = p.curve_rgb_lut;
                 p_proxy.curve_hue_lut = p.curve_hue_lut;
@@ -4099,6 +4136,7 @@ impl ComputeEngine {
                     None,
                     None,
                     &mut global_keep,
+                    &mut unused_ckpts,
                 )?;
 
                 if need_q_edge {
@@ -4142,7 +4180,7 @@ impl ComputeEngine {
                     );
                     let mag_s = self.alloc_storage((ph * pw * 4) as u64, rw1, "gstat_mags");
                     self.encode_gauss_1ch(p_batch.encoder_mut(), mag_raw.buffer(), mag_s.buffer(), ph, pw, 0.8, None, &mut global_keep);
-                    global_q_edge = Some(self.encode_quantile_hist(
+                    global_q_edge = Some(self.encode_quantile_hist_scaled(
                         p_batch.encoder_mut(),
                         mag_s.buffer(),
                         None,
@@ -4151,33 +4189,42 @@ impl ComputeEngine {
                         4,
                         0.995,
                         false,
+                        16.0,
+                        0.0,
                         &mut global_keep,
                     ));
                     global_keep.push(luma);
                     global_keep.push(mag_raw);
                     global_keep.push(mag_s);
                 }
+
+                if need_ond_ped {
+                    let (a_cur, a_lum, a_delta, a_ped) = self.encode_atrous_lowpass_and_pedestal(
+                        p_batch.encoder_mut(),
+                        p_cur.buffer(),
+                        ph,
+                        pw,
+                        p.atrous_structure,
+                        p.atrous_step_scale,
+                        0,
+                        true,
+                        &mut global_keep,
+                    );
+                    global_keep.push(a_cur);
+                    global_keep.push(a_lum);
+                    global_keep.push(a_delta);
+                    ond_ped_q_buf = a_ped;
+                }
             }
 
             p_batch.finish();
 
-            if need_ond_ped {
-                let proxy_out = self.readback_f32(p_cur.buffer(), ph * pw * 3)?;
-                let mut sample = Vec::with_capacity((ph / 4 + 1) * (pw / 4 + 1));
-                for y in (0..ph).step_by(4) {
-                    for x in (0..pw).step_by(4) {
-                        let i = (y * pw + x) * 3;
-                        sample.push(
-                            (0.2126 * proxy_out[i] + 0.7152 * proxy_out[i + 1] + 0.0722 * proxy_out[i + 2])
-                                .clamp(0.0, 1.0),
-                        );
-                    }
+            if let Some(pb) = ond_ped_q_buf {
+                let ped_vec = self.readback_f32(pb.buffer(), 4098)?;
+                if let Some(&v) = ped_vec.get(4097) {
+                    global_ond_pedestal = Some(v);
                 }
-                if !sample.is_empty() {
-                    let k = (((sample.len() as f32) * 0.05).round() as usize).min(sample.len() - 1);
-                    sample.select_nth_unstable_by(k, |a, b| a.total_cmp(b));
-                    global_ond_pedestal = Some(sample[k]);
-                }
+                global_keep.push(pb);
             }
 
             global_keep.push(p_src);
@@ -4188,15 +4235,7 @@ impl ComputeEngine {
             global_keep.push(p_next);
         }
 
-        // 2. Paged Rgba32Float surface + chunked GPU dispatch
-        let pool_budget = self.pool.stats().budget_bytes;
-        let mut paged = PagedGpuSurface::new(
-            h,
-            w,
-            sky_mask.is_some(),
-            eff_chunk,
-            (pool_budget / 2).max(128 * 1024 * 1024),
-        );
+        // 2. Chunked GPU dispatch (chunks uploaded directly without dead PagedGpuSurface shadow upload)
         let mut out_rgb = vec![0.0f32; h * w * 3];
 
         let ny = (h + eff_chunk - 1) / eff_chunk;
@@ -4218,9 +4257,6 @@ impl ComputeEngine {
                 let cw = px2 - px1;
                 let ox1 = ix1 - px1;
 
-                // Maintain Rgba32Float VRAM page residency under unified LRU budget
-                paged.ensure_page_rgba32f(&self.ctx.device, &self.ctx.queue, src_rgb, sky_mask, cx, cy);
-
                 let (c_rgb, c_mask) = extract_padded_chunk(src_rgb, sky_mask, h, w, px1, py1, px2, py2);
                 let c_bytes = (ch * cw * 3 * std::mem::size_of::<f32>()) as u64;
                 let c_src = self.upload_f32(&c_rgb, BufferUsages::COPY_SRC, "chunk_src")?;
@@ -4231,6 +4267,7 @@ impl ComputeEngine {
                 let mut cur_buf = self.alloc_storage(c_bytes, rw_rgb, "chunk_ping");
                 let mut next_buf = self.alloc_storage(c_bytes, rw_rgb, "chunk_pong");
                 let mut keep_alive: Vec<PooledBuffer> = Vec::new();
+                let mut chunk_ckpts = Vec::new();
 
                 let mut batch = BatchSubmitter::new(self, "chunked_chain", 8);
                 self.encode_chain_stages(
@@ -4249,6 +4286,7 @@ impl ComputeEngine {
                     global_q_edge.as_ref().map(|b| b.buffer()),
                     global_ond_pedestal,
                     &mut keep_alive,
+                    &mut chunk_ckpts,
                 )?;
                 batch.finish();
 
@@ -4258,9 +4296,7 @@ impl ComputeEngine {
             }
         }
 
-        let stats = paged.stats.clone();
-        paged.destroy_all();
-        Ok((out_rgb, stats))
+        Ok((out_rgb, PagingStats::default()))
     }
 
     fn upload_fixed_quantile(&self, val: f32, label: &str) -> PooledBuffer {
@@ -4449,6 +4485,7 @@ impl ComputeEngine {
             let mut keep_alive: Vec<PooledBuffer> = Vec::new();
             let mut batch = BatchSubmitter::new(self, "tile_gpu", 8);
 
+            let mut tile_ckpts = Vec::new();
             self.encode_chain_stages(
                 &mut batch,
                 src_buf.buffer(),
@@ -4465,6 +4502,7 @@ impl ComputeEngine {
                 q_edge.as_ref().map(|b| b.buffer()),
                 global_ond_pedestal,
                 &mut keep_alive,
+                &mut tile_ckpts,
             )?;
             batch.finish();
 

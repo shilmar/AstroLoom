@@ -8,6 +8,7 @@ y emite señales de PySide6 al alternar entre idiomas en tiempo de ejecución.
 """
 
 import os
+import re
 import json
 from typing import Dict, Any, List, Tuple, Optional
 from PySide6.QtCore import QObject, Signal
@@ -101,8 +102,18 @@ class I18nManager(QObject):
         Carga el diccionario de un idioma determinado.
         Devuelve True si se cargó correctamente, False si falló y recurrió al fallback.
         """
-        path = os.path.join(self._locales_dir, f"{lang_code}.json")
-        if os.path.exists(path):
+        if not isinstance(lang_code, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", lang_code):
+            self._translations = self._fallback_translations.copy()
+            self._current_lang = DEFAULT_LANGUAGE
+            return False
+
+        locales_real = os.path.realpath(self._locales_dir)
+        path = os.path.realpath(os.path.join(locales_real, f"{lang_code}.json"))
+        try:
+            in_root = os.path.commonpath([locales_real, path]) == locales_real
+        except ValueError:
+            in_root = False
+        if in_root and os.path.exists(path):
             try:
                 with open(path, "r", encoding="utf-8") as f:
                     self._translations = json.load(f)

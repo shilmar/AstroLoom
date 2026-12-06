@@ -4,8 +4,8 @@ struct QuantileParams {
     stride: u32,
     quantile: f32,
     has_mask: u32,
-    _p0: u32,
-    _p1: u32,
+    scale_max: f32,
+    empty_fallback: f32,
     _p2: u32,
 };
 
@@ -21,7 +21,8 @@ fn hist_sample_2d(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (sx >= qparams.w || sy >= qparams.h) {
         return;
     }
-    let val = clamp(q_src[sy * qparams.w + sx], 0.0, 1.0);
+    let scale = select(1.0, qparams.scale_max, qparams.scale_max > 0.0);
+    let val = clamp(q_src[sy * qparams.w + sx] / scale, 0.0, 1.0);
     let bin = min(4095u, u32(round(val * 4095.0)));
     atomicAdd(&hist_and_out[bin], 1u);
     atomicAdd(&hist_and_out[4096u], 1u);
@@ -50,14 +51,15 @@ fn hist_sample_rgb_masked(@builtin(global_invocation_id) gid: vec3<u32>) {
 @compute @workgroup_size(1, 1, 1)
 fn resolve_quantile() {
     let total = atomicLoad(&hist_and_out[4096u]);
-    var result: f32 = 0.0;
+    let scale = select(1.0, qparams.scale_max, qparams.scale_max > 0.0);
+    var result: f32 = qparams.empty_fallback;
     if (total > 0u) {
         let target_rank = u32(round(f32(total - 1u) * clamp(qparams.quantile, 0.0, 1.0)));
         var acc: u32 = 0u;
         for (var b: u32 = 0u; b < 4096u; b = b + 1u) {
             acc = acc + atomicLoad(&hist_and_out[b]);
             if (acc > target_rank) {
-                result = f32(b) / 4095.0;
+                result = (f32(b) / 4095.0) * scale;
                 break;
             }
         }

@@ -999,12 +999,13 @@ class RenderMixin:
         cached_gnd_ai = self._cache_ground_ai if getattr(self, 'gnd_ai_denoise_enabled', False) else None
 
         if asynchronous and getattr(self, 'async_pipeline', None) is not None:
-            self._last_async_meta = (
+            meta = (
                 key_pre_lp, key_linear, key_stretch, key_graded, key_spatial, key_stars,
                 is_zoomed, is_scrubbing, st_img, precomputed_mask, is_zoom_draft, crop_rect, starless_job
             )
+            self._last_async_meta = meta
             self._last_async_base = target_img
-            self.async_pipeline.submit(
+            req_id = self.async_pipeline.submit(
                 target_img=target_img,
                 state=state,
                 cached_ground_ai=cached_gnd_ai,
@@ -1030,6 +1031,14 @@ class RenderMixin:
                 starless_job=starless_job,
                 slot=("zoom" if is_zoomed else "fit"),
             )
+            meta_map = getattr(self, '_async_meta_by_req', None)
+            if meta_map is None:
+                meta_map = {}
+                self._async_meta_by_req = meta_map
+            meta_map[req_id] = (meta, target_img)
+            if len(meta_map) > 16:
+                for old_id in sorted(meta_map.keys())[:-16]:
+                    meta_map.pop(old_id, None)
             return None
 
         if (
@@ -1137,10 +1146,16 @@ class RenderMixin:
         if result is None:
             return
         final_img, out_pre_lp, out_lin, out_str, out_grd, out_spt, out_stars = result
+        meta_map = getattr(self, '_async_meta_by_req', None)
+        entry = meta_map.pop(req_id, None) if meta_map is not None else None
         if final_img is None:
             return
 
-        meta = getattr(self, '_last_async_meta', None)
+        if entry is not None:
+            meta, base_to_render = entry
+        else:
+            meta = getattr(self, '_last_async_meta', None)
+            base_to_render = getattr(self, '_last_async_base', None)
         is_zoom_draft = False
         draft_rect = None
         starless_job = None
@@ -1161,6 +1176,7 @@ class RenderMixin:
                 return
             if starless_job is not None and "composed" in starless_job:
                 composed_target, proc_sl, new_pre, ai_invalidated = starless_job["composed"]
+                base_to_render = composed_target
                 self._last_async_base = composed_target
                 if ai_invalidated:
                     self._cache_starless_ai = None
@@ -1223,7 +1239,6 @@ class RenderMixin:
                 )
 
         self._last_rendered_preview = final_img
-        base_to_render = getattr(self, '_last_async_base', None)
         if base_to_render is not None:
             if self.is_zoomed_100 and getattr(self, '_zoom_crop_rect', None) is not None and self.image_32bit is not None:
                 h_f, w_f = self.image_32bit.shape[:2]
@@ -1250,6 +1265,9 @@ class RenderMixin:
         self._update_canvas_info_label()
 
     def _on_async_pipeline_failed(self, req_id: int, error_msg: str):
+        meta_map = getattr(self, '_async_meta_by_req', None)
+        if meta_map is not None:
+            meta_map.pop(req_id, None)
         logger.error(f"[Async Pipeline #{req_id} Error] {error_msg}")
 
     def update_stretch_preview(self, immediate: bool = False, synchronous: Optional[bool] = None):
@@ -1403,6 +1421,7 @@ class RenderMixin:
                 return None
 
             m_c = None
+            edge_shift = int(getattr(state, "gnd_edge_shift_val", 0))
             if sky_mask_2d is not None:
                 m2 = sky_mask_2d[..., 0] if sky_mask_2d.ndim == 3 else sky_mask_2d
                 if m2.shape[:2] != img.shape[:2]:
@@ -1411,10 +1430,13 @@ class RenderMixin:
                     m2 = m2.astype(np.float32) * (1.0 / 255.0)
                 elif m2.max() > 1.05:
                     m2 = m2.astype(np.float32) * (1.0 / 255.0)
+                if edge_shift != 0:
+                    from core.masking import shift_mask_edge
+                    m2 = shift_mask_edge(m2, edge_shift)
                 m_c = np.ascontiguousarray(m2, dtype=np.float32)
 
             if not need_chunked:
-                res_key = (id(img), img.shape, id(sky_mask_2d), m_c.shape if m_c is not None else None)
+                res_key = (id(img), img.shape, id(sky_mask_2d), m_c.shape if m_c is not None else None, edge_shift)
                 if getattr(self, "_wgpu_resident_key", None) != res_key or getattr(self, "_wgpu_resident_id", None) is None:
                     old_id = getattr(self, "_wgpu_resident_id", None)
                     if old_id is not None:
@@ -1464,11 +1486,7 @@ class RenderMixin:
 
             fit_scale = max(1.0, float(max(img.shape[:2])) / 1600.0) if preview_max_dim is None else 1.0
             step_scale = max(1, min(3, int(round(fit_scale))))
-            ref_min_dim = (
-                int(min(self.image_32bit.shape[:2]))
-                if getattr(self, "image_32bit", None) is not None
-                else int(min(img.shape[:2]))
-            )
+            ref_min_dim = int(min(1600, min(img.shape[:2])))
             scope_idx = int(getattr(state, "sharp_scope_idx", 0))
             chain_kwargs = dict(
                 temp_val=float(state.temp_val / 1000.0),

@@ -1506,19 +1506,41 @@ def load_eclipse_collage_session(filepath: str) -> Tuple[List[EclipseFrameMetada
         # 4) candidatos en carpetas habituales del proyecto (fotos_prueba, fotos_prueba_Astroloom)
         actual_path = fd.get("filepath", "")
         if not os.path.exists(actual_path):
+            session_real = os.path.realpath(session_dir)
             rel_p = fd.get("rel_filepath", "")
             fn = fd.get("filename", "")
-            if rel_p and os.path.exists(os.path.join(session_dir, rel_p)):
-                actual_path = os.path.normpath(os.path.join(session_dir, rel_p))
-            elif fn and os.path.exists(os.path.join(session_dir, fn)):
-                actual_path = os.path.join(session_dir, fn)
-            elif fn:
-                parent_dir = os.path.dirname(session_dir)
+            safe_fn = (
+                fn
+                if (
+                    fn
+                    and not os.path.isabs(fn)
+                    and not os.path.splitdrive(fn)[0]
+                    and "/" not in fn
+                    and "\\" not in fn
+                    and fn == os.path.basename(fn)
+                    and fn not in (".", "..")
+                )
+                else ""
+            )
+            rel_cand = ""
+            if rel_p and not os.path.isabs(rel_p) and not os.path.splitdrive(rel_p)[0]:
+                cand_abs = os.path.realpath(os.path.join(session_real, rel_p))
+                try:
+                    if os.path.commonpath([session_real, cand_abs]) == session_real:
+                        rel_cand = cand_abs
+                except ValueError:
+                    rel_cand = ""
+            if rel_cand and os.path.exists(rel_cand):
+                actual_path = rel_cand
+            elif safe_fn and os.path.exists(os.path.join(session_real, safe_fn)):
+                actual_path = os.path.join(session_real, safe_fn)
+            elif safe_fn:
+                parent_dir = os.path.dirname(session_real)
                 candidates = [
-                    os.path.join(parent_dir, "fotos_prueba", "collage", fn),
-                    os.path.join(parent_dir, "fotos_prueba_Astroloom", "collage", fn),
-                    os.path.join(os.path.dirname(parent_dir), "fotos_prueba_Astroloom", "collage", fn),
-                    os.path.join(parent_dir, "fotos_prueba", fn),
+                    os.path.join(parent_dir, "fotos_prueba", "collage", safe_fn),
+                    os.path.join(parent_dir, "fotos_prueba_Astroloom", "collage", safe_fn),
+                    os.path.join(os.path.dirname(parent_dir), "fotos_prueba_Astroloom", "collage", safe_fn),
+                    os.path.join(parent_dir, "fotos_prueba", safe_fn),
                 ]
                 for cand in candidates:
                     if os.path.exists(cand):

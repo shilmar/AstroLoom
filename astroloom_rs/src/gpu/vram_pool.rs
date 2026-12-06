@@ -155,6 +155,16 @@ impl VramBufferPool {
             let hit = inner.buckets.get_mut(&key).and_then(|q| q.pop_back());
             if let Some((id, buf)) = hit {
                 inner.live_pooled_ids.remove(&id);
+                if inner.lru.len() > inner.live_pooled_ids.len() * 2 + 256 {
+                    let drained = std::mem::take(&mut inner.lru);
+                    let mut kept = VecDeque::with_capacity(inner.live_pooled_ids.len());
+                    for item in drained {
+                        if inner.live_pooled_ids.contains(&item.0) {
+                            kept.push_back(item);
+                        }
+                    }
+                    inner.lru = kept;
+                }
                 if inner.buckets.get(&key).is_some_and(|q| q.is_empty()) {
                     inner.buckets.remove(&key);
                 }

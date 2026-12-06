@@ -122,9 +122,9 @@ fn ground_tone(@builtin(global_invocation_id) gid: vec3<u32>) {
             pb = clamp((pb - params.gnd_bp) / denom, 0.0, 1.0);
         }
     }
-    dst_rgb[i] = pr * inv_m + r0 * m;
-    dst_rgb[i + 1u] = pg * inv_m + g0 * m;
-    dst_rgb[i + 2u] = pb * inv_m + b0 * m;
+    dst_rgb[i] = clamp(pr * inv_m + r0 * m, 0.0, 1.0);
+    dst_rgb[i + 1u] = clamp(pg * inv_m + g0 * m, 0.0, 1.0);
+    dst_rgb[i + 2u] = clamp(pb * inv_m + b0 * m, 0.0, 1.0);
 }
 
 @compute @workgroup_size(16, 16, 1)

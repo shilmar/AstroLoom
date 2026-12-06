@@ -103,7 +103,11 @@ def download_nafnet_model(
     else:
         os.makedirs(os.path.dirname(os.path.abspath(target_path)), exist_ok=True)
 
-    temp_path = target_path + ".tmp"
+    import tempfile
+
+    target_dir = os.path.dirname(os.path.abspath(target_path))
+    tmp_fd, temp_path = tempfile.mkstemp(dir=target_dir, prefix=".nafnet_", suffix=".onnx.tmp")
+    os.close(tmp_fd)
     url = DEFAULT_NAFNET_URL
 
     req = urllib.request.Request(
@@ -111,34 +115,36 @@ def download_nafnet_model(
         headers={"User-Agent": "AstroLoom/1.0 NAFNetDownloader"}
     )
 
-    with urllib.request.urlopen(req, timeout=30) as response:
-        total_size = int(response.headers.get("Content-Length", 0))
-        total_mb = total_size / (1024 * 1024) if total_size > 0 else 111.6
-        chunk_size = 256 * 1024  # 256 KB
-        downloaded = 0
+    try:
+        with urllib.request.urlopen(req, timeout=30) as response:
+            total_size = int(response.headers.get("Content-Length", 0))
+            total_mb = total_size / (1024 * 1024) if total_size > 0 else 111.6
+            chunk_size = 256 * 1024  # 256 KB
+            downloaded = 0
 
-        with open(temp_path, "wb") as f:
-            while True:
-                if cancel_check and cancel_check():
-                    f.close()
-                    if os.path.exists(temp_path):
-                        os.remove(temp_path)
-                    raise InterruptedError("Descarga cancelada por el usuario.")
+            with open(temp_path, "wb") as f:
+                while True:
+                    if cancel_check and cancel_check():
+                        raise InterruptedError("Descarga cancelada por el usuario.")
 
-                chunk = response.read(chunk_size)
-                if not chunk:
-                    break
-                f.write(chunk)
-                downloaded += len(chunk)
-                downloaded_mb = downloaded / (1024 * 1024)
-                pct = int((downloaded / total_size) * 100) if total_size > 0 else 0
+                    chunk = response.read(chunk_size)
+                    if not chunk:
+                        break
+                    f.write(chunk)
+                    downloaded += len(chunk)
+                    downloaded_mb = downloaded / (1024 * 1024)
+                    pct = int((downloaded / total_size) * 100) if total_size > 0 else 0
 
-                if progress_callback:
-                    progress_callback(pct, downloaded_mb, total_mb)
+                    if progress_callback:
+                        progress_callback(pct, downloaded_mb, total_mb)
 
-    if os.path.exists(target_path):
-        os.remove(target_path)
-    os.rename(temp_path, target_path)
+        os.replace(temp_path, target_path)
+    finally:
+        if os.path.exists(temp_path):
+            try:
+                os.remove(temp_path)
+            except OSError:
+                pass
     logger.info(f"Modelo NAFNet descargado e instalado en: {target_path}")
     return target_path
 

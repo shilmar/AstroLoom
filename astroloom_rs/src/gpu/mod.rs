@@ -115,6 +115,7 @@ pub fn wgpu_clear_pool_rs() -> PyResult<()> {
         if let Ok(guard) = lock.lock() {
             if let Some(ref eng) = *guard {
                 eng.clear_pool();
+                eng.clear_resident_images();
             }
         }
     }

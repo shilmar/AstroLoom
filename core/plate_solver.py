@@ -102,9 +102,14 @@ def download_catalog(
     info = CATALOG_PROFILES[profile]
     cat_dir = get_catalogs_dir()
     os.makedirs(cat_dir, exist_ok=True)
+    import tempfile
+
+    max_catalog_bytes = 2 * 1024 * 1024 * 1024  # 2 GiB
     target_bin = os.path.join(cat_dir, info["filename"])
-    tmp_dl = target_bin + ".dl.tmp"
-    tmp_bin = target_bin + ".bin.tmp"
+    dl_fd, tmp_dl = tempfile.mkstemp(dir=cat_dir, prefix=f".{info['filename']}.", suffix=".dl.tmp")
+    os.close(dl_fd)
+    bin_fd, tmp_bin = tempfile.mkstemp(dir=cat_dir, prefix=f".{info['filename']}.", suffix=".bin.tmp")
+    os.close(bin_fd)
 
     req = urllib.request.Request(
         info["url"],
@@ -113,6 +118,8 @@ def download_catalog(
     try:
         with urllib.request.urlopen(req, timeout=30) as resp:
             total = int(resp.headers.get("Content-Length", 0))
+            if total > max_catalog_bytes:
+                raise ValueError("El catálogo remoto excede el tamaño máximo permitido.")
             total_mb = total / (1024 * 1024) if total > 0 else 0.0
             downloaded = 0
             with open(tmp_dl, "wb") as out:
@@ -122,19 +129,25 @@ def download_catalog(
                     chunk = resp.read(256 * 1024)
                     if not chunk:
                         break
-                    out.write(chunk)
                     downloaded += len(chunk)
+                    if downloaded > max_catalog_bytes:
+                        raise ValueError("La descarga del catálogo excedió el límite seguro.")
+                    out.write(chunk)
                     if progress_callback:
                         pct = int((downloaded / total) * 100) if total > 0 else 0
                         progress_callback(pct, downloaded / (1024 * 1024), total_mb)
 
-        # Descomprimir si es .gz o mover directamente si ya es .bin
+        # Descomprimir si es .gz (acotado) o mover directamente si ya es .bin
         if info["url"].endswith(".gz"):
+            decompressed = 0
             with gzip.open(tmp_dl, "rb") as gz_in, open(tmp_bin, "wb") as raw_out:
                 while True:
                     block = gz_in.read(1024 * 1024)
                     if not block:
                         break
+                    decompressed += len(block)
+                    if decompressed > max_catalog_bytes:
+                        raise ValueError("El catálogo descomprimido excedió el límite seguro (2 GiB).")
                     raw_out.write(block)
             os.remove(tmp_dl)
         else:

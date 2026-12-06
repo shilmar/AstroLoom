@@ -59,15 +59,8 @@ fn mix_f32_slice(mut h: u64, s: Option<&[f32]>) -> u64 {
         None => fnv_mix(h, 0),
         Some(slice) => {
             h = fnv_mix(h, (slice.len() as u64).wrapping_add(1));
-            // Hash full slice for small LUTs (<=512) and dense stride for 4K/64K LUTs
-            let step = if slice.len() > 1024 { slice.len() / 256 } else { 1 };
-            let mut i = 0usize;
-            while i < slice.len() {
-                h = mix_f32(h, slice[i]);
-                i += step;
-            }
-            if let Some(&last) = slice.last() {
-                h = mix_f32(h, last);
+            for &v in slice {
+                h = mix_f32(h, v);
             }
             h
         }

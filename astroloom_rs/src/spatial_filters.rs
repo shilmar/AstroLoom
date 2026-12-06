@@ -2343,7 +2343,11 @@ pub(crate) fn guided_log_work_dims(h: usize, w: usize, fit_scale: f32) -> (usize
     };
     let wh = ((h as f32) * ds_factor).round().max(16.0) as usize;
     let ww = ((w as f32) * ds_factor).round().max(16.0) as usize;
-    let rad_scale = ((wh.max(ww) as f32) / (WORK_SIDE as f32)).clamp(0.20, 1.0);
+    let rad_scale = if fs > 1.25 {
+        1.0
+    } else {
+        ((wh.max(ww) as f32) / (WORK_SIDE as f32)).clamp(0.20, 1.0)
+    };
     (wh, ww, rad_scale)
 }
 

@@ -110,6 +110,12 @@ impl PlateCatalog {
         let profile_id = data[12];
         let grid_nside = read_u16_le(&data, 14) as usize;
         let hash_bins = read_u16_le(&data, 16) as usize;
+        if grid_nside == 0 || hash_bins == 0 {
+            return Err(format!(
+                "Cabecera ALCAT inválida: grid_nside={} hash_bins={}",
+                grid_nside, hash_bins
+            ));
+        }
         let star_count = read_u32_le(&data, 20) as usize;
         let quad_count = read_u32_le(&data, 24) as usize;
         let stars_offset = read_u64_le(&data, 32) as usize;
@@ -117,16 +123,37 @@ impl PlateCatalog {
         let quads_offset = read_u64_le(&data, 48) as usize;
         let hash_offsets_offset = read_u64_le(&data, 56) as usize;
 
-        let n_cells = 6 * grid_nside * grid_nside;
-        let n_buckets = hash_bins.pow(4);
+        let n_cells = 6usize
+            .checked_mul(grid_nside)
+            .and_then(|v| v.checked_mul(grid_nside))
+            .ok_or_else(|| "Overflow en número de celdas de catálogo".to_string())?;
+        let n_buckets = hash_bins
+            .checked_pow(4)
+            .ok_or_else(|| "Overflow en número de buckets de catálogo".to_string())?;
 
+        let hash_bytes = n_buckets
+            .checked_add(1)
+            .and_then(|v| v.checked_mul(4))
+            .ok_or_else(|| "Overflow en tabla hash de catálogo".to_string())?;
+        let grid_bytes = n_cells
+            .checked_add(1)
+            .and_then(|v| v.checked_mul(4))
+            .ok_or_else(|| "Overflow en tabla grid de catálogo".to_string())?;
         let min_len = hash_offsets_offset
-            .checked_add((n_buckets + 1) * 4)
+            .checked_add(hash_bytes)
             .ok_or_else(|| "Overflow en tamaño de catálogo".to_string())?;
         if data.len() < min_len
-            || stars_offset.checked_add(star_count.saturating_mul(24)).map_or(true, |end| end > data.len())
-            || grid_offsets_offset.checked_add((n_cells + 1).saturating_mul(4)).map_or(true, |end| end > data.len())
-            || quads_offset.checked_add(quad_count.saturating_mul(28)).map_or(true, |end| end > data.len())
+            || stars_offset
+                .checked_add(star_count.saturating_mul(24))
+                .map_or(true, |end| end > data.len())
+            || star_count.checked_mul(24).is_none()
+            || grid_offsets_offset
+                .checked_add(grid_bytes)
+                .map_or(true, |end| end > data.len())
+            || quads_offset
+                .checked_add(quad_count.saturating_mul(28))
+                .map_or(true, |end| end > data.len())
+            || quad_count.checked_mul(28).is_none()
         {
             return Err(format!(
                 "Catálogo truncado o offsets inválidos: {} bytes, esperados al menos {}",
@@ -152,20 +179,30 @@ impl PlateCatalog {
         }
 
         let mut grid_offsets = Vec::with_capacity(n_cells + 1);
+        let mut prev_grid = 0u32;
         for i in 0..=n_cells {
-            grid_offsets.push(read_u32_le(&data, grid_offsets_offset + i * 4));
+            let val = read_u32_le(&data, grid_offsets_offset + i * 4);
+            if val < prev_grid || (val as usize) > star_count {
+                return Err("Tabla grid_offsets de catálogo corrupta o fuera de rango".to_string());
+            }
+            prev_grid = val;
+            grid_offsets.push(val);
         }
 
         let mut quads = Vec::with_capacity(quad_count);
         for i in 0..quad_count {
             let o = quads_offset + i * 28;
+            let star_idx = [
+                read_u32_le(&data, o),
+                read_u32_le(&data, o + 4),
+                read_u32_le(&data, o + 8),
+                read_u32_le(&data, o + 12),
+            ];
+            if star_idx.iter().any(|&idx| (idx as usize) >= star_count) {
+                return Err("Índice de estrella en quad fuera de rango".to_string());
+            }
             quads.push(QuadRec {
-                star_idx: [
-                    read_u32_le(&data, o),
-                    read_u32_le(&data, o + 4),
-                    read_u32_le(&data, o + 8),
-                    read_u32_le(&data, o + 12),
-                ],
+                star_idx,
                 code: [
                     read_i16_le(&data, o + 16),
                     read_i16_le(&data, o + 18),
@@ -177,8 +214,14 @@ impl PlateCatalog {
         }
 
         let mut hash_offsets = Vec::with_capacity(n_buckets + 1);
+        let mut prev_hash = 0u32;
         for i in 0..=n_buckets {
-            hash_offsets.push(read_u32_le(&data, hash_offsets_offset + i * 4));
+            let val = read_u32_le(&data, hash_offsets_offset + i * 4);
+            if val < prev_hash || (val as usize) > quad_count {
+                return Err("Tabla hash_offsets de catálogo corrupta o fuera de rango".to_string());
+            }
+            prev_hash = val;
+            hash_offsets.push(val);
         }
 
         let cell_centers: Vec<[f32; 3]> = (0..n_cells)

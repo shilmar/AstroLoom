@@ -959,12 +959,42 @@ class ProjectIOMixin:
         h_full, w_full = self.image_32bit.shape[:2]
         self.log_message(f"Abriendo exportación Web y componiendo imagen en segundo plano ({w_full}x{h_full} px)...")
 
-        def _render_full_composite() -> Optional[np.ndarray]:
-            full_base, _ = self._compose_active_base(for_export=True)
+        # Captura inmutable en hilo UI: el QThread de exportación no debe leer widgets ni estado mutable
+        img_32bit_snap = self.image_32bit
+        sl_img_snap = self.image_starless
+        st_img_snap = self.image_stars
+        cur_mask_snap = self.current_mask.copy() if self.current_mask is not None else None
+        view_mode_snap = int(getattr(self, 'view_layer_mode', 0))
+        star_intensity_snap = float(getattr(self, 'star_intensity', 1.0))
+        has_img_layers_snap = hasattr(self, 'mask_layers_widget') and self.mask_layers_widget.has_image_layers()
+        starless_params_snap = (
+            self._starless_filter_params()
+            if (sl_img_snap is not None and st_img_snap is not None)
+            else None
+        )
+        cached_sl_ai_snap = getattr(self, '_cache_starless_ai', None)
+        sl_ai_enabled_snap = bool(getattr(self, 'starless_ai_denoise_enabled', False))
+        cached_gnd_ai_snap = self._cache_ground_ai if getattr(self, 'gnd_ai_denoise_enabled', False) else None
+        state_snap = DeveloperState.from_dict(self._capture_state(include_mask_layers=False))
 
+        curve_luts_snap: Dict[str, np.ndarray] = {}
+        if hasattr(self, 'curve_widget'):
+            for cname in ("rgb", "hue_sat", "luma_sat"):
+                if not self.curve_widget.is_identity(cname):
+                    curve_luts_snap[cname] = np.array(self.curve_widget.get_lut(cname), copy=True)
+
+        psf_kernel_snap = self._get_current_deconv_psf() if hasattr(self, '_get_current_deconv_psf') else None
+        raw_layers = (
+            self.mask_layers_widget.layers
+            if (hasattr(self, 'mask_layers_widget') and self.mask_layers_widget.layers)
+            else None
+        )
+        mask_layers_snap = [l.shallow_snapshot() for l in raw_layers] if raw_layers else None
+
+        def _render_full_composite() -> Optional[np.ndarray]:
             full_mask = None
-            if self.current_mask is not None:
-                clean_m = np.squeeze(self.current_mask)
+            if cur_mask_snap is not None:
+                clean_m = np.squeeze(cur_mask_snap)
                 if clean_m.ndim > 2:
                     clean_m = clean_m[..., 0]
                 clean_m = clean_m.astype(np.float32)
@@ -978,7 +1008,45 @@ class ProjectIOMixin:
                 sm = cv2.GaussianBlur(clean_m, (ksize, ksize), sigmaX=ksize / 3.0)
                 full_mask = np.ascontiguousarray(np.repeat(sm[..., np.newaxis], 3, axis=2), dtype=np.float32)
 
-            return self._apply_pipeline_on_image(full_base, precomputed_mask=full_mask, is_preview=False)
+            if sl_img_snap is not None and st_img_snap is not None:
+                if view_mode_snap == 2:
+                    full_base = st_img_snap
+                else:
+                    proc_sl, _, _ = process_starless_base_array(
+                        sl_img_snap,
+                        full_mask,
+                        is_full_res=True,
+                        is_draft=False,
+                        crop_rect=None,
+                        full_shape=(h_full, w_full),
+                        cached_starless_ai=cached_sl_ai_snap,
+                        starless_ai_enabled=sl_ai_enabled_snap,
+                        pre_starless_img=None,
+                        **(starless_params_snap or {}),
+                    )
+                    if has_img_layers_snap or view_mode_snap == 1:
+                        full_base = proc_sl
+                    else:
+                        full_base = np.clip(proc_sl + (st_img_snap * star_intensity_snap), 0.0, 1.0)
+            else:
+                full_base = img_32bit_snap
+
+            return apply_developer_pipeline(
+                target_img=full_base,
+                state=state_snap,
+                precomputed_mask=full_mask,
+                image_stars=st_img_snap,
+                image_starless=sl_img_snap,
+                mask_layers=mask_layers_snap,
+                curve_luts=curve_luts_snap,
+                psf_kernel=psf_kernel_snap,
+                is_preview=False,
+                is_scrubbing=False,
+                crop_rect=None,
+                full_shape=(h_full, w_full),
+                cached_ground_ai=cached_gnd_ai_snap,
+                is_full_res=True,
+            )
 
         from gui.dialog_web_export import WebExportDialog, extract_exif_bytes
         exif_bytes = extract_exif_bytes(self.active_filepath) if getattr(self, 'active_filepath', None) else None
