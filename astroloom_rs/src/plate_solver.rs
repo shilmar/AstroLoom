@@ -1189,3 +1189,44 @@ pub fn plate_solve_stars_rs<'py>(
 
     Ok(Some(dict))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn write_temp_catalog(name: &str, bytes: &[u8]) -> std::path::PathBuf {
+        let p = std::env::temp_dir().join(format!(
+            "astroloom_test_{}_{}.alcat",
+            std::process::id(),
+            name
+        ));
+        fs::write(&p, bytes).expect("write temp catalog");
+        p
+    }
+
+    #[test]
+    fn plate_catalog_rejects_bad_magic_and_overflow_bounds() {
+        // 1. Truncado (< 64 bytes)
+        let p_short = write_temp_catalog("short", &[0u8; 16]);
+        let res_short = PlateCatalog::load(p_short.to_str().unwrap());
+        let _ = fs::remove_file(&p_short);
+        assert!(res_short.is_err());
+
+        // 2. Magic inválido
+        let p_magic = write_temp_catalog("magic", &[0u8; 64]);
+        let res_magic = PlateCatalog::load(p_magic.to_str().unwrap());
+        let _ = fs::remove_file(&p_magic);
+        assert!(res_magic.is_err());
+
+        // 3. hash_bins = 65535 -> overflow en hash_bytes (checked_mul) sin OOM/panic
+        let mut hdr = vec![0u8; 64];
+        hdr[0..8].copy_from_slice(MAGIC);
+        hdr[8..12].copy_from_slice(&1u32.to_le_bytes());
+        hdr[14..16].copy_from_slice(&4u16.to_le_bytes()); // grid_nside
+        hdr[16..18].copy_from_slice(&u16::MAX.to_le_bytes()); // hash_bins
+        let p_ovf = write_temp_catalog("ovf", &hdr);
+        let res_ovf = PlateCatalog::load(p_ovf.to_str().unwrap());
+        let _ = fs::remove_file(&p_ovf);
+        assert!(res_ovf.is_err());
+    }
+}

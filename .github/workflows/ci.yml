@@ -44,14 +44,14 @@ jobs:
 
       - name: Rust check, tests & clippy correctness
         run: |
-          cargo test --manifest-path astroloom_rs/Cargo.toml --lib --no-run
+          cargo test --manifest-path astroloom_rs/Cargo.toml --lib
           cargo clippy --manifest-path astroloom_rs/Cargo.toml --lib -- -D clippy::correctness
 
       - name: Install Python dependencies & build astroloom_rs
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
-          pip install maturin
+          pip install maturin pytest
           pip install ./astroloom_rs
 
       - name: Run Python syntax & smoke verification
@@ -59,3 +59,9 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: |
           python .github/ci/verify_ci.py
+
+      - name: Run pytest suite (headless)
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python -m pytest -q --tb=short --ignore=tests/test_developer_pipeline_real_benchmarks.py -k "not test_meteor_real_dataset_throughput"

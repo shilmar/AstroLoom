@@ -509,3 +509,47 @@ pub fn inpaint_nonlocal_poisson_rs<'py>(
         .unwrap()
         .into_pyarray(py))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn poisson_membrane_preserves_constant_field_and_clamps() {
+        let (h, w) = (7usize, 7usize);
+        let target = vec![0.35f32; h * w * 3];
+        let guide = vec![0.35f32; h * w * 3];
+        let mut hole = vec![false; h * w];
+        for y in 2..=4 {
+            for x in 2..=4 {
+                hole[y * w + x] = true;
+            }
+        }
+        let healed = solve_poisson_membrane_rgb(&target, &guide, &hole, h, w, 64);
+        assert_eq!(healed.len(), target.len());
+        for &v in &healed {
+            assert!((v - 0.35).abs() < 1e-4);
+        }
+    }
+
+    #[test]
+    fn build_texture_features_detects_horizontal_gradient() {
+        let (h, w) = (3usize, 4usize);
+        let mut rgb = vec![0.0f32; h * w * 3];
+        for y in 0..h {
+            for x in 0..w {
+                let v = x as f32 * 0.2;
+                let i = (y * w + x) * 3;
+                rgb[i] = v;
+                rgb[i + 1] = v;
+                rgb[i + 2] = v;
+            }
+        }
+        let feat = build_texture_features(&rgb, h, w);
+        assert_eq!(feat.len(), h * w);
+        // En (1, 1): luma = 0.2, dx = |0.4 - 0.0| = 0.4, dy = 0.0
+        assert!((feat[1 * w + 1][0] - 0.2).abs() < 1e-5);
+        assert!((feat[1 * w + 1][1] - 0.4).abs() < 1e-5);
+        assert!(feat[1 * w + 1][2].abs() < 1e-5);
+    }
+}

@@ -258,3 +258,22 @@ pub fn rank_filter_fenwick_rgb_rs<'py>(
         .unwrap()
         .into_pyarray(py))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rank_filter_square_median_matches_exact_middle_value() {
+        let (h, w) = (5usize, 5usize);
+        let src: Vec<f32> = (0..(h * w)).map(|i| i as f32 / 24.0).collect();
+        let med = rank_filter_plane(&src, h, w, 1, 0.5, FootprintShape::Square);
+        assert_eq!(med.len(), src.len());
+        // Centro (2, 2) = índice 12; su vecindario 3x3 es simétrico respecto a 12/24 = 0.5
+        assert!((med[2 * w + 2] - 0.5).abs() < 1e-3);
+
+        // Radio 0 devuelve copia sin cambios
+        let unchanged = rank_filter_plane(&src, h, w, 0, 0.5, FootprintShape::Disc);
+        assert_eq!(unchanged, src);
+    }
+}

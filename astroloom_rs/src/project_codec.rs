@@ -409,3 +409,25 @@ pub fn read_devloom_project_rs<'py>(
 
     Ok((manifest_json, dict))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn png_16bit_roundtrip_preserves_dimensions_and_values() {
+        let src = vec![0.0f32, 0.25, 0.5, 0.75, 1.0, 0.1, 0.2, 0.3, 0.4, 0.6, 0.8, 0.9];
+        let encoded = encode_png_16bit(&src, 2, 2, 3).expect("encode png");
+        let (w, h, c, decoded) = decode_png_to_f32(&encoded).expect("decode png");
+        assert_eq!((w, h, c), (2, 2, 3));
+        assert_eq!(decoded.len(), src.len());
+        for (a, b) in src.iter().zip(decoded.iter()) {
+            assert!((a - b).abs() < 1e-4, "mismatch: {} vs {}", a, b);
+        }
+    }
+
+    #[test]
+    fn decode_png_rejects_corrupted_bytes() {
+        assert!(decode_png_to_f32(b"not a png").is_err());
+    }
+}

@@ -288,3 +288,50 @@ pub fn read_fits_f32<'py>(py: Python<'py>, filepath: &str) -> PyResult<Bound<'py
         Ok(arr.into_pyarray(py).into_any())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    fn make_card(text: &str) -> [u8; 80] {
+        let mut card = [b' '; 80];
+        let bytes = text.as_bytes();
+        let n = bytes.len().min(80);
+        card[..n].copy_from_slice(&bytes[..n]);
+        card
+    }
+
+    #[test]
+    fn read_fits_header_parses_dimensions_and_bzero() {
+        let mut block = vec![b' '; 2880];
+        let cards = [
+            "SIMPLE  =                    T / file conforms to FITS standard",
+            "BITPIX  =                   16 / unsigned 16-bit via BZERO",
+            "NAXIS   =                    2",
+            "NAXIS1  =                   64",
+            "NAXIS2  =                   32",
+            "BSCALE  =                  1.0",
+            "BZERO   =              32768.0",
+            "END",
+        ];
+        for (i, c) in cards.iter().enumerate() {
+            block[i * 80..(i + 1) * 80].copy_from_slice(&make_card(c));
+        }
+
+        let mut cur = Cursor::new(block);
+        let hdr = read_fits_header(&mut cur).expect("valid FITS header");
+        assert_eq!(hdr.bitpix, 16);
+        assert_eq!(hdr.naxis, 2);
+        assert_eq!(hdr.naxis1, 64);
+        assert_eq!(hdr.naxis2, 32);
+        assert_eq!(hdr.bzero, 32768.0);
+        assert_eq!(hdr.data_offset, 2880);
+    }
+
+    #[test]
+    fn read_fits_header_rejects_truncated_block() {
+        let mut cur = Cursor::new(vec![b' '; 128]);
+        assert!(read_fits_header(&mut cur).is_err());
+    }
+}
