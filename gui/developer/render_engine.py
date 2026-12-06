@@ -647,6 +647,7 @@ class RenderMixin:
             round(float(st.get("ghs_bp_val", 0.0)), 5),
             round(float(st.get("bp_val", 0.0)), 5),
             round(float(st.get("mtf_val", 0.15)), 5),
+            round(float(st.get("mtf_hp_val", 0.50)), 4),
             bool(getattr(self, "starless_is_stretched", False)),
             round(float(getattr(self, "temp_val", 0.0)), 4),
             round(float(getattr(self, "tint_val", 0.0)), 4),
@@ -659,13 +660,14 @@ class RenderMixin:
         )
         gnd_ai_enabled = bool(getattr(self, "gnd_ai_denoise_enabled", False))
         gnd_ai_buf = getattr(self, "_cache_ground_ai", None) if gnd_ai_enabled else None
+        ms_state = DeveloperState.from_dict(self._capture_state(include_mask_layers=False))
         self._cache_ms_graded_img = out_grd
         self._cache_ms_graded_sig = (
             self._cache_ms_stretch_sig,
             curve_sig,
-            int(getattr(self, "contrast_starless_val", 0)),
-            int(round(float(getattr(self, "contrast_val", 0)))),
-            int(round(float(getattr(self, "gnd_dn_val", 0)))),
+            int(ms_state.contrast_starless_val),
+            int(ms_state.contrast_val),
+            int(ms_state.gnd_dn_val),
             gnd_ai_enabled,
             id(gnd_ai_buf),
         )
@@ -841,6 +843,7 @@ class RenderMixin:
             round(float(st.get("ghs_bp_val", 0.0)), 5),
             round(float(st.get("bp_val", 0.0)), 5),
             round(float(st.get("mtf_val", 0.15)), 5),
+            round(float(st.get("mtf_hp_val", 0.50)), 4),
         )
         # Hito 2: Parámetros de Curvas y Contraste
         key_graded = (
@@ -1919,6 +1922,7 @@ class RenderMixin:
             round(float(state.ghs_bp_val), 5),
             round(float(state.bp_val), 5),
             round(float(state.mtf_val), 5),
+            round(float(getattr(state, "mtf_hp_val", 0.50)), 4),
             bool(state.starless_is_stretched),
             round(float(state.temp_val), 4),
             round(float(state.tint_val), 4),

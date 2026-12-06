@@ -1076,33 +1076,33 @@ def apply_pre_curve_adjustments(image_rgb: np.ndarray, layer: MaskLayer, fast_dr
 
     adj = np.clip(image_rgb, 0.0, 1.0).astype(np.float32)
 
-    # 1. Balance de blancos local
+    # 1. Saturación local primero (paridad con apply_layer_adjustments_fused en Rust)
+    if abs(layer.saturation - 1.0) > 1e-3:
+        hsv = cv2.cvtColor(adj, cv2.COLOR_RGB2HSV)
+        hsv[..., 1] = np.clip(hsv[..., 1] * layer.saturation, 0.0, 1.0)
+        adj = cv2.cvtColor(hsv, cv2.COLOR_HSV2RGB)
+
+    # 2. Balance de blancos local
     if abs(layer.temp) > 1e-4 or abs(layer.tint) > 1e-4:
         adj = apply_white_balance(adj, layer.temp, layer.tint)
 
-    # 2. Exposición local (EV)
+    # 3. Exposición local (EV)
     if abs(layer.exposure) > 1e-3:
         adj = adj * (2.0 ** layer.exposure)
 
-    # 3. Sombras locales
+    # 4. Sombras locales
     if abs(layer.shadows) > 1e-3:
         lift = (1.0 - np.clip(adj, 0.0, 1.0)) ** 2
         adj = adj * (1.0 + layer.shadows * lift)
 
-    # 4. Luces locales (Highlights)
+    # 5. Luces locales (Highlights)
     if abs(layer.highlights) > 1e-3:
         hi = np.clip(adj, 0.0, 1.0) ** 2
         adj = adj + (layer.highlights * hi * 0.4)
 
-    # 5. Contraste local
+    # 6. Contraste local
     if abs(layer.contrast) > 1e-3:
         adj = adjust_contrast(adj, layer.contrast, fast_draft=fast_draft)
-
-    # 6. Saturación local
-    if abs(layer.saturation - 1.0) > 1e-3:
-        hsv = cv2.cvtColor(np.clip(adj, 0.0, 1.0), cv2.COLOR_RGB2HSV)
-        hsv[..., 1] = np.clip(hsv[..., 1] * layer.saturation, 0.0, 1.0)
-        adj = cv2.cvtColor(hsv, cv2.COLOR_HSV2RGB)
 
     return np.clip(adj, 0.0, 1.0).astype(np.float32)
 
@@ -1484,6 +1484,47 @@ def apply_multiply_blend(canvas: np.ndarray, top: np.ndarray, weight: Union[floa
     return np.clip((1.0 - w) * canvas + w * blended, 0.0, 1.0).astype(np.float32)
 
 
+def _eval_blend_if_np(canvas: np.ndarray, top: np.ndarray, blend_if: Tuple[float, ...]) -> Optional[np.ndarray]:
+    """Evalúa el factor tonal Blend If en NumPy (paridad con `astroloom_rs/src/blend.rs`)."""
+    if len(blend_if) < 9:
+        return None
+    ch = int(round(float(blend_if[0])))
+    u_sh_lo, u_sh_f, u_hi_hi, u_hi_f = float(blend_if[1]), max(0.0, float(blend_if[2])), float(blend_if[3]), max(0.0, float(blend_if[4]))
+    t_sh_lo, t_sh_f, t_hi_hi, t_hi_f = float(blend_if[5]), max(0.0, float(blend_if[6])), float(blend_if[7]), max(0.0, float(blend_if[8]))
+    if (
+        u_sh_lo <= 1e-4 and u_sh_f <= 1e-4 and u_hi_hi >= 1.0 - 1e-4 and u_hi_f <= 1e-4
+        and t_sh_lo <= 1e-4 and t_sh_f <= 1e-4 and t_hi_hi >= 1.0 - 1e-4 and t_hi_f <= 1e-4
+    ):
+        return None
+
+    def _chan(arr: np.ndarray) -> np.ndarray:
+        if ch in (1, 2, 3):
+            return arr[..., ch - 1]
+        return 0.2126 * arr[..., 0] + 0.7152 * arr[..., 1] + 0.0722 * arr[..., 2]
+
+    def _smooth(e0: float, e1: float, x: np.ndarray) -> np.ndarray:
+        t = np.clip((x - e0) / max(e1 - e0, 1e-6), 0.0, 1.0)
+        return t * t * (3.0 - 2.0 * t)
+
+    def _ramp(v: np.ndarray, sh_lo: float, sh_f: float, hi_hi: float, hi_f: float) -> np.ndarray:
+        if sh_lo <= 1e-4 and sh_f <= 1e-4:
+            f_sh = 1.0
+        elif sh_f <= 1e-5:
+            f_sh = (v >= sh_lo).astype(np.float32)
+        else:
+            f_sh = _smooth(sh_lo, sh_lo + sh_f, v)
+        if hi_hi >= 1.0 - 1e-4 and hi_f <= 1e-4:
+            f_hi = 1.0
+        elif hi_f <= 1e-5:
+            f_hi = (v <= hi_hi).astype(np.float32)
+        else:
+            f_hi = 1.0 - _smooth(hi_hi - hi_f, hi_hi, v)
+        return np.clip(f_sh * f_hi, 0.0, 1.0).astype(np.float32)
+
+    return (_ramp(_chan(canvas), u_sh_lo, u_sh_f, u_hi_hi, u_hi_f)
+            * _ramp(_chan(top), t_sh_lo, t_sh_f, t_hi_hi, t_hi_f)).astype(np.float32)
+
+
 def apply_blend_mode(
     canvas: np.ndarray,
     top: np.ndarray,
@@ -1505,18 +1546,24 @@ def apply_blend_mode(
             m_c = np.ascontiguousarray(weight, dtype=np.float32)
             return np.asarray(astroloom_rs.apply_blend_mode_rs(c_c, t_c, mode, 1.0, m_c, bif_arg), dtype=np.float32)
 
+    eff_weight = weight
+    if blend_if is not None and canvas.ndim == 3 and top.ndim == 3 and canvas.shape == top.shape:
+        bif_w = _eval_blend_if_np(canvas, top, blend_if)
+        if bif_w is not None:
+            eff_weight = (bif_w * float(weight)) if isinstance(weight, (int, float)) else (weight * bif_w)
+
     if mode == BLEND_MODE_SCREEN:
-        return apply_screen_blend(canvas, top, weight)
+        return apply_screen_blend(canvas, top, eff_weight)
     elif mode == BLEND_MODE_LUMINOSITY:
-        return apply_luminosity_blend(canvas, top, weight)
+        return apply_luminosity_blend(canvas, top, eff_weight)
     elif mode == BLEND_MODE_SOFT_LIGHT:
-        return apply_soft_light_blend(canvas, top, weight)
+        return apply_soft_light_blend(canvas, top, eff_weight)
     elif mode == BLEND_MODE_OVERLAY:
-        return apply_overlay_blend(canvas, top, weight)
+        return apply_overlay_blend(canvas, top, eff_weight)
     elif mode == BLEND_MODE_MULTIPLY:
-        return apply_multiply_blend(canvas, top, weight)
+        return apply_multiply_blend(canvas, top, eff_weight)
     else:
-        return apply_normal_blend(canvas, top, weight)
+        return apply_normal_blend(canvas, top, eff_weight)
 
 
 # --- Caché de Composición Incremental (Sub-composite Cache) y Máscaras Refinadas ---

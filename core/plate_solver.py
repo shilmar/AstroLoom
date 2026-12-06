@@ -14,7 +14,9 @@ import gzip
 import hashlib
 import os
 import sys
+import threading
 import urllib.request
+from collections import OrderedDict
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import numpy as np
@@ -56,8 +58,18 @@ CATALOG_PROFILES: Dict[str, Dict[str, Any]] = {
     },
 }
 
-# Caché en memoria: (filepath_abs, mtime, catalog_path, focal_hint_rounded) -> solution dict
-_SOLVE_CACHE: Dict[Tuple[str, float, str, int], Optional[Dict[str, Any]]] = {}
+# Caché LRU acotada en memoria: (filepath_abs, mtime, catalog_path, focal_hint_rounded) -> solution dict
+_SOLVE_CACHE_LOCK = threading.Lock()
+_SOLVE_CACHE: "OrderedDict[Tuple[str, float, str, int], Optional[Dict[str, Any]]]" = OrderedDict()
+_MAX_SOLVE_CACHE = 256
+
+
+def _solve_cache_put(key: Tuple[str, float, str, int], val: Optional[Dict[str, Any]]) -> None:
+    with _SOLVE_CACHE_LOCK:
+        _SOLVE_CACHE[key] = val
+        _SOLVE_CACHE.move_to_end(key)
+        while len(_SOLVE_CACHE) > _MAX_SOLVE_CACHE:
+            _SOLVE_CACHE.popitem(last=False)
 
 
 def _app_root() -> str:
@@ -218,8 +230,10 @@ def solve_frame(
             mtime = os.path.getmtime(filepath)
             f_key = int(round((focal_px_hint or 0.0) * scale_to_full))
             cache_key = (os.path.abspath(filepath), mtime, os.path.abspath(cat), f_key)
-            if cache_key in _SOLVE_CACHE:
-                return _SOLVE_CACHE[cache_key]
+            with _SOLVE_CACHE_LOCK:
+                if cache_key in _SOLVE_CACHE:
+                    _SOLVE_CACHE.move_to_end(cache_key)
+                    return _SOLVE_CACHE[cache_key]
         except OSError:
             cache_key = None
 
@@ -237,7 +251,7 @@ def solve_frame(
     )
     if len(stars) < 8:
         if cache_key is not None:
-            _SOLVE_CACHE[cache_key] = None
+            _solve_cache_put(cache_key, None)
         return None
 
     sol = astroloom_rs.plate_solve_stars_rs(
@@ -265,7 +279,7 @@ def solve_frame(
         sol["stars"] = scaled_stars
 
     if cache_key is not None:
-        _SOLVE_CACHE[cache_key] = sol
+        _solve_cache_put(cache_key, sol)
     return sol
 
 

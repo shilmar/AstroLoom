@@ -85,11 +85,15 @@ fn adjust_sat_vib(c: vec3<f32>, sat: f32, vib: f32) -> vec3<f32> {
         return c;
     }
     let s_old = delta / max_c;
-    var s_new = s_old * sat;
+    var sat_mult = sat;
     if (abs(vib) > 1e-4) {
-        s_new = s_new + vib * (1.0 - s_new) * s_new;
+        if (vib > 0.0) {
+            sat_mult = sat_mult * (1.0 + vib * (1.0 - s_old));
+        } else {
+            sat_mult = sat_mult * (1.0 + vib);
+        }
     }
-    s_new = clamp(s_new, 0.0, 1.0);
+    let s_new = clamp(s_old * sat_mult, 0.0, 1.0);
     let ratio = s_new / s_old;
     return vec3<f32>(
         max_c - (max_c - c.x) * ratio,

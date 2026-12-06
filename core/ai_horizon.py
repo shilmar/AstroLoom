@@ -203,6 +203,8 @@ def detect_sky_mask_ai(
     # Asegurar formato float32 [0.0, 1.0]
     if image_rgb.dtype == np.uint8:
         rgb_f = image_rgb.astype(np.float32) / 255.0
+    elif image_rgb.dtype == np.uint16:
+        rgb_f = image_rgb.astype(np.float32) / 65535.0
     else:
         rgb_f = np.clip(image_rgb, 0.0, 1.0).astype(np.float32)
 

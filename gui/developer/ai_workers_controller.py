@@ -92,7 +92,8 @@ class AIWorkersMixin:
             self.image_32bit, 
             sky_mask=self.current_mask, 
             stride=stride,
-            upsample=upsample
+            upsample=upsample,
+            parent=self,
         )
 
         def on_sn_prog(curr, total, msg):
@@ -109,7 +110,13 @@ class AIWorkersMixin:
             progress.close()
             self.on_starnet_error(err)
 
+        cancel_handled = False
+
         def on_cancel():
+            nonlocal cancel_handled
+            if cancel_handled:
+                return
+            cancel_handled = True
             self.sn_worker.cancel()
             progress.close()
             self._set_ai_processing_state(False)

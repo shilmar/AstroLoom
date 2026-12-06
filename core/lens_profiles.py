@@ -22,6 +22,7 @@ import sys
 import tempfile
 import threading
 import xml.etree.ElementTree as ET
+from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable, Literal
@@ -1009,7 +1010,8 @@ def get_shared_lens_manager() -> LensProfileManager:
 # ============================================================================
 
 _GRID_CACHE_LOCK = threading.Lock()
-_GRID_CACHE: dict[tuple[Any, ...], Any] = {}
+_GRID_CACHE: OrderedDict[tuple[Any, ...], Any] = OrderedDict()
+_MAX_GRID_CACHE = 32
 
 
 def profile_to_grid_config(
@@ -1138,6 +1140,10 @@ def get_or_build_lens_grid(width: int, height: int, lens_config: dict[str, Any])
                 vig_norm_scale,
             )
             _GRID_CACHE[key] = grid
+            while len(_GRID_CACHE) > _MAX_GRID_CACHE:
+                _GRID_CACHE.popitem(last=False)
+        else:
+            _GRID_CACHE.move_to_end(key)
         return grid
 
 

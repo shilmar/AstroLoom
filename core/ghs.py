@@ -116,16 +116,20 @@ def estimate_ghs_params(
     hp = 0.15
     lp = 0.0
 
-    sp_eff = max(1e-5, (sp - bp) / max(1e-6, 1.0 - bp))
+    sp_eff = float(np.clip((sp - bp) / max(1e-6, 1.0 - bp), 1e-5, 1.0 - 1e-5))
+    hp_thresh = 1.0 - hp * (1.0 - sp_eff)
 
-    # Búsqueda dicotómica de D para alcanzar target_background en el fondo
+    # Búsqueda dicotómica de D considerando la rodilla lineal HP (paridad con compute_ghs_lut_rs)
     low_d, high_d = 0.1, 20.0
     best_d = 5.0
     for _ in range(25):
         mid_d = (low_d + high_d) / 2.0
         ds = mid_d * b
         q0 = (1.0 + ds * sp_eff)**(-1.0 / b)
-        q1 = 2.0 - (1.0 + ds * (1.0 - sp_eff))**(-1.0 / b)
+        upper_hp = max(0.0, hp_thresh - sp_eff)
+        q_hp = 2.0 - (1.0 + ds * upper_hp)**(-1.0 / b)
+        s_hp = mid_d * (1.0 + ds * upper_hp)**(-1.0 / b - 1.0)
+        q1 = q_hp + s_hp * max(0.0, 1.0 - hp_thresh)
         y_val = (1.0 - q0) / max(1e-7, (q1 - q0))
         if y_val < target_background:
             low_d = mid_d

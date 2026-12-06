@@ -1,5 +1,5 @@
 """Worker y despacho de filtros coronales para la pestaña Eclipse."""
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 import os
 from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
@@ -249,20 +249,33 @@ class EclipseWorker(QThread):
                             pct = int(10 + (completed / total) * 85)
                             self.progress.emit(pct, f"Escaneando limbo ({completed}/{total}): {bname}")
                     else:
-                        with ThreadPoolExecutor(max_workers=eff_workers) as executor:
+                        executor = ThreadPoolExecutor(max_workers=eff_workers)
+                        cancelled = False
+                        try:
                             future_to_item = {executor.submit(_detect_task, item): item for item in items_to_detect}
-                            for future in as_completed(future_to_item):
+                            pending = set(future_to_item.keys())
+                            while pending:
                                 if self.isInterruptionRequested():
-                                    try:
-                                        executor.shutdown(wait=False, cancel_futures=True)
-                                    except Exception:
-                                        executor.shutdown(wait=False)
+                                    cancelled = True
                                     break
-                                idx, det, bname = future.result()
-                                detections[idx] = det
-                                completed += 1
-                                pct = int(10 + (completed / total) * 85)
-                                self.progress.emit(pct, f"Escaneando limbo ({completed}/{total}): {bname}")
+                                done, pending = wait(pending, timeout=0.05, return_when=FIRST_COMPLETED)
+                                if self.isInterruptionRequested():
+                                    cancelled = True
+                                    break
+                                for future in done:
+                                    idx, det, bname = future.result()
+                                    detections[idx] = det
+                                    completed += 1
+                                    pct = int(10 + (completed / total) * 85)
+                                    self.progress.emit(pct, f"Escaneando limbo ({completed}/{total}): {bname}")
+                        finally:
+                            if cancelled:
+                                try:
+                                    executor.shutdown(wait=False, cancel_futures=True)
+                                except Exception:
+                                    executor.shutdown(wait=False)
+                            else:
+                                executor.shutdown(wait=True)
 
                 if self.isInterruptionRequested():
                     return
@@ -348,24 +361,37 @@ class EclipseWorker(QThread):
                                 f"Cargando ({completed}/{total}): {bname}"
                             )
                     else:
-                        with ThreadPoolExecutor(max_workers=eff_workers) as executor:
+                        executor = ThreadPoolExecutor(max_workers=eff_workers)
+                        cancelled = False
+                        try:
                             future_to_item = {executor.submit(_load_and_detect_one, item): item for item in items}
-                            for future in as_completed(future_to_item):
+                            pending = set(future_to_item.keys())
+                            while pending:
                                 if self.isInterruptionRequested():
-                                    try:
-                                        executor.shutdown(wait=False, cancel_futures=True)
-                                    except Exception:
-                                        executor.shutdown(wait=False)
+                                    cancelled = True
                                     break
-                                idx, img, raw_c, cropped_c, bname = future.result()
-                                loaded_images[idx] = img
-                                raw_centers[idx] = raw_c
-                                final_centers[idx] = cropped_c
-                                completed += 1
-                                self.progress.emit(
-                                    int(5 + (completed / total) * 40),
-                                    f"Cargando ({completed}/{total}): {bname}"
-                                )
+                                done, pending = wait(pending, timeout=0.05, return_when=FIRST_COMPLETED)
+                                if self.isInterruptionRequested():
+                                    cancelled = True
+                                    break
+                                for future in done:
+                                    idx, img, raw_c, cropped_c, bname = future.result()
+                                    loaded_images[idx] = img
+                                    raw_centers[idx] = raw_c
+                                    final_centers[idx] = cropped_c
+                                    completed += 1
+                                    self.progress.emit(
+                                        int(5 + (completed / total) * 40),
+                                        f"Cargando ({completed}/{total}): {bname}"
+                                    )
+                        finally:
+                            if cancelled:
+                                try:
+                                    executor.shutdown(wait=False, cancel_futures=True)
+                                except Exception:
+                                    executor.shutdown(wait=False)
+                            else:
+                                executor.shutdown(wait=True)
 
                     if self.isInterruptionRequested():
                         return

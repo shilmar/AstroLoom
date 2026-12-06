@@ -6,6 +6,7 @@ y protección contra cuelgues de driver mediante el patrón Crash Sentinel.
 """
 import logging
 import os
+import threading
 from typing import Optional, Tuple, Dict, Any
 import numpy as np
 import cv2
@@ -23,6 +24,7 @@ _cp = None
 _torch = None
 _USE_GPU = False
 _CRASH_SENTINEL_TRIGGERED = False
+_WGPU_STATE_LOCK = threading.RLock()
 
 
 def get_gpu_marker_path() -> str:
@@ -161,8 +163,9 @@ def get_wgpu_info() -> Dict[str, Any]:
 
 def get_wgpu_pool_stats() -> Dict[str, Any]:
     """Retorna estadísticas del pool VRAM reciclado de wgpu."""
-    if not _WGPU_AVAILABLE:
-        return {}
+    with _WGPU_STATE_LOCK:
+        if not _WGPU_AVAILABLE:
+            return {}
     try:
         import astroloom_rs
         return dict(astroloom_rs.wgpu_pool_stats_rs())
@@ -173,28 +176,30 @@ def get_wgpu_pool_stats() -> Dict[str, Any]:
 def get_wgpu_session():
     """Devuelve la sesión residente WgpuSessionRs compartida o None si wgpu no está activo."""
     global _WGPU_SESSION
-    if not _WGPU_AVAILABLE:
-        return None
-    if _WGPU_SESSION is not None:
-        return _WGPU_SESSION
-    try:
-        import astroloom_rs
-        if hasattr(astroloom_rs, "WgpuSessionRs"):
-            budget_mb = int(os.environ.get("ASTROLOOM_WGPU_BUDGET_MB", "1536"))
-            backend_pref = os.environ.get("ASTROLOOM_WGPU_BACKEND") or None
-            _WGPU_SESSION = astroloom_rs.WgpuSessionRs(vram_budget_mb=budget_mb, backend=backend_pref)
+    with _WGPU_STATE_LOCK:
+        if not _WGPU_AVAILABLE:
+            return None
+        if _WGPU_SESSION is not None:
             return _WGPU_SESSION
-    except Exception as e:
-        logger.debug(f"[wgpu] No se pudo crear WgpuSessionRs: {e}")
-    return None
+        try:
+            import astroloom_rs
+            if hasattr(astroloom_rs, "WgpuSessionRs"):
+                budget_mb = int(os.environ.get("ASTROLOOM_WGPU_BUDGET_MB", "1536"))
+                backend_pref = os.environ.get("ASTROLOOM_WGPU_BACKEND") or None
+                _WGPU_SESSION = astroloom_rs.WgpuSessionRs(vram_budget_mb=budget_mb, backend=backend_pref)
+                return _WGPU_SESSION
+        except Exception as e:
+            logger.debug(f"[wgpu] No se pudo crear WgpuSessionRs: {e}")
+        return None
 
 
 def clear_wgpu_pool() -> None:
     """Libera los buffers cacheados en el pool VRAM de wgpu."""
     global _WGPU_SESSION
-    _WGPU_SESSION = None
-    if not _WGPU_AVAILABLE:
-        return
+    with _WGPU_STATE_LOCK:
+        _WGPU_SESSION = None
+        if not _WGPU_AVAILABLE:
+            return
     try:
         import astroloom_rs
         if hasattr(astroloom_rs, "wgpu_clear_pool_rs"):
@@ -206,9 +211,10 @@ def clear_wgpu_pool() -> None:
 def disable_wgpu_runtime(reason: str = "") -> None:
     """Deshabilita wgpu en caliente tras un fallo de driver/dispositivo y mantiene CPU segura."""
     global _WGPU_AVAILABLE, _USE_GPU, _WGPU_SESSION
-    _WGPU_AVAILABLE = False
-    _WGPU_SESSION = None
-    _USE_GPU = _CUPY_AVAILABLE or _TORCH_CUDA_AVAILABLE or _OPENCL_AVAILABLE
+    with _WGPU_STATE_LOCK:
+        _WGPU_AVAILABLE = False
+        _WGPU_SESSION = None
+        _USE_GPU = _CUPY_AVAILABLE or _TORCH_CUDA_AVAILABLE or _OPENCL_AVAILABLE
     if reason:
         logger.warning(f"[wgpu] Deshabilitado en sesión actual (fallback a CPU Rayon): {reason}")
 

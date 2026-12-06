@@ -455,6 +455,8 @@ def run_nafnet_tiled_inference(
     # Asegurar formato estándar [0.0, 1.0] float32 RGB
     if img_rgb.dtype == np.uint8:
         base = img_rgb.astype(np.float32) / 255.0
+    elif img_rgb.dtype == np.uint16:
+        base = img_rgb.astype(np.float32) / 65535.0
     else:
         base = np.clip(img_rgb, 0.0, 1.0).astype(np.float32)
 
