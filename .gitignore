@@ -88,7 +88,13 @@ build/
 dist/
 *-crash-report.xml
 
-tests/*
+# Tests que dependen de ficheros locales de imágenes
+tests/test_cfa_calibration.py
+tests/test_developer_pipeline_real_benchmarks.py
+tests/test_devloom_load_optimization.py
+tests/test_eclipse_coronal_phase1.py
+tests/test_meteor_config_threads.py
+tests/test_streaming_io.py
 
 # Rust y Maturin (Crucial para no subir los binarios compilados ni temporales)
 astroloom_rs/target/
