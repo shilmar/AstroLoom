@@ -38,9 +38,9 @@ fn convolve2d_reflect(
 ) {
     let rad = (ksize / 2) as isize;
     let interior_y_start = (rad as usize).min(h);
-    let interior_y_end = if h >= (rad as usize) { h - (rad as usize) } else { 0 };
+    let interior_y_end = h.saturating_sub(rad as usize);
     let interior_x_start = (rad as usize).min(w);
-    let interior_x_end = if w >= (rad as usize) { w - (rad as usize) } else { 0 };
+    let interior_x_end = w.saturating_sub(rad as usize);
 
     dst.par_chunks_mut(w)
         .enumerate()
@@ -880,8 +880,8 @@ pub fn reconstruct_deconv_color_rs<'py>(
                     let est_val = unsafe { *est_view.uget((y, x)) };
                     let orig_lum = unsafe { *work_view.uget((y, x)) };
 
-                    let final_lum = if scope_mode > 0 && mask_view.is_some() {
-                        let sm = unsafe { *mask_view.as_ref().unwrap().uget((y, x)) };
+                    let final_lum = if let Some(mask) = mask_view.as_ref().filter(|_| scope_mode > 0) {
+                        let sm = unsafe { *mask.uget((y, x)) };
                         if scope_mode == 1 {
                             est_val * sm + orig_lum * (1.0 - sm)
                         } else {

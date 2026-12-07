@@ -40,8 +40,8 @@ pub struct PagedGpuSurface {
 impl PagedGpuSurface {
     pub fn new(h: usize, w: usize, has_mask: bool, page_size: usize, budget_bytes: u64) -> Self {
         let ps = page_size.clamp(256, 2048);
-        let grid_x = (w + ps - 1) / ps;
-        let grid_y = (h + ps - 1) / ps;
+        let grid_x = w.div_ceil(ps);
+        let grid_y = h.div_ceil(ps);
         Self {
             h,
             w,

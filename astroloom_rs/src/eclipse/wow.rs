@@ -364,6 +364,15 @@ fn gaussian_blur_2d_separable(
     transpose_rayon(trans_out, dst, w, h);
 }
 
+#[inline]
+fn validate_wow_shape(shape: &[usize]) -> Result<(usize, usize, bool), &'static str> {
+    match shape {
+        [h, w] => Ok((*h, *w, false)),
+        [h, w, 3] => Ok((*h, *w, true)),
+        _ => Err("image must have shape (H, W) or (H, W, 3)"),
+    }
+}
+
 /// 17. apply_wow_edge_aware_rs:
 /// Filtro WOW bilateral guiado completo ejecutado 100% en Rust con paralelismo Rayon.
 /// Descompone la corona en n_scales à-trous B3 con pares simétricos, potencia local b3_normalized,
@@ -395,16 +404,8 @@ pub fn apply_wow_edge_aware_rs<'py>(
     use_detail_rings: bool,
 ) -> PyResult<Bound<'py, PyArrayDyn<f32>>> {
     let shape = image.shape().to_vec();
-    let is_3d = shape.len() == 3;
-    let (h, w) = if is_3d {
-        (shape[0], shape[1])
-    } else if shape.len() == 2 {
-        (shape[0], shape[1])
-    } else {
-        return Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(
-            "image must have 2 or 3 dimensions",
-        ));
-    };
+    let (h, w, is_3d) = validate_wow_shape(&shape)
+        .map_err(PyErr::new::<pyo3::exceptions::PyValueError, _>)?;
 
     let img_slice = image.as_slice().map_err(|_| pyo3::exceptions::PyValueError::new_err("Array must be C-contiguous"))?;
 
@@ -743,4 +744,18 @@ pub fn apply_wow_edge_aware_rs<'py>(
         PyErr::new::<pyo3::exceptions::PyValueError, _>(format!("Failed to create ArrayD: {}", e))
     })?;
     Ok(arr.into_pyarray(py))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_wow_shape;
+
+    #[test]
+    fn test_validate_wow_shape() {
+        assert_eq!(validate_wow_shape(&[10, 20]), Ok((10, 20, false)));
+        assert_eq!(validate_wow_shape(&[10, 20, 3]), Ok((10, 20, true)));
+        assert!(validate_wow_shape(&[10, 20, 4]).is_err());
+        assert!(validate_wow_shape(&[10, 20, 1]).is_err());
+        assert!(validate_wow_shape(&[10]).is_err());
+    }
 }

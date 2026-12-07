@@ -1070,7 +1070,7 @@ impl ComputeEngine {
 
     #[inline]
     fn wg_dim(n: usize) -> u32 {
-        ((n as u32) + 15) / 16
+        (n as u32).div_ceil(16)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1756,7 +1756,7 @@ impl ComputeEngine {
                 });
                 cpass.set_pipeline(&self.clarity_h_pipe);
                 cpass.set_bind_group(0, &bg_h, &[]);
-                cpass.dispatch_workgroups(((w as u32) + 255) / 256, h as u32, 1);
+                cpass.dispatch_workgroups((w as u32).div_ceil(256), h as u32, 1);
                 cpass.set_pipeline(&self.clarity_v_pipe);
                 cpass.set_bind_group(0, &bg_v, &[]);
                 cpass.dispatch_workgroups(wg_x, wg_y, 1);
@@ -2374,8 +2374,8 @@ impl ComputeEngine {
                 },
             ],
         });
-        let sw = (w + st - 1) / st;
-        let sh = (h + st - 1) / st;
+        let sw = w.div_ceil(st);
+        let sh = h.div_ceil(st);
         {
             let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
                 label: Some("quantile_pass"),
@@ -4238,8 +4238,8 @@ impl ComputeEngine {
         // 2. Chunked GPU dispatch (chunks uploaded directly without dead PagedGpuSurface shadow upload)
         let mut out_rgb = vec![0.0f32; h * w * 3];
 
-        let ny = (h + eff_chunk - 1) / eff_chunk;
-        let nx = (w + eff_chunk - 1) / eff_chunk;
+        let ny = h.div_ceil(eff_chunk);
+        let nx = w.div_ceil(eff_chunk);
 
         for cy in 0..ny {
             let iy1 = cy * eff_chunk;
@@ -4561,5 +4561,61 @@ impl<'a> BatchSubmitter<'a> {
 
     fn finish(self) {
         self.engine.ctx.queue.submit(Some(self.encoder.finish()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn all_wgsl_shaders_parse_and_validate() {
+        let shaders: [(&str, &str); 10] = [
+            ("proxy_fused.wgsl", include_str!("shaders/proxy_fused.wgsl")),
+            ("atrous_wavelets.wgsl", include_str!("shaders/atrous_wavelets.wgsl")),
+            ("clarity.wgsl", include_str!("shaders/clarity.wgsl")),
+            ("stretch_and_resample.wgsl", include_str!("shaders/stretch_and_resample.wgsl")),
+            ("deconv_rl.wgsl", include_str!("shaders/deconv_rl.wgsl")),
+            ("astro_denoise.wgsl", include_str!("shaders/astro_denoise.wgsl")),
+            ("quantile.wgsl", include_str!("shaders/quantile.wgsl")),
+            ("tone_curves.wgsl", include_str!("shaders/tone_curves.wgsl")),
+            ("sharpen_and_fx.wgsl", include_str!("shaders/sharpen_and_fx.wgsl")),
+            ("compose_layers.wgsl", include_str!("shaders/compose_layers.wgsl")),
+        ];
+
+        let mut validator = naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::default(),
+        );
+
+        for (name, src) in shaders {
+            let module = naga::front::wgsl::parse_str(src)
+                .unwrap_or_else(|err| panic!("WGSL parse failed in {name}:\n{}", err.emit_to_string(src)));
+            validator
+                .validate(&module)
+                .unwrap_or_else(|err| panic!("WGSL validation failed in {name}: {err:?}"));
+            assert!(
+                !module.entry_points.is_empty(),
+                "Shader {name} has no compute entry points"
+            );
+        }
+    }
+
+    #[test]
+    fn uniform_structs_are_16_byte_aligned() {
+        for (name, sz) in [
+            ("ProxyParams", std::mem::size_of::<ProxyParams>()),
+            ("AtrousParams", std::mem::size_of::<AtrousParams>()),
+            ("ClarityParams", std::mem::size_of::<ClarityParams>()),
+            ("StretchParams", std::mem::size_of::<StretchParams>()),
+            ("ResampleParams", std::mem::size_of::<ResampleParams>()),
+            ("RlParams", std::mem::size_of::<RlParams>()),
+            ("QuantileParams", std::mem::size_of::<QuantileParams>()),
+            ("ToneParams", std::mem::size_of::<ToneParams>()),
+            ("FxParams", std::mem::size_of::<FxParams>()),
+            ("LayerComposeParams", std::mem::size_of::<LayerComposeParams>()),
+        ] {
+            assert_eq!(sz % 16, 0, "{name} size ({sz}) must be a multiple of 16 bytes");
+        }
     }
 }

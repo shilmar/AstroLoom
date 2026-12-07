@@ -1619,3 +1619,57 @@ pub fn scan_raw_metadata_rs(
     item.set_item("error", meta.error)?;
     Ok(item.into())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fits_card(text: &str) -> [u8; 80] {
+        let mut card = [b' '; 80];
+        let bytes = text.as_bytes();
+        let n = bytes.len().min(80);
+        card[..n].copy_from_slice(&bytes[..n]);
+        card
+    }
+
+    #[test]
+    fn parse_fits_metadata_extracts_dimensions_and_exposure() {
+        let mut buf = Vec::new();
+        buf.extend_from_slice(&fits_card("SIMPLE  =                    T / standard FITS"));
+        buf.extend_from_slice(&fits_card("NAXIS1  =                 1920 / width"));
+        buf.extend_from_slice(&fits_card("NAXIS2  =                 1080 / height"));
+        buf.extend_from_slice(&fits_card("EXPTIME =                 30.5 / seconds"));
+        buf.extend_from_slice(&fits_card("INSTRUME= 'ASI2600MC'"));
+        buf.extend_from_slice(&fits_card("END"));
+
+        let meta = parse_fits_metadata(&buf).expect("valid FITS header");
+        assert_eq!(meta.width, 1920);
+        assert_eq!(meta.height, 1080);
+        assert_eq!(meta.exposure_time, Some(30.5));
+        assert_eq!(meta.model, "ASI2600MC");
+        assert!(parse_fits_metadata(b"NOTAFITS").is_none());
+    }
+
+    #[test]
+    fn parse_png_and_jpeg_metadata_validate_headers() {
+        let mut png = Vec::new();
+        png.extend_from_slice(b"\x89PNG\r\n\x1a\n");
+        png.extend_from_slice(&13u32.to_be_bytes());
+        png.extend_from_slice(b"IHDR");
+        png.extend_from_slice(&640u32.to_be_bytes());
+        png.extend_from_slice(&480u32.to_be_bytes());
+        let pmeta = parse_png_metadata(&png).expect("valid PNG header");
+        assert_eq!((pmeta.width, pmeta.height), (640, 480));
+        assert!(parse_png_metadata(b"\x89PNG\r\n\x1a\nshort").is_none());
+
+        // Minimal JPEG with APP0 (len 4) followed by SOF0 (480x640)
+        let jpeg: Vec<u8> = vec![
+            0xFF, 0xD8,
+            0xFF, 0xE0, 0x00, 0x04, 0x00, 0x00,
+            0xFF, 0xC0, 0x00, 0x0B, 0x08, 0x01, 0xE0, 0x02, 0x80, 0x03,
+        ];
+        let jmeta = parse_jpeg_metadata(&jpeg).expect("valid JPEG SOF0");
+        assert_eq!((jmeta.width, jmeta.height), (640, 480));
+        assert!(parse_jpeg_metadata(b"\xFF\xD8").is_none());
+    }
+}

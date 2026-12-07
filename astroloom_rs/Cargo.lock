@@ -43,9 +43,10 @@ dependencies = [
 
 [[package]]
 name = "astroloom_rs"
-version = "0.21.1"
+version = "0.21.2"
 dependencies = [
  "bytemuck",
+ "naga",
  "nalgebra",
  "num-complex",
  "numpy",

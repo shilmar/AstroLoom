@@ -134,7 +134,7 @@ pub fn meteor_positive_diff_and_stats_rs<'py>(
         let std = var.sqrt() as f32;
 
         // Muestreo paso 4 para estimación robusta del ruido (mediana y MAD)
-        let sample_cap = ((h + 3) / 4) * ((w + 3) / 4);
+        let sample_cap = h.div_ceil(4) * w.div_ceil(4);
         let mut sample = Vec::with_capacity(sample_cap);
         for r in (0..h).step_by(4) {
             let row_offset = r * w;
@@ -439,7 +439,7 @@ pub fn blend_meteor_capsule_lighten_rs<'py>(
             // Caso 3: Inserción directa con offset (x_offset, y_offset)
             let max_y = (y_offset + h_p).min(h_out);
             let max_x = (x_offset + w_p).min(w_out);
-            let valid_w = if max_x > x_offset { max_x - x_offset } else { 0 };
+            let valid_w = max_x.saturating_sub(x_offset);
 
             out_slice
                 .par_chunks_mut(w_out * 3)

@@ -534,3 +534,42 @@ impl LensRemapGrid {
         Ok(arr.into_pyarray(py))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lanczos3_weight_properties_hold() {
+        assert!((lanczos3_weight(0.0) - 1.0).abs() < 1e-6);
+        assert!((lanczos3_weight(1.25) - lanczos3_weight(-1.25)).abs() < 1e-6);
+        assert_eq!(lanczos3_weight(3.0), 0.0);
+        assert_eq!(lanczos3_weight(-4.5), 0.0);
+    }
+
+    #[test]
+    fn zero_distortion_maps_to_identity() {
+        let p = DistortionParams {
+            cx: 500.0,
+            cy: 400.0,
+            fx: 1000.0,
+            fy: 1000.0,
+            k1: 0.0,
+            k2: 0.0,
+            k3: 0.0,
+            p1: 0.0,
+            p2: 0.0,
+            model: DistortionModel::Perspective,
+            tca_model: TcaModel::Brown,
+        };
+        let (x, y, _) = p.map_point(625.0, 275.0, 1.0);
+        assert!((x - 625.0).abs() < 1e-9);
+        assert!((y - 275.0).abs() < 1e-9);
+
+        let p_pt = DistortionParams {
+            model: DistortionModel::Ptlens,
+            ..p
+        };
+        assert!((p_pt.radial_factor(0.25) - 1.0).abs() < 1e-9);
+    }
+}

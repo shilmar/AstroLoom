@@ -108,7 +108,7 @@ fn suppress_1d_banding_rows(
     let hi_bound = med_bg + protect_sigma * sigma_bg;
 
     let sub_step = subsample_step.clamp(1, (w / 50).max(1));
-    let sub_cols = (w + sub_step - 1) / sub_step;
+    let sub_cols = w.div_ceil(sub_step);
     let min_valid_cols = ((sub_cols as f32 * 0.15).round() as usize).max(10);
 
     // 3. Row medians
@@ -852,7 +852,7 @@ fn box_blur_v(src: &[f32], dst: &mut [f32], h: usize, w: usize, r: usize) {
     let inv_k = 1.0f32 / (2 * r + 1) as f32;
     let ri = r as isize;
     let strip = 64usize;
-    let n_strips = (w + strip - 1) / strip;
+    let n_strips = w.div_ceil(strip);
     let dst_ptr = dst.as_mut_ptr() as usize;
 
     (0..n_strips).into_par_iter().for_each(|s| {

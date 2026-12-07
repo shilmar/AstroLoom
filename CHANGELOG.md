@@ -3,6 +3,34 @@
 Todas las novedades, mejoras y correcciones notables de **AstroLoom** (anteriormente *Apilator*) se documentan en este archivo.
 El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/) y este proyecto se adhiere a [Semantic Versioning](https://semver.org/lang/es/).
 
+## [0.21.2] - 2026-12-07
+
+### Añadido
+* **Cobertura de Pruebas y Validación en CI (`.github/workflows/ci.yml`, `astroloom_rs/src/`, `tests/`):**
+  - Activada la ejecución real de `cargo test --lib` y `pytest` en modo *headless* (`QT_QPA_PLATFORM=offscreen`) en el flujo de integración continua.
+  - Añadidos tests unitarios en Rust para parsers y validación de entrada (`fits_io.rs`, `nonlocal.rs`, `plate_solver.rs`, `project_codec.rs`, `rank.rs`, `psd_writer.rs`, `streaming_io.rs`, `lens_correction.rs`, `eclipse/wow.rs`) y validación Naga de los 10 shaders WGSL + alineación a 16 bytes de structs *uniform* en `gpu/kernels.rs`.
+  - Añadidas pruebas de regresión de desbloqueo del hilo UI y máscaras 2D (`tests/test_developer_ui_unblock.py`), y migrado `tests/test_meteor_fix.py` a `pytest`.
+
+### Modificado
+* **Desbloqueo Completo del Hilo UI Qt y Optimización de Máscaras 2D (`gui/developer/`, `gui/tab_developer.py`):**
+  - Añadidos `run_callable_task_modal` y soporte de cancelación cooperativa en `CallableTaskWorker` (`async_worker.py`).
+  - Trasladadas fuera del hilo principal de Qt las operaciones pesadas `load_project` (con limpieza `deleteLater()` de `QProgressDialog`), `start_astro_reveal` (`1-Click Start Astro-Reveal`), `_apply_crop` (Lanczos4 multi-array) y `_do_save_project`, con guardas anti-reentrada y progreso en vivo.
+  - Mantenidas las máscaras del Revelador en 2D `(H, W)` de extremo a extremo en `render_engine.py`, `tile_engine.py`, `pipeline_stages.py` y exportación TIFF/Web, eliminando expansiones redundantes a 3 canales y campos de caché duplicados en `DeveloperTab` y `LayerSyncBridge`.
+* **Endurecimiento de Lanzadores y Scripts de Compilación Windows (`astroloom.bat`, `astroloom_debug.bat`, `build_exe.bat`):**
+  - Añadido reenvío de argumentos (`%*`), activación automática de `ASTROLOOM_DEBUG=1` y rutas reales de logs en `%LOCALAPPDATA%\AstroLoom\logs\` (`astroloom_debug.bat`), además de comprobación de códigos de error y ruta correcta `dist\AstroLoom\AstroLoom.exe` en `build_exe.bat`.
+* **Sincronización de Versión (`v0.21.2`):**
+  - Actualizada la versión a `0.21.2` en `core/__init__.py`, `astroloom_rs` (`Cargo.toml`, `Cargo.lock`, `pyproject.toml`), `packaging/AstroLoom.iss` y documentación.
+
+### Corregido
+* **Seguridad, Validación FFI en Rust e Integridad de E/S (Remediaciones de Auditoría P0–P3):**
+  - Endurecida la frontera PyO3 en `astroloom_rs/src/` (`gpu/mod.rs`, `developer.rs`, `background.rs`, `deconv.rs`, `nonlocal.rs`, `photometry.rs`, `rank.rs`, `spatial_filters.rs`, `eclipse/nafe.rs`, `eclipse/wow.rs`) validando matrices no vacías, coincidencia de máscaras y kernels PSF impares mediante `PyResult` explícito sin `unwrap()` susceptibles de *panic*.
+  - Añadida validación anti-overflow, comprobación de offsets/índices en catálogos astrométricos `ALCAT` (`plate_solver.rs`), codec `.devloom` (`project_codec.rs`, `core/project_io.py`) y `get_fits_bitpix` (`core/fits_io.py`, `astroloom_rs/src/fits_io.rs`).
+  - Bloqueo de `DTD`/`<!ENTITY>` y límites de tamaño al parsear XML `.lcp`/Lensfun (`core/lens_profiles.py`), validación contra *path traversal* en `core/i18n.py` y `core/eclipse_collage.py`, descargas atómicas con `tempfile.mkstemp` + `os.replace` (`ai_denoise.py`, `ai_horizon.py`, `starnet_onnx.py`, `plate_solver.py`) y escritura temporal atómica al exportar desde `io_project_manager.py`.
+* **Paridad Matemática, Calibración CFA, Concurrencia y GPU `wgpu`:**
+  - Corregida la calibración pre-debayer CFA (`core/stacking.py`) para detectar si `master_dark` ya incluye la sustracción de bias antes de aplicar `master_bias` con `bias_pedestal`.
+  - Corregida la paridad entre CPU, Rust y WGSL en *Blend If* (`_eval_blend_if_np` en `core/mask_layers.py`), *Vibrance* (`compose_layers.wgsl`), orden de saturación local en `apply_pre_curve_adjustments`, rodilla lineal HP en `estimate_ghs_params` (`core/ghs.py`) y guarda de tamaño mínimo de ROI en `inpaint_nonlocal_poisson_rs` (`nonlocal.rs`).
+  - Corregida la alineación a 16 bytes de `QuantileParams` y `clear_resident_images` (`gpu/kernels.rs`), compactación de entradas huérfanas en `VramBufferPool` (`vram_pool.rs`), sincronización *thread-safe* con `RLock` en `core/gpu_backend.py`, caché LRU acotada y protegida en `_SOLVE_CACHE` (`core/plate_solver.py`), orden de limpieza en `clear_session()` (`history_presets.py`), correspondencia por `req_id` en `render_engine.py` y cancelación cooperativa sin bloqueos en `EclipseWorker` (`gui/eclipse_worker.py`).
+
 ## [0.21.1] - 2026-12-05
 
 ### Añadido

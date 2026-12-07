@@ -4,7 +4,7 @@
 
 **Suite integral de posprocesado para astrofotografía de paisaje, cielo profundo y eventos astronómicos**
 
-[![Version](https://img.shields.io/badge/version-v0.21.1-blue.svg)](https://github.com/shilmar/AstroLoom/releases)
+[![Version](https://img.shields.io/badge/version-v0.21.2-blue.svg)](https://github.com/shilmar/AstroLoom/releases)
 [![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12%20%7C%203.13-blue)](https://www.python.org/)
 [![Rust](https://img.shields.io/badge/rust-2021%20edition-orange.svg)](https://www.rust-lang.org/)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-lightgrey.svg)]()
@@ -52,12 +52,12 @@ Su arquitectura híbrida combina una interfaz reactiva en **Python (`PySide6`)**
 
 ---
 
-## Novedades de la versión v0.21.1
+## Novedades de la versión v0.21.2
 
-- **Revelador 32-bit float completo y GPU `wgpu` paginado (65+ MP)**: Curvas RGB de 4096 muestras `f32` sin *banding*, pool `scratch::Buf` (`-65%` *page faults*), cálculo de estadísticas de Zoom 1:1 en segundo plano, cadena residente `WgpuSessionRs` con *Prefix Reuse* en VRAM (`2.0×` más rápida en *scrubbing*), exportación paginada `Rgba32Float` para sensores de 65+ MP (`~58 MP/s`), compositor de capas + *Blend If* en WGSL y teselas Zoom 1:1 en GPU (`~4×` más rápidas).
-- **Claridad Guiada (Sin Halos), Textura Fina y *Blend If***: Descomposición multi-escala $\log_2(Y)$ en 4 bandas guiadas (`Claridad (Sin Halos)`) y 6 sigmas (`Textura Fina`) en CPU Rust y GPU WGSL, fusión condicional *Blend If* (`Gris / R / G / B`) en capas y ajustes condicionales de capa visibles también en la capa *Starless*.
-- **Inpainting No-Local + Poisson 32-bit y Rank Filter Fenwick**: Nuevo motor en Rust (`nonlocal.rs` y `rank.rs`) para eliminar motas de polvo y trazas preservando el grano natural del cielo (`~93–101%` del grano real frente a Telea 8-bit) y filtro de orden estadístico $O(r\log B)$ en vecindarios `disc`/`square`/`diamond`.
-- **Caché Zoom 1:1 estable con capas de pincel**: Corrección de la clave de subcompuesto para reutilizar la caché de teselas al reentrar en zonas 1:1 sin invalidaciones espurias.
+- **Desbloqueo del hilo UI y máscaras 2D en el Revelador**: Carga de proyectos `.devloom`, *1-Click Start Astro-Reveal*, recorte multi-array y guardado ejecutados en segundo plano (`CallableTaskWorker`) con progreso y cancelación cooperativa, manteniendo las máscaras en 2D `(H, W)` sin copias redundantes de 3 canales.
+- **Endurecimiento de seguridad, FFI Rust y E/S atómica**: Validación estricta de formas en PyO3 y `wgpu` sin *panics*, protección anti-overflow en catálogos astrométricos `ALCAT` y `.devloom`, bloqueo de DTD/entidades en XML `.lcp`/Lensfun, protección contra *path traversal* y escrituras/descargas atómicas con archivos temporales.
+- **Paridad matemática, calibración CFA y estabilidad**: Detección automática de sustracción previa de *bias* en `master_dark` CFA, paridad CPU/GPU en *Blend If*, *Vibrance* y rodilla HP de GHS, caché LRU *thread-safe* en *Plate Solving*, sincronización `wgpu` y cancelación cooperativa en Eclipses.
+- **CI activa y mayor cobertura de pruebas**: Ejecución automatizada de `cargo test --lib`, validación Naga de los 10 shaders WGSL, verificación Clippy y suite `pytest` *headless*.
 
 Para ver el historial completo de cambios, consulta [CHANGELOG.md](CHANGELOG.md).
 

@@ -319,8 +319,8 @@ pub fn detect_plate_stars_rs<'py>(
     let stars_vec: Vec<[f32; 4]> = py.allow_threads(|| {
         // Fondo y sigma por bloques (32x32) para robustez frente a gradientes/Vía Láctea
         let tile = 32usize;
-        let ty_n = (h + tile - 1) / tile;
-        let tx_n = (w + tile - 1) / tile;
+        let ty_n = h.div_ceil(tile);
+        let tx_n = w.div_ceil(tile);
 
         let tile_stats: Vec<(f32, f32)> = (0..(ty_n * tx_n))
             .into_par_iter()

@@ -548,3 +548,22 @@ pub fn write_psd_file(
 
     Ok(true)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn f32_and_u16_to_bytes_encode_big_endian_and_clamp() {
+        let src = [-0.5f32, 0.0, 0.5, 1.5];
+        let b8 = f32_to_bytes(&src, 8);
+        assert_eq!(b8, vec![0, 0, 128, 255]);
+
+        let b16 = f32_to_bytes(&src, 16);
+        assert_eq!(b16, vec![0, 0, 0, 0, 0x80, 0x00, 0xFF, 0xFF]);
+
+        let u_src = [0u16, 0x1234, 0xFFFF];
+        assert_eq!(u16_to_bytes(&u_src, 16), vec![0x00, 0x00, 0x12, 0x34, 0xFF, 0xFF]);
+        assert_eq!(u16_to_bytes(&u_src, 8), vec![0x00, 0x12, 0xFF]);
+    }
+}
