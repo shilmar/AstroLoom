@@ -1228,10 +1228,11 @@ def stack_and_stitch_nightscape_panorama(
 
                 orig_meta = extract_panel_metadata(group[0], idx)
 
+                burst_mask = settings.use_auto_mask if settings.burst_use_mask is None else settings.burst_use_mask
                 stacked_img = stack_panel_group(
                     group,
                     mount_mode=settings.mount_mode,
-                    use_mask=settings.use_auto_mask,
+                    use_mask=burst_mask,
                     abort_flag=abort_flag
                 )
 

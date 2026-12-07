@@ -1365,6 +1365,7 @@ class PanoramaTab(QWidget):
             shots_per_panel=self.combo_burst_count.currentData() if is_burst else 0,
             mount_mode=self.combo_mount_mode.currentData() if is_burst else "tripod",
             use_auto_mask=self.chk_auto_mask_pano.isChecked(),
+            burst_use_mask=self.chk_auto_mask.isChecked(),
             vignette_amount=(self.slider_vignette.value() / 100.0) if self.chk_exposure_comp.isChecked() else 0.0,
             view_pitch_deg=float(self.slider_pitch.value()),
             view_roll_deg=float(self.slider_roll.value()),
@@ -1396,7 +1397,7 @@ class PanoramaTab(QWidget):
         self.log(f"Configuración: Proyección={proj_name} | Disposición={layout_name} | Fusión={blend_name} ({settings.blend_bands} bandas) | Focal={focal_str}")
         self.log(f"Ajustes Astro: Modo Astro={'Sí' if settings.astro_mode else 'No'}, Alineación estelar={'Sí' if settings.star_matching else 'No'} (mín inliers: {settings.min_inliers}), Viñeteo: {settings.vignette_amount*100:.0f}%, Curvatura arco: {settings.arch_curvature*100:.0f}%")
         if is_burst:
-            self.log(f"Modo Ráfaga: {len(grouped)} teselas x {self.combo_burst_count.currentData()} tomas (Montura: {settings.mount_mode}, Máscara cielo: {'Sí' if settings.use_auto_mask else 'No'}).")
+            self.log(f"Modo Ráfaga: {len(grouped)} teselas x {self.combo_burst_count.currentData()} tomas (Montura: {settings.mount_mode}, Máscara cielo: {'Sí' if settings.burst_use_mask else 'No'}).")
 
         self._stitch_worker = PanoramaStitchWorker(paths, settings, grouped_panels=grouped)
         self._stitch_worker.progress.connect(self._on_stitch_progress)
@@ -1670,7 +1671,7 @@ class PanoramaTab(QWidget):
             "burst_stacking": self.box_burst.isChecked(),
             "burst_count": self.combo_burst_count.currentData(),
             "mount_mode": self.combo_mount_mode.currentData(),
-            "use_auto_mask": self.chk_auto_mask.isChecked(),
+            "burst_use_mask": self.chk_auto_mask.isChecked(),
             # Disposición y Geometría
             "layout_mode": self.combo_layout_mode.currentData(),
             "grid_rows": self.spin_rows.value(),
@@ -1749,7 +1750,7 @@ class PanoramaTab(QWidget):
         if idx_mm >= 0:
             self.combo_mount_mode.setCurrentIndex(idx_mm)
 
-        self.chk_auto_mask.setChecked(data.get("use_auto_mask", False))
+        self.chk_auto_mask.setChecked(data.get("burst_use_mask", data.get("use_auto_mask", False)))
 
         # Restaurar Disposición y Geometría
         layout = data.get("layout_mode", "auto")

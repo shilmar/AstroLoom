@@ -78,6 +78,7 @@ class PanoramaSettings:
     shots_per_panel: int = 0               # 0 = auto por tiempo, >0 = tomas fijas por panel
     mount_mode: str = "tripod"             # "tripod" (trípode fijo) o "tracker" (star tracker)
     use_auto_mask: bool = True             # Desacoplamiento cielo/suelo con auto-máscara IA y anti-ghosting
+    burst_use_mask: Optional[bool] = None  # Separar cielo/suelo en apilado ráfaga (None = hereda use_auto_mask)
     vignette_amount: float = 0.5           # Fuerza de compensación de viñeteo (0.0 a 1.0)
     star_matching: bool = True             # Alineación guiada por identificación de estrellas (asterismos)
     use_plate_solving: bool = True         # Plate solving local offline (catálogo ALCAT001)
