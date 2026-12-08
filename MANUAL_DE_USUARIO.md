@@ -10,7 +10,7 @@ Este manual ha sido redactado pensando en fotógrafos y aficionados: **sin fórm
 
 1. [Filosofía y Módulos de la Aplicación](#1-filosofía-y-módulos-de-la-aplicación)
    - [Arranque Rápido en Windows (astroloom.bat)](#-arranque-rápido-en-windows-astroloombat)
-   - [Diagnóstico y Depuración en Windows (astroloom_debug.bat)](#-diagnóstico-y-depuración-en-windows-astroloom_debugbat)
+   - [Diagnóstico y Depuración en Windows (astroloom_debug.bat)](#-modo-diagnóstico-y-depuración-en-windows-astroloom_debugbat-novedad-v0180)
 2. [Flujo de Trabajo Recomendado (Paso a Paso)](#2-flujo-de-trabajo-recomendado-paso-a-paso)
 3. [Módulo 1: Apilador (Stacker)](#3-módulo-1-apilador-stacker)
 4. [Módulo 2: Revelador / Editor (Guía Detallada de Parámetros)](#4-módulo-2-revelador--editor-guía-detallada)
@@ -32,7 +32,7 @@ Este manual ha sido redactado pensando en fotógrafos y aficionados: **sin fórm
    - [7.1 Filosofía y Arquitectura Híbrida](#71-filosofía-y-arquitectura-híbrida)
    - [7.2 Flujo de Trabajo Paso a Paso](#72-flujo-de-trabajo-paso-a-paso)
 8. [Módulo 7: Panorámicas (Mosaicos)](#8-módulo-7-panorámicas-mosaicos)
-9. [Visor de Inspección Rápida y Descarte (Blink Viewer)](#9-visor-de-inspección-rápida-y-descarte-blink-viewer)
+9. [Visor de Inspección Rápida y Descarte (Blink Viewer)](#9-visor-de-inspección-rápida-y-descarte-blink-viewer-novedades-v0170--v0180)
 10. [Atajos de Teclado y Consejos de Productividad](#10-atajos-de-teclado-y-consejos-de-productividad)
 
 ---
@@ -51,8 +51,9 @@ Si experimentas problemas técnicos, deseas reportar una incidencia o necesitas 
 * Activa automáticamente `ASTROLOOM_DEBUG=1` y lanza AstroLoom manteniendo una ventana de consola secundaria activa donde se muestran en tiempo real las trazas completas (*stack traces*), eventos de inicialización de GPU DirectML y registros de `LogHub` (guardados también en `%LOCALAPPDATA%\AstroLoom\logs\astroloom.log` y `crash.log`).
 * En caso de cierre o excepción inesperada, la ventana no se cerrará automáticamente, permitiéndote copiar el diagnóstico o capturar la pantalla.
 
-### ⚡ Motor de Cómputo Nativo en Rust (`astroloom_rs` en v0.21.2)
-A partir de las versiones **v0.14.0** a **v0.21.2**, AstroLoom incorpora un motor de cálculo numérico y renderizado de ultra-alta velocidad programado en Rust (`astroloom_rs` vía `PyO3`, `rust-numpy`, `rayon`, `nalgebra`, `realfft` y compresión paralela), totalmente integrado entre bastidores con la interfaz gráfica:
+### ⚡ Motor de Cómputo Nativo en Rust (`astroloom_rs` en v0.22.0)
+A partir de las versiones **v0.14.0** a **v0.22.0**, AstroLoom incorpora un motor de cálculo numérico y renderizado de ultra-alta velocidad programado en Rust (`astroloom_rs` vía `PyO3`, `rust-numpy`, `rayon`, `nalgebra`, `realfft` y compresión paralela), totalmente integrado entre bastidores con la interfaz gráfica:
+* **Nuevo Módulo `8. Visor` y Zoom Continuo en `MaskCanvas` (v0.22.0):** Visor rápido multi-formato (JPG, PNG, TIFF, RAW, FITS, XISF) y de proyectos `.devloom` renderizando su acabado final *headless*, con carga automática a resolución nativa en Zoom `1:1`, tabla filtrable de metadatos (EXIF, cabeceras FITS, TIFF, XISF y `.devloom`), estirado STF de 16 bits en GPU, comparador A/B sincronizado, modo **Max. Visor (`F11`)** y zoom continuo con `Ctrl + Rueda`.
 * **Desbloqueo UI en Revelado, Máscaras 2D y Endurecimiento Integral (v0.21.2):** Ejecución en segundo plano (`CallableTaskWorker`) con progreso y cancelación cooperativa para carga `.devloom`, *1-Click Start Astro-Reveal*, recorte multi-array y guardado; máscaras de Revelador en 2D `(H, W)` sin copias redundantes de 3 canales; validación estricta FFI y de shaders WGSL sin *panics*, protección de parsers XML/ALCAT/.devloom, descargas y exportaciones atómicas, detección automática de *bias* en `master_dark` CFA y paridad CPU/GPU en *Blend If*, *Vibrance* y GHS.
 * **Revelador GPU `wgpu` Paginado, Claridad Guiada, *Blend If* e Inpainting 32-bit (v0.21.1):** Cadena completa en `WgpuSessionRs` con *Prefix Reuse* en VRAM, exportación paginada `Rgba32Float` para sensores de 65+ MP, compositor de capas y teselas Zoom 1:1 en GPU, curvas RGB `f32` de 4096 niveles, `Claridad (Sin Halos)` + `Textura Fina` en $\log_2(Y)$, fusión condicional *Blend If*, inpainting no-local + membrana de Poisson 32-bit en `core/dust.py`, filtro de orden estadístico con árboles de Fenwick y pool `scratch::Buf` (`-65%` *page faults*).
 * **Cómputo GPU `wgpu`, Control de RAM `WorkGate` y Máscaras CoW (v0.21.0):** Aceleración GPU multiplataforma (`wgpu` sobre Vulkan/DX12/Metal) con pool de VRAM reciclado para ondículas à-trous, claridad, deconvolución RL, estirado y *Astro Denoise* residente en GPU con conmutación automática a CPU; semáforo de memoria `WorkGate` en Apilador y Meteoros; caché con compresión LZ4 (`SpillBufferCache`) sin desgaste SSD en borradores; máscaras dispersas `TiledMask256Rs` *Copy-on-Write*; planificador `JobPool` por slot; claridad equivariante en log-luminancia; paridad tonal exacta en Zoom 1:1 y máscaras opcionales en la capa de Estrellas.
@@ -90,9 +91,9 @@ A partir de las versiones **v0.14.0** a **v0.21.2**, AstroLoom incorpora un moto
 * **Tiling ONNX y Filtro Guiado O(1):** Pre y post-procesado acelerado para StarNet++ v2 y NAFNet con ventanas 2D de Hann continuas, y refinado de bordes de horizonte con imágenes integrales (SAT) en ~21 ms.
 * **Resiliencia Automática (*Drop-in Fallback*):** Si en algún entorno el módulo binario no estuviera presente, AstroLoom conmuta de forma transparente y automática a su motor de reserva en Python/NumPy sin que el usuario experimente errores.
 
-### 🖥️ Cabecera de Telemetría Superior y Espacio Útil (v0.16.0 / v0.21.2)
+### 🖥️ Cabecera de Telemetría Superior y Espacio Útil (v0.16.0 / v0.22.0)
 Para maximizar el área de trabajo vertical dedicada al lienzo de revelado y apilado, se ha suprimido la barra de estado inferior (*status bar*), reubicando toda la información de diagnóstico y monitorización en la esquina superior derecha de la barra de pestañas:
-* **Insignia del Motor:** Identifica en todo momento la versión activa de la suite (`● AstroLoom Engine v0.21.2`).
+* **Insignia del Motor:** Identifica en todo momento la versión activa de la suite (`● AstroLoom Engine v0.22.0`).
 * **Píldora de Alerta Fallback GPU $\rightarrow$ CPU:** Si tu tarjeta gráfica se satura de memoria (VRAM) durante la ejecución de StarNet++ o AI Denoise, se enciende una píldora ámbar (`⚠️ Fallback CPU (VRAM)`) indicando que el proceso continuó en CPU de forma segura. Puedes pinchar en ella para ocultarla.
 * **Monitor de RAM en Tiempo Real:** Muestra el porcentaje y los gigabytes de memoria en uso del sistema operativo (`RAM: XX% (used / total GB)`), actualizado mediante telemetría cada 2.5 segundos.
 * **Botón de Registro de Actividad:** Abre una ventana flotante con el histórico cronológico de operaciones, advertencias, tiempos de ejecución y telemetría de depuración.

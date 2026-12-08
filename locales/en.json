@@ -20,7 +20,8 @@
       "startrails": "5. Star Trails ",
       "meteors": "6. Meteor Showers",
       "panorama": "7. Panoramas ",
-      "settings": "8. Settings"
+      "viewer": "8. Viewer",
+      "settings": "9. Settings"
     }
   },
   "common": {

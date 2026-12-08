@@ -143,7 +143,8 @@ class MainWindow(QMainWindow):
             self.tab_widget.setTabText(4, tr("app.tabs.startrails", "5. Startrails"))
             self.tab_widget.setTabText(5, tr("app.tabs.meteors", "6. Lluvias de Meteoros"))
             self.tab_widget.setTabText(6, tr("app.tabs.panorama", "7. Panorámicas "))
-            self.tab_widget.setTabText(7, tr("app.tabs.settings", "8. Configuración"))
+            self.tab_widget.setTabText(7, tr("app.tabs.viewer", "8. Visor"))
+            self.tab_widget.setTabText(8, tr("app.tabs.settings", "9. Configuración"))
 
         if 1 in getattr(self, '_loaded_tabs', {}) and hasattr(self._loaded_tabs[1], "retranslate_ui"):
             self._loaded_tabs[1].retranslate_ui()
@@ -191,7 +192,8 @@ class MainWindow(QMainWindow):
             (4, "5. Trazas de Estrellas (Startrails)"),
             (5, "6. Lluvias de Meteoros"),
             (6, "7. Panorámicas (Mosaicos)"),
-            (7, "8. Configuración / Ajustes"),
+            (7, "8. Visor"),
+            (8, "9. Configuración / Ajustes"),
         ]
         for idx, title in lazy_titles:
             container = QWidget()
@@ -212,8 +214,8 @@ class MainWindow(QMainWindow):
         if splash and hasattr(splash, "set_status"):
             splash.set_status(tr("splash.pano_settings", "Interfaz lista."), 95)
 
-        # Precarga escalonada en segundo plano de pestañas secundarias (2..7) tras mostrar la ventana
-        self._preload_queue = [2, 3, 4, 5, 6, 7]
+        # Precarga escalonada en segundo plano de pestañas secundarias (2..8) tras mostrar la ventana
+        self._preload_queue = [2, 3, 4, 5, 6, 7, 8]
         QTimer.singleShot(250, self._preload_next_tab)
 
     def _preload_next_tab(self) -> None:
@@ -264,6 +266,9 @@ class MainWindow(QMainWindow):
             tab = PanoramaTab()
             tab.export_to_developer.connect(self._on_panorama_exported)
         elif idx == 7:
+            from gui.tab_viewer import ViewerTab
+            tab = ViewerTab()
+        elif idx == 8:
             from gui.tab_settings import SettingsTab
             tab = SettingsTab()
 
@@ -299,8 +304,12 @@ class MainWindow(QMainWindow):
         return self._ensure_tab_loaded(6)
 
     @property
-    def tab_settings(self):
+    def tab_viewer(self):
         return self._ensure_tab_loaded(7)
+
+    @property
+    def tab_settings(self):
+        return self._ensure_tab_loaded(8)
 
     def _on_new_session_requested(self) -> None:
         dev = self._loaded_tabs.get(1)
@@ -493,6 +502,9 @@ class MainWindow(QMainWindow):
         elif current_tab_idx == 6:  # Panorámicas
             if hasattr(self, 'tab_panorama'):
                 self.tab_panorama.load_filepaths(paths)
+        elif current_tab_idx == 7:  # Visor
+            if hasattr(self, 'tab_viewer'):
+                self.tab_viewer._on_files_dropped(paths)
         else:
             if len(paths) == 1:
                 self.tab_widget.setCurrentIndex(1)

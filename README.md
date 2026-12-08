@@ -4,7 +4,7 @@
 
 **Suite integral de posprocesado para astrofotografía de paisaje, cielo profundo y eventos astronómicos**
 
-[![Version](https://img.shields.io/badge/version-v0.21.2-blue.svg)](https://github.com/shilmar/AstroLoom/releases)
+[![Version](https://img.shields.io/badge/version-v0.22.0-blue.svg)](https://github.com/shilmar/AstroLoom/releases)
 [![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12%20%7C%203.13-blue)](https://www.python.org/)
 [![Rust](https://img.shields.io/badge/rust-2021%20edition-orange.svg)](https://www.rust-lang.org/)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-lightgrey.svg)]()
@@ -49,15 +49,16 @@ Su arquitectura híbrida combina una interfaz reactiva en **Python (`PySide6`)**
 | **Startrails** | Circumpolares continuas o efecto cometa en streaming *O*(1), supresión de satélites y aviones, relleno de pausas (*gap filling*), recuperación cromática estelar y exportación de vídeo 4K. |
 | **Lluvias de Meteoros** | Detección algorítmica de bólidos, cribado en galería interactiva, filtrado anti-tráfico aéreo y alineación astrométrica en 3 niveles con reproyección al radiante celeste. |
 | **Panorámicas** | Cosido 2D multifila con alineación por asterismos en Rust, ajuste radial conjunto, nivelación en SO(3), fusión multibanda *Dual-Zone* y auto-recorte rectangular. |
+| **Visor** | Visor rápido multi-formato y `.devloom` (acabado final), tabla filtrable de metadatos (EXIF, FITS, XISF, TIFF), estirado STF en GPU, zoom continuo y comparador A/B sincronizado. |
 
 ---
 
-## Novedades de la versión v0.21.2
+## Novedades de la versión v0.22.0
 
-- **Desbloqueo del hilo UI y máscaras 2D en el Revelador**: Carga de proyectos `.devloom`, *1-Click Start Astro-Reveal*, recorte multi-array y guardado ejecutados en segundo plano (`CallableTaskWorker`) con progreso y cancelación cooperativa, manteniendo las máscaras en 2D `(H, W)` sin copias redundantes de 3 canales.
-- **Endurecimiento de seguridad, FFI Rust y E/S atómica**: Validación estricta de formas en PyO3 y `wgpu` sin *panics*, protección anti-overflow en catálogos astrométricos `ALCAT` y `.devloom`, bloqueo de DTD/entidades en XML `.lcp`/Lensfun, protección contra *path traversal* y escrituras/descargas atómicas con archivos temporales.
-- **Paridad matemática, calibración CFA y estabilidad**: Detección automática de sustracción previa de *bias* en `master_dark` CFA, paridad CPU/GPU en *Blend If*, *Vibrance* y rodilla HP de GHS, caché LRU *thread-safe* en *Plate Solving*, sincronización `wgpu` y cancelación cooperativa en Eclipses.
-- **CI activa y mayor cobertura de pruebas**: Ejecución automatizada de `cargo test --lib`, validación Naga de los 10 shaders WGSL, verificación Clippy y suite `pytest` *headless*.
+- **Nuevo módulo Visor (`8. Visor`)**: Visor rápido multi-formato (JPG, PNG, TIFF, RAW, FITS, XISF) y de proyectos `.devloom` mostrando directamente el acabado final sin interfaz de capas, con paso automático a resolución nativa al hacer zoom `1:1`.
+- **Comparador A/B sincronizado**: Compara dos archivos lado a lado con cortina vertical/horizontal, zoom y paneo sincronizados, intercambio rápido `A ↔ B` (`Espacio`) y salida en un clic (`Solo 1 imagen`).
+- **Metadatos completos y STF en GPU**: Tabla filtrable de cabeceras FITS, EXIF, tags TIFF, XISF y resumen `.devloom`, junto a estirado en pantalla STF de 16 bits en tiempo real y modo **Max. Visor (`F11`)**.
+- **Zoom continuo en `MaskCanvas`**: `Ctrl + Rueda` permite hacer zoom fluido respetando los atajos de rueda de pinceles, lupa y Blink.
 
 Para ver el historial completo de cambios, consulta [CHANGELOG.md](CHANGELOG.md).
 

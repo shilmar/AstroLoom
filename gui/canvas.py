@@ -39,6 +39,7 @@ class MaskCanvas(QWidget):
     """
     brush_size_changed = Signal(int)
     zoom_toggled = Signal(bool, float, float)  # (is_zoomed, rel_x, rel_y)
+    zoom_factor_changed = Signal(float)        # Factor de escala efectivo (0.0 si Ajustar)
     split_toggled = Signal(bool)
     split_position_changed = Signal(float)
     split_orientation_changed = Signal(str)
@@ -142,6 +143,8 @@ class MaskCanvas(QWidget):
         self.setFocusPolicy(Qt.StrongFocus)
         self._space_held: bool = False
         self.is_zoomed: bool = False
+        self.wheel_zoom_enabled: bool = False
+        self._zoom_factor: Optional[float] = None
         self.zoom_center_img: Optional[QPoint] = None
         self.is_panning: bool = False
         self._pan_start_pos: Optional[QPoint] = None
@@ -1137,6 +1140,7 @@ class MaskCanvas(QWidget):
         iy = int(round(max(0.0, min(float(h_i - 1), float(pt[1])))))
 
         if zoom_in:
+            self._zoom_factor = None
             if not self.is_zoomed:
                 self._ensure_base_pixmap()
                 self._zoom_background_pixmap = self.base_pixmap.copy()
@@ -1164,6 +1168,7 @@ class MaskCanvas(QWidget):
             self.center_on_image_point(pt, zoom_in=True)
         else:
             self.is_zoomed = False
+            self._zoom_factor = None
             self.zoom_center_img = None
             self._zoom_background_pixmap = None
             self._pan_visual_offset = QPoint(0, 0)
@@ -1203,11 +1208,24 @@ class MaskCanvas(QWidget):
 
         fit_scale = min(w_w / w_i, h_w / h_i)
 
-        if not self.is_zoomed:
+        if not self.is_zoomed and self._zoom_factor is None:
             tw, th = w_i * fit_scale, h_i * fit_scale
             target_rect = QRectF((w_w - tw) / 2.0, (h_w - th) / 2.0, tw, th)
             source_rect = QRectF(0.0, 0.0, w_i, h_i)
             return target_rect, source_rect, fit_scale
+        elif self._zoom_factor is not None and not self.external_zoom_handler:
+            eff_scale = max(fit_scale, min(16.0, fit_scale * self._zoom_factor))
+            view_w_img = min(w_i, w_w / eff_scale)
+            view_h_img = min(h_i, h_w / eff_scale)
+            cx = float(self.zoom_center_img.x()) if self.zoom_center_img else (w_i / 2.0)
+            cy = float(self.zoom_center_img.y()) if self.zoom_center_img else (h_i / 2.0)
+            src_x = max(0.0, min(w_i - view_w_img, cx - view_w_img / 2.0))
+            src_y = max(0.0, min(h_i - view_h_img, cy - view_h_img / 2.0))
+            tw = view_w_img * eff_scale
+            th = view_h_img * eff_scale
+            source_rect = QRectF(src_x, src_y, view_w_img, view_h_img)
+            target_rect = QRectF((w_w - tw) / 2.0, (h_w - th) / 2.0, tw, th)
+            return target_rect, source_rect, eff_scale
         elif self.external_zoom_handler:
             # Modo Zoom 1:1 con recorte extendido a escala 1:1 nativa y desplazamiento visual fluido (60 FPS)
             vox = float(self._pan_visual_offset.x()) if hasattr(self, '_pan_visual_offset') and self._pan_visual_offset else 0.0
@@ -1276,6 +1294,7 @@ class MaskCanvas(QWidget):
             self.zoom_toggled.emit(True, rel_x, rel_y)
         else:
             self.is_zoomed = False
+            self._zoom_factor = None
             self.zoom_center_img = None
             self._zoom_background_pixmap = None
             self._pan_visual_offset = QPoint(0, 0)
@@ -1816,7 +1835,13 @@ class MaskCanvas(QWidget):
                     self._pan_start_pos = pos
                     self.pan_moved.emit(dx, dy)
                     if not self.external_zoom_handler and self.zoom_center_img:
-                        self.zoom_center_img = QPoint(self.zoom_center_img.x() - dx, self.zoom_center_img.y() - dy)
+                        _, _, cur_scale = self.get_render_geometry()
+                        inv_s = 1.0 / max(0.05, cur_scale)
+                        w_i = self.base_pixmap.width() if self.base_pixmap else 1
+                        h_i = self.base_pixmap.height() if self.base_pixmap else 1
+                        nx = max(0, min(w_i - 1, int(round(self.zoom_center_img.x() - dx * inv_s))))
+                        ny = max(0, min(h_i - 1, int(round(self.zoom_center_img.y() - dy * inv_s))))
+                        self.zoom_center_img = QPoint(nx, ny)
                         self.update()
                 event.accept()
                 return
@@ -1947,8 +1972,49 @@ class MaskCanvas(QWidget):
             self.setCursor(Qt.ArrowCursor)
         super().leaveEvent(event)
 
+    def _apply_wheel_zoom(self, event) -> None:
+        """Aplica zoom continuo centrado en el cursor respetando el modo Ajustar."""
+        if not self.base_pixmap or self.base_pixmap.isNull():
+            return
+        delta = event.angleDelta().y()
+        if delta == 0:
+            return
+        w_w, h_w = float(max(1, self.width())), float(max(1, self.height()))
+        w_i, h_i = float(max(1, self.base_pixmap.width())), float(max(1, self.base_pixmap.height()))
+        fit_scale = min(w_w / w_i, h_w / h_i)
+
+        cur_factor = self._zoom_factor if self._zoom_factor is not None else ((1.0 / max(1e-6, fit_scale)) if self.is_zoomed else 1.0)
+        step = 1.18 if delta > 0 else (1.0 / 1.18)
+        new_factor = cur_factor * step
+        max_factor = max(4.0, 16.0 / max(1e-6, fit_scale))
+
+        if new_factor <= 1.02:
+            self._zoom_factor = None
+            self.is_zoomed = False
+            self.zoom_center_img = None
+            self.zoom_toggled.emit(False, 0.5, 0.5)
+            self.zoom_factor_changed.emit(0.0)
+            self.update()
+            return
+
+        new_factor = min(max_factor, new_factor)
+        ipt = self.widget_to_image_coords(event.position().toPoint())
+        if ipt is not None:
+            self.zoom_center_img = ipt
+        elif self.zoom_center_img is None:
+            self.zoom_center_img = QPoint(int(w_i // 2), int(h_i // 2))
+        self._zoom_factor = new_factor
+        self.is_zoomed = True
+        self.zoom_factor_changed.emit(fit_scale * new_factor)
+        self.update()
+
     def wheelEvent(self, event) -> None:
-        """Permite escalar dinámicamente la lupa flotante o el radio de los pinceles con la rueda del ratón."""
+        """Permite escalar herramientas activas o hacer zoom continuo (Ctrl+Rueda / wheel_zoom_enabled)."""
+        is_ctrl = bool(event.modifiers() & Qt.ControlModifier)
+        if is_ctrl and not self.external_zoom_handler:
+            self._apply_wheel_zoom(event)
+            event.accept()
+            return
         if self.layer_move_active:
             delta = event.angleDelta().y()
             if delta != 0:
@@ -1986,6 +2052,10 @@ class MaskCanvas(QWidget):
                     self.brush_size_changed.emit(self.screen_brush_radius)
                 event.accept()
                 return
+        if self.wheel_zoom_enabled and not self.external_zoom_handler:
+            self._apply_wheel_zoom(event)
+            event.accept()
+            return
         super().wheelEvent(event)
 
     def _ensure_scribble_pixmap(self) -> None:

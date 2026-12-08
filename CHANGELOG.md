@@ -3,6 +3,26 @@
 Todas las novedades, mejoras y correcciones notables de **AstroLoom** (anteriormente *Apilator*) se documentan en este archivo.
 El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/) y este proyecto se adhiere a [Semantic Versioning](https://semver.org/lang/es/).
 
+## [0.22.0] - 2026-12-08
+
+### Añadido
+* **Nuevo Módulo `8. Visor` (`gui/tab_viewer.py`, `core/viewer_io.py`, `gui/main_window.py`):**
+  - Pestaña dedicada entre **Panorámicas** y **Configuración** con carga perezosa, *drag & drop* (1 archivo o 2 simultáneos para comparar) y traducciones en `locales/es.json` y `locales/en.json`.
+  - Carga rápida multi-formato (JPG, PNG, BMP, WebP, TIFF, RAW, FITS, XISF) en vista previa ágil y transición automática en segundo plano a resolución nativa completa al activar Zoom `1:1` o ≥ 85%.
+  - Soporte para proyectos **`.devloom`** mostrando únicamente el acabado final renderizado en modo *headless* (reconstrucción de base recortada StarNet, `process_starless_base_array`, curvas `rgb`/`hue_sat`/`luma_sat`, PSF y `cached_ground_ai`).
+  - Extractor unificado de metadatos (`extract_file_metadata`) con tabla filtrable en panel lateral para cabeceras FITS completas (tarjetas de 80 bytes hasta `END`), EXIF, tags TIFF, XISF y resumen del manifiesto `.devloom`.
+  - Estirado rápido en pantalla (STF) acelerado por LUT de 16 bits en GPU, activado automáticamente en tomas lineales FITS/XISF.
+  - **Comparador A/B sincronizado:** cortina divisoria vertical/horizontal sobre `MaskCanvas` (`split_view_enabled`), intercambio rápido `A ↔ B` (`Espacio`), selector de metadatos A/B y botón `Solo 1 imagen` en la barra superior.
+  - Modo **Max. Visor (`F11` / `Esc`)** y panel lateral plegable (`F7` / `[`) para dedicar el máximo espacio posible a la imagen.
+* **Zoom Continuo en `MaskCanvas` (`gui/canvas.py`):**
+  - Añadido zoom continuo con `Ctrl + Rueda` (y con rueda simple cuando `wheel_zoom_enabled=True` sin herramientas activas) y paneo escalado por nivel de zoom, respetando la prioridad de pinceles, lupa y el visor Blink.
+* **Pruebas Unitarias (`tests/test_viewer_tab.py`):**
+  - Cobertura para extracción de metadatos FITS/PNG, carga en `load_viewer_image`, precedencia de rueda/pincel vs `Ctrl + Rueda` en `MaskCanvas` y flujo de `ViewerTab` (comparador A/B, filtrado y maximizado).
+
+### Modificado
+* **Sincronización de Versión (`v0.22.0`):**
+  - Actualizada la versión a `0.22.0` en `core/__init__.py`, `astroloom_rs` (`Cargo.toml`, `Cargo.lock`, `pyproject.toml`), `packaging/AstroLoom.iss`, `README.md`, `MANUAL_DE_USUARIO.md` y `CHANGELOG.md`.
+
 ## [0.21.2] - 2026-12-07
 
 ### Añadido

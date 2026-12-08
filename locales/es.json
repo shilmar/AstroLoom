@@ -20,7 +20,8 @@
       "startrails": "5. Startrails",
       "meteors": "6. Lluvias de Meteoros",
       "panorama": "7. Panorámicas",
-      "settings": "8. Configuración"
+      "viewer": "8. Visor",
+      "settings": "9. Configuración"
     }
   },
   "common": {
