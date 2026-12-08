@@ -117,7 +117,7 @@ def check_gui_offscreen() -> None:
     assert set(w._loaded_tabs.keys()) == {0, 1}
     while w._preload_queue:
         w._preload_next_tab()
-    assert set(w._loaded_tabs.keys()) == set(range(8))
+    assert set(w._loaded_tabs.keys()) == set(range(9))
 
     dev = w.tab_developer
     dev.undo_stack.append(dev._capture_state())
