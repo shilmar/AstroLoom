@@ -11,7 +11,6 @@ import os
 import sys
 import time
 import numpy as np
-import scipy.ndimage
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -58,7 +57,12 @@ def test_horizontal_banding_suppression():
     # Measure residual banding
     # High-frequency residual profile across rows
     raw_res_profile = np.median(corrected, axis=1)
-    smooth_res_profile = scipy.ndimage.gaussian_filter1d(raw_res_profile, sigma=35.0, mode="nearest")
+    radius = int(4.0 * 35.0 + 0.5)
+    x = np.arange(-radius, radius + 1, dtype=np.float64)
+    kernel = np.exp(-0.5 * (x / 35.0) ** 2)
+    kernel /= kernel.sum()
+    padded = np.pad(raw_res_profile, radius, mode="edge")
+    smooth_res_profile = np.convolve(padded, kernel, mode="valid")
     residual_banding = raw_res_profile - smooth_res_profile
     banding_std_after = float(np.std(residual_banding))
 

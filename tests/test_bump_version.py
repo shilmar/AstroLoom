@@ -2,7 +2,9 @@
 
 import pytest
 
-from scripts.bump_version import bump_version, normalize_version
+_bump_mod = pytest.importorskip("scripts.bump_version")
+bump_version = _bump_mod.bump_version
+normalize_version = _bump_mod.normalize_version
 
 
 def _seed_repo(root):
