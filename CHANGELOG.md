@@ -3,6 +3,22 @@
 Todas las novedades, mejoras y correcciones notables de **AstroLoom** (anteriormente *Apilator*) se documentan en este archivo.
 El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/) y este proyecto se adhiere a [Semantic Versioning](https://semver.org/lang/es/).
 
+## [0.22.1] - 2026-12-09
+
+### Añadido
+* **Modo Star Tracker y Máscara Dinámica en Lluvias de Meteoros (`gui/tab_meteors.py`):**
+  - Añadido selector de **Montura** en la Sección 3 (`Trípode Fijo (Suelo Estático)` / `Star Tracker (Seguimiento)`): en modo `Star Tracker` se omiten la extracción de asterismos, el *plate solving* y el cálculo/rebaseo de homografías (`H = None`), manteniendo las trazas en sus coordenadas originales.
+  - Añadido selector de **Máscara Suelo** para `Star Tracker` (`Fija (Referencia / Actual)`, `Dinámica IA (Cada 4 frames)` reutilizando la clave anterior y `Dinámica IA (Cada frame)`), fijando la máscara del frame de referencia como máscara activa para la fusión final y reutilizando las máscaras en caché cuando no cambian los ficheros activos ni el modo.
+* **Sesiones `.meteorloom` con ZIP Único de Máscaras (`core/meteors.py`, `gui/tab_meteors.py`):**
+  - Añadidos botones **Guardar Sesión...** y **Cargar Sesión...** en la Sección 1 para persistir archivos, exclusiones, toma de referencia, parámetros, candidatos detectados (`MeteorCandidate`), homografías y radiante en formato `.meteorloom`.
+  - Empaquetado de todas las máscaras de la sesión (referencia y por frame en PNG blanco/negro de 8 bits, deduplicadas) dentro de un único archivo `<nombre>_masks.zip` junto al `.meteorloom`.
+* **Pruebas Unitarias (`tests/test_meteor_star_tracker_session.py`):**
+  - Cobertura de serialización/carga `.meteorloom` con ZIP único, validación de tipo de sesión, omisión de homografías en `Star Tracker`, cálculo cada 4 frames y reutilización de máscaras en caché.
+
+### Modificado
+* **Sincronización de Versión (`v0.22.1`):**
+  - Actualizada la versión a `0.22.1` en `core/__init__.py`, `astroloom_rs` (`Cargo.toml`, `Cargo.lock`, `pyproject.toml`), `packaging/AstroLoom.iss`, `README.md`, `MANUAL_DE_USUARIO.md` y `CHANGELOG.md`.
+
 ## [0.22.0] - 2026-12-08
 
 ### Añadido

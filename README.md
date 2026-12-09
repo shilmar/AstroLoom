@@ -4,7 +4,7 @@
 
 **Suite integral de posprocesado para astrofotografía de paisaje, cielo profundo y eventos astronómicos**
 
-[![Version](https://img.shields.io/badge/version-v0.22.0-blue.svg)](https://github.com/shilmar/AstroLoom/releases)
+[![Version](https://img.shields.io/badge/version-v0.22.1-blue.svg)](https://github.com/shilmar/AstroLoom/releases)
 [![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12%20%7C%203.13-blue)](https://www.python.org/)
 [![Rust](https://img.shields.io/badge/rust-2021%20edition-orange.svg)](https://www.rust-lang.org/)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-lightgrey.svg)]()
@@ -52,6 +52,11 @@ Su arquitectura híbrida combina una interfaz reactiva en **Python (`PySide6`)**
 | **Visor** | Visor rápido multi-formato y `.devloom` (acabado final), tabla filtrable de metadatos (EXIF, FITS, XISF, TIFF), estirado STF en GPU, zoom continuo y comparador A/B sincronizado. |
 
 ---
+
+## Novedades de la versión v0.22.1
+
+- **Star Tracker y máscara dinámica en Lluvias de Meteoros**: Selector de montura (`Trípode Fijo` / `Star Tracker`) que omite la compensación de rotación terrestre cuando la cámara realiza seguimiento, junto con cálculo dinámico de máscara IA de horizonte (`Fija`, `Cada 4 frames` o `Cada frame`) y caché automática entre escaneos.
+- **Sesiones `.meteorloom` con ZIP único de máscaras**: Guarda y restaura en la Sección 1 la serie de tomas, referencia, parámetros, trazas detectadas, homografías y todas las máscaras PNG de 8 bits empaquetadas en un único archivo `<sesión>_masks.zip`.
 
 ## Novedades de la versión v0.22.0
 

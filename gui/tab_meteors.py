@@ -48,7 +48,9 @@ from core.meteors import (
     export_meteor_layered_psd,
     load_fast_meteor_frame,
     ThreadSafeFrameCache,
-    extract_frame_timestamp
+    extract_frame_timestamp,
+    save_meteor_session,
+    load_meteor_session,
 )
 from core.panorama import extract_bright_stars, build_star_asterisms
 from core.config_manager import get_config_val
@@ -107,6 +109,8 @@ class MeteorWorker(QThread):
         filter_satellites: bool = self.params.get("filter_satellites", True)
         tol_deg: float = self.params.get("radiant_tolerance_deg", 7.0)
         ground_mask: Optional[np.ndarray] = self.params.get("ground_mask")
+        mount_mode: str = self.params.get("mount_mode", "fixed_tripod")
+        mask_mode: str = self.params.get("mask_mode", "fixed")
 
         total = len(files)
         if total < 2:
@@ -118,18 +122,20 @@ class MeteorWorker(QThread):
         h_ref_full = int(round(h_ref_scan * scale_ref))
         w_ref_full = int(round(w_ref_scan * scale_ref))
 
-        self.progress.emit(5, "Extrayendo asterismos estelares de referencia...")
-        ref_sky_img = ref_img_scan
-        if ground_mask is not None:
-            from core.meteors import extract_sky_mask
-            sky_ref_u8 = extract_sky_mask(ground_mask, ref_img_scan.shape[:2], erode_px=15)
-            if sky_ref_u8 is not None:
-                ref_sky_img = ref_img_scan * (sky_ref_u8[..., None] if ref_img_scan.ndim == 3 else sky_ref_u8)
-        pts_ref = extract_bright_stars(ref_sky_img, max_stars=90)
-        feats_ref, quads_ref = (None, None)
-        if len(pts_ref) >= 6:
-            feats_ref, quads_ref = build_star_asterisms(pts_ref)
-        ref_asterisms = (feats_ref, quads_ref, pts_ref) if (feats_ref is not None) else None
+        ref_asterisms = None
+        if mount_mode != "star_tracker":
+            self.progress.emit(5, "Extrayendo asterismos estelares de referencia...")
+            ref_sky_img = ref_img_scan
+            if ground_mask is not None:
+                from core.meteors import extract_sky_mask
+                sky_ref_u8 = extract_sky_mask(ground_mask, ref_img_scan.shape[:2], erode_px=15)
+                if sky_ref_u8 is not None:
+                    ref_sky_img = ref_img_scan * (sky_ref_u8[..., None] if ref_img_scan.ndim == 3 else sky_ref_u8)
+            pts_ref = extract_bright_stars(ref_sky_img, max_stars=90)
+            feats_ref, quads_ref = (None, None)
+            if len(pts_ref) >= 6:
+                feats_ref, quads_ref = build_star_asterisms(pts_ref)
+            ref_asterisms = (feats_ref, quads_ref, pts_ref) if (feats_ref is not None) else None
 
         # Configuración de hilos concurrentes optimizada (lee Ajustes -> cpu_workers)
         cfg_threads = get_config_val("cpu_workers", get_config_val("performance.max_cpu_threads", None))
@@ -143,6 +149,34 @@ class MeteorWorker(QThread):
         work_gate = get_global_work_gate()
         meteor_frame_weight = estimate_frame_work_bytes(w_ref_scan, h_ref_scan, channels=3, working_multiplier=3.5)
 
+        per_frame_masks: Dict[int, np.ndarray] = {}
+        cached_masks: Optional[Dict[int, np.ndarray]] = self.params.get("cached_frame_masks")
+        if mount_mode == "star_tracker" and mask_mode in ("every_4", "every_frame"):
+            if cached_masks and all(i in cached_masks for i in range(total)):
+                self.progress.emit(10, "Reutilizando máscaras IA en caché de la sesión...")
+                per_frame_masks = dict(cached_masks)
+            else:
+                from core.ai_horizon import auto_detect_sky_mask
+                step = 4 if mask_mode == "every_4" else 1
+                key_indices = sorted(set(range(0, total, step)) | {ref_idx})
+                for k_pos, k_idx in enumerate(key_indices):
+                    if self._is_cancelled:
+                        raise InterruptedError("Operación cancelada por el usuario.")
+                    pct = int(6 + 14 * (k_pos / max(1, len(key_indices))))
+                    self.progress.emit(pct, f"Calculando máscara IA de horizonte ({k_pos + 1}/{len(key_indices)})...")
+                    img_k, _ = frame_cache.get_or_load(files[k_idx])
+                    m_k, _ = auto_detect_sky_mask(img_k, feather_radius=7, threshold=0.5)
+                    per_frame_masks[k_idx] = m_k
+                if mask_mode == "every_4":
+                    last_m = per_frame_masks.get(0)
+                    for i in range(total):
+                        if i in per_frame_masks and (i % 4 == 0):
+                            last_m = per_frame_masks[i]
+                        elif i not in per_frame_masks and last_m is not None:
+                            per_frame_masks[i] = last_m
+            if ref_idx in per_frame_masks:
+                ground_mask = per_frame_masks[ref_idx]
+
         def _process_single_frame(idx: int) -> Tuple[int, List[MeteorCandidate]]:
             if self._is_cancelled:
                 return idx, []
@@ -150,6 +184,7 @@ class MeteorWorker(QThread):
             target_fp = files[idx]
             neighbor_idx = idx - 1 if idx > 0 else min(1, total - 1)
             neighbor_fp = files[neighbor_idx]
+            frame_mask = per_frame_masks.get(idx, ground_mask)
 
             with work_gate.hold(meteor_frame_weight, cancel_check=lambda: self._is_cancelled):
                 curr_img, scale_factor = frame_cache.get_or_load(target_fp)
@@ -167,12 +202,13 @@ class MeteorWorker(QThread):
                     filter_airplanes=filter_airplanes,
                     filter_satellites=filter_satellites,
                     scale_factor=scale_factor,
-                    ground_mask=ground_mask
+                    ground_mask=frame_mask
                 )
 
             return idx, cands
 
-        self.progress.emit(10, f"Iniciando escaneo paralelo ({eff_workers} hilos CPU)...")
+        base_prog = 20 if per_frame_masks else 10
+        self.progress.emit(base_prog, f"Iniciando escaneo paralelo ({eff_workers} hilos CPU)...")
         completed_tasks: List[Tuple[int, List[MeteorCandidate]]] = []
 
         with ThreadPoolExecutor(max_workers=eff_workers) as executor:
@@ -186,23 +222,27 @@ class MeteorWorker(QThread):
                 idx_res, cands_res = fut.result()
                 completed_tasks.append((idx_res, cands_res))
                 done_count += 1
-                prog = int(10 + 70 * (done_count / total))
+                prog = int(base_prog + (80 - base_prog) * (done_count / total))
                 self.progress.emit(prog, f"Escaneadas ({done_count}/{total}) tomas: {os.path.basename(files[idx_res])}...")
 
-        # Ordenar por índice de fotograma y resolver alineación astrométrica (Plate Solving + EXIF SO(3) + fallback)
+        # Ordenar por índice de fotograma y resolver alineación astrométrica (solo en Trípode Fijo)
         completed_tasks.sort(key=lambda t: t[0])
-        frames_with_cands = [idx_res for idx_res, cands_res in completed_tasks if cands_res]
-        homographies_map = resolve_meteor_homographies(
-            files=files,
-            ref_idx=ref_idx,
-            target_indices=frames_with_cands,
-            frame_cache=frame_cache,
-            ref_img_scan=ref_img_scan,
-            scale_ref=scale_ref,
-            ref_asterisms=ref_asterisms,
-            ground_mask=ground_mask,
-            progress_callback=lambda p, m: self.progress.emit(p, m),
-        )
+        if mount_mode == "star_tracker":
+            self.progress.emit(84, "Modo Star Tracker: omitiendo compensación de rotación terrestre...")
+            homographies_map: Dict[int, Optional[np.ndarray]] = {i: None for i in range(total)}
+        else:
+            frames_with_cands = [idx_res for idx_res, cands_res in completed_tasks if cands_res]
+            homographies_map = resolve_meteor_homographies(
+                files=files,
+                ref_idx=ref_idx,
+                target_indices=frames_with_cands,
+                frame_cache=frame_cache,
+                ref_img_scan=ref_img_scan,
+                scale_ref=scale_ref,
+                ref_asterisms=ref_asterisms,
+                ground_mask=ground_mask,
+                progress_callback=lambda p, m: self.progress.emit(p, m),
+            )
 
         all_candidates: List[MeteorCandidate] = []
         next_cand_id = 1
@@ -235,6 +275,8 @@ class MeteorWorker(QThread):
             "ref_img": ref_img_scan,
             "files": files,
             "ref_idx": ref_idx,
+            "frame_masks": per_frame_masks,
+            "ref_mask": ground_mask,
         }
         self.finished.emit(result, "scan_meteors")
 
@@ -249,10 +291,17 @@ class MeteorWorker(QThread):
         scanned_files: List[str] = self.params.get("scanned_files") or []
         old_ref_idx: Optional[int] = self.params.get("old_ref_idx")
         new_ref_path: Optional[str] = self.params.get("new_ref_path")
+        mount_mode: str = self.params.get("mount_mode", "fixed_tripod")
 
         new_ref_idx = old_ref_idx
         radiant_pt = None
-        if scanned_files and old_ref_idx is not None and new_ref_path and new_ref_path in scanned_files:
+        if (
+            mount_mode != "star_tracker"
+            and scanned_files
+            and old_ref_idx is not None
+            and new_ref_path
+            and new_ref_path in scanned_files
+        ):
             target_idx = scanned_files.index(new_ref_path)
             if target_idx != old_ref_idx:
                 homographies_map = rebase_meteor_homographies(
@@ -308,6 +357,9 @@ class MeteorTab(QWidget):
         self.composite_result: Optional[np.ndarray] = None
         self.current_preview_img: Optional[np.ndarray] = None
         self.current_mask: Optional[np.ndarray] = None
+        self.frame_masks: Dict[int, np.ndarray] = {}
+        self._frame_masks_key: Optional[Tuple[Tuple[str, ...], str]] = None
+        self._session_path: Optional[str] = None
         self._mask_provider: Optional[Callable[[], Optional[np.ndarray]]] = None
         self.worker: Optional[MeteorWorker] = None
         self.ai_worker: Optional[AIHorizonWorker] = None
@@ -377,6 +429,23 @@ class MeteorTab(QWidget):
         btn_row_load.addWidget(self.btn_blink)
         ingest_l.addLayout(btn_row_load)
 
+        btn_row_session = QHBoxLayout()
+        self.btn_save_session = QPushButton("Guardar Sesión...")
+        self.btn_save_session.setIcon(get_icon("save", color=TEXT_SECONDARY))
+        self.btn_save_session.setStyleSheet(STYLE_SECONDARY_BTN)
+        self.btn_save_session.setToolTip("Guarda la serie, referencia, parámetros, trazas detectadas y máscaras en un archivo .meteorloom")
+        self.btn_save_session.clicked.connect(self._on_save_session_clicked)
+
+        self.btn_load_session = QPushButton("Cargar Sesión...")
+        self.btn_load_session.setIcon(get_icon("folder", color=TEXT_SECONDARY))
+        self.btn_load_session.setStyleSheet(STYLE_SECONDARY_BTN)
+        self.btn_load_session.setToolTip("Restaura una sesión de lluvia de meteoros guardada (.meteorloom)")
+        self.btn_load_session.clicked.connect(self._on_load_session_clicked)
+
+        btn_row_session.addWidget(self.btn_save_session)
+        btn_row_session.addWidget(self.btn_load_session)
+        ingest_l.addLayout(btn_row_session)
+
         self.table_widget_files = SeriesFilesTableWidget(mode="meteors")
         self.table_widget_files.setMinimumHeight(140)
         self.table_files = self.table_widget_files.table
@@ -443,6 +512,38 @@ class MeteorTab(QWidget):
         # SECCIÓN 3: Detector Automático de Trazas y Bólidos
         sec_detect = CollapsibleSection("3. Detector de Meteoros y Trazas", is_expanded=True, icon_name="zap")
         det_l = sec_detect.content_layout
+
+        row_mount = QHBoxLayout()
+        lbl_mount = QLabel("Montura:")
+        lbl_mount.setFixedWidth(135)
+        self.combo_mount_mode = QComboBox()
+        self.combo_mount_mode.addItem("Trípode Fijo (Suelo Estático)", "fixed_tripod")
+        self.combo_mount_mode.addItem("Star Tracker (Seguimiento)", "star_tracker")
+        self.combo_mount_mode.setToolTip(
+            "Trípode Fijo: compensa la rotación terrestre alineando las trazas al cielo de referencia.\n"
+            "Star Tracker: las estrellas ya están seguidas; omite la compensación de rotación."
+        )
+        self.combo_mount_mode.currentIndexChanged.connect(self._on_mount_mode_changed)
+        row_mount.addWidget(lbl_mount)
+        row_mount.addWidget(self.combo_mount_mode)
+        det_l.addLayout(row_mount)
+
+        self.row_mask_mode_widget = QWidget()
+        row_mask_mode = QHBoxLayout(self.row_mask_mode_widget)
+        row_mask_mode.setContentsMargins(0, 0, 0, 0)
+        lbl_mask_mode = QLabel("Máscara Suelo:")
+        lbl_mask_mode.setFixedWidth(135)
+        self.combo_mask_mode = QComboBox()
+        self.combo_mask_mode.addItem("Fija (Referencia / Actual)", "fixed")
+        self.combo_mask_mode.addItem("Dinámica IA (Cada 4 frames)", "every_4")
+        self.combo_mask_mode.addItem("Dinámica IA (Cada frame)", "every_frame")
+        self.combo_mask_mode.setToolTip(
+            "En Star Tracker el suelo se desplaza entre tomas. Recalcular la máscara IA evita falsos positivos en el horizonte."
+        )
+        row_mask_mode.addWidget(lbl_mask_mode)
+        row_mask_mode.addWidget(self.combo_mask_mode)
+        det_l.addWidget(self.row_mask_mode_widget)
+        self.row_mask_mode_widget.setVisible(False)
 
         self.slider_sens = PrecisionSliderRow(
             title="Sensibilidad Detección",
@@ -880,6 +981,13 @@ class MeteorTab(QWidget):
     def _on_clear_series_clicked(self) -> None:
         self.table_widget_files.clear_files()
         self.candidates.clear()
+        self.homographies_map.clear()
+        self.frame_masks.clear()
+        self._frame_masks_key = None
+        self._scanned_files = []
+        self._scanned_ref_idx = None
+        self.radiant_point = None
+        self._session_path = None
         self.ref_idx = 0
         self._refresh_cull_table()
         self.composite_result = None
@@ -895,6 +1003,12 @@ class MeteorTab(QWidget):
         self.lbl_view_status.setText("")
         self.log("Serie de meteoros vaciada.")
 
+    def _on_mount_mode_changed(self) -> None:
+        is_tracker = self.combo_mount_mode.currentData() == "star_tracker"
+        self.row_mask_mode_widget.setVisible(is_tracker)
+        if not is_tracker:
+            self.combo_mask_mode.setCurrentIndex(0)
+
     def _on_set_ref_clicked(self) -> None:
         rows = self.table_files.selectionModel().selectedRows()
         if rows:
@@ -902,6 +1016,141 @@ class MeteorTab(QWidget):
             self.table_widget_files.set_reference_index(self.ref_idx)
             self._preview_frame(self.ref_idx)
             self.log(f"Toma de referencia maestra establecida: {os.path.basename(self.files_list[self.ref_idx])}")
+
+    def _on_save_session_clicked(self) -> None:
+        default_dir = os.path.dirname(self._session_path) if self._session_path else (
+            os.path.dirname(self.files_list[0]) if self.files_list else ""
+        )
+        default_file = self._session_path or os.path.join(default_dir, "meteoros_sesion.meteorloom")
+        filepath, _ = QFileDialog.getSaveFileName(
+            self, "Guardar Sesión de Lluvia de Meteoros", default_file,
+            "Meteor Session (*.meteorloom *.json)"
+        )
+        if not filepath:
+            return
+
+        session_data = {
+            "files": self.files_list,
+            "excluded_files": sorted(self.excluded_files),
+            "ref_idx": self.ref_idx,
+            "scanned_files": self._scanned_files,
+            "scanned_ref_idx": self._scanned_ref_idx,
+            "parameters": {
+                "mount_mode": self.combo_mount_mode.currentData(),
+                "mask_mode": self.combo_mask_mode.currentData(),
+                "sensitivity_sigma": self.slider_sens.float_value(),
+                "min_length_px": self.slider_min_len.float_value(),
+                "filter_airplanes": self.chk_filter_planes.isChecked(),
+                "filter_satellites": self.chk_filter_sat.isChecked(),
+                "radiant_tolerance_deg": self.slider_tol.float_value(),
+                "include_sporadics": self.chk_include_sporadics.isChecked(),
+                "boost_flux": self.slider_boost.float_value(),
+            },
+            "radiant_point": self.radiant_point,
+            "candidates": self.candidates,
+            "homographies": self.homographies_map,
+        }
+        try:
+            save_meteor_session(
+                filepath,
+                session_data,
+                ref_mask=self.current_mask,
+                frame_masks=self.frame_masks,
+            )
+            self._session_path = filepath
+            self.log(f"Sesión de meteoros guardada en {os.path.basename(filepath)}.")
+        except Exception as e:
+            QMessageBox.critical(self, "Error al guardar sesión", str(e))
+
+    def _on_load_session_clicked(self) -> None:
+        default_dir = os.path.dirname(self._session_path) if self._session_path else ""
+        filepath, _ = QFileDialog.getOpenFileName(
+            self, "Cargar Sesión de Lluvia de Meteoros", default_dir,
+            "Meteor Session (*.meteorloom *.json)"
+        )
+        if not filepath:
+            return
+
+        try:
+            data, ref_mask, frame_masks = load_meteor_session(filepath)
+        except Exception as e:
+            QMessageBox.critical(self, "Error al cargar sesión", str(e))
+            return
+
+        self._on_clear_series_clicked()
+        self._session_path = filepath
+
+        files = [f for f in data.get("files", []) if os.path.exists(f)]
+        if files:
+            self.add_series_files(files)
+
+        self.excluded_files.clear()
+        for ex in data.get("excluded_files", []):
+            if ex in self.files_list:
+                self.excluded_files.add(ex)
+
+        ref_idx = int(data.get("ref_idx", 0))
+        if self.files_list and 0 <= ref_idx < len(self.files_list):
+            self.ref_idx = ref_idx
+            self.table_widget_files.set_reference_index(self.ref_idx)
+
+        params = data.get("parameters", {})
+        idx_m = self.combo_mount_mode.findData(params.get("mount_mode", "fixed_tripod"))
+        if idx_m >= 0:
+            self.combo_mount_mode.setCurrentIndex(idx_m)
+        idx_mm = self.combo_mask_mode.findData(params.get("mask_mode", "fixed"))
+        if idx_mm >= 0:
+            self.combo_mask_mode.setCurrentIndex(idx_mm)
+
+        if "sensitivity_sigma" in params:
+            self.slider_sens.setValue(int(round(float(params["sensitivity_sigma"]) * 10)))
+        if "min_length_px" in params:
+            self.slider_min_len.setValue(int(round(float(params["min_length_px"]))))
+        if "filter_airplanes" in params:
+            self.chk_filter_planes.setChecked(bool(params["filter_airplanes"]))
+        if "filter_satellites" in params:
+            self.chk_filter_sat.setChecked(bool(params["filter_satellites"]))
+        if "radiant_tolerance_deg" in params:
+            self.slider_tol.setValue(int(round(float(params["radiant_tolerance_deg"]))))
+        if "include_sporadics" in params:
+            self.chk_include_sporadics.setChecked(bool(params["include_sporadics"]))
+        if "boost_flux" in params:
+            self.slider_boost.setValue(int(round(float(params["boost_flux"]) * 100)))
+
+        self.candidates = data.get("candidates", [])
+        self.homographies_map = data.get("homographies", {})
+        self.radiant_point = data.get("radiant_point")
+        self._scanned_files = data.get("scanned_files", [])
+        self._scanned_ref_idx = data.get("scanned_ref_idx")
+        self.frame_masks = frame_masks
+        active_files = [f for f in self.files_list if f not in self.excluded_files]
+        self._frame_masks_key = (
+            (tuple(active_files), str(params.get("mask_mode", "fixed")))
+            if frame_masks
+            else None
+        )
+
+        self._set_active_mask(ref_mask, "Sesión guardada" if ref_mask is not None else "")
+
+        if self.radiant_point is not None:
+            self.lbl_radiant_info.setText(
+                f"Radiante detectado: ({self.radiant_point[0]:.1f}, {self.radiant_point[1]:.1f}) px"
+            )
+        else:
+            self.lbl_radiant_info.setText("Radiante: No calculado (ejecuta el escaneo)")
+
+        self._refresh_cull_table()
+        if hasattr(self, 'btn_view_composite'):
+            self.btn_view_composite.setEnabled(bool(self.candidates))
+        if self.candidates:
+            self.table_cull.selectRow(0)
+        self._update_multi_highlight_reticles()
+        self._update_radiant_overlay()
+
+        if self.files_list:
+            self._preview_frame(self.ref_idx)
+
+        self.log(f"Sesión cargada: {len(self.files_list)} tomas, {len(self.candidates)} trazas.")
 
     def open_blink_viewer(self) -> None:
         """Abre el visor interactivo Blink para revisar la serie de meteoros y cribar tomas."""
@@ -1037,6 +1286,15 @@ class MeteorTab(QWidget):
         active_ref_path = self.files_list[self.ref_idx] if (0 <= self.ref_idx < len(self.files_list)) else active_files[0]
         active_ref_idx = active_files.index(active_ref_path) if active_ref_path in active_files else 0
 
+        mount_mode = self.combo_mount_mode.currentData()
+        mask_mode = self.combo_mask_mode.currentData()
+        scan_key = (tuple(active_files), str(mask_mode))
+        cached_masks = (
+            self.frame_masks
+            if (self.frame_masks and self._frame_masks_key == scan_key)
+            else None
+        )
+
         params = {
             "files": active_files,
             "ref_idx": active_ref_idx,
@@ -1045,7 +1303,10 @@ class MeteorTab(QWidget):
             "filter_airplanes": self.chk_filter_planes.isChecked(),
             "filter_satellites": self.chk_filter_sat.isChecked(),
             "radiant_tolerance_deg": self.slider_tol.float_value(),
-            "ground_mask": self.current_mask
+            "ground_mask": self.current_mask,
+            "mount_mode": mount_mode,
+            "mask_mode": mask_mode,
+            "cached_frame_masks": cached_masks,
         }
 
         self.worker = MeteorWorker("scan_meteors", params)
@@ -1110,6 +1371,7 @@ class MeteorTab(QWidget):
             "scanned_files": self._scanned_files,
             "old_ref_idx": self._scanned_ref_idx,
             "new_ref_path": target_ref_path if self.custom_stacked_sky is None else None,
+            "mount_mode": self.combo_mount_mode.currentData(),
         }
 
         self.worker = MeteorWorker("fuse_meteors", params)
@@ -1140,6 +1402,14 @@ class MeteorTab(QWidget):
             self.homographies_map = data["homographies"]
             self._scanned_files = data.get("files", [])
             self._scanned_ref_idx = data.get("ref_idx")
+            self.frame_masks = data.get("frame_masks") or {}
+            self._frame_masks_key = (
+                (tuple(self._scanned_files), str(self.combo_mask_mode.currentData()))
+                if self.frame_masks
+                else None
+            )
+            if self.frame_masks and data.get("ref_mask") is not None:
+                self._set_active_mask(data["ref_mask"], "IA Dinámica (Referencia)")
             if self.base_reference_img is None:
                 self.base_reference_img = data["ref_img"]
                 self._base_ref_is_fast_preview = True
