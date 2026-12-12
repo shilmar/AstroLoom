@@ -104,6 +104,64 @@ def test_pyinstaller_spec_datas_and_excluded_imports():
     assert not bad_imports, f"Imports top-level excluidos en Astroloom.spec: {bad_imports}"
 
 
+def test_pyside6_filter_and_headless_opencv():
+    """Verifica opencv-python-headless y el filtro de binarios/traducciones Qt6 en Astroloom.spec."""
+    req_lines = [
+        line.strip()
+        for line in open(os.path.join(REPO_ROOT, "requirements.txt"), encoding="utf-8")
+        if line.strip() and not line.strip().startswith("#")
+    ]
+    assert any(line.startswith("opencv-python-headless") for line in req_lines)
+    assert not any(re.match(r"^opencv-python(?!-headless)\b", line) for line in req_lines)
+
+    spec_src = open(os.path.join(REPO_ROOT, "Astroloom.spec"), encoding="utf-8").read()
+    spec_tree = ast.parse(spec_src, filename="Astroloom.spec")
+    wanted_names = {"_EXCLUDED_QT6_LIBS", "_EXCLUDED_QT6_PLUGINS", "_KEPT_QT_TRANSLATIONS"}
+    ns = {}
+    for node in spec_tree.body:
+        if (
+            isinstance(node, ast.Assign)
+            and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Name)
+            and node.targets[0].id in wanted_names
+        ):
+            ns[node.targets[0].id] = ast.literal_eval(node.value)
+        elif isinstance(node, ast.FunctionDef) and node.name == "_keep_pyside6_entry":
+            mod = ast.Module(body=[node], type_ignores=[])
+            exec(compile(mod, "Astroloom.spec", "exec"), ns)
+
+    keep = ns["_keep_pyside6_entry"]
+    for must_keep in (
+        "PySide6/Qt6Core.dll",
+        "PySide6/Qt6Svg.dll",
+        "PySide6/plugins/iconengines/qsvgicon.dll",
+        "PySide6/plugins/platforms/qwindows.dll",
+        "PySide6/plugins/platforms/qoffscreen.dll",
+        "PySide6/translations/qtbase_es.qm",
+        "PySide6/translations/qtbase_en.qm",
+        "cv2/cv2.pyd",
+        "locales/es.json",
+    ):
+        assert keep((must_keep, "", "DATA")), f"No debe excluirse: {must_keep}"
+
+    for must_drop in (
+        "PySide6\\Qt6Quick.dll",
+        "PySide6/libQt6Quick.so.6",
+        "PySide6/Qt6Qml.dll",
+        "PySide6/Qt6QmlModels.dll",
+        "PySide6/Qt6Network.dll",
+        "PySide6/Qt6Pdf.dll",
+        "PySide6/Qt6VirtualKeyboard.dll",
+        "PySide6/plugins/imageformats/qpdf.dll",
+        "PySide6/plugins/platforminputcontexts/qtvirtualkeyboardplugin.dll",
+        "PySide6/plugins/generic/qtuiotouchplugin.dll",
+        "PySide6/translations/qtbase_fr.qm",
+        "PySide6/translations/qt_help_es.qm",
+        "PySide6/qml/QtQuick/qmldir",
+    ):
+        assert not keep((must_drop, "", "BINARY")), f"Debe excluirse: {must_drop}"
+
+
 def test_i18n_locales_key_and_placeholder_parity():
     """Valida JSON, paridad de claves y placeholders {var} entre locales/es.json y locales/en.json."""
     locales_dir = os.path.join(REPO_ROOT, "locales")

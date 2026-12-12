@@ -72,6 +72,44 @@ a = Analysis(
     noarchive=False,
     optimize=0,
 )
+
+# Excluir plugins C++ de Qt6 no usados (y sus DLLs arrastradas) más traducciones ajenas a ES/EN
+_EXCLUDED_QT6_LIBS = (
+    'qt6quick',
+    'qt6qml',
+    'qt6network',
+    'qt6pdf',
+    'qt6virtualkeyboard',
+)
+_EXCLUDED_QT6_PLUGINS = (
+    'qtvirtualkeyboardplugin.',
+    'qpdf.',
+    'qtuiotouchplugin.',
+)
+_KEPT_QT_TRANSLATIONS = {'qtbase_es.qm', 'qtbase_en.qm', 'qt_es.qm', 'qt_en.qm'}
+
+
+def _keep_pyside6_entry(entry):
+    norm = entry[0].replace('\\', '/').lower()
+    parts = norm.split('/')
+    if parts[0] != 'pyside6':
+        return True
+    if len(parts) >= 2 and parts[1] == 'qml':
+        return False
+    if len(parts) >= 3 and parts[1] == 'translations':
+        return parts[-1] in _KEPT_QT_TRANSLATIONS
+    name = parts[-1]
+    stem = name[3:] if name.startswith('lib') else name
+    if stem.startswith(_EXCLUDED_QT6_LIBS):
+        return False
+    if 'plugins/' in norm and stem.startswith(_EXCLUDED_QT6_PLUGINS):
+        return False
+    return True
+
+
+a.binaries = [e for e in a.binaries if _keep_pyside6_entry(e)]
+a.datas = [e for e in a.datas if _keep_pyside6_entry(e)]
+
 pyz = PYZ(a.pure)
 
 exe = EXE(
