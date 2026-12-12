@@ -139,4 +139,14 @@ if __name__ == "__main__":
     splash.set_status("Listo", 100)
     win.show()
     splash.finish(win)
+
+    startup_paths = [
+        os.path.abspath(arg)
+        for arg in sys.argv[1:]
+        if arg and not arg.startswith("-") and os.path.exists(arg)
+    ]
+    if startup_paths:
+        from PySide6.QtCore import QTimer
+        QTimer.singleShot(50, lambda paths=startup_paths: win.open_startup_paths(paths))
+
     sys.exit(app.exec())

@@ -8,6 +8,7 @@ import math
 import cv2
 import numpy as np
 from core.tiled_mask import TiledMask256
+from core.i18n import translate_text
 from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QCursor, QFont, QImage, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import QSizePolicy, QVBoxLayout, QWidget
@@ -2414,7 +2415,7 @@ class MaskCanvas(QWidget):
             painter.fillRect(self.rect(), QColor(BG_CANVAS))
         if not self.base_pixmap or self.base_pixmap.isNull():
             painter.setPen(QColor(130, 130, 130))
-            painter.drawText(self.rect(), Qt.AlignCenter, "Carga una toma o imagen para previsualizar aquí.")
+            painter.drawText(self.rect(), Qt.AlignCenter, translate_text("Carga una toma o imagen para previsualizar aquí."))
             if self._drag_hover:
                 self._draw_drag_feedback(painter)
             return
@@ -2586,13 +2587,13 @@ class MaskCanvas(QWidget):
             painter.setPen(QPen(QColor(90, 100, 120), 1))
             painter.drawRoundedRect(rect_b_antes, 4.0, 4.0)
             painter.setPen(QColor(TEXT_PRIMARY))
-            painter.drawText(rect_b_antes, Qt.AlignCenter, "ANTES")
+            painter.drawText(rect_b_antes, Qt.AlignCenter, translate_text("ANTES"))
 
             painter.setBrush(QBrush(QColor(16, 24, 36, 215)))
             painter.setPen(QPen(QColor(0, 112, 255, 180), 1))
             painter.drawRoundedRect(rect_b_desp, 4.0, 4.0)
             painter.setPen(QColor(OVERLAY_GUIDE))
-            painter.drawText(rect_b_desp, Qt.AlignCenter, "DESPUÉS")
+            painter.drawText(rect_b_desp, Qt.AlignCenter, translate_text("DESPUÉS"))
 
         else:
             # MODO COMPLETO ESTÁNDAR
@@ -3261,7 +3262,7 @@ class MaskCanvas(QWidget):
         bf.setBold(True)
         bf.setPointSize(8)
         painter.setFont(bf)
-        painter.drawText(badge_rect, Qt.AlignCenter, f"{zoom:.1f}x LUPA")
+        painter.drawText(badge_rect, Qt.AlignCenter, translate_text(f"{zoom:.1f}x LUPA"))
         painter.restore()
 
     def _draw_eyedropper_badge(self, painter: QPainter) -> None:
@@ -3335,7 +3336,7 @@ class MaskCanvas(QWidget):
         f.setBold(False)
         f.setPointSize(8)
         painter.setFont(f)
-        painter.drawText(int(bx + 42), int(by + 36), getattr(self, "eyedropper_hint", "Clic: balancear WB"))
+        painter.drawText(int(bx + 42), int(by + 36), translate_text(getattr(self, "eyedropper_hint", "Clic: balancear WB")))
 
         painter.restore()
 
@@ -3364,7 +3365,7 @@ class MaskCanvas(QWidget):
         f.setBold(True)
         f.setPointSize(10)
         painter.setFont(f)
-        painter.drawText(pill_rect.adjusted(26, 0, 0, 0), Qt.AlignCenter, "Soltar archivo(s) para cargar")
+        painter.drawText(pill_rect.adjusted(26, 0, 0, 0), Qt.AlignCenter, translate_text("Soltar archivo(s) para cargar"))
         painter.restore()
 
     def dragEnterEvent(self, event) -> None:

@@ -5,6 +5,7 @@ Utilidades compartidas para los paneles de capas de máscaras.
 from typing import Callable, Optional
 from PySide6.QtCore import Qt, QObject, QEvent
 from PySide6.QtWidgets import QLabel, QPushButton, QGroupBox
+from core.i18n import translate_text
 from gui.icons import get_icon
 from gui.theme import (
     BG_CARD, BG_CARD_HEADER, BG_HOVER, BG_INPUT, BORDER_BASE, BORDER_HOVER, TEXT_PRIMARY, TEXT_SECONDARY
@@ -104,3 +105,19 @@ def make_box_qss(obj_name: str, border_col: str, title_col: str, bg_col: str) ->
             letter-spacing: 0.5px;
         }}
     """
+
+
+def apply_themed_box_title(
+    box: QGroupBox,
+    obj_name: str,
+    border_col: str,
+    title_col: str,
+    bg_col: str,
+    title: str,
+) -> None:
+    """Aplica estilo y título traducido conservando la clave fuente para cambio de idioma."""
+    box.setStyleSheet(make_box_qss(obj_name, border_col, title_col, bg_col))
+    tr_title = translate_text(title)
+    box.setProperty("_i18n_src_title", title)
+    box.setProperty("_i18n_last_title", tr_title)
+    box.setTitle(tr_title)

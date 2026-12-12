@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt, Signal, QSize
 from PySide6.QtGui import QCursor, QFont
 
+from core.i18n import translate_text
 from gui.icons import get_svg_pixmap, get_icon, ICON_COLOR_DEFAULT, ICON_COLOR_ACTIVE, ICON_COLOR_MUTED
 from gui.theme import (
     ACCENT_COBALT, BG_CARD, BG_CARD_HEADER, BG_HOVER, BG_INPUT, BORDER_BASE, BORDER_HOVER, DOMAIN_AI, DOMAIN_GROUND, DOMAIN_SKY, ON_PRIMARY, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY
@@ -361,7 +362,10 @@ class CollapsibleSection(QWidget):
         """Actualiza el texto del título en la cabecera, limpiando emojis y actualizando icono."""
         clean_title, detected_icon = self._clean_title_and_detect_icon(title, self._explicit_icon)
         self._title_text = clean_title
-        self.lbl_title.setText(clean_title)
+        tr_title = translate_text(clean_title)
+        self.lbl_title.setProperty("_i18n_src_text", clean_title)
+        self.lbl_title.setProperty("_i18n_last_text", tr_title)
+        self.lbl_title.setText(tr_title)
         self._domain_color = self._detect_domain_color(title, self._explicit_domain)
 
         if detected_icon:
@@ -378,10 +382,15 @@ class CollapsibleSection(QWidget):
                 self.lbl_badge_icon.setVisible(True)
             else:
                 self.lbl_badge_icon.setVisible(False)
+            tr_text = translate_text(text)
             fm = self.lbl_badge.fontMetrics()
-            elided = fm.elidedText(text, Qt.ElideRight, 125)
+            elided = fm.elidedText(tr_text, Qt.ElideRight, 125)
+            self.lbl_badge.setProperty("_i18n_src_text", text)
+            self.lbl_badge.setProperty("_i18n_last_text", elided)
             self.lbl_badge.setText(elided)
-            self.lbl_badge.setToolTip(text)
+            self.lbl_badge.setProperty("_i18n_src_tip", text)
+            self.lbl_badge.setProperty("_i18n_last_tip", tr_text)
+            self.lbl_badge.setToolTip(tr_text)
             self.lbl_badge.setStyleSheet(
                 f"background-color: {BG_CARD_HEADER}; border: 1px solid {BORDER_BASE}; border-radius: 4px; "
                 f"padding: 2px 6px; font-size: 12px; font-weight: bold; color: {badge_color}; margin-right: 4px;"

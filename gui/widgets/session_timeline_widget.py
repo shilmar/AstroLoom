@@ -21,6 +21,7 @@ from PySide6.QtGui import (
     QLinearGradient, QMouseEvent, QWheelEvent, QPaintEvent
 )
 
+from core.i18n import translate_text
 from gui.theme import (
     ACCENT_COBALT, ACCENT_COBALT_PRESSED, ACCENT_RED, BG_CANVAS, BG_CARD, BG_CARD_ALT, BG_CARD_HEADER, BG_HOVER, BG_PANEL, BORDER_BASE, BORDER_HOVER, DOMAIN_AI, DOMAIN_GROUND, ON_PRIMARY, OVERLAY_ACTIVE, STATUS_INFO, STATUS_SUCCESS, STATUS_WARNING, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY
 )
@@ -567,7 +568,7 @@ class SessionTimelineWidget(QWidget):
         if not self._items:
             painter.setPen(QColor(TEXT_MUTED))
             painter.setFont(QFont("Segoe UI", 9))
-            painter.drawText(QRectF(0, 0, w, h), Qt.AlignCenter, "Sin tomas cargadas para la línea de tiempo")
+            painter.drawText(QRectF(0, 0, w, h), Qt.AlignCenter, translate_text("Sin tomas cargadas para la línea de tiempo"))
             return
 
         t_start, t_end = self._get_active_bounds()
@@ -649,7 +650,7 @@ class SessionTimelineWidget(QWidget):
                 dur_in_str = f" ({dur_in_m}m)" if dur_in_m > 0 else ""
                 if w_in > 70:
                     painter.setPen(QColor(TEXT_SECONDARY))
-                    painter.drawText(rect_in, Qt.AlignCenter, f"C1-C2 ENTRADA{dur_in_str}")
+                    painter.drawText(rect_in, Qt.AlignCenter, translate_text(f"C1-C2 ENTRADA{dur_in_str}"))
                 elif w_in > 40:
                     painter.setPen(QColor(TEXT_SECONDARY))
                     painter.drawText(rect_in, Qt.AlignCenter, "C1-C2")
@@ -667,10 +668,10 @@ class SessionTimelineWidget(QWidget):
                 dur_tot_str = f" ({tot_m}m {tot_sec}s)" if tot_m > 0 else f" ({tot_sec}s)"
                 if w_tot > 65:
                     painter.setPen(QColor(DOMAIN_AI))
-                    painter.drawText(rect_tot, Qt.AlignCenter, f"TOTALIDAD{dur_tot_str}")
+                    painter.drawText(rect_tot, Qt.AlignCenter, translate_text(f"TOTALIDAD{dur_tot_str}"))
                 elif w_tot > 36:
                     painter.setPen(QColor(DOMAIN_AI))
-                    painter.drawText(rect_tot, Qt.AlignCenter, "TOTALIDAD")
+                    painter.drawText(rect_tot, Qt.AlignCenter, translate_text("TOTALIDAD"))
 
                 # Contacto C3 (Perlas / Diamante C3) en Franja 1
                 painter.fillRect(QRectF(x_c3 - 1.0, y, 2.0, h), QColor(STATUS_WARNING))
@@ -683,7 +684,7 @@ class SessionTimelineWidget(QWidget):
                 dur_out_str = f" ({dur_out_m}m)" if dur_out_m > 0 else ""
                 if w_out > 70:
                     painter.setPen(QColor(TEXT_SECONDARY))
-                    painter.drawText(rect_out, Qt.AlignCenter, f"C3-C4 SALIDA{dur_out_str}")
+                    painter.drawText(rect_out, Qt.AlignCenter, translate_text(f"C3-C4 SALIDA{dur_out_str}"))
                 elif w_out > 40:
                     painter.setPen(QColor(TEXT_SECONDARY))
                     painter.drawText(rect_out, Qt.AlignCenter, "C3-C4")
@@ -721,7 +722,7 @@ class SessionTimelineWidget(QWidget):
 
             painter.setFont(QFont("Segoe UI", 7, QFont.Bold))
             painter.setPen(QColor(TEXT_MUTED))
-            title_text = "COBERTURA DE SESIÓN" + span_str
+            title_text = translate_text(f"COBERTURA DE SESIÓN{span_str}")
             painter.drawText(QRectF(margin + 6.0, y, usable_w - 12.0, h), Qt.AlignVCenter | Qt.AlignLeft, title_text)
 
     def _draw_gaps(self, painter: QPainter, y_top: float, h_total: float, w: float, margin: float) -> None:

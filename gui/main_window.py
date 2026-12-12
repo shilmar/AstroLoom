@@ -9,10 +9,11 @@ import glob
 import tempfile
 from typing import Optional
 from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtWidgets import QMainWindow, QTabWidget, QLabel, QWidget, QHBoxLayout, QVBoxLayout, QPushButton
+from PySide6.QtWidgets import QApplication, QMainWindow, QTabWidget, QLabel, QWidget, QHBoxLayout, QVBoxLayout, QPushButton
 
 from core import APP_VERSION
-from core.i18n import tr, get_i18n
+from core.i18n import tr, get_i18n, translate_text
+from gui.ui_translator import install_global_ui_translator, retranslate_widget_tree
 from gui.theme import (
     STYLE_STATUS_PILL, BG_CARD, BG_INPUT, BORDER_BASE, BORDER_HOVER,
     ACCENT_COBALT, ACCENT_RED, TEXT_PRIMARY, ON_PRIMARY,
@@ -46,7 +47,8 @@ class MainWindow(QMainWindow):
         except Exception:
             pass
 
-        # Conectar cambio reactivo de idioma global
+        # Conectar cambio reactivo de idioma global y traductor UI
+        install_global_ui_translator(QApplication.instance())
         get_i18n().language_changed.connect(lambda _: self._retranslate_ui())
         self._retranslate_ui()
 
@@ -54,7 +56,11 @@ class MainWindow(QMainWindow):
         """Muestra la píldora naranja de aviso en la cabecera superior al degradar de GPU a CPU."""
         if hasattr(self, 'lbl_gpu_fallback'):
             self.lbl_gpu_fallback.setVisible(True)
-            self.lbl_gpu_fallback.setToolTip(f"GPU/VRAM saturada: se continuó en CPU sin interrumpir la tarea.\n{reason}\n(Clic para ocultar)")
+            self.lbl_gpu_fallback.setToolTip(
+                translate_text(
+                    f"GPU/VRAM saturada: se continuó en CPU sin interrumpir la tarea.\n{reason}\n(Clic para ocultar)"
+                )
+            )
 
     def _setup_tab_bar_corner(self) -> None:
         """Configura los indicadores de estado (versión de motor, RAM y alertas de hardware) en la esquina superior de las pestañas."""
@@ -148,6 +154,10 @@ class MainWindow(QMainWindow):
 
         if 1 in getattr(self, '_loaded_tabs', {}) and hasattr(self._loaded_tabs[1], "retranslate_ui"):
             self._loaded_tabs[1].retranslate_ui()
+
+        retranslate_widget_tree(self)
+        if getattr(self, '_dialog_activity_log', None) is not None:
+            retranslate_widget_tree(self._dialog_activity_log)
 
     def _update_system_stats(self) -> None:
         """Actualiza el consumo de memoria RAM física del sistema."""
@@ -277,6 +287,8 @@ class MainWindow(QMainWindow):
             container = self._tab_containers.get(idx)
             if container is not None and container.layout() is not None:
                 container.layout().addWidget(tab)
+            if get_i18n().get_current_language() != "es":
+                retranslate_widget_tree(tab)
         return tab
 
     @property
@@ -464,6 +476,73 @@ class MainWindow(QMainWindow):
         else:
             event.ignore()
 
+    def open_startup_paths(self, raw_paths: list[str]) -> None:
+        """Abre archivos o carpetas recibidos por línea de comandos / 'Abrir con...'."""
+        from gui.widgets.drop_widgets import SUPPORTED_IMAGE_EXTENSIONS
+
+        collected: list[str] = []
+        for p in raw_paths:
+            norm = os.path.normpath(p)
+            if os.path.isdir(norm):
+                for root, _, files in os.walk(norm):
+                    for fname in sorted(files):
+                        if os.path.splitext(fname)[1].lower() in SUPPORTED_IMAGE_EXTENSIONS:
+                            collected.append(os.path.join(root, fname))
+            elif os.path.isfile(norm):
+                if os.path.splitext(norm)[1].lower() in SUPPORTED_IMAGE_EXTENSIONS:
+                    collected.append(norm)
+
+        seen = set()
+        unique_paths = [x for x in collected if not (x in seen or seen.add(x))]
+        if unique_paths:
+            self._route_opened_paths(unique_paths, allow_active_tab=False)
+
+    def _route_opened_paths(self, paths: list[str], allow_active_tab: bool = True) -> None:
+        """Enruta rutas de imagen/proyecto hacia el módulo correspondiente."""
+        first_file = paths[0]
+
+        # 1. Si se abre un proyecto .devloom/.loom, conmutar al Revelador y cargarlo
+        if first_file.lower().endswith((".devloom", ".loom")):
+            self.open_developer_project(first_file)
+            return
+
+        # 2. Si proviene de Drag & Drop sobre la pestaña activa, respetar su contexto
+        if allow_active_tab:
+            current_tab_idx = self.tab_widget.currentIndex()
+            if current_tab_idx == 0 and hasattr(self, 'tab_stacker'):
+                self.tab_stacker._on_canvas_files_dropped(paths)
+                return
+            if current_tab_idx == 1 and hasattr(self, 'tab_developer'):
+                self.tab_developer._on_canvas_files_dropped([first_file])
+                return
+            if current_tab_idx == 2 and hasattr(self, 'tab_eclipse'):
+                self.tab_eclipse.add_bracketing_paths(paths)
+                return
+            if current_tab_idx == 3 and hasattr(self, 'tab_eclipse_collage'):
+                self.tab_eclipse_collage.load_filepaths(paths)
+                return
+            if current_tab_idx == 4 and hasattr(self, 'tab_startrails'):
+                self.tab_startrails.add_series_files(paths)
+                return
+            if current_tab_idx == 5 and hasattr(self, 'tab_meteors'):
+                self.tab_meteors.add_series_files(paths)
+                return
+            if current_tab_idx == 6 and hasattr(self, 'tab_panorama'):
+                self.tab_panorama.load_filepaths(paths)
+                return
+            if current_tab_idx == 7 and hasattr(self, 'tab_viewer'):
+                self.tab_viewer._on_files_dropped(paths)
+                return
+
+        if len(paths) == 1:
+            self.tab_widget.setCurrentIndex(1)
+            if hasattr(self, 'tab_developer'):
+                self.tab_developer._on_canvas_files_dropped([first_file])
+        else:
+            self.tab_widget.setCurrentIndex(0)
+            if hasattr(self, 'tab_stacker'):
+                self.tab_stacker._on_canvas_files_dropped(paths)
+
     def dropEvent(self, event) -> None:
         from gui.widgets.drop_widgets import collect_image_files_from_mime
         paths = collect_image_files_from_mime(event.mimeData())
@@ -472,45 +551,4 @@ class MainWindow(QMainWindow):
             return
 
         event.acceptProposedAction()
-        first_file = paths[0]
-
-        # 1. Si se suelta un proyecto .devloom, conmutar al Revelador y cargarlo
-        if first_file.lower().endswith((".devloom", ".loom")):
-            self.open_developer_project(first_file)
-            return
-
-        # 2. Si no es proyecto, enrutar según la pestaña actualmente activa
-        current_tab_idx = self.tab_widget.currentIndex()
-        if current_tab_idx == 0:  # Apilador
-            if hasattr(self, 'tab_stacker'):
-                self.tab_stacker._on_canvas_files_dropped(paths)
-        elif current_tab_idx == 1:  # Revelador
-            if hasattr(self, 'tab_developer'):
-                self.tab_developer._on_canvas_files_dropped([first_file])
-        elif current_tab_idx == 2:  # Eclipses HDR
-            if hasattr(self, 'tab_eclipse'):
-                self.tab_eclipse.add_bracketing_paths(paths)
-        elif current_tab_idx == 3:  # Eclipses Collage
-            if hasattr(self, 'tab_eclipse_collage'):
-                self.tab_eclipse_collage.load_filepaths(paths)
-        elif current_tab_idx == 4:  # Startrails
-            if hasattr(self, 'tab_startrails'):
-                self.tab_startrails.add_series_files(paths)
-        elif current_tab_idx == 5:  # Meteoros
-            if hasattr(self, 'tab_meteors'):
-                self.tab_meteors.add_series_files(paths)
-        elif current_tab_idx == 6:  # Panorámicas
-            if hasattr(self, 'tab_panorama'):
-                self.tab_panorama.load_filepaths(paths)
-        elif current_tab_idx == 7:  # Visor
-            if hasattr(self, 'tab_viewer'):
-                self.tab_viewer._on_files_dropped(paths)
-        else:
-            if len(paths) == 1:
-                self.tab_widget.setCurrentIndex(1)
-                if hasattr(self, 'tab_developer'):
-                    self.tab_developer._on_canvas_files_dropped([first_file])
-            else:
-                self.tab_widget.setCurrentIndex(0)
-                if hasattr(self, 'tab_stacker'):
-                    self.tab_stacker._on_canvas_files_dropped(paths)
+        self._route_opened_paths(paths, allow_active_tab=True)

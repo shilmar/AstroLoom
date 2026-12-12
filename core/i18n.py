@@ -9,12 +9,30 @@ y emite señales de PySide6 al alternar entre idiomas en tiempo de ejecución.
 
 import os
 import re
+import sys
 import json
 from typing import Dict, Any, List, Tuple, Optional
 from PySide6.QtCore import QObject, Signal
 
-APP_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-LOCALES_DIR = os.path.join(APP_ROOT, "locales")
+
+def _resolve_locales_dir() -> str:
+    if getattr(sys, "frozen", False):
+        exe_locales = os.path.join(os.path.dirname(sys.executable), "locales")
+        if os.path.isdir(exe_locales):
+            return exe_locales
+        if hasattr(sys, "_MEIPASS"):
+            meipass_locales = os.path.join(sys._MEIPASS, "locales")
+            if os.path.isdir(meipass_locales):
+                return meipass_locales
+    return os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "locales"))
+
+
+APP_ROOT = (
+    os.path.dirname(sys.executable)
+    if getattr(sys, "frozen", False)
+    else os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+)
+LOCALES_DIR = _resolve_locales_dir()
 DEFAULT_LANGUAGE = "es"
 
 
@@ -31,6 +49,8 @@ class I18nManager(QObject):
         self._current_lang = default_lang
         self._translations: Dict[str, Any] = {}
         self._fallback_translations: Dict[str, Any] = {}
+        self._text_map: Dict[str, str] = {}
+        self._pattern_rules: List[Tuple[re.Pattern, str]] = []
 
         # 1. Cargar siempre el idioma base para fallback
         self._load_fallback()
@@ -118,6 +138,7 @@ class I18nManager(QObject):
                 with open(path, "r", encoding="utf-8") as f:
                     self._translations = json.load(f)
                     self._current_lang = lang_code
+                    self._rebuild_text_index()
                     return True
             except Exception as e:
                 print(f"[i18n] Error leyendo '{path}': {e}")
@@ -125,7 +146,96 @@ class I18nManager(QObject):
         # Si falló, usar fallback
         self._translations = self._fallback_translations.copy()
         self._current_lang = DEFAULT_LANGUAGE
+        self._rebuild_text_index()
         return False
+
+    @staticmethod
+    def _flatten_strings(obj: Any, prefix: str = "") -> Dict[str, str]:
+        flat: Dict[str, str] = {}
+        if not isinstance(obj, dict):
+            return flat
+        for k, v in obj.items():
+            if k == "_meta":
+                continue
+            key = f"{prefix}.{k}" if prefix else k
+            if isinstance(v, dict):
+                flat.update(I18nManager._flatten_strings(v, key))
+            elif isinstance(v, str):
+                flat[key] = v
+        return flat
+
+    @staticmethod
+    def _compile_pattern(template: str) -> Optional[re.Pattern]:
+        parts = re.split(r"(\{\d+\})", template)
+        regex_parts = ["^"]
+        has_ph = False
+        for part in parts:
+            m = re.fullmatch(r"\{(\d+)\}", part)
+            if m:
+                has_ph = True
+                regex_parts.append(f"(?P<g{m.group(1)}>.*?)")
+            elif part:
+                regex_parts.append(re.escape(part))
+        if not has_ph:
+            return None
+        regex_parts.append("$")
+        try:
+            return re.compile("".join(regex_parts), re.DOTALL)
+        except re.error:
+            return None
+
+    def _rebuild_text_index(self) -> None:
+        self._text_map = {}
+        self._pattern_rules = []
+        if self._current_lang == DEFAULT_LANGUAGE:
+            return
+
+        es_flat = self._flatten_strings(self._fallback_translations)
+        tgt_flat = self._flatten_strings(self._translations)
+
+        patterns_tmp: List[Tuple[int, re.Pattern, str]] = []
+        for key, es_val in es_flat.items():
+            tgt_val = tgt_flat.get(key)
+            if not tgt_val or not es_val:
+                continue
+            if key.startswith("ui_patterns."):
+                pat = self._compile_pattern(es_val)
+                if pat is not None:
+                    lit_len = len(re.sub(r"\{\d+\}", "", es_val))
+                    patterns_tmp.append((lit_len, pat, tgt_val))
+            elif es_val != tgt_val:
+                self._text_map.setdefault(es_val, tgt_val)
+                stripped = es_val.strip()
+                if stripped and stripped != tgt_val.strip():
+                    self._text_map.setdefault(stripped, tgt_val.strip())
+
+        patterns_tmp.sort(key=lambda item: item[0], reverse=True)
+        self._pattern_rules = [(pat, tgt) for _, pat, tgt in patterns_tmp]
+
+    def translate_text(self, text: Optional[str]) -> str:
+        """Traduce un texto literal de UI (o patrón dinámico) al idioma activo."""
+        if not text or not isinstance(text, str) or self._current_lang == DEFAULT_LANGUAGE:
+            return text if isinstance(text, str) else ""
+
+        hit = self._text_map.get(text)
+        if hit is not None:
+            return hit
+
+        m = re.match(r"^(\s*)(.*?)(\s*)$", text, re.DOTALL)
+        if m:
+            lead, core, trail = m.groups()
+            if core:
+                hit_core = self._text_map.get(core)
+                if hit_core is not None:
+                    return f"{lead}{hit_core}{trail}"
+
+        for pat, tgt_tpl in self._pattern_rules:
+            pm = pat.match(text)
+            if pm is not None:
+                groups = pm.groupdict()
+                return re.sub(r"\{(\d+)\}", lambda gm: groups.get(f"g{gm.group(1)}", gm.group(0)), tgt_tpl)
+
+        return text
 
     def set_language(self, lang_code: str, save_to_config: bool = True) -> bool:
         """
@@ -201,3 +311,8 @@ def get_i18n() -> I18nManager:
 def tr(key: str, default: Optional[str] = None, **kwargs) -> str:
     """Función de acceso directo global para traducir una cadena."""
     return get_i18n().tr(key, default, **kwargs)
+
+
+def translate_text(text: Optional[str]) -> str:
+    """Traduce un texto directo de interfaz al idioma activo usando los diccionarios locales/."""
+    return get_i18n().translate_text(text)

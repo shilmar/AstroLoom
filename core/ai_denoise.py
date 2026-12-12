@@ -26,7 +26,7 @@ try:
 except ImportError:
     HAS_RUST_AI = False
 
-from core.config_manager import get_config_val
+from core.config_manager import get_config_val, open_url
 
 logger = logging.getLogger("AstroLoom.AIDenoise")
 
@@ -116,7 +116,7 @@ def download_nafnet_model(
     )
 
     try:
-        with urllib.request.urlopen(req, timeout=30) as response:
+        with open_url(req, timeout=30) as response:
             total_size = int(response.headers.get("Content-Length", 0))
             total_mb = total_size / (1024 * 1024) if total_size > 0 else 111.6
             chunk_size = 256 * 1024  # 256 KB

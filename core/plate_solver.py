@@ -128,7 +128,8 @@ def download_catalog(
         headers={"User-Agent": "AstroLoom/1.0 CatalogDownloader"},
     )
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
+        from core.config_manager import open_url
+        with open_url(req, timeout=30) as resp:
             total = int(resp.headers.get("Content-Length", 0))
             if total > max_catalog_bytes:
                 raise ValueError("El catálogo remoto excede el tamaño máximo permitido.")

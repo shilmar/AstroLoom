@@ -28,6 +28,11 @@ echo [4/4] Empaquetando AstroLoom con PyInstaller...
 pyinstaller --clean Astroloom.spec
 if errorlevel 1 goto :error
 
+if exist "presets" (
+    echo Copiando presets del revelador a dist\AstroLoom\presets...
+    xcopy /E /I /Y "presets" "dist\AstroLoom\presets" >nul
+)
+
 echo.
 echo Compilacion completada. Ejecutable disponible en dist\AstroLoom\AstroLoom.exe
 pause

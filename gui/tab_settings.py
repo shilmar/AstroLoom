@@ -6,7 +6,7 @@ Diseño moderno dividido en 2 columnas: panel de configuración técnica con aco
 import os
 import sys
 from typing import Optional
-from PySide6.QtCore import Qt, QRectF, QUrl
+from PySide6.QtCore import Qt, QRectF, QUrl, QThread, Signal
 from PySide6.QtGui import (
     QPixmap, QPainter, QPainterPath, QColor, QPen, QFont,
     QDesktopServices
@@ -14,11 +14,20 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QCheckBox,
     QLineEdit, QPushButton, QFileDialog, QMessageBox, QDoubleSpinBox,
-    QSpinBox, QComboBox, QScrollArea, QSplitter, QSizePolicy, QFrame
+    QSpinBox, QComboBox, QScrollArea, QSplitter, QSizePolicy, QFrame,
+    QProgressDialog
 )
 from core import APP_VERSION
-from core.config_manager import load_config, save_config
-from core.i18n import tr, get_i18n
+from core.config_manager import (
+    export_presets_to_portable,
+    get_app_root,
+    get_models_dir,
+    import_portable_data,
+    load_config,
+    save_config,
+    set_config_val,
+)
+from core.i18n import tr, get_i18n, translate_text
 from core.log_hub import get_logs_dir, is_debug_enabled, set_debug_enabled
 from gui.theme import (
     ACCENT_COBALT, BG_CANVAS, BG_CARD, BG_INPUT, BG_PANEL, BORDER_BASE, ON_PRIMARY, OVERLAY_GUIDE, OVERLAY_WARN, STATUS_SUCCESS, STYLE_RUN_IDLE, STYLE_SECONDARY_BTN, STYLE_SPECIAL_ACTION_BTN, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY
@@ -80,6 +89,63 @@ class ShowcaseViewer(QWidget):
         else:
             painter.setPen(QColor(TEXT_MUTED))
             painter.drawText(QRectF(0, 0, w, h), Qt.AlignCenter, "Imagen de demostración no disponible")
+
+
+class _OfflinePackWorker(QThread):
+    """Hilo en segundo plano para descargar modelos IA, catálogos estelares y base Lensfun."""
+    progress = Signal(int, str)
+    finished_pack = Signal(list, list)  # (descargados, errores)
+
+    def __init__(self, tasks: list[str], parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.tasks = tasks
+        self._cancelled = False
+
+    def cancel(self) -> None:
+        self._cancelled = True
+
+    def run(self) -> None:
+        downloaded: list[str] = []
+        errors: list[str] = []
+        total_steps = max(1, len(self.tasks))
+
+        for idx, task_id in enumerate(self.tasks):
+            if self._cancelled:
+                break
+
+            def _sub_cb(pct: int, dl_mb: float, tot_mb: float, i=idx, name=task_id) -> None:
+                overall = int(((i + (max(0, min(100, pct)) / 100.0)) / total_steps) * 100)
+                self.progress.emit(overall, f"{name} ({dl_mb:.1f} / {tot_mb:.1f} MB)...")
+
+            try:
+                self.progress.emit(int((idx / total_steps) * 100), f"Descargando {task_id}...")
+                if task_id == "StarNet v2":
+                    from core.starnet_onnx import download_starnet_model
+                    download_starnet_model(progress_callback=_sub_cb, cancel_check=lambda: self._cancelled)
+                elif task_id == "NAFNet Denoise":
+                    from core.ai_denoise import download_nafnet_model
+                    download_nafnet_model(progress_callback=_sub_cb, cancel_check=lambda: self._cancelled)
+                elif task_id == "SkySeg Horizon":
+                    from core.ai_horizon import download_ai_model
+                    download_ai_model(progress_callback=_sub_cb, cancel_check=lambda: self._cancelled)
+                elif task_id == "Catálogo Astrométrico (Standard)":
+                    from core.plate_solver import download_catalog
+                    download_catalog("standard", progress_callback=_sub_cb, cancel_check=lambda: self._cancelled)
+                elif task_id == "Base óptica Lensfun":
+                    from core.lens_profiles import download_lensfun_db
+                    download_lensfun_db(
+                        progress_cb=lambda dl, tot, i=idx, name=task_id: self.progress.emit(
+                            int(((i + (dl / tot if tot > 0 else 0.5)) / total_steps) * 100),
+                            f"{name} ({dl / (1024 * 1024):.1f} MB)...",
+                        )
+                    )
+                downloaded.append(task_id)
+            except InterruptedError:
+                break
+            except Exception as exc:
+                errors.append(f"{task_id}: {exc}")
+
+        self.finished_pack.emit(downloaded, errors)
 
 
 class SettingsTab(QWidget):
@@ -201,6 +267,31 @@ class SettingsTab(QWidget):
         )
         dirs_layout.addLayout(box_presets)
 
+        # Migración y envío de presets hacia carpeta portable
+        row_migrate = QHBoxLayout()
+        row_migrate.setSpacing(6)
+        self.btn_import_portable = QPushButton("Importar ajustes y modelos de versión anterior...")
+        self.btn_import_portable.setIcon(get_icon("download", color=TEXT_SECONDARY))
+        self.btn_import_portable.setStyleSheet(STYLE_SECONDARY_BTN)
+        self.btn_import_portable.setCursor(Qt.PointingHandCursor)
+        self.btn_import_portable.setToolTip(
+            "Copia config.json, modelos IA, perfiles de lente y presets desde una carpeta anterior de AstroLoom."
+        )
+        self.btn_import_portable.clicked.connect(self._import_from_previous_version)
+        row_migrate.addWidget(self.btn_import_portable)
+
+        self.btn_export_presets_portable = QPushButton("Enviar presets al portable...")
+        self.btn_export_presets_portable.setIcon(get_icon("save", color=TEXT_SECONDARY))
+        self.btn_export_presets_portable.setStyleSheet(STYLE_SECONDARY_BTN)
+        self.btn_export_presets_portable.setCursor(Qt.PointingHandCursor)
+        self.btn_export_presets_portable.setToolTip(
+            "Copia los presets del revelador (.json) hacia la carpeta presets/ de un AstroLoom portable."
+        )
+        self.btn_export_presets_portable.clicked.connect(self._export_presets_to_portable)
+        row_migrate.addWidget(self.btn_export_presets_portable)
+        row_migrate.addStretch()
+        dirs_layout.addLayout(row_migrate)
+
         self.sec_dirs.setContentLayout(dirs_layout)
         self.grp_dirs = self.sec_dirs
         left_layout.addWidget(self.sec_dirs)
@@ -238,6 +329,29 @@ class SettingsTab(QWidget):
         self.lbl_skyseg_status.setStyleSheet("font-size: 12px;")
         card_ai_layout.addWidget(self.lbl_skyseg_status)
 
+        self.lbl_catalog_status = QLabel("")
+        self.lbl_catalog_status.setStyleSheet("font-size: 12px;")
+        card_ai_layout.addWidget(self.lbl_catalog_status)
+
+        self.lbl_lensfun_status = QLabel("")
+        self.lbl_lensfun_status.setStyleSheet("font-size: 12px;")
+        card_ai_layout.addWidget(self.lbl_lensfun_status)
+
+        row_proxy = QHBoxLayout()
+        row_proxy.setSpacing(6)
+        lbl_proxy = QLabel("Proxy de descargas (opcional):")
+        lbl_proxy.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
+        row_proxy.addWidget(lbl_proxy)
+
+        self.txt_download_proxy = QLineEdit(str(self.cfg.get("download_proxy", "") or ""))
+        self.txt_download_proxy.setPlaceholderText("http://usuario:clave@host:puerto  o  http://127.0.0.1:8080")
+        self.txt_download_proxy.setToolTip(
+            "Proxy HTTP/HTTPS opcional para descargar StarNet v2, NAFNet, SkySeg, catálogos estelares y Lensfun.\n"
+            "Déjalo vacío para conexión directa o proxy del sistema."
+        )
+        row_proxy.addWidget(self.txt_download_proxy, stretch=1)
+        card_ai_layout.addLayout(row_proxy)
+
         row_ai_btns = QHBoxLayout()
         row_ai_btns.setSpacing(8)
 
@@ -248,14 +362,39 @@ class SettingsTab(QWidget):
         self.btn_check_models.clicked.connect(lambda: self._verify_all_ai_models(show_dialog=True))
         row_ai_btns.addWidget(self.btn_check_models)
 
+        self.btn_download_starnet = QPushButton("Descargar StarNet v2")
+        self.btn_download_starnet.setIcon(get_icon("download", color=ACCENT_COBALT, hover_color=ON_PRIMARY))
+        self.btn_download_starnet.setStyleSheet(STYLE_SPECIAL_ACTION_BTN)
+        self.btn_download_starnet.setCursor(Qt.PointingHandCursor)
+        self.btn_download_starnet.setToolTip(
+            "Descarga e instala automáticamente el modelo oficial StarNet v2 ONNX (~131 MB) en models/."
+        )
+        self.btn_download_starnet.clicked.connect(self._download_starnet_only)
+        row_ai_btns.addWidget(self.btn_download_starnet)
+
+        card_ai_layout.addLayout(row_ai_btns)
+
+        row_ai_btns2 = QHBoxLayout()
+        row_ai_btns2.setSpacing(8)
+
+        self.btn_prepare_offline = QPushButton("Preparar modo offline (Descargar pendientes)")
+        self.btn_prepare_offline.setIcon(get_icon("download", color=ACCENT_COBALT, hover_color=ON_PRIMARY))
+        self.btn_prepare_offline.setStyleSheet(STYLE_SPECIAL_ACTION_BTN)
+        self.btn_prepare_offline.setCursor(Qt.PointingHandCursor)
+        self.btn_prepare_offline.setToolTip(
+            "Descarga de una vez los modelos IA, catálogos estelares y base Lensfun que falten para trabajar sin conexión."
+        )
+        self.btn_prepare_offline.clicked.connect(self._prepare_offline_resources)
+        row_ai_btns2.addWidget(self.btn_prepare_offline)
+
         self.btn_open_models_dir = QPushButton("Abrir Carpeta models/")
         self.btn_open_models_dir.setIcon(get_icon("folder", color=TEXT_SECONDARY))
         self.btn_open_models_dir.setStyleSheet(STYLE_SECONDARY_BTN)
         self.btn_open_models_dir.setCursor(Qt.PointingHandCursor)
         self.btn_open_models_dir.clicked.connect(self._open_models_directory)
-        row_ai_btns.addWidget(self.btn_open_models_dir)
+        row_ai_btns2.addWidget(self.btn_open_models_dir)
 
-        card_ai_layout.addLayout(row_ai_btns)
+        card_ai_layout.addLayout(row_ai_btns2)
         tools_layout.addWidget(card_ai)
 
         # Nota de atribución y agradecimiento a Mikita Misiura (creador de StarNet)
@@ -624,7 +763,7 @@ class SettingsTab(QWidget):
 
     def _open_models_directory(self) -> None:
         """Abre la carpeta de modelos ONNX en el explorador de archivos nativo del sistema."""
-        models_dir = os.path.abspath(os.path.join(os.getcwd(), "models"))
+        models_dir = os.path.abspath(get_models_dir())
         os.makedirs(models_dir, exist_ok=True)
         QDesktopServices.openUrl(QUrl.fromLocalFile(models_dir))
 
@@ -634,11 +773,207 @@ class SettingsTab(QWidget):
         os.makedirs(logs_dir, exist_ok=True)
         QDesktopServices.openUrl(QUrl.fromLocalFile(logs_dir))
 
+    def _reload_fields_from_config(self) -> None:
+        """Refresca los controles de Configuración tras importar datos portables."""
+        self.cfg = load_config(force_reload=True)
+        self.txt_sessions.setText(self.cfg.get("sessions_dir", ""))
+        self.txt_stacked.setText(self.cfg.get("stacked_dir", ""))
+        self.txt_export.setText(self.cfg.get("export_dir", ""))
+        self.txt_presets.setText(self.cfg.get("presets_dir", ""))
+        self.spin_kappa.setValue(int(round(float(self.cfg.get("default_kappa", 2.2)) * 10)))
+        self.spin_proxy.setValue(int(self.cfg.get("preview_max_dim", 1500)))
+        self.spin_cpu_workers.setValue(int(self.cfg.get("cpu_workers", 4)))
+        idx_storage = self.combo_storage.findData(self.cfg.get("storage_strategy", "auto"))
+        if idx_storage >= 0:
+            self.combo_storage.setCurrentIndex(idx_storage)
+        idx_icc = self.combo_icc.findData(self.cfg.get("icc_profile", "srgb"))
+        if idx_icc >= 0:
+            self.combo_icc.setCurrentIndex(idx_icc)
+        self.chk_gpu_viewport.setChecked(bool(self.cfg.get("use_gpu_viewport", True)))
+        self.chk_debug_mode.setChecked(bool(self.cfg.get("debug_mode", False)))
+        if hasattr(self, "txt_download_proxy"):
+            self.txt_download_proxy.setText(str(self.cfg.get("download_proxy", "") or ""))
+        new_lang = self.cfg.get("language", "es")
+        idx_lang = self.combo_lang.findData(new_lang)
+        if idx_lang >= 0:
+            self.combo_lang.setCurrentIndex(idx_lang)
+        get_i18n().set_language(new_lang, save_to_config=False)
+
+    def _import_from_previous_version(self) -> None:
+        """Importa configuración, modelos, perfiles de lente y presets desde otra carpeta de AstroLoom."""
+        chosen = QFileDialog.getExistingDirectory(
+            self,
+            translate_text("Seleccionar carpeta anterior de AstroLoom"),
+            get_app_root(),
+        )
+        if not chosen:
+            return
+        try:
+            summary = import_portable_data(chosen)
+        except Exception as exc:
+            QMessageBox.warning(
+                self,
+                translate_text("Importación portable"),
+                translate_text(f"No se pudieron importar los datos:\n{exc}"),
+            )
+            return
+
+        self._reload_fields_from_config()
+        self._verify_all_ai_models(show_dialog=False)
+        yes_no = translate_text("Sí") if summary["config_imported"] else translate_text("No")
+        QMessageBox.information(
+            self,
+            translate_text("Importación completada"),
+            translate_text(
+                "Datos importados correctamente:\n\n"
+                f"• Configuración: {yes_no}\n"
+                f"• Modelos IA / Catálogos copiados: {summary['models_copied']}\n"
+                f"• Perfiles de lente copiados: {summary['lens_profiles_copied']}\n"
+                f"• Presets copiados: {summary['presets_copied']}"
+            ),
+        )
+
+    def _get_missing_offline_tasks(self) -> list[str]:
+        from core.starnet_onnx import is_starnet_onnx_available
+        from core.ai_denoise import is_nafnet_available
+        from core.ai_horizon import is_ai_model_available
+        from core.plate_solver import get_best_available_catalog
+        from core.lens_profiles import has_lensfun_db
+
+        missing: list[str] = []
+        if not is_starnet_onnx_available():
+            missing.append("StarNet v2")
+        if not is_nafnet_available():
+            missing.append("NAFNet Denoise")
+        if not is_ai_model_available():
+            missing.append("SkySeg Horizon")
+        if not get_best_available_catalog("standard"):
+            missing.append("Catálogo Astrométrico (Standard)")
+        if not has_lensfun_db():
+            missing.append("Base óptica Lensfun")
+        return missing
+
+    def _apply_proxy_from_input(self) -> None:
+        """Aplica inmediatamente el proxy escrito en la UI antes de iniciar una descarga."""
+        if hasattr(self, "txt_download_proxy"):
+            proxy_val = self.txt_download_proxy.text().strip()
+            if proxy_val != str(self.cfg.get("download_proxy", "") or ""):
+                self.cfg["download_proxy"] = proxy_val
+                set_config_val("download_proxy", proxy_val)
+
+    def _export_presets_to_portable(self) -> None:
+        """Envía los presets del revelador (.json) hacia una carpeta de AstroLoom portable."""
+        chosen = QFileDialog.getExistingDirectory(
+            self,
+            translate_text("Seleccionar carpeta de AstroLoom portable destino"),
+            get_app_root(),
+        )
+        if not chosen:
+            return
+        try:
+            summary = export_presets_to_portable(chosen)
+        except Exception as exc:
+            QMessageBox.warning(
+                self,
+                translate_text("Enviar presets al portable"),
+                translate_text(f"No se pudieron copiar los presets:\n{exc}"),
+            )
+            return
+
+        QMessageBox.information(
+            self,
+            translate_text("Presets enviados"),
+            translate_text(
+                f"Se copiaron {summary['presets_copied']} presets del revelador en:\n{summary['target_presets_dir']}"
+            ),
+        )
+
+    def _download_starnet_only(self) -> None:
+        """Descarga e instala automáticamente el modelo oficial de StarNet v2 ONNX."""
+        from core.starnet_onnx import is_starnet_onnx_available
+
+        if is_starnet_onnx_available():
+            QMessageBox.information(
+                self,
+                translate_text("StarNet v2 listo"),
+                translate_text("El modelo StarNet v2 ONNX ya está instalado en models/."),
+            )
+            return
+        self._run_offline_pack_tasks(["StarNet v2"])
+
+    def _run_offline_pack_tasks(self, tasks: list[str]) -> None:
+        """Ejecuta la descarga con progreso cancelable para una lista de recursos offline."""
+        self._apply_proxy_from_input()
+        dlg = QProgressDialog(
+            translate_text("Preparando descarga de recursos offline..."),
+            translate_text("Cancelar"),
+            0,
+            100,
+            self,
+        )
+        dlg.setWindowTitle(translate_text("Modo offline"))
+        dlg.setWindowModality(Qt.WindowModal)
+        dlg.setMinimumDuration(0)
+        dlg.setValue(0)
+
+        worker = _OfflinePackWorker(tasks, parent=self)
+        self._offline_worker = worker
+        dlg.canceled.connect(worker.cancel)
+        worker.progress.connect(lambda pct, msg: (dlg.setValue(pct), dlg.setLabelText(translate_text(msg))))
+
+        def _on_done(downloaded: list, errors: list) -> None:
+            dlg.close()
+            dlg.deleteLater()
+            self._verify_all_ai_models(show_dialog=False)
+            self._offline_worker = None
+            if errors:
+                QMessageBox.warning(
+                    self,
+                    translate_text("Descarga offline con avisos"),
+                    translate_text(f"Completados: {len(downloaded)}\nErrores:\n• " + "\n• ".join(errors)),
+                )
+            elif downloaded:
+                QMessageBox.information(
+                    self,
+                    translate_text("Modo offline listo"),
+                    translate_text("Recursos descargados correctamente:\n\n• " + "\n• ".join(downloaded)),
+                )
+
+        worker.finished_pack.connect(_on_done)
+        worker.start()
+
+    def _prepare_offline_resources(self) -> None:
+        """Descarga todos los modelos IA, catálogos y base Lensfun pendientes para uso sin conexión."""
+        missing = self._get_missing_offline_tasks()
+        if not missing:
+            QMessageBox.information(
+                self,
+                translate_text("Modo offline listo"),
+                translate_text("Todos los modelos IA, catálogos estelares y la base Lensfun ya están descargados."),
+            )
+            return
+
+        ans = QMessageBox.question(
+            self,
+            translate_text("Preparar modo offline"),
+            translate_text(
+                "Se descargarán los siguientes recursos faltantes para trabajar sin internet:\n\n• "
+                + "\n• ".join(missing)
+                + "\n\n¿Deseas iniciar la descarga ahora?"
+            ),
+        )
+        if ans != QMessageBox.Yes:
+            return
+
+        self._run_offline_pack_tasks(missing)
+
     def _verify_all_ai_models(self, show_dialog: bool = False) -> None:
-        """Verifica la presencia e integridad de los modelos neuronales ONNX (StarNet, NAFNet, SkySeg)."""
+        """Verifica la presencia e integridad de los modelos ONNX, catálogos y Lensfun."""
         from core.starnet_onnx import is_starnet_onnx_available, get_starnet_model_path
         from core.ai_denoise import is_nafnet_available, get_nafnet_model_path
         from core.ai_horizon import is_ai_model_available, get_model_path
+        from core.plate_solver import get_best_available_catalog
+        from core.lens_profiles import has_lensfun_db
 
         report = []
 
@@ -646,52 +981,72 @@ class SettingsTab(QWidget):
         if is_starnet_onnx_available():
             sn_path = get_starnet_model_path()
             sz_mb = (os.path.getsize(sn_path) / (1024 * 1024)) if sn_path and os.path.exists(sn_path) else 0.0
-            self.lbl_sn_status.setText(f"● StarNet v2 ONNX: Listo ({sz_mb:.1f} MB, GPU DirectML)")
+            self.lbl_sn_status.setText(translate_text(f"● StarNet v2 ONNX: Listo ({sz_mb:.1f} MB, GPU DirectML)"))
             self.lbl_sn_status.setStyleSheet(f"color: {STATUS_SUCCESS}; font-size: 12px; font-weight: 600;")
-            report.append(f"✓ StarNet v2 ONNX: {os.path.basename(sn_path)} ({sz_mb:.1f} MB) - Listo")
+            report.append(f"✓ StarNet v2 ONNX: {os.path.basename(sn_path)} ({sz_mb:.1f} MB)")
         else:
-            self.lbl_sn_status.setText("○ StarNet v2: No instalado (descarga automática bajo demanda)")
+            self.lbl_sn_status.setText(translate_text("○ StarNet v2: No instalado (descarga automática bajo demanda)"))
             self.lbl_sn_status.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
-            report.append("○ StarNet v2: No instalado (se descargará al usar en Revelador)")
+            report.append("○ StarNet v2: " + translate_text("No instalado"))
 
         # 2. NAFNet Denoise
         if is_nafnet_available():
             naf_path = get_nafnet_model_path()
             sz_mb = (os.path.getsize(naf_path) / (1024 * 1024)) if naf_path and os.path.exists(naf_path) else 0.0
-            self.lbl_nafnet_status.setText(f"● NAFNet Denoise AI: Listo ({sz_mb:.1f} MB, GPU DirectML)")
+            self.lbl_nafnet_status.setText(translate_text(f"● NAFNet Denoise AI: Listo ({sz_mb:.1f} MB, GPU DirectML)"))
             self.lbl_nafnet_status.setStyleSheet(f"color: {STATUS_SUCCESS}; font-size: 12px; font-weight: 600;")
-            report.append(f"✓ NAFNet Denoise: {os.path.basename(naf_path)} ({sz_mb:.1f} MB) - Listo")
+            report.append(f"✓ NAFNet Denoise: {os.path.basename(naf_path)} ({sz_mb:.1f} MB)")
         else:
-            self.lbl_nafnet_status.setText("○ NAFNet Denoise AI: No instalado (descarga automática bajo demanda)")
+            self.lbl_nafnet_status.setText(translate_text("○ NAFNet Denoise AI: No instalado (descarga automática bajo demanda)"))
             self.lbl_nafnet_status.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
-            report.append("○ NAFNet Denoise: No instalado (se descargará al usar en Revelador)")
+            report.append("○ NAFNet Denoise: " + translate_text("No instalado"))
 
         # 3. SkySeg / AI Horizon
         if is_ai_model_available():
             sky_path = get_model_path()
             sz_mb = (os.path.getsize(sky_path) / (1024 * 1024)) if sky_path and os.path.exists(sky_path) else 0.0
-            self.lbl_skyseg_status.setText(f"● SkySeg Horizon AI: Listo ({sz_mb:.1f} MB, GPU DirectML)")
+            self.lbl_skyseg_status.setText(translate_text(f"● SkySeg Horizon AI: Listo ({sz_mb:.1f} MB, GPU DirectML)"))
             self.lbl_skyseg_status.setStyleSheet(f"color: {STATUS_SUCCESS}; font-size: 12px; font-weight: 600;")
-            report.append(f"✓ SkySeg Horizon: {os.path.basename(sky_path)} ({sz_mb:.1f} MB) - Listo")
+            report.append(f"✓ SkySeg Horizon: {os.path.basename(sky_path)} ({sz_mb:.1f} MB)")
         else:
-            self.lbl_skyseg_status.setText("○ SkySeg Horizon AI: No instalado (descarga automática bajo demanda)")
+            self.lbl_skyseg_status.setText(translate_text("○ SkySeg Horizon AI: No instalado (descarga automática bajo demanda)"))
             self.lbl_skyseg_status.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
-            report.append("○ SkySeg Horizon: No instalado (se descargará al usar en Revelador)")
+            report.append("○ SkySeg Horizon: " + translate_text("No instalado"))
+
+        # 4. Catálogo Astrométrico
+        cat_path = get_best_available_catalog("standard")
+        if cat_path and os.path.exists(cat_path):
+            sz_mb = os.path.getsize(cat_path) / (1024 * 1024)
+            self.lbl_catalog_status.setText(translate_text(f"● Catálogo Astrométrico: Listo ({os.path.basename(cat_path)}, {sz_mb:.1f} MB)"))
+            self.lbl_catalog_status.setStyleSheet(f"color: {STATUS_SUCCESS}; font-size: 12px; font-weight: 600;")
+            report.append(f"✓ Catálogo Astrométrico: {os.path.basename(cat_path)} ({sz_mb:.1f} MB)")
+        else:
+            self.lbl_catalog_status.setText(translate_text("○ Catálogo Astrométrico: No instalado (descarga automática bajo demanda)"))
+            self.lbl_catalog_status.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
+            report.append("○ Catálogo Astrométrico: " + translate_text("No instalado"))
+
+        # 5. Base de perfiles Lensfun
+        if has_lensfun_db():
+            self.lbl_lensfun_status.setText(translate_text("● Base óptica Lensfun: Lista para uso offline"))
+            self.lbl_lensfun_status.setStyleSheet(f"color: {STATUS_SUCCESS}; font-size: 12px; font-weight: 600;")
+            report.append("✓ Lensfun DB")
+        else:
+            self.lbl_lensfun_status.setText(translate_text("○ Base óptica Lensfun: No descargada"))
+            self.lbl_lensfun_status.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
+            report.append("○ Lensfun DB: " + translate_text("No instalada"))
 
         if show_dialog:
             QMessageBox.information(
                 self,
-                "Integridad de Modelos Neuronales",
-                "Diagnóstico del subsistema de Inteligencia Artificial:\n\n"
-                + "\n".join(report)
-                + "\n\nPuedes copiar manualmente archivos .onnx adicionales dentro de la carpeta 'models/' para uso offline."
+                translate_text("Integridad de Modelos Neuronales"),
+                "\n".join(report),
             )
 
     def _browse_directory(self, target_line_edit: QLineEdit, dialog_title: str) -> None:
         """Abre un diálogo nativo para seleccionar una carpeta física."""
         current_val = target_line_edit.text().strip()
-        start_dir = current_val if (current_val and os.path.exists(current_val)) else os.getcwd()
-        chosen = QFileDialog.getExistingDirectory(self, dialog_title, start_dir)
+        start_dir = current_val if (current_val and os.path.exists(current_val)) else get_app_root()
+        chosen = QFileDialog.getExistingDirectory(self, translate_text(dialog_title), start_dir)
         if chosen:
             target_line_edit.setText(os.path.normpath(chosen))
 
@@ -700,7 +1055,11 @@ class SettingsTab(QWidget):
         if os.path.exists(SHOWCASE_IMG_PATH):
             QDesktopServices.openUrl(QUrl.fromLocalFile(SHOWCASE_IMG_PATH))
         else:
-            QMessageBox.warning(self, "Imagen no encontrada", f"No se localizó el archivo:\n{SHOWCASE_IMG_PATH}")
+            QMessageBox.warning(
+                self,
+                translate_text("Imagen no encontrada"),
+                translate_text(f"No se localizó el archivo:\n{SHOWCASE_IMG_PATH}"),
+            )
 
     def save_settings(self) -> None:
         """Persiste las opciones seleccionadas en el archivo config.json."""
@@ -719,13 +1078,21 @@ class SettingsTab(QWidget):
         new_lang = self.combo_lang.currentData()
         if new_lang:
             self.cfg["language"] = new_lang
-            get_i18n().set_language(new_lang, save_to_config=False)
 
         debug_on = self.chk_debug_mode.isChecked()
         self.cfg["debug_mode"] = debug_on
         set_debug_enabled(debug_on)
 
         self.cfg["use_gpu_viewport"] = bool(self.chk_gpu_viewport.isChecked())
+        if hasattr(self, "txt_download_proxy"):
+            self.cfg["download_proxy"] = self.txt_download_proxy.text().strip()
 
         save_config(self.cfg)
-        QMessageBox.information(self, "Ajustes", "Configuración guardada correctamente en config.json.")
+        if new_lang:
+            get_i18n().set_language(new_lang, save_to_config=False)
+        self._verify_all_ai_models(show_dialog=False)
+        QMessageBox.information(
+            self,
+            translate_text("Ajustes"),
+            translate_text("Configuración guardada correctamente en config.json."),
+        )

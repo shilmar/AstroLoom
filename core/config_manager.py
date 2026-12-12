@@ -1,6 +1,7 @@
 import os
 import sys
 import json
+import shutil
 import logging
 import threading
 
@@ -14,6 +15,26 @@ APP_ROOT = (
     if getattr(sys, "frozen", False)
     else os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 )
+
+
+def get_app_root() -> str:
+    """Devuelve la raíz efectiva de la aplicación (junto al ejecutable en builds congelados)."""
+    return APP_ROOT
+
+
+def is_portable_mode() -> bool:
+    """Indica si AstroLoom se ejecuta en modo portable autocontenido."""
+    env_flag = os.environ.get("ASTROLOOM_PORTABLE", "").strip().lower()
+    if env_flag in ("1", "true", "yes", "on"):
+        return True
+    if env_flag in ("0", "false", "no", "off"):
+        return False
+    return os.path.isfile(os.path.join(APP_ROOT, "portable.flag"))
+
+
+def get_models_dir() -> str:
+    """Devuelve la ruta estándar de la carpeta `models/` junto al ejecutable/proyecto."""
+    return os.path.join(APP_ROOT, "models")
 
 cpu_tot = os.cpu_count() or 4
 def_workers = max(2, cpu_tot - 2) if cpu_tot > 2 else cpu_tot
@@ -47,6 +68,7 @@ DEFAULT_CONFIG = {
     "export_format_default": "TIFF 16-bit (*.tif *.tiff)",
     "language": "es",
     "debug_mode": False,
+    "download_proxy": "",
 }
 
 CONFIG_FILE = os.path.join(APP_ROOT, "config.json")
@@ -160,6 +182,16 @@ def load_config(force_reload: bool = False) -> dict:
                         config.update(saved)
             except Exception as e:
                 print(f"[ConfigManager] Error leyendo config.default.json: {e}")
+        elif getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+            bundled_default = os.path.join(sys._MEIPASS, "config.default.json")
+            if os.path.exists(bundled_default):
+                try:
+                    with open(bundled_default, "r", encoding="utf-8") as f:
+                        saved = json.load(f)
+                        if isinstance(saved, dict):
+                            config.update(saved)
+                except Exception as e:
+                    print(f"[ConfigManager] Error leyendo config.default.json empaquetado: {e}")
 
         # Validar y crear directorios de forma segura (sin excepciones no controladas)
         ensure_workspace_directories(config)
@@ -173,14 +205,32 @@ def load_config(force_reload: bool = False) -> dict:
         return config
 
 
+def _serialize_config_for_disk(config: dict) -> dict:
+    """Convierte rutas de trabajo dentro de APP_ROOT en relativas para facilitar copias portables."""
+    out = config.copy()
+    app_root_abs = os.path.abspath(APP_ROOT)
+    for key in DEFAULT_SUBDIRS:
+        val = out.get(key)
+        if isinstance(val, str) and val.strip() and os.path.isabs(val):
+            try:
+                val_abs = os.path.abspath(val)
+                if os.path.commonpath([app_root_abs, val_abs]) == app_root_abs:
+                    rel = os.path.relpath(val_abs, app_root_abs)
+                    out[key] = "." if rel == "." else rel.replace("\\", "/")
+            except ValueError:
+                pass
+    return out
+
+
 def save_config(config: dict) -> None:
     global _CACHED_CONFIG
     with _CONFIG_LOCK:
         ensure_workspace_directories(config)
         prev = _CACHED_CONFIG
+        disk_payload = _serialize_config_for_disk(config)
         try:
             with open(CONFIG_FILE, "w", encoding="utf-8") as f:
-                json.dump(config, f, indent=4, ensure_ascii=False)
+                json.dump(disk_payload, f, indent=4, ensure_ascii=False)
             _CACHED_CONFIG = config.copy()
         except Exception as e:
             logger.error(f"Error guardando '{CONFIG_FILE}': {e}")
@@ -209,5 +259,121 @@ def set_config_val(key: str, value) -> None:
     """Actualiza y persiste un valor individual en config.json."""
     cfg = load_config()
     cfg[key] = value
-    save_config(cfg)       
+    save_config(cfg)
+
+
+def _copy_missing_tree(src_dir: str, dst_dir: str) -> int:
+    """Copia recursivamente archivos de `src_dir` a `dst_dir` sin sobrescribir archivos existentes."""
+    if not os.path.isdir(src_dir):
+        return 0
+    copied = 0
+    for root, _, files in os.walk(src_dir):
+        rel = os.path.relpath(root, src_dir)
+        target_root = dst_dir if rel == "." else os.path.join(dst_dir, rel)
+        os.makedirs(target_root, exist_ok=True)
+        for fname in files:
+            src_file = os.path.join(root, fname)
+            dst_file = os.path.join(target_root, fname)
+            if not os.path.exists(dst_file):
+                shutil.copy2(src_file, dst_file)
+                copied += 1
+    return copied
+
+
+def import_portable_data(source_dir: str) -> dict:
+    """
+    Importa `config.json`, `models/`, `lens_profiles/` y `presets/` desde una carpeta
+    anterior de AstroLoom hacia la instalación actual, remapeando rutas internas.
+    """
+    src_root = os.path.abspath(source_dir)
+    if not os.path.isdir(src_root):
+        raise FileNotFoundError(f"La carpeta origen no existe: {source_dir}")
+    if os.path.normcase(src_root) == os.path.normcase(os.path.abspath(APP_ROOT)):
+        raise ValueError("La carpeta origen coincide con la carpeta actual de AstroLoom.")
+
+    summary = {"config_imported": False, "models_copied": 0, "lens_profiles_copied": 0, "presets_copied": 0}
+
+    src_cfg_path = os.path.join(src_root, "config.json")
+    if os.path.isfile(src_cfg_path):
+        with open(src_cfg_path, "r", encoding="utf-8") as f:
+            old_cfg = json.load(f)
+        if isinstance(old_cfg, dict):
+            merged = load_config(force_reload=True)
+            for k, v in old_cfg.items():
+                if k in DEFAULT_SUBDIRS and isinstance(v, str) and v.strip():
+                    if os.path.isabs(v):
+                        try:
+                            if os.path.commonpath([src_root, os.path.abspath(v)]) == src_root:
+                                rel = os.path.relpath(os.path.abspath(v), src_root)
+                                v = os.path.join(APP_ROOT, rel)
+                        except ValueError:
+                            pass
+                    else:
+                        v = os.path.join(APP_ROOT, v)
+                merged[k] = v
+            save_config(merged)
+            summary["config_imported"] = True
+
+    summary["models_copied"] = _copy_missing_tree(os.path.join(src_root, "models"), get_models_dir())
+    summary["lens_profiles_copied"] = _copy_missing_tree(
+        os.path.join(src_root, "lens_profiles"), os.path.join(APP_ROOT, "lens_profiles")
+    )
+    summary["presets_copied"] = _copy_missing_tree(
+        os.path.join(src_root, "presets"), load_config().get("presets_dir", os.path.join(APP_ROOT, "presets"))
+    )
+    return summary
+
+
+def normalize_proxy_url(raw_proxy: str) -> str:
+    """Normaliza una URL de proxy HTTP/HTTPS opcional para urllib."""
+    proxy = (raw_proxy or "").strip()
+    if not proxy:
+        return ""
+    if "://" not in proxy:
+        proxy = f"http://{proxy}"
+    return proxy
+
+
+def open_url(req_or_url, timeout: int = 30):
+    """Abre una petición HTTP/HTTPS aplicando el proxy configurado en config.json si existe."""
+    import urllib.request
+
+    proxy = normalize_proxy_url(str(get_config_val("download_proxy", "") or ""))
+    if proxy:
+        opener = urllib.request.build_opener(
+            urllib.request.ProxyHandler({"http": proxy, "https": proxy})
+        )
+        return opener.open(req_or_url, timeout=timeout)
+    return urllib.request.urlopen(req_or_url, timeout=timeout)
+
+
+def export_presets_to_portable(target_dir: str) -> dict:
+    """
+    Copia los presets del revelador (.json) actuales hacia la carpeta `presets/`
+    de una instalación portable destino (ej. USB o carpeta `AstroLoom/`).
+    """
+    dst_root = os.path.abspath(target_dir)
+    if not os.path.isdir(dst_root):
+        raise FileNotFoundError(f"La carpeta destino no existe: {target_dir}")
+
+    src_presets = os.path.abspath(
+        load_config().get("presets_dir") or os.path.join(APP_ROOT, "presets")
+    )
+    dst_presets = os.path.join(dst_root, "presets")
+    if os.path.normcase(src_presets) == os.path.normcase(dst_presets):
+        raise ValueError("La carpeta de presets origen y destino son la misma.")
+    if not os.path.isdir(src_presets):
+        raise FileNotFoundError(f"No se encontró la carpeta de presets: {src_presets}")
+
+    copied = 0
+    for root, _, files in os.walk(src_presets):
+        rel = os.path.relpath(root, src_presets)
+        target_sub = dst_presets if rel == "." else os.path.join(dst_presets, rel)
+        os.makedirs(target_sub, exist_ok=True)
+        for fname in files:
+            if fname.lower().endswith(".json"):
+                shutil.copy2(os.path.join(root, fname), os.path.join(target_sub, fname))
+                copied += 1
+
+    return {"presets_copied": copied, "target_presets_dir": dst_presets}       
  

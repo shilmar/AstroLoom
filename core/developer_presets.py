@@ -7,6 +7,7 @@ persistencia de presets de usuario en formato JSON y aplicación selectiva (gran
 por ámbito (Todo, Solo Tono, Solo Color, Solo Estrellas/Detalles).
 """
 import os
+import sys
 import json
 import uuid
 import datetime
@@ -745,6 +746,18 @@ def get_user_presets_dir() -> Path:
         raw_dir = os.path.join(APP_ROOT, "presets")
     presets_path = Path(raw_dir) / "developer"
     presets_path.mkdir(parents=True, exist_ok=True)
+    # Sembrar presets iniciales incluidos en el paquete PyInstaller si aún no existen
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+        bundled_dir = Path(sys._MEIPASS) / "presets" / "developer"
+        if bundled_dir.is_dir():
+            for src in bundled_dir.glob("*.json"):
+                dst = presets_path / src.name
+                if not dst.exists():
+                    try:
+                        import shutil
+                        shutil.copy2(src, dst)
+                    except OSError:
+                        pass
     return presets_path
 
 

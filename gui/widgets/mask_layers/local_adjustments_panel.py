@@ -25,7 +25,7 @@ from gui.icons import get_icon
 from gui.widgets.precision_slider import PrecisionSliderRow
 from gui.widgets.curve_widget import CurveWidget
 from gui.widgets.collapsible_section import CollapsibleSection
-from gui.widgets.mask_layers.common import make_box_qss, attach_groupbox_reset_button
+from gui.widgets.mask_layers.common import make_box_qss, attach_groupbox_reset_button, apply_themed_box_title
 from gui.theme import (
     ACCENT_COBALT_PRESSED, BG_CARD, BG_HOVER, BG_INPUT, BG_PANEL, STATUS_INFO, TEXT_SECONDARY
 )
@@ -267,8 +267,7 @@ class LocalAdjustmentsPanel(QGroupBox):
         return bool(hasattr(self, 'sec_layer_curve') and self.sec_layer_curve.is_expanded)
 
     def apply_theme(self, border_col: str, title_col: str, bg_col: str, title: str) -> None:
-        self.setStyleSheet(make_box_qss("local_adj_group", border_col, title_col, bg_col))
-        self.setTitle(title)
+        apply_themed_box_title(self, "local_adj_group", border_col, title_col, bg_col, title)
 
     def update_for_layer(self, layer: Optional[MaskLayer]) -> None:
         if not layer:

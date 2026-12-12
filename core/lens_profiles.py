@@ -600,12 +600,16 @@ def select_best_profile_entry(
 
 
 def default_local_profiles_dir() -> Path:
+    from core.config_manager import get_app_root, is_portable_mode
+    if is_portable_mode():
+        return Path(get_app_root()) / "lens_profiles" / "local"
     return Path.home() / ".astroloom" / "lens_profiles"
 
 
 def default_workspace_profiles_dir() -> Path:
     """Carpeta `lens_profiles/` junto al código/ejecutable de AstroLoom."""
-    return Path(__file__).resolve().parent.parent / "lens_profiles"
+    from core.config_manager import get_app_root
+    return Path(get_app_root()) / "lens_profiles"
 
 
 def default_lensfun_dir() -> Path:
@@ -664,9 +668,11 @@ def download_lensfun_db(
     dest = Path(target_dir) if target_dir is not None else default_lensfun_dir()
     dest.mkdir(parents=True, exist_ok=True)
 
+    from core.config_manager import open_url
+
     req = urllib.request.Request(LENSFUN_DB_URL, headers={"User-Agent": "AstroLoom/1.0"})
     buf = io.BytesIO()
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    with open_url(req, timeout=timeout) as resp:
         total = int(resp.headers.get("Content-Length") or 0)
         if total > _MAX_LENSFUN_ARCHIVE_BYTES:
             raise ValueError("El paquete remoto de Lensfun excede el tamaño máximo permitido.")

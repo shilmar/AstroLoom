@@ -20,7 +20,7 @@ import numpy as np
 
 import astroloom_rs
 
-from core.config_manager import get_config_val
+from core.config_manager import get_config_val, open_url
 from core.onnx_runtime import (
     HAS_ONNX,
     add_gpu_fallback_listener,
@@ -127,7 +127,7 @@ def download_starnet_model(
     )
 
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp, open(zip_temp, "wb") as f_out:
+        with open_url(req, timeout=30) as resp, open(zip_temp, "wb") as f_out:
             total_size = int(resp.headers.get("Content-Length", 0))
             if total_size > max_starnet_bytes:
                 raise ValueError("El archivo ZIP remoto de StarNet excede el límite seguro.")
@@ -153,9 +153,14 @@ def download_starnet_model(
 
         # 3. Extraer únicamente StarNet2_weights.onnx con reemplazo atómico
         with zipfile.ZipFile(zip_temp, 'r') as zf:
-            matching = [name for name in zf.namelist() if name.endswith("StarNet2_weights.onnx")]
+            matching = [
+                name for name in zf.namelist()
+                if name.lower().endswith("starnet2_weights.onnx") or name.lower().endswith("/starnet2.onnx") or name.lower() == "starnet2.onnx"
+            ]
             if not matching:
-                raise FileNotFoundError("El archivo ZIP oficial no contiene StarNet2_weights.onnx.")
+                matching = [name for name in zf.namelist() if name.lower().endswith(".onnx")]
+            if not matching:
+                raise FileNotFoundError("El archivo ZIP oficial no contiene el modelo ONNX de StarNet v2.")
             info = zf.getinfo(matching[0])
             if info.file_size > max_starnet_bytes:
                 raise ValueError("El modelo ONNX descomprimido excede el límite seguro.")

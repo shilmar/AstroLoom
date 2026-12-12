@@ -1,7 +1,13 @@
 # -*- mode: python ; coding: utf-8 -*-
 from PyInstaller.utils.hooks import collect_all, collect_data_files
 
-datas = [('locales', 'locales'), ('core/data', 'core/data'), ('gui/assets', 'gui/assets')]
+datas = [
+    ('locales', 'locales'),
+    ('core/data', 'core/data'),
+    ('gui/assets', 'gui/assets'),
+    ('config.default.json', '.'),
+    ('presets', 'presets'),
+]
 binaries = []
 hiddenimports = []
 

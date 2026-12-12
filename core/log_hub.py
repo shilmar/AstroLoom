@@ -20,11 +20,29 @@ _MAX_LOG_SIZE = 5 * 1024 * 1024  # 5 MB por archivo
 _BACKUP_COUNT = 3
 
 
+def _get_app_root() -> str:
+    if getattr(sys, "frozen", False):
+        return os.path.dirname(sys.executable)
+    return os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+
+
+def _is_portable_mode(app_root: str) -> bool:
+    env_flag = os.environ.get("ASTROLOOM_PORTABLE", "").strip().lower()
+    if env_flag in ("1", "true", "yes", "on"):
+        return True
+    if env_flag in ("0", "false", "no", "off"):
+        return False
+    return os.path.isfile(os.path.join(app_root, "portable.flag"))
+
+
 def get_logs_dir() -> str:
-    """Devuelve una ruta escribible por el usuario para los logs (evita _internal/Program Files)."""
+    """Devuelve una ruta escribible por el usuario para los logs (o junto al ejecutable en modo portable)."""
+    app_root = _get_app_root()
     override = os.environ.get("ASTROLOOM_LOGS_DIR", "").strip()
     if override:
         candidates = [os.path.abspath(override)]
+    elif _is_portable_mode(app_root):
+        candidates = [os.path.join(app_root, "logs")]
     elif sys.platform == "win32":
         base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
         candidates = [os.path.join(base, "AstroLoom", "logs")]
@@ -34,7 +52,7 @@ def get_logs_dir() -> str:
         base = os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state")
         candidates = [os.path.join(base, "AstroLoom", "logs")]
 
-    candidates.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "logs")))
+    candidates.append(os.path.join(app_root, "logs"))
     for path in candidates:
         try:
             os.makedirs(path, exist_ok=True)

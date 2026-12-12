@@ -34,6 +34,7 @@ from PySide6.QtCore import Qt, Signal, QThread, QPoint, QPointF, QRectF
 from PySide6.QtGui import QPainter, QPen, QColor, QPixmap, QImage, QCursor, QFont, QBrush, QKeySequence, QShortcut
 
 from core.log_hub import log_hub
+from core.i18n import translate_text
 
 from gui.dialog_coronal_stack import CoronalStackDialog
 from gui.widgets.viewer_toolbar import ViewerToolbar, CanvasFooterBar
@@ -303,7 +304,7 @@ class EclipseCanvas(QWidget):
 
         if self.base_pixmap is None:
             painter.setPen(QColor(150, 150, 160))
-            painter.drawText(self.rect(), Qt.AlignCenter, "Carga una serie de bracketing para comenzar.")
+            painter.drawText(self.rect(), Qt.AlignCenter, translate_text("Carga una serie de bracketing para comenzar."))
             if self._drag_hover:
                 self._draw_drag_feedback(painter)
             return
@@ -481,7 +482,7 @@ class EclipseCanvas(QWidget):
         f.setBold(True)
         f.setPointSize(10)
         painter.setFont(f)
-        painter.drawText(pill_rect, Qt.AlignCenter, "Soltar archivo(s) para cargar")
+        painter.drawText(pill_rect, Qt.AlignCenter, translate_text("Soltar archivo(s) para cargar"))
         painter.restore()
 
     def dragEnterEvent(self, event) -> None:

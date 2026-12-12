@@ -25,7 +25,7 @@ from gui.widgets.precision_slider import PrecisionSliderRow
 from gui.developer.panels.panel_crop import CropToolbar
 from gui.developer.async_worker import CallableTaskWorker, run_callable_task_modal
 from core.log_hub import log_hub
-from core.i18n import tr
+from core.i18n import tr, translate_text
 from core.config_manager import load_config
 from core.stacking import load_image_as_float32
 from core.masking import refine_mask_guided
@@ -1510,17 +1510,17 @@ class CanvasToolsMixin:
             return
         if is_mask_present:
             desc = f"Máscara de suelo activa ({self._mask_source_name})" if self._mask_source_name else "Máscara de suelo activa"
-            self.lbl_gnd_mask_status.setText(desc)
+            self.lbl_gnd_mask_status.setText(translate_text(desc))
             self.lbl_gnd_mask_status.setStyleSheet(f"color: {DOMAIN_GROUND}; font-size: 12px; font-weight: bold;")
             if hasattr(self, 'btn_edit_ground_mask'):
-                self.btn_edit_ground_mask.setText("Editar Máscara...")
+                self.btn_edit_ground_mask.setText(translate_text("Editar Máscara..."))
             if hasattr(self, 'btn_delete_mask'):
                 self.btn_delete_mask.setEnabled(True)
         else:
-            self.lbl_gnd_mask_status.setText("Sin máscara de suelo activa")
+            self.lbl_gnd_mask_status.setText(translate_text("Sin máscara de suelo activa"))
             self.lbl_gnd_mask_status.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
             if hasattr(self, 'btn_edit_ground_mask'):
-                self.btn_edit_ground_mask.setText("Crear Máscara Suelo...")
+                self.btn_edit_ground_mask.setText(translate_text("Crear Máscara Suelo..."))
             if hasattr(self, 'btn_delete_mask'):
                 self.btn_delete_mask.setEnabled(False)
 

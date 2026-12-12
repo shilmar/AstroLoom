@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt, Signal, QTimer, QSize, QPointF, QRectF, QRect, QModelIndex
 from PySide6.QtGui import QImage, QPixmap, QKeyEvent, QColor, QPainter, QPen, QWheelEvent, QMouseEvent, QFont, QPalette, QBrush
 
+from core.i18n import translate_text
 from gui.theme import (
     ACCENT_COBALT, ACCENT_COBALT_PRESSED, BG_CANVAS, BG_CARD, BG_CARD_HEADER, BG_HOVER, BG_INPUT, BG_PANEL, BORDER_BASE, BORDER_HOVER, DOMAIN_AI, ON_PRIMARY, STATUS_ERROR, STATUS_INFO, STATUS_SUCCESS, STATUS_WARNING, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY
 )
@@ -331,7 +332,7 @@ class BlinkCanvas(QWidget):
                 painter.drawLine(QPointF(gcx, gcy - 8), QPointF(gcx, gcy + 8))
         else:
             painter.setPen(QColor(TEXT_MUTED))
-            painter.drawText(self.rect(), Qt.AlignCenter, "Cargando fotograma...")
+            painter.drawText(self.rect(), Qt.AlignCenter, translate_text("Cargando fotograma..."))
 
 
 def _format_schematic_phase(phase_label: Optional[str]) -> Tuple[str, QColor, bool]:
@@ -1018,14 +1019,14 @@ class BlinkDialog(QDialog):
     def toggle_play(self):
         if self._timer.isActive():
             self._timer.stop()
-            self.btn_play.setText("▶ Reproducir (Espacio)")
+            self.btn_play.setText(translate_text("▶ Reproducir (Espacio)"))
             self.btn_play.setIcon(get_icon("play", size=13))
             self.btn_play.setStyleSheet(f"font-weight: bold; color: {STATUS_INFO};")
         else:
             fps_map = {0: 1, 1: 2, 2: 3, 3: 4, 4: 5}
             fps = fps_map.get(self.combo_fps.currentIndex(), 1)
             self._timer.start(int(1000.0 / fps))
-            self.btn_play.setText("⏸ Pausar (Espacio)")
+            self.btn_play.setText(translate_text("⏸ Pausar (Espacio)"))
             self.btn_play.setIcon(get_icon("pause", size=13))
             self.btn_play.setStyleSheet(f"font-weight: bold; color: {STATUS_WARNING};")
 

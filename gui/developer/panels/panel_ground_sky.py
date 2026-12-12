@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt, Signal
 
+from core.i18n import translate_text
 from gui.widgets.collapsible_section import CollapsibleSection
 from gui.icons import get_icon
 from gui.theme import (
@@ -265,15 +266,15 @@ class GroundSkyPanel(QWidget):
         """Actualiza textos y botones en función de si hay máscara de suelo activa."""
         if has_mask:
             desc = f"Máscara activa ({source_name})" if source_name else "Máscara de suelo activa"
-            self.lbl_gnd_mask_status.setText(f"● {desc}")
+            self.lbl_gnd_mask_status.setText(translate_text(f"● {desc}"))
             self.lbl_gnd_mask_status.setStyleSheet(f"color: {DOMAIN_GROUND}; font-size: 12px; font-weight: bold;")
-            self.btn_edit_ground_mask.setText("Refinar Pincel (M)")
+            self.btn_edit_ground_mask.setText(translate_text("Refinar Pincel (M)"))
             self.btn_delete_mask.setEnabled(True)
             self.btn_overlay_mask.setEnabled(True)
         else:
-            self.lbl_gnd_mask_status.setText("Sin máscara de suelo (Todo cielo)")
+            self.lbl_gnd_mask_status.setText(translate_text("Sin máscara de suelo (Todo cielo)"))
             self.lbl_gnd_mask_status.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px;")
-            self.btn_edit_ground_mask.setText("Pintar en Lienzo (M)")
+            self.btn_edit_ground_mask.setText(translate_text("Pintar en Lienzo (M)"))
             self.btn_delete_mask.setEnabled(False)
             self.btn_overlay_mask.setEnabled(False)
         self.btn_overlay_mask.blockSignals(True)

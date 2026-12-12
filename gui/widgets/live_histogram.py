@@ -12,6 +12,7 @@ import numpy as np
 import cv2
 
 from core.histogram import compute_live_histogram
+from core.i18n import translate_text
 
 from PySide6.QtCore import Qt, QRect, QRectF, Signal
 from PySide6.QtGui import (
@@ -167,7 +168,7 @@ class LiveRGBHistogramWidget(QWidget):
             font = painter.font()
             font.setPixelSize(11)
             painter.setFont(font)
-            painter.drawText(card_rect, Qt.AlignCenter, "Sin datos de imagen")
+            painter.drawText(card_rect, Qt.AlignCenter, translate_text("Sin datos de imagen"))
 
         # 4. Indicadores de recorte triangulares en las esquinas
         # Sombras (Esquina Superior Izquierda)

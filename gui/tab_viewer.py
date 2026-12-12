@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
 )
 
 from core.display_transfer import compute_combined_stf_lut
+from core.i18n import translate_text
 from core.stretch import calculate_mtf_params
 from core.viewer_io import VIEWER_IMAGE_EXTENSIONS, extract_file_metadata, load_viewer_image
 from gui.canvas import MaskCanvas
@@ -385,7 +386,12 @@ class ViewerTab(QWidget):
         exts = " ".join(f"*{e}" for e in VIEWER_IMAGE_EXTENSIONS)
         filt = f"Imágenes y Proyectos AstroLoom ({exts});;Proyectos Revelador (*.devloom);;FITS / XISF (*.fits *.fit *.fts *.xisf);;Todos (*.*)"
         title = "Abrir imagen en el Visor" if slot == "A" else "Seleccionar imagen para comparar (B)"
-        path, _ = QFileDialog.getOpenFileName(self, title, "", filt)
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            translate_text(title),
+            "",
+            translate_text(filt),
+        )
         if path:
             self.load_file(path, slot=slot)
 
@@ -401,7 +407,7 @@ class ViewerTab(QWidget):
         """Carga asíncronamente una imagen o .devloom en el slot A (principal) o B (comparador)."""
         if not filepath or not os.path.exists(filepath):
             return
-        self.canvas_footer.set_progress(10, f"Cargando {os.path.basename(filepath)}...")
+        self.canvas_footer.set_progress(10, translate_text(f"Cargando {os.path.basename(filepath)}..."))
         task = _ViewerLoadTask(slot, filepath, max_dim=max_dim, skip_meta=skip_meta)
         task.signals.progress.connect(self.canvas_footer.set_progress)
         task.signals.finished.connect(self._on_load_finished)
@@ -411,7 +417,7 @@ class ViewerTab(QWidget):
 
     def _on_load_finished(self, slot: str, data: dict, meta: list) -> None:
         self._loading_full_slots.discard(slot)
-        self.canvas_footer.set_progress(100, "Listo")
+        self.canvas_footer.set_progress(100, translate_text("Listo"))
         self.canvas_footer.progress_bar.setVisible(False)
         if slot == "A":
             self._data_a = data

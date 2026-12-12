@@ -64,6 +64,7 @@ from core.eclipse_collage import (
     HAS_PYTOSHOP
 )
 from core.config_manager import get_config_val
+from core.i18n import translate_text
 from core.log_hub import log_hub
 from gui.theme import (
     ACCENT_COBALT, BG_CANVAS, BG_CARD, BORDER_BASE, ON_PRIMARY, STATUS_ERROR, STYLE_RUN_IDLE, STYLE_SECONDARY_BTN, STYLE_SPECIAL_ACTION_BTN, STYLE_TRANSFER_BTN, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY, apply_compact_table_style
@@ -232,7 +233,7 @@ class CollageInteractiveCanvas(QWidget):
             font = painter.font()
             font.setPointSize(11)
             painter.setFont(font)
-            painter.drawText(self.rect(), Qt.AlignCenter, self.placeholder_text)
+            painter.drawText(self.rect(), Qt.AlignCenter, translate_text(self.placeholder_text))
             return
 
         pw = self._pixmap.width() * self._zoom

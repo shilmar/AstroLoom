@@ -35,7 +35,7 @@ from gui.theme import (
     ACCENT_COBALT, ACCENT_COBALT_HOVER, BG_CARD_ALT, BG_HOVER, BG_INPUT, BG_PANEL, BORDER_BASE, BORDER_HOVER, DOMAIN_GROUND, ON_PRIMARY, OVERLAY_GUIDE, OVERLAY_WARN, STATUS_ERROR, STATUS_INFO, STATUS_SUCCESS, STATUS_WARNING, STYLE_SECONDARY_BTN, STYLE_SPECIAL_ACTION_BTN, TEXT_PRIMARY, TEXT_SECONDARY
 )
 from gui.widgets.precision_slider import PrecisionSliderRow
-from gui.widgets.mask_layers.common import make_resettable_label, make_box_qss, attach_groupbox_reset_button
+from gui.widgets.mask_layers.common import make_resettable_label, make_box_qss, attach_groupbox_reset_button, apply_themed_box_title
 
 
 class MaskDefinitionWidget(QGroupBox):
@@ -614,8 +614,7 @@ class MaskDefinitionWidget(QGroupBox):
             self.btn_preview_mask.setChecked(active)
 
     def apply_theme(self, border_col: str, title_col: str, bg_col: str, title: str) -> None:
-        self.setStyleSheet(make_box_qss("mask_def_group", border_col, title_col, bg_col))
-        self.setTitle(title)
+        apply_themed_box_title(self, "mask_def_group", border_col, title_col, bg_col, title)
 
     def update_for_layer(self, layer: Optional[MaskLayer]) -> None:
         if not layer:

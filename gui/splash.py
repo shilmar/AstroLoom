@@ -9,6 +9,7 @@ from PySide6.QtGui import QPixmap, QPainter, QColor, QFont, QPen, QBrush
 from PySide6.QtWidgets import QApplication, QSplashScreen
 
 from core import APP_VERSION
+from core.i18n import translate_text
 from gui.icons import get_svg_pixmap
 from gui.theme import (
     BG_CANVAS, BG_INPUT, BORDER_BASE, TEXT_PRIMARY, TEXT_SECONDARY, TEXT_MUTED, ACCENT_COBALT
@@ -25,13 +26,13 @@ class AstroSplashScreen(QSplashScreen):
         pix.fill(Qt.transparent)
         super().__init__(pix, Qt.WindowStaysOnTopHint | Qt.FramelessWindowHint)
         self.setAttribute(Qt.WA_TranslucentBackground)
-        self._status = "Iniciando AstroLoom..."
+        self._status = translate_text("Iniciando AstroLoom...")
         self._progress = 0
         self._render()
 
     def set_status(self, text: str, progress: int = 0) -> None:
         """Actualiza el mensaje y porcentaje de carga refrescando de inmediato el bucle de eventos."""
-        self._status = text
+        self._status = translate_text(text)
         self._progress = max(0, min(100, progress))
         self._render()
         app = QApplication.instance()
@@ -66,7 +67,7 @@ class AstroSplashScreen(QSplashScreen):
         f_sub = QFont("Segoe UI", 9)
         painter.setFont(f_sub)
         painter.setPen(QColor(TEXT_SECONDARY))
-        painter.drawText(QRectF(0, 116, self.w, 20), Qt.AlignCenter, "Suite de Astrofotografía y Paisaje Nocturno")
+        painter.drawText(QRectF(0, 116, self.w, 20), Qt.AlignCenter, translate_text("Suite de Astrofotografía y Paisaje Nocturno"))
 
         # 5. Badge de versión y motor
         f_ver = QFont("Segoe UI", 8, QFont.Bold)

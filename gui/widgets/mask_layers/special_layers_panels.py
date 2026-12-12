@@ -20,7 +20,7 @@ from gui.theme import (
     ACCENT_COBALT, ACCENT_COBALT_HOVER, BG_CARD, BG_CARD_ALT, BG_CARD_HEADER, BG_HOVER, BG_INPUT, BG_PANEL, BORDER_BASE, BORDER_HOVER, DOMAIN_AI, ON_PRIMARY, STATUS_SUCCESS, STYLE_SECONDARY_BTN, STYLE_SPECIAL_ACTION_BTN, TEXT_PRIMARY, TEXT_SECONDARY
 )
 from gui.widgets.precision_slider import PrecisionSliderRow
-from gui.widgets.mask_layers.common import make_box_qss, attach_groupbox_reset_button
+from gui.widgets.mask_layers.common import make_box_qss, attach_groupbox_reset_button, apply_themed_box_title
 
 
 class RasterTransformPanel(QGroupBox):
@@ -425,8 +425,7 @@ class GroundSpecialPanel(QGroupBox):
             """)
 
     def apply_theme(self, border_col: str, title_col: str, bg_col: str, title: str) -> None:
-        self.setStyleSheet(make_box_qss("gnd_special_group", border_col, title_col, bg_col))
-        self.setTitle(title)
+        apply_themed_box_title(self, "gnd_special_group", border_col, title_col, bg_col, title)
 
 
 class StarsSpecialPanel(QGroupBox):
@@ -598,8 +597,7 @@ class StarsSpecialPanel(QGroupBox):
         self.set_special_values(*args, **kwargs)
 
     def apply_theme(self, border_col: str, title_col: str, bg_col: str, title: str) -> None:
-        self.setStyleSheet(make_box_qss("stars_special_group", border_col, title_col, bg_col))
-        self.setTitle(title)
+        apply_themed_box_title(self, "stars_special_group", border_col, title_col, bg_col, title)
 
 
 class StarlessSpecialPanel(QGroupBox):
@@ -1036,5 +1034,4 @@ class StarlessSpecialPanel(QGroupBox):
         }
 
     def apply_theme(self, border_col: str, title_col: str, bg_col: str, title: str) -> None:
-        self.setStyleSheet(make_box_qss("starless_special_group", border_col, title_col, bg_col))
-        self.setTitle(title)
+        apply_themed_box_title(self, "starless_special_group", border_col, title_col, bg_col, title)

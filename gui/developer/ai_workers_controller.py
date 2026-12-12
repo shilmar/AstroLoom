@@ -1226,7 +1226,7 @@ class AIWorkersMixin:
                 clear_samples=True,
             )
         else:
-            degree = 1 if "Lineal" in model_text else 2
+            degree = 1 if ("Lineal" in model_text or "Linear" in model_text) else 2
             deg_label = "Lineal (Grado 1)" if degree == 1 else "Cuadrático (Grado 2)"
             self.log_message(f"[FONDO] Extrayendo gradiente con modelo Polinómico {deg_label}...")
 
