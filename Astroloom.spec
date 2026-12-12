@@ -14,8 +14,32 @@ hiddenimports = []
 tmp_ret = collect_all('onnxruntime')
 datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
 
-tmp_ret = collect_all('imagecodecs')
-datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
+# Solo los códecs de imagecodecs usados por AstroLoom (lz4 en buffer_cache) y tifffile/DNG
+_KEPT_IMAGECODECS_SUBMODULES = [
+    'imagecodecs',
+    'imagecodecs.imagecodecs',
+    'imagecodecs._imagecodecs',
+    'imagecodecs.typing',
+    'imagecodecs._shared',
+    'imagecodecs._shared_cython',
+    'imagecodecs._numpy',
+    'imagecodecs._imcd',
+    'imagecodecs._lz4',
+    'imagecodecs._zlib',
+    'imagecodecs._deflate',
+    'imagecodecs._zstd',
+    'imagecodecs._lzma',
+    'imagecodecs._jpeg',
+    'imagecodecs._ljpeg',
+    'imagecodecs._png',
+    'imagecodecs._webp',
+    'imagecodecs._ccitt',
+    'imagecodecs._jpeg2k',
+    'imagecodecs._lerc',
+    'imagecodecs._jpegxr',
+]
+datas += collect_data_files('imagecodecs')
+hiddenimports += _KEPT_IMAGECODECS_SUBMODULES
 
 tmp_ret = collect_all('rawpy')
 datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]

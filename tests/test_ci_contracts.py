@@ -162,6 +162,45 @@ def test_pyside6_filter_and_headless_opencv():
         assert not keep((must_drop, "", "BINARY")), f"Debe excluirse: {must_drop}"
 
 
+def test_imagecodecs_trimmed_and_roundtrips(tmp_path):
+    """Verifica el recorte de imagecodecs en Astroloom.spec y la lectura/escritura TIFF/LZ4."""
+    import imagecodecs
+    import tifffile
+
+    spec_src = open(os.path.join(REPO_ROOT, "Astroloom.spec"), encoding="utf-8").read()
+    spec_tree = ast.parse(spec_src, filename="Astroloom.spec")
+    kept = None
+    for node in spec_tree.body:
+        if (
+            isinstance(node, ast.Assign)
+            and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Name)
+            and node.targets[0].id == "_KEPT_IMAGECODECS_SUBMODULES"
+        ):
+            kept = set(ast.literal_eval(node.value))
+            break
+
+    assert kept is not None, "Falta _KEPT_IMAGECODECS_SUBMODULES en Astroloom.spec"
+    assert "collect_all('imagecodecs')" not in spec_src
+    for req in ("imagecodecs._lz4", "imagecodecs._zlib", "imagecodecs._deflate", "imagecodecs._imcd", "imagecodecs._zstd"):
+        assert req in kept
+    for bloat in ("imagecodecs._avif", "imagecodecs._jpegxl", "imagecodecs._tiff", "imagecodecs._jetraw", "imagecodecs._heif"):
+        assert bloat not in kept
+
+    # Roundtrip LZ4 (usado por core/buffer_cache.py) y TIFF comprimidos (zlib/deflate/lzw/zstd)
+    payload = np.arange(64 * 64, dtype=np.float32).reshape(64, 64)
+    encoded = imagecodecs.lz4_encode(memoryview(payload.view(np.uint8)), level=1)
+    decoded = np.empty_like(payload)
+    imagecodecs.lz4_decode(encoded, out=memoryview(decoded.view(np.uint8)))
+    assert np.array_equal(decoded, payload)
+
+    arr_u16 = (np.arange(32 * 32 * 3, dtype=np.uint16) * 19).reshape(32, 32, 3)
+    for comp in ("zlib", "lzw", "zstd"):
+        p = tmp_path / f"roundtrip_{comp}.tif"
+        tifffile.imwrite(str(p), arr_u16, compression=comp, photometric="rgb")
+        assert np.array_equal(tifffile.imread(str(p)), arr_u16)
+
+
 def test_i18n_locales_key_and_placeholder_parity():
     """Valida JSON, paridad de claves y placeholders {var} entre locales/es.json y locales/en.json."""
     locales_dir = os.path.join(REPO_ROOT, "locales")
