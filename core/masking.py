@@ -147,6 +147,13 @@ def refine_mask_guided(
     else:
         mask_final = mask_full
 
+    if has_gnd_scribble or base_mask is not None:
+        try:
+            from core.ai_horizon import _recover_fine_foliage
+            mask_final = _recover_fine_foliage(mask_final, gray)
+        except Exception:
+            pass
+
     # Desplazamiento opcional de frontera (Shift Edge)
     if shift_edge != 0:
         mask_final = shift_mask_edge(mask_final, shift_edge)

@@ -350,13 +350,11 @@ class StackingWorker(QThread):
                 mad_str = f"[{ref_stats['mad'][0]:.4f}, {ref_stats['mad'][1]:.4f}, {ref_stats['mad'][2]:.4f}]"
                 self.status_changed.emit(f"-> [FOTOMETRÍA] Base Linear Fit fijada: Mediana={med_str}, MAD={mad_str}")
 
-            # Para el apilado de cielo, excluir el suelo de la referencia (-1.0)
+            # Para el apilado de cielo, excluir el suelo de la referencia (-1.0).
+            # La referencia no sufre deformación cúbica, por lo que mantener (> 0.5) sin erosión
+            # garantiza al menos 1 muestra válida en todo el cielo y evita píxeles negros (cnt=0).
             if sky_mask is not None:
-                mask_bin = (sky_mask > 0.5).astype(np.uint8)
-                kernel_safe = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
-                safe_sky = cv2.erode(mask_bin, kernel_safe)
-                ref_sky_processed[safe_sky == 0] = -1.0
-                del mask_bin, safe_sky
+                ref_sky_processed[sky_mask <= 0.5] = -1.0
 
             if use_ram_buffer:
                 sky_frames_collection.append(ref_sky_processed)

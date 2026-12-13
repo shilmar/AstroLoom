@@ -247,7 +247,7 @@ def detect_sky_mask_ai(
     refined = fast_guided_filter(gray_guide, mask_coarse, radius=r_guide, eps=1e-3)
 
     # Recuperación adaptativa de ramas finas en resolución nativa
-    refined = _recover_fine_foliage(refined, gray_guide, max_reach=35)
+    refined = _recover_fine_foliage(refined, gray_guide)
 
     # Aplicar umbralización suave o binaria adaptativa centrada en threshold
     if threshold != 0.5:
@@ -257,33 +257,86 @@ def detect_sky_mask_ai(
     return refined.astype(np.float32)
 
 
-def _recover_fine_foliage(mask: np.ndarray, gray_guide: np.ndarray, max_reach: int = 35) -> np.ndarray:
+def _recover_fine_foliage(
+    mask: np.ndarray,
+    gray_guide: np.ndarray,
+    max_reach: Optional[int] = None,
+) -> np.ndarray:
     """
     Recupera con resolución nativa las ramas finas y follaje exterior que los modelos
     de red neuronal (downsampleados a 320x320) omiten por falta de resolución espacial.
+    Utiliza referencia local de cielo (resistente a gradientes de polución lumínica)
+    y conectividad 8-vecina anclada al suelo para evitar falsos positivos en ruido estelar.
     """
-    bin_gnd = (mask < 0.5).astype(np.uint8)
+    bin_gnd = (mask < 0.35).astype(np.uint8)
     if not np.any(bin_gnd):
+        bin_gnd = (mask < 0.5).astype(np.uint8)
+    if not np.any(bin_gnd) or np.all(bin_gnd):
         return mask
 
-    # Distancia desde el borde del suelo hacia el cielo
+    h, w = gray_guide.shape[:2]
+    reach = max(35, min(260, int(0.04 * max(h, w)))) if max_reach is None else max(1, int(max_reach))
+
+    # Distancia desde el suelo sólido hacia el cielo
     dist_to_gnd = cv2.distanceTransform(1 - bin_gnd, cv2.DIST_L2, 5)
-    fringe = (dist_to_gnd > 0) & (dist_to_gnd <= max_reach)
+    fringe = (dist_to_gnd > 0) & (dist_to_gnd <= reach)
     if not np.any(fringe):
         return mask
 
-    # Muestras representativas de cielo y suelo en la zona
-    sky_samples = gray_guide[dist_to_gnd > (max_reach + 10)]
-    sky_val = float(np.median(sky_samples)) if len(sky_samples) > 0 else 0.15
-    gnd_val = float(np.median(gray_guide[bin_gnd > 0])) if np.any(bin_gnd > 0) else 0.02
+    # Estimación local suave del brillo del cielo sin estrellas ni contaminación del suelo
+    if h >= 64 and w >= 64:
+        sh, sw = max(16, h // 8), max(16, w // 8)
+        g_small = cv2.resize(gray_guide, (sw, sh), interpolation=cv2.INTER_AREA)
+        g_nostars = cv2.morphologyEx(
+            g_small, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
+        )
+        m_small = cv2.resize(mask, (sw, sh), interpolation=cv2.INTER_AREA)
+        pure_sky_s = (m_small > 0.85).astype(np.float32)
+        if not np.any(pure_sky_s):
+            pure_sky_s = (m_small > 0.5).astype(np.float32)
 
-    # Umbral fotométrico de vegetación: hojas y ramas son oscuras frente al fondo estelar
-    foliage_thresh = gnd_val + (sky_val - gnd_val) * 0.42
-    is_branch = fringe & (gray_guide <= foliage_thresh)
+        sky_samples = gray_guide[dist_to_gnd > reach]
+        sky_fallback = float(np.median(sky_samples)) if len(sky_samples) > 0 else 0.15
+
+        if np.any(pure_sky_s):
+            sig = max(8.0, min(sh, sw) * 0.05)
+            num = cv2.GaussianBlur(g_nostars * pure_sky_s, (0, 0), sigmaX=sig, sigmaY=sig)
+            den = cv2.GaussianBlur(pure_sky_s, (0, 0), sigmaX=sig, sigmaY=sig)
+            local_sky_s = np.where(den > 1e-3, num / np.maximum(den, 1e-3), sky_fallback)
+            local_sky = cv2.resize(local_sky_s, (w, h), interpolation=cv2.INTER_LINEAR)
+        else:
+            local_sky = np.full((h, w), sky_fallback, dtype=np.float32)
+    else:
+        sky_samples = gray_guide[dist_to_gnd > reach]
+        sky_val = float(np.median(sky_samples)) if len(sky_samples) > 0 else 0.15
+        local_sky = np.full((h, w), sky_val, dtype=np.float32)
+
+    gnd_val = float(np.median(gray_guide[bin_gnd > 0]))
+    contrast = np.maximum(0.0, local_sky - gnd_val)
+    foliage_thresh = gnd_val + contrast * 0.72
+    cand = fringe & (contrast > 0.01) & (gray_guide <= foliage_thresh)
+
+    if not np.any(cand):
+        return mask
+
+    # Filtrar por conectividad con el suelo sólido (puenteando huecos de 1 px de antialiasing)
+    conn_src = cv2.morphologyEx(
+        ((bin_gnd > 0) | cand).astype(np.uint8),
+        cv2.MORPH_CLOSE,
+        np.ones((3, 3), np.uint8),
+    )
+    n_lbl, labels = cv2.connectedComponents(conn_src, connectivity=8)
+    gnd_labels = np.unique(labels[bin_gnd > 0])
+    lut = np.zeros(n_lbl, dtype=bool)
+    lut[gnd_labels[gnd_labels > 0]] = True
+    is_branch = lut[labels] & cand
 
     if np.any(is_branch):
-        branch_feather = cv2.GaussianBlur(is_branch.astype(np.float32), (5, 5), sigmaX=1.0)
-        return np.clip(np.minimum(mask, 1.0 - branch_feather), 0.0, 1.0).astype(np.float32)
+        branch_f32 = is_branch.astype(np.float32)
+        branch_soft = cv2.GaussianBlur(branch_f32, (3, 3), sigmaX=0.8)
+        # Mantener núcleo opaco de rama fina (0.0) con antialiasing suave de 1 px hacia fuera
+        branch_cover = np.maximum(branch_f32, branch_soft)
+        return np.clip(np.minimum(mask, 1.0 - branch_cover), 0.0, 1.0).astype(np.float32)
 
     return mask
 
@@ -331,7 +384,7 @@ def detect_sky_mask_algorithmic(
     # 3. Refinado con Filtro Guiado
     r_guide = max(5, int(feather_radius * 2))
     refined = fast_guided_filter(gray, coarse_sky, radius=r_guide, eps=1e-3)
-    refined = _recover_fine_foliage(refined, gray, max_reach=35)
+    refined = _recover_fine_foliage(refined, gray)
     return np.clip(refined, 0.0, 1.0).astype(np.float32)
 
 

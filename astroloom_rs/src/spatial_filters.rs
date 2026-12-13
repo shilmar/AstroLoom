@@ -370,46 +370,56 @@ fn compute_sky_ground_weights(
     let (h, w, _) = sky.dim();
     let total = h * w;
 
-    // 1. Estimate reference luminances
-    let mut sky_lum_samples = Vec::new();
+    // 1. Estimate reference luminances (local horizontal bins for sky to adapt to light pollution gradients)
+    const N_BINS: usize = 16;
+    let mut sky_bins: Vec<Vec<f32>> = (0..N_BINS).map(|_| Vec::new()).collect();
+    let mut sky_all = Vec::new();
     let mut gnd_lum_samples = Vec::new();
+    let w_safe = w.max(1);
 
     for y in 0..h {
         for x in 0..w {
             let m = unsafe { *mask.uget((y, x)) };
-            let r_s = unsafe { *sky.uget((y, x, 0)) };
-            let g_s = unsafe { *sky.uget((y, x, 1)) };
-            let b_s = unsafe { *sky.uget((y, x, 2)) };
-            let lum_s = 0.299 * r_s + 0.587 * g_s + 0.114 * b_s;
-
-            let r_g = unsafe { *gnd.uget((y, x, 0)) };
-            let g_g = unsafe { *gnd.uget((y, x, 1)) };
-            let b_g = unsafe { *gnd.uget((y, x, 2)) };
-            let lum_g = 0.299 * r_g + 0.587 * g_g + 0.114 * b_g;
-
             if m > 0.6 {
-                sky_lum_samples.push(lum_s);
+                let r_s = unsafe { *sky.uget((y, x, 0)) };
+                let g_s = unsafe { *sky.uget((y, x, 1)) };
+                let b_s = unsafe { *sky.uget((y, x, 2)) };
+                let lum_s = 0.299 * r_s + 0.587 * g_s + 0.114 * b_s;
+                let bin = (x * N_BINS / w_safe).min(N_BINS - 1);
+                sky_bins[bin].push(lum_s);
+                sky_all.push(lum_s);
             } else if m < 0.4 {
+                let r_g = unsafe { *gnd.uget((y, x, 0)) };
+                let g_g = unsafe { *gnd.uget((y, x, 1)) };
+                let b_g = unsafe { *gnd.uget((y, x, 2)) };
+                let lum_g = 0.299 * r_g + 0.587 * g_g + 0.114 * b_g;
                 gnd_lum_samples.push(lum_g);
             }
         }
     }
 
-    let sky_ref_val = if sky_lum_samples.is_empty() {
+    let sky_ref_global = if sky_all.is_empty() {
         0.15f32
     } else {
-        median_f32_slice(&mut sky_lum_samples)
+        median_f32_slice(&mut sky_all)
     };
+    let mut sky_ref_bins = [sky_ref_global; N_BINS];
+    for b in 0..N_BINS {
+        if !sky_bins[b].is_empty() {
+            sky_ref_bins[b] = median_f32_slice(&mut sky_bins[b]);
+        }
+    }
     let gnd_ref_val = if gnd_lum_samples.is_empty() {
         0.02f32
     } else {
         median_f32_slice(&mut gnd_lum_samples)
     };
-    drop(sky_lum_samples);
+    drop(sky_bins);
+    drop(sky_all);
     drop(gnd_lum_samples);
 
     let sens = tree_sensitivity.clamp(0.1, 1.0);
-    let thresh = gnd_ref_val + (sky_ref_val - gnd_ref_val) * (0.20 + 0.30 * sens);
+    let blend_ratio = 0.20 + 0.30 * sens;
     let rad = boundary_radius.max(4.0);
 
     let mut w_smooth = vec![0.0f32; total];
@@ -436,6 +446,8 @@ fn compute_sky_ground_weights(
                 let b_g = unsafe { *gnd.uget((y, x, 2)) };
                 let lum_g = 0.299 * r_g + 0.587 * g_g + 0.114 * b_g;
 
+                let bin = (x * N_BINS / w_safe).min(N_BINS - 1);
+                let thresh = gnd_ref_val + (sky_ref_bins[bin] - gnd_ref_val) * blend_ratio;
                 if lum_g < thresh && lum_g < (lum_s - 0.005) {
                     dark_branch[idx] = 1.0;
                     has_branch = true;
@@ -445,10 +457,50 @@ fn compute_sky_ground_weights(
     }
 
     if has_branch {
-        let branch_smooth = gaussian_blur_5x5(&dark_branch, h, w);
+        // Suppress isolated 1-pixel noise speckles not touching horizon or another branch pixel
+        let mut dark_clean = vec![0.0f32; total];
+        let mut has_clean = false;
+        for y in 0..h {
+            for x in 0..w {
+                let idx = y * w + x;
+                if dark_branch[idx] <= 0.5 {
+                    continue;
+                }
+                let s_val = unsafe { *sdf.uget((y, x)) };
+                if s_val <= 1.5 {
+                    dark_clean[idx] = 1.0;
+                    has_clean = true;
+                    continue;
+                }
+                let y0 = y.saturating_sub(1);
+                let y1 = (y + 1).min(h - 1);
+                let x0 = x.saturating_sub(1);
+                let x1 = (x + 1).min(w - 1);
+                let mut has_nbr = false;
+                'nbr_loop: for ny in y0..=y1 {
+                    for nx in x0..=x1 {
+                        if (ny != y || nx != x) && dark_branch[ny * w + nx] > 0.5 {
+                            has_nbr = true;
+                            break 'nbr_loop;
+                        }
+                    }
+                }
+                if has_nbr {
+                    dark_clean[idx] = 1.0;
+                    has_clean = true;
+                }
+            }
+        }
         drop(dark_branch);
-        for i in 0..total {
-            w_smooth[i] = w_smooth[i].min(1.0 - branch_smooth[i]);
+        if has_clean {
+            let branch_smooth = gaussian_blur_5x5(&dark_clean, h, w);
+            for i in 0..total {
+                let branch_cover = dark_clean[i].max(branch_smooth[i]);
+                w_smooth[i] = w_smooth[i].min(1.0 - branch_cover);
+            }
+            drop(dark_clean);
+        } else {
+            drop(dark_clean);
         }
     }
 

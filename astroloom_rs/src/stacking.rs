@@ -84,18 +84,42 @@ pub fn kappa_sigma_kernel<'py>(
                     return;
                 }
 
-                let valid_v = &mut v_buf[..cnt_val];
-                let med = compute_median_in_place(valid_v);
+                let mut cur_cnt = cnt_val;
+                let mut med = 0.0f32;
+                let mut low = f32::NEG_INFINITY;
+                let mut high = f32::INFINITY;
 
-                let valid_d = &mut d_buf[..cnt_val];
-                for i in 0..cnt_val {
-                    valid_d[i] = (valid_v[i] - med).abs();
+                for iter in 0..3 {
+                    let valid_v = &mut v_buf[..cur_cnt];
+                    med = compute_median_in_place(valid_v);
+
+                    let valid_d = &mut d_buf[..cur_cnt];
+                    for i in 0..cur_cnt {
+                        valid_d[i] = (valid_v[i] - med).abs();
+                    }
+
+                    let mad = compute_median_in_place(valid_d);
+                    let sigma = 1.4826 * mad + 1e-6;
+                    low = med - kappa * sigma;
+                    high = med + kappa * sigma;
+
+                    if iter < 2 && cur_cnt >= 5 {
+                        let mut next_cnt = 0usize;
+                        for i in 0..cur_cnt {
+                            let val = v_buf[i];
+                            if val >= low && val <= high {
+                                v_buf[next_cnt] = val;
+                                next_cnt += 1;
+                            }
+                        }
+                        if next_cnt == cur_cnt || next_cnt < 3 {
+                            break;
+                        }
+                        cur_cnt = next_cnt;
+                    } else {
+                        break;
+                    }
                 }
-
-                let mad = compute_median_in_place(valid_d);
-                let sigma = 1.4826 * mad + 1e-6;
-                let low = med - kappa * sigma;
-                let high = med + kappa * sigma;
 
                 let mut s = 0.0f32;
                 let mut w_sum = 0.0f32;

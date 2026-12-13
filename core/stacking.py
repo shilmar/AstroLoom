@@ -601,9 +601,10 @@ def preprocess_subframe_lp(
         for ch in range(c):
             ch_data = small_img[..., ch].copy()
             # Si hay suelo, rellenar el suelo con la mediana del cielo para que no arrastre a la baja el fondo del cielo cerca del horizonte
-            if sm_mask is not None and np.any(sm_mask <= 0.5) and np.any(sm_mask > 0.5):
-                sky_val = float(np.median(ch_data[sm_mask > 0.5]))
-                ch_data[sm_mask <= 0.5] = sky_val
+            sky_sel = (sm_mask > 0.75) if (sm_mask is not None and np.any(sm_mask > 0.75)) else (sm_mask > 0.5 if sm_mask is not None else None)
+            if sm_mask is not None and sky_sel is not None and np.any(~sky_sel) and np.any(sky_sel):
+                sky_val = float(np.median(ch_data[sky_sel]))
+                ch_data[~sky_sel] = sky_val
             opened = cv2.morphologyEx(ch_data, cv2.MORPH_OPEN, k_open)
             del ch_data
             sigma = max(5.0, min(sh, sw) / 10.0)
@@ -1018,7 +1019,25 @@ def align_single_light_task(args: tuple) -> dict:
             res["fit_scale"] = fit_info["scale"]
             res["fit_offset"] = fit_info["offset"]
 
-        # 3. Warp optico exacto del frame de cielo procesado (TPS Lanczos4 o Homografia Cubica)
+        # 3. Pre-neutralizar suelo en la copia de cielo antes del warp para eliminar ringing oscuro de Lanczos4/Cubica
+        safe_sky = None
+        if sky_mask is not None:
+            mask_bin = (sky_mask > 0.75).astype(np.uint8)
+            if not np.any(mask_bin):
+                mask_bin = (sky_mask > 0.5).astype(np.uint8)
+            kernel_safe = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
+            safe_sky = cv2.erode(mask_bin, kernel_safe)
+            if not np.any(safe_sky):
+                safe_sky = mask_bin
+            del mask_bin
+            if np.any(safe_sky == 0):
+                sub_f = calibrated_processed[::8, ::8]
+                sub_s = safe_sky[::8, ::8] > 0
+                sky_fill = np.median(sub_f[sub_s], axis=0).astype(np.float32) if np.any(sub_s) else np.median(sub_f, axis=(0, 1)).astype(np.float32)
+                calibrated_processed[safe_sky == 0] = sky_fill
+                del sub_f, sub_s
+
+        # Warp optico exacto del frame de cielo procesado (TPS Lanczos4 o Homografia Cubica)
         if tps_maps is not None:
             warped = cv2.remap(
                 calibrated_processed, tps_maps[0], tps_maps[1],
@@ -1036,10 +1055,7 @@ def align_single_light_task(args: tuple) -> dict:
         del calibrated_processed, calibrated_frame
 
         # 4. Excluir el suelo desplazado para que NUNCA contamine el cielo apilado
-        if sky_mask is not None:
-            mask_bin = (sky_mask > 0.5).astype(np.uint8)
-            kernel_safe = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
-            safe_sky = cv2.erode(mask_bin, kernel_safe)
+        if safe_sky is not None:
             if tps_maps is not None:
                 warped_mask = cv2.remap(
                     safe_sky, tps_maps[0], tps_maps[1],
@@ -1055,7 +1071,7 @@ def align_single_light_task(args: tuple) -> dict:
                     borderValue=0
                 )
             warped[warped_mask == 0] = -1.0
-            del warped_mask, safe_sky, mask_bin
+            del warped_mask, safe_sky
         del sky_mask
 
         if use_ram_buffer:
@@ -1173,10 +1189,12 @@ def _process_single_chunk_cpu(args):
     if chunk_result is None:
         chunk_result = np.empty((actual_rows, w, c), dtype=np.float32)
         for ch in range(c):
-                channel_data = sub_stack[:, :, :, ch].reshape((n_frames, -1))
-                valid_mask = channel_data > -0.5
-                ch_masked = np.where(valid_mask, channel_data, np.nan)
-                
+            channel_data = sub_stack[:, :, :, ch].reshape((n_frames, -1))
+            valid_mask = channel_data > -0.5
+            cur_mask = valid_mask.copy()
+
+            for _it in range(3):
+                ch_masked = np.where(cur_mask, channel_data, np.nan)
                 med = np.nanmedian(ch_masked, axis=0)
                 abs_diff = np.abs(ch_masked - med)
                 mad = np.nanmedian(abs_diff, axis=0)
@@ -1186,19 +1204,29 @@ def _process_single_chunk_cpu(args):
                 high = med + kappa * sigma
 
                 in_range = valid_mask & (channel_data >= low) & (channel_data <= high)
-                w_mat = weights.reshape((n_frames, 1))
-                weighted_vals = np.where(in_range, channel_data * w_mat, 0.0)
-                sums = np.sum(weighted_vals, axis=0)
-                w_sums = np.sum(np.where(in_range, w_mat, 0.0), axis=0)
+                if _it < 2 and n_frames >= 5:
+                    cnt_cur = np.sum(cur_mask, axis=0)
+                    cnt_next = np.sum(in_range, axis=0)
+                    can_refine = (cnt_cur >= 5) & (cnt_next >= 3) & (cnt_next < cnt_cur)
+                    if not np.any(can_refine):
+                        break
+                    cur_mask = np.where(can_refine[np.newaxis, :], in_range, cur_mask)
+                else:
+                    break
 
-                fallback = w_sums == 0
-                w_sums[fallback] = 1.0
-                res = sums / w_sums
-                
-                med_fallback = np.nan_to_num(med, nan=0.0)
-                res[fallback] = med_fallback[fallback]
+            w_mat = weights.reshape((n_frames, 1))
+            weighted_vals = np.where(in_range, channel_data * w_mat, 0.0)
+            sums = np.sum(weighted_vals, axis=0)
+            w_sums = np.sum(np.where(in_range, w_mat, 0.0), axis=0)
 
-                chunk_result[:, :, ch] = res.reshape((actual_rows, w))
+            fallback = w_sums == 0
+            w_sums[fallback] = 1.0
+            res = sums / w_sums
+
+            med_fallback = np.nan_to_num(med, nan=0.0)
+            res[fallback] = med_fallback[fallback]
+
+            chunk_result[:, :, ch] = res.reshape((actual_rows, w))
 
     del sub_stack
     return y_start, y_end, chunk_result
@@ -1339,19 +1367,35 @@ def compose_sky_ground_with_anti_ghosting(
         lum_sky = cv2.cvtColor(sky_stacked, cv2.COLOR_RGB2GRAY) if sky_stacked.ndim == 3 else sky_stacked
         lum_gnd = cv2.cvtColor(ground_layer, cv2.COLOR_RGB2GRAY) if ground_layer.ndim == 3 else ground_layer
 
-        sky_ref_val = float(np.median(lum_sky[raw_mask > 0.6])) if np.any(raw_mask > 0.6) else 0.15
+        sky_ref_global = float(np.median(lum_sky[raw_mask > 0.6])) if np.any(raw_mask > 0.6) else 0.15
         gnd_ref_val = float(np.median(lum_gnd[raw_mask < 0.4])) if np.any(raw_mask < 0.4) else 0.02
 
-        # Una rama fina en ground_layer es fotométricamente similar al suelo y mucho más oscura que el cielo
+        n_bins = 16
+        bin_w = max(1, (w + n_bins - 1) // n_bins)
+        sky_ref_map = np.empty(w, dtype=np.float32)
+        for b in range(n_bins):
+            x0, x1 = b * bin_w, min(w, (b + 1) * bin_w)
+            if x0 >= x1:
+                continue
+            col_sky = lum_sky[:, x0:x1][raw_mask[:, x0:x1] > 0.6]
+            sky_ref_map[x0:x1] = float(np.median(col_sky)) if len(col_sky) > 0 else sky_ref_global
+
+        # Una rama fina en ground_layer es fotométricamente similar al suelo y mucho más oscura que el cielo local
         sens = float(np.clip(tree_sensitivity, 0.1, 1.0))
-        thresh = gnd_ref_val + (sky_ref_val - gnd_ref_val) * (0.20 + 0.30 * sens)
+        thresh = gnd_ref_val + (sky_ref_map[np.newaxis, :] - gnd_ref_val) * (0.20 + 0.30 * sens)
         dark_branch_mask = in_safety_band & (lum_gnd < thresh) & (lum_gnd < (lum_sky - 0.005))
 
         if np.any(dark_branch_mask):
-            branch_f32 = dark_branch_mask.astype(np.float32)
-            branch_smooth = cv2.GaussianBlur(branch_f32, (5, 5), sigmaX=1.0)
-            # Imponer prioridad absoluta y opaca a la rama inmóvil del suelo sobre el cielo en movimiento
-            w_smooth = np.minimum(w_smooth, 1.0 - branch_smooth)
+            # Suprimir píxeles de ruido aislados de 1 px que no tocan el horizonte ni otro píxel de rama
+            db_u8 = dark_branch_mask.astype(np.uint8)
+            # Contar vecinos reales con boxFilter suma-3x3 (centro incluido >= 2) o adyacente al suelo (sdf <= 1.5)
+            nbr_sum = cv2.boxFilter(db_u8, ddepth=cv2.CV_16U, ksize=(3, 3), normalize=False)
+            dark_branch_clean = dark_branch_mask & ((nbr_sum >= 2) | (sdf <= 1.5))
+            if np.any(dark_branch_clean):
+                branch_f32 = dark_branch_clean.astype(np.float32)
+                branch_smooth = cv2.GaussianBlur(branch_f32, (5, 5), sigmaX=1.0)
+                branch_cover = np.maximum(branch_f32, branch_smooth)
+                w_smooth = np.minimum(w_smooth, 1.0 - branch_cover)
 
     mask_3d = np.clip(w_smooth, 0.0, 1.0)[..., np.newaxis]
     composite = (sky_stacked * mask_3d) + (ground_layer * (1.0 - mask_3d))
