@@ -95,9 +95,16 @@ A partir de las versiones **v0.14.0** a **v0.22.1**, AstroLoom incorpora un moto
 ### 🖥️ Cabecera de Telemetría Superior y Espacio Útil (v0.16.0 / v0.22.1)
 Para maximizar el área de trabajo vertical dedicada al lienzo de revelado y apilado, se ha suprimido la barra de estado inferior (*status bar*), reubicando toda la información de diagnóstico y monitorización en la esquina superior derecha de la barra de pestañas:
 * **Insignia del Motor:** Identifica en todo momento la versión activa de la suite (`● AstroLoom Engine v0.22.1`).
+* **Píldora Discreta de Actualización:** Tras el arranque consulta en segundo plano (como máximo una vez cada 24 h y respetando el proxy configurado) si existe una versión más reciente publicada en GitHub Releases. Si no hay conexión falla en silencio; si hay nueva versión aparece junto a la insignia (`Nuevo vX.Y.Z`) y al pulsarla abre la página de descarga en el navegador.
 * **Píldora de Alerta Fallback GPU $\rightarrow$ CPU:** Si tu tarjeta gráfica se satura de memoria (VRAM) durante la ejecución de StarNet++ o AI Denoise, se enciende una píldora ámbar (`⚠️ Fallback CPU (VRAM)`) indicando que el proceso continuó en CPU de forma segura. Puedes pinchar en ella para ocultarla.
 * **Monitor de RAM en Tiempo Real:** Muestra el porcentaje y los gigabytes de memoria en uso del sistema operativo (`RAM: XX% (used / total GB)`), actualizado mediante telemetría cada 2.5 segundos.
 * **Botón de Registro de Actividad:** Abre una ventana flotante con el histórico cronológico de operaciones, advertencias, tiempos de ejecución y telemetría de depuración.
+
+### 🧳 Modo Portable, Idioma (ES/EN) y Modo Offline (`9. Configuración`)
+* **Ejecución Portable Autocontenida (`portable.flag`):** La edición portable guarda `config.json`, `logs/`, `models/`, `lens_profiles/`, `presets/` y rutas relativas de sesiones dentro de la propia carpeta de la aplicación. También puedes abrir imágenes o proyectos `.devloom`/`.stackloom` directamente pasando su ruta por línea de comandos o mediante *«Abrir con...»* en el sistema operativo.
+* **Migración y Presets hacia Portable:** Desde `9. Configuración` dispones de **Importar ajustes y modelos de versión anterior...** (para traer `config.json`, modelos IA, perfiles de lente y presets de una carpeta previa) y **Enviar presets al portable...** (para copiar tus presets `.json` del Revelador a otra instalación o USB portable).
+* **Proxy y Preparación Offline:** Puedes indicar un **Proxy de descargas (opcional)** (`http://usuario:clave@host:puerto` o `http://host:puerto`) aplicado a todas las descargas online. Con **Descargar StarNet v2** instalas automáticamente el modelo neuronal de separación estelar (~131 MB), y con **Preparar modo offline (Descargar pendientes)** descargas de una sola vez modelos ONNX, catálogos astrométricos y la base Lensfun que falten.
+* **Cambio de Idioma en Vivo:** Permite alternar al instante entre **Español** e **English** en toda la suite sin reiniciar.
 
 ---
 
@@ -112,7 +119,8 @@ AstroLoom opera internamente en **precisión de coma flotante de 32 bits** sin p
 | **5. Startrails** | Genera trazas circulares continuas o con efecto cometa eliminando aviones y satélites. |
 | **6. Lluvias de Meteoros** | Detecta bólidos en cientos de tomas, los reproyecta al radiante celeste compensando la rotación terrestre y los compone con flujo neto. |
 | **7. Panorámicas** | Une mosaicos multi-panel horizontal y vertical con compensación de estrellas y terreno. |
-| **8. Configuración** | Preferencias de aceleración por GPU, rutas de StarNet++ e idioma. |
+| **8. Visor** | Visor rápido multi-formato y `.devloom`, tabla filtrable de metadatos, estirado STF en GPU y comparador A/B sincronizado. |
+| **9. Configuración** | Idioma (ES/EN), rutas portables/migración, aceleración GPU, proxy de descargas, modelos IA y modo offline. |
 
 ---
 
@@ -172,8 +180,8 @@ El apilador combina múltiples tomas cortas para emular una única exposición u
   * Además, al finalizar el análisis, el registro del sistema ofrece un informe global determinando si la sesión sufre de **Curvatura de Campo** (necesidad de corregir backfocus con el aplanador) o de **Inclinación de Sensor / Tilt Mecánico** (holguras en el enfocador o anillo adaptador).
 * **Normalización Fotométrica Previa (Linear Fit):**
   * Ajuste lineal por canal ($I'_k = a_k \cdot I_k + b_k$) antes del rechazo Kappa-Sigma. Iguala la dispersión y el pedestal del fondo de cada toma respecto a la referencia, neutralizando gradientes dinámicos, nubes tenues pasajeras o cambios en la transparencia atmosférica.
-* **Integración Kappa-Sigma Adaptativa Ponderada (Motor Rust en Caché L1):**
-  * Ponderación matemática ejecutada en paralelo sobre la memoria caché L1/L2 de la CPU mediante kernels nativos en Rust (`kappa_sigma_kernel` con Quickselect $O(N)$), donde cada toma aporta al apilado en proporción inversa a su FWHM ($1 / \text{FWHM}^2$), maximizando la nitidez estelar y la relación señal/ruido (SNR) final sin degradar zonas afectadas por viento o peor seeing.
+* **Integración Kappa-Sigma Iterativa Ponderada (Motor Rust en Caché L1):**
+  * Ponderación y rechazo iterativo (hasta 3 pasadas de recorte MAD) ejecutados en paralelo sobre la memoria caché L1/L2 de la CPU mediante kernels nativos en Rust (`kappa_sigma_kernel` con Quickselect $O(N)$), donde cada toma aporta al apilado según su puntuación de calidad estelar y se eliminan automáticamente estelas, satélites o intrusiones de ramas en movimiento; en trípode fijo con máscara, el suelo se excluye mediante una envolvente cerrada y el gradiente 2D del cielo se nivela antes de deformar las tomas móviles para evitar halos, bandas o líneas de desplazamiento en el horizonte.
 * **Modos de Integración de Suelo Terrestre:**
   * **Toma de Referencia:** Conserva el paisaje estático nítido de la toma maestra seleccionada.
   * **Min-Stack (Anti-ghosting / Vegetación):** Fusión por percentil mínimo ($P_{10}$) diseñada para eliminar ramas batientes, hierba mecida por el viento, vehículos o personas en movimiento en el horizonte.
@@ -181,11 +189,11 @@ El apilador combina múltiples tomas cortas para emular una única exposición u
 * **Rechazo de Artefactos (Sigma-Clipping / MAD):**
   * Elimina automáticamente las rayas dejadas por satélites (Starlink), estrellas fugaces y aviones que crucen por el encuadre.
 * **Detección de Horizonte por IA y Creación/Edición de Máscaras:**
-  * **Auto-Detectar Suelo (IA 1-Click):** Segmenta automáticamente cielo y tierra con inferencia neuronal y refinamiento subpíxel por Filtro Guiado, incluyendo recuperación fotométrica adaptativa de ramas finas y follaje a resolución nativa.
+  * **Auto-Detectar Suelo (IA 1-Click):** Segmenta automáticamente cielo y tierra con inferencia neuronal y refinamiento subpíxel por Filtro Guiado, incorporando recuperación bidireccional a resolución nativa tanto de ramas finas conectadas al suelo como de valles o bolsones de cielo atrapados en el borde, adaptada a gradientes locales de polución lumínica.
   * **Pintar en Máscara:** Aplica al instante los trazos verde (cielo) o rojo (suelo) directamente sobre la máscara activa con centro sólido y borde suavizado local, ideal para retoques manuales inmediatos sin esperar ningún cálculo.
-  * **Refinar con GrabCut:** Algoritmo de refinado matemático asistido por trazos. Permite aportar trazos de ambos colores o, si ya cuentas con una máscara base (ej. generada por IA), introducir únicamente trazos verdes o rojos para corregir zonas locales concretas.
+  * **Refinar con GrabCut:** Algoritmo de refinado matemático asistido por trazos con recuperación automática de ramas conectadas. Permite aportar trazos de ambos colores o, si ya cuentas con una máscara base (ej. generada por IA), introducir únicamente trazos verdes o rojos para corregir zonas locales concretas.
   * **Expandir Suelo (+2px) / Contraer (-2px):** Dilatación y contracción morfológica perimétrica en un solo clic para asegurar que ramas finas queden cubiertas o para recortar transiciones no deseadas.
-  * **Fusión Anti-Ghosting Continua (SDF):** Emplea campos de distancia con signo (*Signed Distance Function*) para generar una transición óptica suave de 2.5 px de radio (5 px en total) sin bandas translúcidas difusas. Protege de forma prioritaria las estructuras oscuras del suelo contra el cielo estrellado en movimiento, erradicando ramas fantasma y sangrado estelar en árboles y horizontes complejos.
+  * **Fusión Anti-Ghosting Continua (SDF):** Emplea campos de distancia con signo (*Signed Distance Function*) y *matting* guiado por luminancia local por franjas horizontales para generar una transición óptica limpia de 2.5 px de radio sin halos claros alrededor de las hojas ni ramas lavadas, protegiendo de forma opaca el núcleo de la vegetación y suprimiendo motas aisladas de 1 px.
 * **Botón "Revelar en Editor ➔":** Una vez terminado el apilado estático, transfiere la imagen de 32 bits directamente a la mesa de revelado.
 
 ### Cómo añadir y usar perfiles de lente (`.lcp`)

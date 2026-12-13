@@ -120,7 +120,7 @@ def test_nightscape_with_dark_ground():
     for c in range(3):
         assert math.isnan(diag["grid_fwhm"][2][c]), f"Expected NaN at [2][{c}], got {diag['grid_fwhm'][2][c]}"
     # Should evaluate as OK for the visible sky without raising exceptions
-    assert diag["defect_type"] in ("OK", "INSUFFICIENT_DATA")
+    assert diag["defect_type"] == "OK", f"Expected OK, got {diag['defect_type']}"
     print("[PASS] Test 4: Nightscape with dark ground evaluated safely with NaNs in ground cells.")
 
 
@@ -182,22 +182,30 @@ def test_session_level_diagnostics():
 
 
 def test_backward_compatibility():
-    """Verify that extract_star_metrics supports both 6-tuple and 7-tuple unpacking."""
-    h, w = 400, 400
+    """Verify that extract_star_metrics supports both 6-tuple and 7-tuple unpacking with real 3x3 data."""
+    h, w = 450, 450
     img = np.full((h, w), 0.05, dtype=np.float32)
-    # Add a synthetic star in center
-    img[195:206, 195:206] += 0.8
+    yy, xx = np.ogrid[:h, :w]
+    # Add 2 stars in each of the 3x3 cells (18 stars total) with Gaussian profiles
+    for r in range(3):
+        for c in range(3):
+            for k in range(2):
+                cy = r * 150 + 45 + k * 55
+                cx = c * 150 + 45 + k * 55
+                img += 0.8 * np.exp(-((yy - cy) ** 2 + (xx - cx) ** 2) / (2.0 * 1.6 ** 2)).astype(np.float32)
 
     # 1. Unpacking 6 items (legacy signature)
-    ret6 = extract_star_metrics(img, max_stars_to_profile=10, return_optical_grid=False)
+    ret6 = extract_star_metrics(img, max_stars_to_profile=30, return_optical_grid=False)
     assert len(ret6) == 6, f"Expected 6 items, got {len(ret6)}"
     fwhm, ecc, stars, bg_noise, c_ecc, cor_ecc = ret6
+    assert stars >= 12
 
     # 2. Unpacking 7 items (extended signature)
-    ret7 = extract_star_metrics(img, max_stars_to_profile=10, return_optical_grid=True)
+    ret7 = extract_star_metrics(img, max_stars_to_profile=30, return_optical_grid=True)
     assert len(ret7) == 7, f"Expected 7 items, got {len(ret7)}"
     fwhm, ecc, stars, bg_noise, c_ecc, cor_ecc, opt_diag = ret7
     assert isinstance(opt_diag, dict)
+    assert opt_diag.get("defect_type") == "OK"
     print("[PASS] Test 6: extract_star_metrics backward compatibility verified successfully.")
 
 

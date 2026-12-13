@@ -67,6 +67,15 @@ def test_developer_preset_serialization():
     assert p2.requires_sky_mask is True
     assert p2.requires_starnet is False
 
+    # JSON con null explícito debe usar la inferencia automática en lugar de bool(None)==False
+    null_data = dict(data)
+    null_data["requires_sky_mask"] = None
+    null_data["requires_starnet"] = None
+    null_data["params"] = {"gnd_ev_val": 120, "stars_val": 60}
+    p3 = DeveloperPreset.from_dict(null_data)
+    assert p3.requires_sky_mask is True
+    assert p3.requires_starnet is True
+
 
 def test_developer_preset_backward_compatibility():
     """Verifica que presets antiguos (v1.0 sin requires_sky_mask) infieran sus requisitos."""
@@ -268,150 +277,161 @@ def test_preset_thumbnail_fast_pipeline():
 # 6. TEST: WIDGETS VISUALES (PresetCardWidget y PresetManagerDialog)
 # ==============================================================================
 
-def test_preset_widgets_instantiation():
-    """Verifica la instanciación de los componentes de interfaz gráfica sin errores."""
-    try:
-        from PySide6.QtWidgets import QApplication
-        from gui.dialog_presets import PresetCardWidget, PresetManagerDialog, numpy_to_qpixmap
-    except ImportError:
-        pytest.skip("PySide6 no disponible en este entorno.")
+def test_preset_widgets_instantiation(qapp):
+    """Verifica PresetCardWidget, PresetManagerDialog y filtrado por texto."""
+    from gui.dialog_presets import PresetCardWidget, PresetManagerDialog, numpy_to_qpixmap
+    from tests.conftest import close_widget
 
-    app = QApplication.instance() or QApplication([])
-
-    # Test numpy_to_qpixmap
     arr = np.random.uniform(0, 1, (115, 216, 3)).astype(np.float32)
     pix = numpy_to_qpixmap(arr, 216, 115)
     assert not pix.isNull()
     assert pix.width() == 216
     assert pix.height() == 115
 
-    # Test PresetCardWidget
     p = get_builtin_presets()[0]
     card = PresetCardWidget(p, thumb_pixmap=pix)
-    assert card.preset.id == p.id
-    card.set_selected(True)
-    assert card._is_selected is True
+    try:
+        assert card.preset.id == p.id
+        card.set_selected(True)
+        assert card._is_selected is True
+    finally:
+        close_widget(card, qapp)
 
-    # Test PresetManagerDialog
     dlg = PresetManagerDialog(current_params=DEFAULT_NEUTRAL_PARAMS)
-    assert dlg.all_presets is not None
-    assert len(dlg.card_widgets) >= 8
-    assert dlg.slider_intensity.value() == 100
-    dlg.close()
+    try:
+        assert len(dlg.card_widgets) >= 8
+        assert dlg.slider_intensity.value() == 100
+        dlg.txt_filter.setText("Vía Láctea")
+        visible = [c for c in dlg.card_widgets if not c.isHidden()]
+        assert len(visible) >= 1
+        for c in visible:
+            assert "vía láctea" in c.preset.name.lower() or "vía láctea" in c.preset.description.lower()
+    finally:
+        close_widget(dlg, qapp)
 
 
-def test_preset_atomic_undo_redo():
+def test_preset_manager_dialog_thumbnails_use_developer_stretch(qapp):
+    """Verifica que PresetManagerDialog respeta bp_val/mtf_val de DeveloperTab al generar miniaturas."""
+    from gui.dialog_presets import PresetManagerDialog, create_fallback_thumbnail
+    from gui.tab_developer import DeveloperTab
+    from tests.conftest import close_widget
+
+    tab = DeveloperTab()
+    try:
+        yy, xx = np.mgrid[:64, :64].astype(np.float32)
+        base = np.full((64, 64, 3), 0.02, dtype=np.float32)
+        base[..., 0] += 0.15 * np.exp(-(((xx - 32) ** 2 + (yy - 32) ** 2) / 120.0))
+        tab.image_32bit = base
+        tab.preview_proxy = base
+
+        tab.panel_stretch.set_state({"stretch_mode": "mtf", "bp_val": 0.02, "mtf_val": 0.18})
+        dlg_manual = PresetManagerDialog(tab._capture_state(), parent=tab)
+        try:
+            assert dlg_manual.thumb_bp == pytest.approx(0.02, abs=1e-5)
+            assert dlg_manual.thumb_mtf == pytest.approx(0.18, abs=1e-5)
+
+            preset = get_builtin_presets()[0]
+            pix = dlg_manual._generate_thumbnail_for_preset(preset)
+            fallback = create_fallback_thumbnail(216, 115, preset.name)
+            assert not pix.isNull()
+            assert pix.toImage() != fallback.toImage()
+        finally:
+            close_widget(dlg_manual, qapp)
+
+        tab.panel_stretch.set_state({"stretch_mode": "mtf", "bp_val": 0.0, "mtf_val": 0.5})
+        dlg_linear = PresetManagerDialog(tab._capture_state(), parent=tab)
+        try:
+            assert dlg_linear.thumb_mtf < 0.49
+        finally:
+            close_widget(dlg_linear, qapp)
+    finally:
+        close_widget(tab, qapp)
+
+
+def test_preset_atomic_undo_redo(qapp):
     """Verifica que la aplicación de un preset genere una sola entrada atómica en el historial de deshacer."""
-    try:
-        from PySide6.QtWidgets import QApplication
-        from gui.tab_developer import DeveloperTab
-    except ImportError:
-        pytest.skip("PySide6 no disponible en este entorno.")
-
-    app = QApplication.instance() or QApplication([])
+    from gui.tab_developer import DeveloperTab
+    from tests.conftest import close_widget
 
     tab = DeveloperTab()
-    dummy_img = np.full((100, 100, 3), 0.1, dtype=np.float32)
-    tab.image_32bit = dummy_img
-    tab.preview_proxy = dummy_img.copy()
-    tab._last_committed_state = tab._capture_state()
-    tab.undo_stack.clear()
-    tab.redo_stack.clear()
+    try:
+        dummy_img = np.full((100, 100, 3), 0.1, dtype=np.float32)
+        tab.image_32bit = dummy_img
+        tab.preview_proxy = dummy_img.copy()
+        tab._last_committed_state = tab._capture_state()
+        tab.undo_stack.clear()
+        tab.redo_stack.clear()
 
-    initial_sat = tab._capture_state().get("sat_sky_val", 100)
+        initial_sat = tab._capture_state().get("sat_sky_val", 100)
+        presets = get_builtin_presets()
+        preset_to_apply = presets[1]
 
-    presets = get_builtin_presets()
-    preset_to_apply = presets[1]
+        tab.apply_preset(preset_to_apply, intensity_pct=100.0, auto_horizon=False)
+        assert len(tab.undo_stack) == 1
+        assert tab.undo_stack[-1].get("type") == "preset"
+        assert len(tab.redo_stack) == 0
 
-    tab.apply_preset(preset_to_apply, intensity_pct=100.0, auto_horizon=False)
+        tab.undo()
+        assert len(tab.undo_stack) == 0
+        assert len(tab.redo_stack) == 1
+        assert tab._capture_state().get("sat_sky_val") == initial_sat
 
-    assert len(tab.undo_stack) == 1, f"Se esperaba 1 acción en undo_stack, pero hay {len(tab.undo_stack)}"
-    assert tab.undo_stack[-1].get("type") == "preset"
-    assert len(tab.redo_stack) == 0
-
-    tab.undo()
-    assert len(tab.undo_stack) == 0
-    assert len(tab.redo_stack) == 1
-    assert tab.redo_stack[-1].get("type") == "preset"
-    undone_state = tab._capture_state()
-    assert undone_state.get("sat_sky_val") == initial_sat
-
-    tab.redo()
-    assert len(tab.undo_stack) == 1
-    assert len(tab.redo_stack) == 0
-    redone_state = tab._capture_state()
-    assert redone_state.get("sat_sky_val") == preset_to_apply.params.get("sat_sky_val", initial_sat)
-
-    tab.close()
+        tab.redo()
+        assert len(tab.undo_stack) == 1
+        assert len(tab.redo_stack) == 0
+        assert tab._capture_state().get("sat_sky_val") == preset_to_apply.params.get("sat_sky_val", initial_sat)
+    finally:
+        close_widget(tab, qapp)
 
 
-def test_preset_dialog_preview_no_undo_pollution():
+def test_preset_dialog_preview_no_undo_pollution(qapp):
     """Verifica que previsualizar presets en la galería no ensucie el historial de deshacer."""
-    try:
-        from PySide6.QtWidgets import QApplication
-        from gui.tab_developer import DeveloperTab
-    except ImportError:
-        pytest.skip("PySide6 no disponible en este entorno.")
-
-    app = QApplication.instance() or QApplication([])
+    from gui.tab_developer import DeveloperTab
+    from tests.conftest import close_widget
 
     tab = DeveloperTab()
-    dummy_img = np.full((100, 100, 3), 0.1, dtype=np.float32)
-    tab.image_32bit = dummy_img
-    tab.preview_proxy = dummy_img.copy()
-    tab._last_committed_state = tab._capture_state()
-    tab.undo_stack.clear()
-    tab.redo_stack.clear()
+    try:
+        dummy_img = np.full((100, 100, 3), 0.1, dtype=np.float32)
+        tab.image_32bit = dummy_img
+        tab.preview_proxy = dummy_img.copy()
+        tab._last_committed_state = tab._capture_state()
+        tab.undo_stack.clear()
+        tab.redo_stack.clear()
 
-    initial_params = tab._capture_state().copy()
-    presets = get_builtin_presets()
+        initial_params = tab._capture_state().copy()
+        presets = get_builtin_presets()
 
-    # Simular apertura de diálogo
-    tab._state_before_preset_dialog = initial_params.copy()
-    tab._is_previewing_preset = True
+        tab._state_before_preset_dialog = initial_params.copy()
+        tab._is_previewing_preset = True
 
-    # Simular 3 previsualizaciones seguidas (como si el usuario hiciera clic en la galería)
-    tab._on_preset_dialog_preview(presets[0], scope="all", intensity_pct=100.0)
-    tab._on_preset_dialog_preview(presets[1], scope="all", intensity_pct=80.0)
-    tab._on_preset_dialog_preview(presets[2], scope="all", intensity_pct=120.0)
+        tab._on_preset_dialog_preview(presets[0], scope="all", intensity_pct=100.0)
+        tab._on_preset_dialog_preview(presets[1], scope="all", intensity_pct=80.0)
+        tab._on_preset_dialog_preview(presets[2], scope="all", intensity_pct=120.0)
+        assert len(tab.undo_stack) == 0
 
-    # El historial NO debe contener nada de las previsualizaciones
-    assert len(tab.undo_stack) == 0
+        tab._on_preset_dialog_cancel()
+        assert len(tab.undo_stack) == 0
+        assert tab._capture_state() == initial_params
 
-    # Simular cancelar: el estado debe volver al inicial y seguir sin historial
-    tab._on_preset_dialog_cancel()
-    assert len(tab.undo_stack) == 0
-    assert tab._capture_state() == initial_params
+        tab._on_preset_dialog_preview(presets[1], scope="all", intensity_pct=100.0)
+        tab.apply_preset(presets[1], intensity_pct=100.0, auto_horizon=False)
+        assert len(tab.undo_stack) == 1
 
-    # Ahora simular previsualizar y finalmente APLICAR
-    tab._on_preset_dialog_preview(presets[1], scope="all", intensity_pct=100.0)
-    tab.apply_preset(presets[1], intensity_pct=100.0, auto_horizon=False)
-
-    # Debe haber exactamente 1 acción en el historial
-    assert len(tab.undo_stack) == 1
-    assert tab.undo_stack[-1].get("type") == "preset"
-
-    # Deshacer vuelve exactamente al estado inicial con 1 solo paso
-    tab.undo()
-    assert len(tab.undo_stack) == 0
-    assert tab._capture_state() == initial_params
-
-    tab.close()
+        tab.undo()
+        assert len(tab.undo_stack) == 0
+        assert tab._capture_state() == initial_params
+    finally:
+        close_widget(tab, qapp)
 
 
-def test_legacy_devloom_project_preset_undo_redo():
+def test_legacy_devloom_project_preset_undo_redo(qapp):
     """Verifica la carga de un proyecto .devloom legacy (pre-v0.14), aplicación de preset y reversión atómica."""
     import tempfile
     import zipfile
     import json
     import cv2
-    try:
-        from PySide6.QtWidgets import QApplication
-        from gui.tab_developer import DeveloperTab
-    except ImportError:
-        pytest.skip("PySide6 no disponible en este entorno.")
-
-    app = QApplication.instance() or QApplication([])
+    from gui.tab_developer import DeveloperTab
+    from tests.conftest import close_widget
 
     with tempfile.TemporaryDirectory() as tmpdir:
         # 1. Crear una imagen base TIFF sintética
@@ -463,66 +483,57 @@ def test_legacy_devloom_project_preset_undo_redo():
 
         # 4. Cargar el proyecto legacy en DeveloperTab
         tab = DeveloperTab()
-        ok_load = tab.load_project(devloom_path)
-        assert ok_load is True
+        try:
+            ok_load = tab.load_project(devloom_path)
+            assert ok_load is True
 
-        # Verificar que el historial arranca limpio al abrir proyecto
-        assert len(tab.undo_stack) == 0
-        assert len(tab.redo_stack) == 0
-        assert tab.current_mask is not None
-        assert tab.panel_color_wb.sat_sky_val == 1.40
-        assert tab.panel_stretch.slider_contrast.value() == 25
+            assert len(tab.undo_stack) == 0
+            assert len(tab.redo_stack) == 0
+            assert tab.current_mask is not None
+            assert tab.panel_color_wb.sat_sky_val == 1.40
+            assert tab.panel_stretch.slider_contrast.value() == 25
 
-        # 5. Aplicar un Preset sobre el proyecto cargado
-        presets = get_builtin_presets()
-        preset_apply = presets[1]
-        tab.apply_preset(preset_apply, intensity_pct=100.0, auto_horizon=False)
+            presets = get_builtin_presets()
+            preset_apply = presets[1]
+            tab.apply_preset(preset_apply, intensity_pct=100.0, auto_horizon=False)
 
-        assert len(tab.undo_stack) == 1
-        assert tab.undo_stack[-1].get("type") == "preset"
-        assert tab.undo_stack[-1].get("preset_name") == preset_apply.name
+            assert len(tab.undo_stack) == 1
+            assert tab.undo_stack[-1].get("type") == "preset"
+            assert tab.undo_stack[-1].get("preset_name") == preset_apply.name
 
-        # 6. Deshacer (Ctrl+Z)
-        tab.undo()
-        assert len(tab.undo_stack) == 0
-        assert len(tab.redo_stack) == 1
-        assert tab.redo_stack[-1].get("type") == "preset"
+            tab.undo()
+            assert len(tab.undo_stack) == 0
+            assert len(tab.redo_stack) == 1
+            assert tab.redo_stack[-1].get("type") == "preset"
 
-        # Comprobar que los parámetros se restauraron exactamente a los del proyecto cargado
-        state_after_undo = tab._capture_state()
-        assert state_after_undo["sat_sky_val"] == legacy_state["sat_sky_val"]
-        assert state_after_undo["contrast_val"] == legacy_state["contrast_val"]
-        assert state_after_undo["temp_val"] == legacy_state["temp_val"]
-        assert state_after_undo["tint_val"] == legacy_state["tint_val"]
-        assert tab.current_mask is not None
+            state_after_undo = tab._capture_state()
+            assert state_after_undo["sat_sky_val"] == legacy_state["sat_sky_val"]
+            assert state_after_undo["contrast_val"] == legacy_state["contrast_val"]
+            assert state_after_undo["temp_val"] == legacy_state["temp_val"]
+            assert state_after_undo["tint_val"] == legacy_state["tint_val"]
+            assert tab.current_mask is not None
 
-        # 7. Rehacer (Ctrl+Y)
-        tab.redo()
-        assert len(tab.undo_stack) == 1
-        assert len(tab.redo_stack) == 0
-        state_after_redo = tab._capture_state()
-        assert state_after_redo["sat_sky_val"] == preset_apply.params.get("sat_sky_val", legacy_state["sat_sky_val"])
+            tab.redo()
+            assert len(tab.undo_stack) == 1
+            assert len(tab.redo_stack) == 0
+            state_after_redo = tab._capture_state()
+            assert state_after_redo["sat_sky_val"] == preset_apply.params.get("sat_sky_val", legacy_state["sat_sky_val"])
 
-        # 8. Encadenamiento: preset A seguido de preset B
-        preset_b = presets[2]
-        tab.apply_preset(preset_b, intensity_pct=80.0, auto_horizon=False)
-        assert len(tab.undo_stack) == 2
-        assert tab.undo_stack[-1].get("preset_name") == preset_b.name
-        assert tab.undo_stack[-2].get("preset_name") == preset_apply.name
+            preset_b = presets[2]
+            tab.apply_preset(preset_b, intensity_pct=80.0, auto_horizon=False)
+            assert len(tab.undo_stack) == 2
+            assert tab.undo_stack[-1].get("preset_name") == preset_b.name
+            assert tab.undo_stack[-2].get("preset_name") == preset_apply.name
 
-        # Deshacer preset B -> vuelve a preset A
-        tab.undo()
-        assert len(tab.undo_stack) == 1
-        state_mid = tab._capture_state()
-        assert state_mid["sat_sky_val"] == state_after_redo["sat_sky_val"]
+            tab.undo()
+            assert len(tab.undo_stack) == 1
+            assert tab._capture_state()["sat_sky_val"] == state_after_redo["sat_sky_val"]
 
-        # Deshacer preset A -> vuelve al proyecto original
-        tab.undo()
-        assert len(tab.undo_stack) == 0
-        state_back_to_legacy = tab._capture_state()
-        assert state_back_to_legacy["sat_sky_val"] == legacy_state["sat_sky_val"]
-
-        tab.close()
+            tab.undo()
+            assert len(tab.undo_stack) == 0
+            assert tab._capture_state()["sat_sky_val"] == legacy_state["sat_sky_val"]
+        finally:
+            close_widget(tab, qapp)
 
 
 def test_save_user_preset_ignores_mask_layer():
@@ -568,34 +579,6 @@ def test_save_user_preset_ignores_mask_layer():
         assert "mask_layers" not in loaded[0].params
 
 
-def test_preset_manager_dialog_cards_only():
-    """Verifica que la galería de presets funcione en modo exclusivo de tarjetas sin QTableWidget."""
-    try:
-        from PySide6.QtWidgets import QApplication
-        from gui.dialog_presets import PresetManagerDialog
-    except ImportError:
-        pytest.skip("PySide6 no disponible en este entorno.")
-
-    app = QApplication.instance() or QApplication([])
-
-    dlg = PresetManagerDialog(current_params=DEFAULT_NEUTRAL_PARAMS)
-    # Debe tener la vista de scroll de tarjetas y no tener la tabla ni conmutadores
-    assert hasattr(dlg, "scroll_cards")
-    assert not hasattr(dlg, "table")
-    assert not hasattr(dlg, "btn_view_table")
-    assert not hasattr(dlg, "btn_view_cards")
-    assert len(dlg.card_widgets) >= 8
-
-    # Probar filtrado reactivo
-    dlg.txt_filter.setText("Vía Láctea")
-    visible = [c for c in dlg.card_widgets if not c.isHidden()]
-    assert len(visible) >= 1
-    for c in visible:
-        assert "vía láctea" in c.preset.name.lower() or "vía láctea" in c.preset.description.lower()
-
-    dlg.close()
-
-
 # ==============================================================================
 # 7. TEST: PRESETS ADAPTATIVOS CON CAPAS PREPARADAS (v1.2 / B5)
 # ==============================================================================
@@ -629,6 +612,8 @@ def test_preset_v12_prepared_layers_roundtrip_and_resolution(tmp_path):
         linear_profile="reflected",
         saturation=1.4,
         contrast=0.2,
+        clarity_log=0.45,
+        texture_log=-0.30,
     )
     brush_layer = MaskLayer(name="Pincel", mask_type=MASK_TYPE_BRUSH, brush_mask=np.ones((10, 10), dtype=np.float32))
     sys_layer = MaskLayer(name="Sistema", is_system_layer=True)
@@ -636,6 +621,8 @@ def test_preset_v12_prepared_layers_roundtrip_and_resolution(tmp_path):
     d_lin = serialize_mask_layer_for_preset(lin_layer)
     d_brush = serialize_mask_layer_for_preset(brush_layer)
     assert d_lin is not None and d_lin["geometry"]["linear_profile"] == "reflected"
+    assert d_lin["params"]["clarity_log"] == pytest.approx(0.45, abs=1e-4)
+    assert d_lin["params"]["texture_log"] == pytest.approx(-0.30, abs=1e-4)
     assert d_brush is not None and d_brush["mask_type"] == "empty_brush_ready"
     assert serialize_mask_layer_for_preset(sys_layer) is None
 
@@ -653,28 +640,34 @@ def test_preset_v12_prepared_layers_roundtrip_and_resolution(tmp_path):
     assert loaded[0].auto_mtf is True
     assert len(loaded[0].prepared_layers) == 2
 
-    # 4. Resolución con modulación 50% y degradación sin StarNet
+    # 4. Resolución con modulación 0%, 50%, 150% y degradación sin StarNet
+    resolved_zero = resolve_prepared_layers(loaded[0].prepared_layers, intensity_pct=0.0, has_starnet=True)
+    assert resolved_zero[0].clarity_log == pytest.approx(0.0, abs=1e-5)
+    assert resolved_zero[0].texture_log == pytest.approx(0.0, abs=1e-5)
+
     resolved_no_sn = resolve_prepared_layers(loaded[0].prepared_layers, intensity_pct=50.0, has_starnet=False)
     assert len(resolved_no_sn) == 2
     assert resolved_no_sn[0].target_scope == "all"
     assert resolved_no_sn[0].limit_mask == "sky"
     assert abs(resolved_no_sn[0].opacity - 0.4) < 1e-4
     assert abs(resolved_no_sn[0].saturation - 1.2) < 1e-4
+    assert resolved_no_sn[0].clarity_log == pytest.approx(0.225, abs=1e-4)
+    assert resolved_no_sn[0].texture_log == pytest.approx(-0.15, abs=1e-4)
     assert resolved_no_sn[1].mask_type == MASK_TYPE_BRUSH
     assert resolved_no_sn[1].brush_mask is None
 
+    resolved_150 = resolve_prepared_layers(loaded[0].prepared_layers, intensity_pct=150.0, has_starnet=True)
+    assert resolved_150[0].clarity_log == pytest.approx(0.675, abs=1e-4)
+    assert resolved_150[0].texture_log == pytest.approx(-0.45, abs=1e-4)
 
-def test_save_preset_dialog_includes_compatible_layers(tmp_path, monkeypatch):
+
+def test_save_preset_dialog_includes_compatible_layers(tmp_path, monkeypatch, qapp):
     """Verifica que SavePresetDialog permita seleccionar capas compatibles y guardar v1.2."""
-    try:
-        from PySide6.QtWidgets import QApplication
-        from gui.dialog_presets import SavePresetDialog
-        from core.mask_layers import MaskLayer, MASK_TYPE_GRADIENT_RADIAL
-        import core.developer_presets as dp
-    except ImportError:
-        pytest.skip("PySide6 no disponible en este entorno.")
+    from gui.dialog_presets import SavePresetDialog
+    from core.mask_layers import MaskLayer, MASK_TYPE_GRADIENT_RADIAL
+    import core.developer_presets as dp
+    from tests.conftest import close_widget
 
-    app = QApplication.instance() or QApplication([])
     monkeypatch.setattr(dp, "get_user_presets_dir", lambda: tmp_path)
 
     rad = MaskLayer(name="Núcleo", mask_type=MASK_TYPE_GRADIENT_RADIAL, limit_mask="sky", contrast=0.25)
@@ -685,19 +678,21 @@ def test_save_preset_dialog_includes_compatible_layers(tmp_path, monkeypatch):
         has_sky_mask=True,
         has_starnet=True,
     )
-    assert len(dlg._layer_checkboxes) == 1
-    assert dlg.chk_req_sky.isChecked() is True
-    assert dlg.chk_req_starnet.isChecked() is True
+    try:
+        assert len(dlg._layer_checkboxes) == 1
+        assert dlg.chk_req_sky.isChecked() is True
+        assert dlg.chk_req_starnet.isChecked() is True
 
-    dlg.txt_name.setText("Mi Preset MW")
-    dlg.chk_auto_mtf.setChecked(True)
-    dlg._on_save_clicked()
+        dlg.txt_name.setText("Mi Preset MW")
+        dlg.chk_auto_mtf.setChecked(True)
+        dlg._on_save_clicked()
 
-    assert dlg.created_preset is not None
-    assert dlg.created_preset.auto_mtf is True
-    assert len(dlg.created_preset.prepared_layers) == 1
-    assert dlg.created_preset.prepared_layers[0]["name"] == "Núcleo"
-    dlg.close()
+        assert dlg.created_preset is not None
+        assert dlg.created_preset.auto_mtf is True
+        assert len(dlg.created_preset.prepared_layers) == 1
+        assert dlg.created_preset.prepared_layers[0]["name"] == "Núcleo"
+    finally:
+        close_widget(dlg, qapp)
 
 
 def test_milky_way_adaptive_scope_and_stack_insertion():
@@ -727,20 +722,21 @@ def test_milky_way_adaptive_scope_and_stack_insertion():
     without_ground = HistoryPresetsMixin._insert_prepared_layers_in_stack([stars, starless], [new_l])
     assert [l.name for l in without_ground] == ["Estrellas", "Banda MW", "Fondo Nebular"]
 
-    # Verificar badge visual en MaskLayersWidget cuando limit_mask es 'sky' / 'ground' / 'none'
-    from PySide6.QtWidgets import QApplication, QWidget
+    from PySide6.QtWidgets import QWidget
     from gui.widgets.mask_layers_widget import MaskLayersWidget
-    app = QApplication.instance() or QApplication([])
+    from tests.conftest import close_widget
     w = MaskLayersWidget()
-    l_sky = MaskLayer(name="Solo Cielo", mask_type=MASK_TYPE_GRADIENT_LINEAR, limit_mask="sky")
-    l_none = MaskLayer(name="Sin Límite", mask_type=MASK_TYPE_GRADIENT_LINEAR, limit_mask="none")
-    w.layers = [l_sky, l_none]
-    w._rebuild_list_items()
-    item_sky = w.list_layers.itemWidget(w.list_layers.item(0))
-    item_none = w.list_layers.itemWidget(w.list_layers.item(1))
-    assert item_sky.findChild(QWidget, "limit_badge") is not None
-    assert item_none.findChild(QWidget, "limit_badge") is None
-    w.close()
+    try:
+        l_sky = MaskLayer(name="Solo Cielo", mask_type=MASK_TYPE_GRADIENT_LINEAR, limit_mask="sky")
+        l_none = MaskLayer(name="Sin Límite", mask_type=MASK_TYPE_GRADIENT_LINEAR, limit_mask="none")
+        w.layers = [l_sky, l_none]
+        w._rebuild_list_items()
+        item_sky = w.list_layers.itemWidget(w.list_layers.item(0))
+        item_none = w.list_layers.itemWidget(w.list_layers.item(1))
+        assert item_sky.findChild(QWidget, "limit_badge") is not None
+        assert item_none.findChild(QWidget, "limit_badge") is None
+    finally:
+        close_widget(w, None)
 
 
 def test_builtin_presets_use_texture_clarity_only():

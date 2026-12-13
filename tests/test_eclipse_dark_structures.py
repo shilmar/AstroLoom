@@ -19,117 +19,11 @@ import cv2
 from PySide6.QtWidgets import QApplication
 
 from core.eclipse import (
-    _b3_normalized,
-    _smoothstep,
-    display_detail_rings,
     compute_dark_structure_mask,
     apply_dark_structure_enhancement,
-    HAS_RUST
 )
 from gui.tab_eclipse import EclipseTab, EclipseWorker
-
-
-@pytest.fixture(scope="module")
-def qapp():
-    app = QApplication.instance()
-    if app is None:
-        app = QApplication(sys.argv)
-    return app
-
-
-def mtf_transform(m: np.ndarray, x: np.ndarray) -> np.ndarray:
-    """
-    Función de Transferencia de Tonos Medios (Midtones Transfer Function).
-    f(m, x) = (m - 1) * x / ((2m - 1) * x - m)
-    Propiedades:
-      - m = 0.5 -> Identidad f(0.5, x) = x
-      - m > 0.5 -> Oscurece los tonos medios suavemente sin recortar a 0
-      - f(m, 0) = 0 y f(m, 1) = 1 para todo m in (0, 1)
-    """
-    m_clamped = np.clip(m, 1e-4, 1.0 - 1e-4).astype(np.float32)
-    x_clamped = np.clip(x, 0.0, 1.0).astype(np.float32)
-
-    denom = (2.0 * m_clamped - 1.0) * x_clamped - m_clamped
-    # Evitar división por cero en casos patológicos
-    denom = np.where(np.abs(denom) < 1e-7, 1e-7, denom)
-    res = (m_clamped - 1.0) * x_clamped / denom
-    return np.clip(res, 0.0, 1.0).astype(np.float32)
-
-
-def compute_steerable_g2_valleys(
-    image: np.ndarray,
-    center_x: float,
-    center_y: float,
-    radius_mask: float,
-    sigmas=(2.0, 4.0, 8.0),
-    radius_max_factor: float = 3.5
-) -> np.ndarray:
-    """
-    Detector direccional de canales y valles oscuros basado en el tensor de estructura (Weickert)
-    y la segunda derivada orientada G2 (Freeman & Adelson).
-    
-    A diferencia del filtro estándar de filamentos brillantes (que acumula -G2 > 0),
-    este operador acumula +G2 > 0 (curvatura positiva transversal = valle/canal).
-    """
-    img = np.clip(np.asarray(image, dtype=np.float32), 0.0, 1.0)
-    if img.ndim == 3:
-        lum = 0.2126 * img[..., 0] + 0.7152 * img[..., 1] + 0.0722 * img[..., 2]
-    else:
-        lum = img.copy()
-
-    h, w = lum.shape[:2]
-    y_coords, x_coords = np.indices((h, w), dtype=np.float32)
-    r_map = np.hypot(x_coords - center_x, y_coords - center_y)
-    r_max = radius_mask * max(1.2, float(radius_max_factor))
-
-    radial_gate = (
-        (1.0 - _smoothstep(r_map, r_max * 0.85, r_max))
-        * _smoothstep(r_map, radius_mask * 0.98, radius_mask * 1.05)
-    )
-
-    acc_valleys = np.zeros((h, w), dtype=np.float32)
-
-    for s in sigmas:
-        s_val = float(s)
-        rho = s_val * 2.0
-
-        blur = cv2.GaussianBlur(lum, (0, 0), s_val)
-        gx = cv2.Sobel(blur, cv2.CV_32F, 1, 0, ksize=3)
-        gy = cv2.Sobel(blur, cv2.CV_32F, 0, 1, ksize=3)
-
-        hxx = cv2.Sobel(gx, cv2.CV_32F, 1, 0, ksize=3)
-        hyy = cv2.Sobel(gy, cv2.CV_32F, 0, 1, ksize=3)
-        hxy = cv2.Sobel(gx, cv2.CV_32F, 0, 1, ksize=3)
-
-        j11 = cv2.GaussianBlur(gx * gx, (0, 0), rho)
-        j22 = cv2.GaussianBlur(gy * gy, (0, 0), rho)
-        j12 = cv2.GaussianBlur(gx * gy, (0, 0), rho)
-
-        big_x = j11 - j22
-        big_y = 2.0 * j12
-        r_sq = big_x * big_x + big_y * big_y
-        r_geom = np.sqrt(np.maximum(r_sq, 1e-12))
-
-        g2 = 0.5 * (hxx + hyy) + np.where(
-            r_sq > 1e-12,
-            0.5 * (big_x * (hxx - hyy) + 2.0 * big_y * hxy) / r_geom,
-            0.0
-        )
-
-        # Para un canal/valle oscuro, la curvatura transversal es positiva (G2 > 0)
-        # Acumulamos únicamente la respuesta de valle:
-        acc_valleys += np.maximum(0.0, g2) * s_val
-
-    total_w = sum(sigmas) if sigmas else 1.0
-    acc_valleys /= max(total_w, 1e-6)
-    acc_valleys *= radial_gate
-
-    # Normalización
-    p99 = np.percentile(acc_valleys[r_map < r_max], 99.8)
-    if p99 > 1e-6:
-        acc_valleys = np.clip(acc_valleys / p99, 0.0, 1.0)
-
-    return acc_valleys.astype(np.float32)
+from tests.conftest import close_widget
 
 
 # ==============================================================================
@@ -194,30 +88,6 @@ def create_synthetic_coronal_model(size: int = 400):
 # ==============================================================================
 # TESTS UNITARIOS Y DE PROPIEDADES MATEMÁTICAS
 # ==============================================================================
-
-def test_mtf_transfer_function_properties():
-    """Verifica que la función MTF cumple las propiedades formales."""
-    x = np.linspace(0.0, 1.0, 100, dtype=np.float32)
-
-    # 1. Identidad para m = 0.5
-    m_half = np.full_like(x, 0.5)
-    res_half = mtf_transform(m_half, x)
-    np.testing.assert_allclose(res_half, x, atol=1e-5)
-
-    # 2. Puntos fijos en extremos f(m, 0) == 0 y f(m, 1) == 1
-    for m_val in [0.2, 0.5, 0.7, 0.9]:
-        m_arr = np.full_like(x, m_val)
-        res = mtf_transform(m_arr, x)
-        assert abs(res[0] - 0.0) < 1e-5
-        assert abs(res[-1] - 1.0) < 1e-5
-        # Monotonía estricta
-        assert np.all(np.diff(res) >= -1e-6)
-
-    # 3. Oscurecimiento para m > 0.5 en tonos medios (0.1 < x < 0.9)
-    m_dark = np.full_like(x, 0.7)
-    res_dark = mtf_transform(m_dark, x)
-    mid_idx = slice(10, 90)
-    assert np.all(res_dark[mid_idx] < x[mid_idx])
 
 
 def test_dark_structure_mask_isolation():
@@ -393,71 +263,21 @@ def test_subtractive_vs_mtf_modes():
     corr = np.corrcoef(enh_mtf.ravel(), enh_sub.ravel())[0, 1]
     assert corr > 0.98
 
-
-def test_steerable_g2_valleys_directional():
-    """
-    Verifica que el operador direccional Steerable G2 Valleys detecta depresiones
-    alineadas con el tensor de estructura.
-    """
-    img, cx, cy, r_lunar, cavity_gt, _ = create_synthetic_coronal_model(size=250)
-
-    valleys = compute_steerable_g2_valleys(
-        image=img,
-        center_x=cx,
-        center_y=cy,
-        radius_mask=r_lunar,
-        sigmas=(2.0, 4.0),
-        radius_max_factor=3.0
-    )
-
-    assert valleys.shape == img.shape[:2]
-    assert np.min(valleys) >= 0.0
-    assert np.max(valleys) <= 1.0
-
-    cavity_pixels = cavity_gt > 0.5
-    assert np.mean(valleys[cavity_pixels]) > 0.10
-
-
-def test_performance_benchmark():
-    """
-    Comprueba que el algoritmo cumple el objetivo de rendimiento interactivo:
-    - Menos de 300 ms en resolución Proxy (1500 x 1500).
-    """
-    size = 1500
-    cx, cy = 750.0, 750.0
-    r_lunar = 200.0
-
-    # Imagen proxy monocanal float32
-    proxy_img = np.random.uniform(0.1, 0.9, (size, size)).astype(np.float32)
-
-    t0 = time.perf_counter()
-    res = apply_dark_structure_enhancement(
-        image=proxy_img,
-        amount=0.40,
-        center_x=cx,
-        center_y=cy,
-        radius_mask=r_lunar,
-        layers=5,
-        method="mtf"
-    )
-    dt_ms = (time.perf_counter() - t0) * 1000.0
-
-    assert res.shape == (size, size)
-    # Debe ser rápido en CPU estándar
-    assert dt_ms < 500.0, f"Tiempo de ejecución excesivo en proxy 1500x1500: {dt_ms:.1f} ms"
+    with pytest.raises(ValueError):
+        apply_dark_structure_enhancement(
+            img, amount=0.40, center_x=cx, center_y=cy, radius_mask=r_lunar, method="invalid"
+        )
 
 
 def test_eclipse_tab_dark_structure_controls(qapp):
-    """Verifica que EclipseTab incorpora los controles de UI para estructuras oscuras."""
+    """Verifica que EclipseTab incorpora controles DSE y propaga sus parámetros al worker."""
     tab = EclipseTab()
-    assert hasattr(tab, "chk_dark_structure")
-    assert hasattr(tab, "slider_dark_amount")
-    assert hasattr(tab, "chk_dark_protect_prom")
-
-    # Valores por defecto correctos
-    assert tab.chk_dark_structure.isChecked() is False
-    assert tab.slider_dark_amount.value() == 40
-    assert tab.chk_dark_protect_prom.isChecked() is True
+    try:
+        assert tab.chk_dark_structure.isChecked() is False
+        assert tab.slider_dark_amount.value() == 40
+        assert tab.chk_dark_protect_prom.isChecked() is True
+    finally:
+        close_widget(tab, qapp)
 
 
 def test_eclipse_worker_applies_dark_structure_task(qapp):

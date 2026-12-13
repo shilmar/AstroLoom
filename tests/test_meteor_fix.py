@@ -11,16 +11,7 @@ import tifffile
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
-
-from PySide6.QtWidgets import QApplication
-
-
-@pytest.fixture(scope="module")
-def qapp():
-    app = QApplication.instance()
-    if app is None:
-        app = QApplication([])
-    return app
+from tests.conftest import close_widget
 
 
 def _make_synthetic_meteor_frames(tmp_path):
@@ -158,9 +149,7 @@ def test_meteor_table_scan_fuse_and_highlight(qapp, tmp_path):
         tab.chk_highlight_all.setChecked(False)
         assert len(tab.canvas.highlight_streaks_multi) == 0
     finally:
-        tab.close()
-        tab.deleteLater()
-        qapp.processEvents()
+        close_widget(tab, qapp)
 
 
 def test_meteor_airplane_beacon_discrimination():

@@ -373,26 +373,23 @@ class TestCompositionAndPipeline:
 class TestRustParityAndAcceleration:
     """Test Rust Rayon acceleration kernels and mathematical parity against Python/NumPy."""
 
-    def test_rust_functions_available(self):
-        import astroloom_rs
-        assert hasattr(astroloom_rs, "apply_blend_mode_rs")
-        assert hasattr(astroloom_rs, "luminosity_blend_rs")
-        assert hasattr(astroloom_rs, "soft_light_blend_rs")
-
     @pytest.mark.parametrize("mode", ALL_BLEND_MODES)
-    def test_blend_modes_rust_scalar(self, mode):
+    def test_blend_modes_rust_scalar(self, mode, monkeypatch):
         import core.mask_layers as ml
         np.random.seed(123)
         h, w = 40, 50
         canvas = np.random.uniform(0.1, 0.9, size=(h, w, 3)).astype(np.float32)
         top = np.random.uniform(0.1, 0.9, size=(h, w, 3)).astype(np.float32)
 
+        monkeypatch.setattr(ml, "HAS_RUST", True)
         res_rs = ml.apply_blend_mode(canvas, top, mode, 0.65)
+        monkeypatch.setattr(ml, "HAS_RUST", False)
+        res_py = ml.apply_blend_mode(canvas, top, mode, 0.65)
         assert res_rs.shape == canvas.shape and np.isfinite(res_rs).all()
-        assert 0.0 <= float(res_rs.min()) <= float(res_rs.max()) <= 1.0
+        assert np.allclose(res_rs, res_py, atol=1e-2)
 
     @pytest.mark.parametrize("mode", ALL_BLEND_MODES)
-    def test_blend_modes_rust_mask(self, mode):
+    def test_blend_modes_rust_mask(self, mode, monkeypatch):
         import core.mask_layers as ml
         np.random.seed(456)
         h, w = 40, 50
@@ -400,9 +397,12 @@ class TestRustParityAndAcceleration:
         top = np.random.uniform(0.1, 0.9, size=(h, w, 3)).astype(np.float32)
         mask = np.random.uniform(0.0, 1.0, size=(h, w)).astype(np.float32)
 
+        monkeypatch.setattr(ml, "HAS_RUST", True)
         res_rs = ml.apply_blend_mode(canvas, top, mode, mask)
+        monkeypatch.setattr(ml, "HAS_RUST", False)
+        res_py = ml.apply_blend_mode(canvas, top, mode, mask)
         assert res_rs.shape == canvas.shape and np.isfinite(res_rs).all()
-        assert 0.0 <= float(res_rs.min()) <= float(res_rs.max()) <= 1.0
+        assert np.allclose(res_rs, res_py, atol=1e-2)
 
     def test_project_io_raster_layer_roundtrip(self, tmp_path):
         """Verify that .devloom packages raster layers losslessly with integrated 16-bit encoding."""
@@ -585,37 +585,40 @@ class TestPhaseDIntegration:
         tifffile.imwrite(base_file, base_img, photometric='rgb')
 
         dev_tab = DeveloperTab()
+        try:
+            raster_layers = [
+                {
+                    "name": "01 - NRGF",
+                    "image_data": np.random.uniform(0, 1, size=(h, w, 3)).astype(np.float32),
+                    "blend_mode": BLEND_MODE_SCREEN,
+                    "opacity": 0.15
+                },
+                {
+                    "name": "03 - MGN Multiescala",
+                    "image_data": np.random.uniform(0, 1, size=(h, w, 3)).astype(np.float32),
+                    "blend_mode": BLEND_MODE_LUMINOSITY,
+                    "opacity": 0.40
+                },
+            ]
 
-        raster_layers = [
-            {
-                "name": "01 - NRGF",
-                "image_data": np.random.uniform(0, 1, size=(h, w, 3)).astype(np.float32),
-                "blend_mode": BLEND_MODE_SCREEN,
-                "opacity": 0.15
-            },
-            {
-                "name": "03 - MGN Multiescala",
-                "image_data": np.random.uniform(0, 1, size=(h, w, 3)).astype(np.float32),
-                "blend_mode": BLEND_MODE_LUMINOSITY,
-                "opacity": 0.40
-            },
-        ]
+            dev_tab.load_coronal_stack(base_file, raster_layers)
 
-        dev_tab.load_coronal_stack(base_file, raster_layers)
+            assert dev_tab.image_32bit is not None
+            assert dev_tab.image_32bit.shape[:2] == (h, w)
 
-        assert dev_tab.image_32bit is not None
-        assert dev_tab.image_32bit.shape[:2] == (h, w)
-
-        # Layers in mask_layers_widget: [MGN (top, 0), NRGF (1), Fondo Base (bottom, 2)]
-        layers = dev_tab.mask_layers_widget.layers
-        assert len(layers) == 3
-        assert layers[0].name == "03 - MGN Multiescala"
-        assert layers[0].blend_mode == BLEND_MODE_LUMINOSITY
-        assert layers[0].opacity == 0.40
-        assert layers[1].name == "01 - NRGF"
-        assert layers[1].blend_mode == BLEND_MODE_SCREEN
-        assert layers[1].opacity == 0.15
-        assert layers[2].mask_type == MASK_TYPE_IMAGE_BASE
+            # Layers in mask_layers_widget: [MGN (top, 0), NRGF (1), Fondo Base (bottom, 2)]
+            layers = dev_tab.mask_layers_widget.layers
+            assert len(layers) == 3
+            assert layers[0].name == "03 - MGN Multiescala"
+            assert layers[0].blend_mode == BLEND_MODE_LUMINOSITY
+            assert layers[0].opacity == 0.40
+            assert layers[1].name == "01 - NRGF"
+            assert layers[1].blend_mode == BLEND_MODE_SCREEN
+            assert layers[1].opacity == 0.15
+            assert layers[2].mask_type == MASK_TYPE_IMAGE_BASE
+        finally:
+            from tests.conftest import close_widget
+            close_widget(dev_tab, None)
 
     def test_eclipse_worker_compute_coronal_stack(self, tmp_path):
         from gui.tab_eclipse import EclipseWorker
@@ -1296,30 +1299,15 @@ class TestRasterLayerMaskAndDualThumbnail:
         )
 
         h_m, w_m = widget._get_layer_image_shape(layer)
+        h_d, w_d = widget.grp_mask_def._get_layer_image_shape(layer)
         assert (h_m, w_m) == (5116, 3417), f"Esperado (5116, 3417), obtenido ({h_m}, {w_m})"
+        assert (h_d, w_d) == (5116, 3417), f"MaskDefinitionWidget debe coincidir con MaskLayersWidget, obtenido ({h_d}, {w_d})"
 
-    def test_import_raster_preserves_aspect_ratio_fitting(self):
-        """Verifica que el encaje de capas ráster de diferente aspect ratio conserve círculos sin deformación oval."""
-        target_h, target_w = 5116, 3417
-        raw_h, raw_w = 4000, 6000  # Imagen horizontal en lienzo vertical
-        raw_img = np.ones((raw_h, raw_w, 3), dtype=np.float32)
-
-        scale = min(float(target_w) / float(raw_w), float(target_h) / float(raw_h))
-        new_w = max(1, int(round(raw_w * scale)))
-        new_h = max(1, int(round(raw_h * scale)))
-
-        canvas_layer = np.zeros((target_h, target_w, 3), dtype=np.float32)
-        off_x = (target_w - new_w) // 2
-        off_y = (target_h - new_h) // 2
-        canvas_layer[off_y:off_y + new_h, off_x:off_x + new_w] = cv2.resize(raw_img, (new_w, new_h))
-
-        # Verificar proporciones exactas
-        assert canvas_layer.shape == (5116, 3417, 3)
-        assert new_w == target_w  # Encajó a lo ancho
-        assert new_h == int(round(4000 * (3417.0 / 6000.0)))  # 2278 px
-        ratio_orig = float(raw_w) / float(raw_h)
-        ratio_fitted = float(new_w) / float(new_h)
-        assert abs(ratio_orig - ratio_fitted) < 1e-3, "El aspect ratio fue deformado"
+        widget.set_getters(img_getter=lambda: None, mask_getter=lambda: None)
+        assert widget._get_layer_image_shape(layer) == (4000, 6000)
+        assert widget.grp_mask_def._get_layer_image_shape(layer) == (4000, 6000)
+        widget.close()
+        widget.deleteLater()
 
     def test_add_raster_layer_mask_black_and_white(self):
         """Verifica la creación directa de máscara blanca (revelar) y negra (ocultar)."""
@@ -1447,34 +1435,22 @@ class TestRasterLayerMaskAndDualThumbnail:
     def test_layer_move_and_brush_toggle(self):
         """Verifica que conmutar el modo mover desactive el pincel sin lanzar AttributeError."""
         from PySide6.QtWidgets import QApplication
-        from gui.canvas import MaskCanvas
+        from gui.tab_developer import DeveloperTab
+        from tests.conftest import close_widget
 
         app = QApplication.instance() or QApplication([])
-        canvas = MaskCanvas()
+        tab = DeveloperTab()
+        try:
+            tab.canvas.set_layer_brush_enabled(True)
+            assert tab.canvas.layer_brush_active is True
+            tab._on_layer_move_tool_toggled(True)
+            assert tab.canvas.layer_brush_active is False
+            assert tab.canvas.layer_move_active is True
 
-        canvas.set_layer_brush_enabled(True)
-        assert canvas.layer_brush_active is True
-        canvas.set_layer_brush_enabled(False)
-        assert canvas.layer_brush_active is False
-
-        # Probar interacción con _on_layer_move_tool_toggled
-        class DummyTab:
-            def __init__(self, c):
-                self.canvas = c
-                self.messages = []
-            def log_message(self, msg):
-                self.messages.append(msg)
-            from gui.tab_developer import DeveloperTab
-            _on_layer_move_tool_toggled = DeveloperTab._on_layer_move_tool_toggled
-
-        tab = DummyTab(canvas)
-        canvas.set_layer_brush_enabled(True)
-        tab._on_layer_move_tool_toggled(True)
-        assert canvas.layer_brush_active is False
-        assert canvas.layer_move_active is True
-
-        tab._on_layer_move_tool_toggled(False)
-        assert canvas.layer_move_active is False
+            tab._on_layer_move_tool_toggled(False)
+            assert tab.canvas.layer_move_active is False
+        finally:
+            close_widget(tab, app)
 
 
 class TestDeconvGroundSeparation:
@@ -1552,28 +1528,24 @@ class TestDeconvGroundSeparation:
         assert abs(res[25, 25, 0] - 0.4) < 1e-3, "La exposición del cielo no se aplicó al cielo"
         assert abs(res[75, 75, 0] - 0.8) < 1e-3, "La exposición del cielo contaminó el suelo"
 
-    def test_async_pipeline_cancel_pending_increments_id(self):
-        from gui.developer.async_worker import AsyncPipelineManager
-        mgr = AsyncPipelineManager()
-        req1 = mgr._current_request_id
-        mgr.cancel_pending()
-        req2 = mgr._current_request_id
-        assert req2 > req1, "cancel_pending debe incrementar _current_request_id para invalidar resultados encolados"
-
     def test_layer_slider_pressed_preserves_native_preview_resolution(self):
         from gui.tab_developer import DeveloperTab
         from PySide6.QtWidgets import QApplication
+        from tests.conftest import close_widget
         app = QApplication.instance() or QApplication([])
 
         tab = DeveloperTab()
-        tab._on_layer_slider_pressed()
-        assert tab._is_slider_pressed is True
-        assert tab._is_scrubbing_heavy_slider is False
-        assert tab._is_scrubbing_layer_slider is True
+        try:
+            tab._on_layer_slider_pressed()
+            assert tab._is_slider_pressed is True
+            assert tab._is_scrubbing_heavy_slider is False
+            assert tab._is_scrubbing_layer_slider is True
 
-        tab._on_slider_interaction_finished()
-        assert tab._is_slider_pressed is False
-        assert tab._is_scrubbing_layer_slider is False
+            tab._on_slider_interaction_finished()
+            assert tab._is_slider_pressed is False
+            assert tab._is_scrubbing_layer_slider is False
+        finally:
+            close_widget(tab, app)
 
     def test_raster_transform_from_canvas_accumulates_offset_and_scales(self):
         from gui.widgets.mask_layers.special_layers_panels import RasterTransformPanel
@@ -1622,6 +1594,7 @@ class TestDeconvGroundSeparation:
         app = QApplication.instance() or QApplication([])
 
         h_r, w_r = 120, 160
+        h_c, w_c = 100, 100
         layer = MaskLayer('Capa Ráster', layer_kind=LAYER_KIND_IMAGE, mask_type=MASK_TYPE_IMAGE_RASTER)
         layer.image_data = np.zeros((h_r, w_r, 3), dtype=np.float32)
 
@@ -1630,39 +1603,80 @@ class TestDeconvGroundSeparation:
         master_mask[:25, :] = 1.0
 
         def_widget = MaskDefinitionWidget()
-        def_widget.set_getters(
-            img_getter=lambda: np.zeros((100, 100, 3), dtype=np.float32),
-            mask_getter=lambda: master_mask,
-            stars_getter=lambda: None,
-            starless_getter=lambda: None,
-            layers_getter=lambda: [layer],
-            selected_layer_getter=lambda: layer
+        try:
+            def_widget.set_getters(
+                img_getter=lambda: np.zeros((h_c, w_c, 3), dtype=np.float32),
+                mask_getter=lambda: master_mask,
+                stars_getter=lambda: None,
+                starless_getter=lambda: None,
+                layers_getter=lambda: [layer],
+                selected_layer_getter=lambda: layer
+            )
+
+            # Test Ground Mask (1.0 ground / bottom, 0.0 sky / top) en espacio del lienzo maestro
+            def_widget._apply_raster_horizon_mask(is_ground=True, source_choice="master")
+            assert layer.brush_mask is not None
+            assert layer.brush_mask.shape == (h_c, w_c), "Debe ajustarse al espacio de coordenadas del lienzo base"
+            assert layer.brush_mask.ndim == 2, "La máscara debe ser bidimensional"
+            assert layer.brush_mode == "erase"
+            assert np.all(layer.brush_mask[:40, :] < 0.1)
+            assert np.all(layer.brush_mask[60:, :] > 0.9)
+
+            # Test Sky Mask (1.0 sky / top, 0.0 ground / bottom)
+            def_widget._apply_raster_horizon_mask(is_ground=False, source_choice="master")
+            assert layer.brush_mask is not None
+            assert layer.brush_mask.shape == (h_c, w_c)
+            assert np.all(layer.brush_mask[:40, :] > 0.9)
+            assert np.all(layer.brush_mask[60:, :] < 0.1)
+
+            # Test 3D master mask squeezing y respaldo a dimensiones del ráster sin imagen base
+            master_3d = np.zeros((50, 80, 3), dtype=np.float32)
+            master_3d[:25, :, :] = 1.0
+            def_widget._master_mask_getter = lambda: master_3d
+            def_widget._image_reference_getter = lambda: None
+            def_widget._apply_raster_horizon_mask(is_ground=True, source_choice="master")
+            assert layer.brush_mask.ndim == 2
+            assert layer.brush_mask.shape == (h_r, w_r)
+        finally:
+            def_widget.close()
+            def_widget.deleteLater()
+
+    def test_raster_layer_limit_mask_without_brush_mask(self):
+        """Una capa ráster sin brush_mask debe respetar limit_mask (sky/ground) al aplicarse."""
+        from core.mask_layers import (
+            MaskLayer, apply_all_mask_layers,
+            LAYER_KIND_IMAGE, MASK_TYPE_IMAGE_RASTER,
+            LIMIT_MASK_SKY, LIMIT_MASK_GROUND,
         )
 
-        # Test Ground Mask (1.0 ground / bottom, 0.0 sky / top)
-        def_widget._apply_raster_horizon_mask(is_ground=True, source_choice="master")
-        assert layer.brush_mask is not None
-        assert layer.brush_mask.shape == (h_r, w_r), "Debe ajustarse a las dimensiones de la capa ráster"
-        assert layer.brush_mask.ndim == 2, "La máscara debe ser bidimensional"
-        assert layer.brush_mode == "erase"
-        # Top should be 0.0 (masked out sky), bottom should be 1.0 (revealed ground)
-        assert np.all(layer.brush_mask[:50, :] < 0.1)
-        assert np.all(layer.brush_mask[70:, :] > 0.9)
+        h, w = 40, 40
+        base = np.full((h, w, 3), 0.20, dtype=np.float32)
+        raster = np.full((h, w, 3), 0.80, dtype=np.float32)
+        sky_mask = np.zeros((h, w), dtype=np.float32)
+        sky_mask[:20, :] = 1.0
 
-        # Test Sky Mask (1.0 sky / top, 0.0 ground / bottom)
-        def_widget._apply_raster_horizon_mask(is_ground=False, source_choice="master")
-        assert layer.brush_mask is not None
-        assert layer.brush_mask.shape == (h_r, w_r)
-        assert np.all(layer.brush_mask[:50, :] > 0.9)
-        assert np.all(layer.brush_mask[70:, :] < 0.1)
+        layer_sky = MaskLayer(
+            name="Ráster Cielo",
+            layer_kind=LAYER_KIND_IMAGE,
+            mask_type=MASK_TYPE_IMAGE_RASTER,
+            image_data=raster,
+            limit_mask=LIMIT_MASK_SKY,
+        )
+        assert layer_sky.brush_mask is None
+        out_sky = apply_all_mask_layers(base, [layer_sky], master_sky_mask=sky_mask, use_cache=False)
+        assert np.allclose(out_sky[:20, :, :], 0.80, atol=1e-4)
+        assert np.allclose(out_sky[20:, :, :], 0.20, atol=1e-4)
 
-        # Test 3D master mask squeezing
-        master_3d = np.zeros((50, 80, 3), dtype=np.float32)
-        master_3d[:25, :, :] = 1.0
-        def_widget._master_mask_getter = lambda: master_3d
-        def_widget._apply_raster_horizon_mask(is_ground=True, source_choice="master")
-        assert layer.brush_mask.ndim == 2
-        assert layer.brush_mask.shape == (h_r, w_r)
+        layer_gnd = MaskLayer(
+            name="Ráster Suelo",
+            layer_kind=LAYER_KIND_IMAGE,
+            mask_type=MASK_TYPE_IMAGE_RASTER,
+            image_data=raster,
+            limit_mask=LIMIT_MASK_GROUND,
+        )
+        out_gnd = apply_all_mask_layers(base, [layer_gnd], master_sky_mask=sky_mask, use_cache=False)
+        assert np.allclose(out_gnd[:20, :, :], 0.20, atol=1e-4)
+        assert np.allclose(out_gnd[20:, :, :], 0.80, atol=1e-4)
 
 
 

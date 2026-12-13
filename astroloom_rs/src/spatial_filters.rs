@@ -320,36 +320,27 @@ pub fn suppress_cmos_banding_rs<'py>(
 }
 
 // ----------------------------------------------------------------------------
-// 2D Gaussian Blur (5x5, sigma=1.0)
+// 2D Gaussian Blur (3x3)
 // ----------------------------------------------------------------------------
-fn gaussian_blur_5x5(data: &[f32], h: usize, w: usize) -> Vec<f32> {
-    let k = [0.05448868f32, 0.24420134, 0.40261995, 0.24420134, 0.05448868];
+fn gaussian_blur_3x3(src: &[f32], h: usize, w: usize) -> Vec<f32> {
     let mut temp = vec![0.0f32; h * w];
+    let mut out = vec![0.0f32; h * w];
 
-    // Horizontal pass
     temp.par_chunks_mut(w).enumerate().for_each(|(y, row_slice)| {
-        let row_offset = y * w;
+        let base = y * w;
         for x in 0..w {
-            let mut acc = 0.0f32;
-            for (ki, &kw) in k.iter().enumerate() {
-                let sx = (x as i32 + ki as i32 - 2).clamp(0, (w - 1) as i32) as usize;
-                acc += data[row_offset + sx] * kw;
-            }
-            row_slice[x] = acc;
+            let xm = x.saturating_sub(1);
+            let xp = (x + 1).min(w - 1);
+            row_slice[x] = 0.25 * src[base + xm] + 0.5 * src[base + x] + 0.25 * src[base + xp];
         }
     });
 
-    let mut out = vec![0.0f32; h * w];
-
-    // Vertical pass
     out.par_chunks_mut(w).enumerate().for_each(|(y, row_slice)| {
+        let ym = y.saturating_sub(1) * w;
+        let yc = y * w;
+        let yp = (y + 1).min(h - 1) * w;
         for x in 0..w {
-            let mut acc = 0.0f32;
-            for (ki, &kw) in k.iter().enumerate() {
-                let sy = (y as i32 + ki as i32 - 2).clamp(0, (h - 1) as i32) as usize;
-                acc += temp[sy * w + x] * kw;
-            }
-            row_slice[x] = acc;
+            row_slice[x] = 0.25 * temp[ym + x] + 0.5 * temp[yc + x] + 0.25 * temp[yp + x];
         }
     });
 
@@ -370,10 +361,10 @@ fn compute_sky_ground_weights(
     let (h, w, _) = sky.dim();
     let total = h * w;
 
-    // 1. Estimate reference luminances (local horizontal bins for sky to adapt to light pollution gradients)
+    // 1. Estimate local horizontal sky luminances in ground_layer (invariant to LP subtraction on sky_stacked)
     const N_BINS: usize = 16;
-    let mut sky_bins: Vec<Vec<f32>> = (0..N_BINS).map(|_| Vec::new()).collect();
-    let mut sky_all = Vec::new();
+    let mut gnd_sky_bins: Vec<Vec<f32>> = (0..N_BINS).map(|_| Vec::new()).collect();
+    let mut gnd_sky_all = Vec::new();
     let mut gnd_lum_samples = Vec::new();
     let w_safe = w.max(1);
 
@@ -381,13 +372,13 @@ fn compute_sky_ground_weights(
         for x in 0..w {
             let m = unsafe { *mask.uget((y, x)) };
             if m > 0.6 {
-                let r_s = unsafe { *sky.uget((y, x, 0)) };
-                let g_s = unsafe { *sky.uget((y, x, 1)) };
-                let b_s = unsafe { *sky.uget((y, x, 2)) };
-                let lum_s = 0.299 * r_s + 0.587 * g_s + 0.114 * b_s;
+                let r_g = unsafe { *gnd.uget((y, x, 0)) };
+                let g_g = unsafe { *gnd.uget((y, x, 1)) };
+                let b_g = unsafe { *gnd.uget((y, x, 2)) };
+                let lum_g = 0.299 * r_g + 0.587 * g_g + 0.114 * b_g;
                 let bin = (x * N_BINS / w_safe).min(N_BINS - 1);
-                sky_bins[bin].push(lum_s);
-                sky_all.push(lum_s);
+                gnd_sky_bins[bin].push(lum_g);
+                gnd_sky_all.push(lum_g);
             } else if m < 0.4 {
                 let r_g = unsafe { *gnd.uget((y, x, 0)) };
                 let g_g = unsafe { *gnd.uget((y, x, 1)) };
@@ -398,15 +389,15 @@ fn compute_sky_ground_weights(
         }
     }
 
-    let sky_ref_global = if sky_all.is_empty() {
+    let gnd_sky_global = if gnd_sky_all.is_empty() {
         0.15f32
     } else {
-        median_f32_slice(&mut sky_all)
+        median_f32_slice(&mut gnd_sky_all)
     };
-    let mut sky_ref_bins = [sky_ref_global; N_BINS];
+    let mut gnd_sky_ref = [gnd_sky_global; N_BINS];
     for b in 0..N_BINS {
-        if !sky_bins[b].is_empty() {
-            sky_ref_bins[b] = median_f32_slice(&mut sky_bins[b]);
+        if !gnd_sky_bins[b].is_empty() {
+            gnd_sky_ref[b] = median_f32_slice(&mut gnd_sky_bins[b]);
         }
     }
     let gnd_ref_val = if gnd_lum_samples.is_empty() {
@@ -414,8 +405,8 @@ fn compute_sky_ground_weights(
     } else {
         median_f32_slice(&mut gnd_lum_samples)
     };
-    drop(sky_bins);
-    drop(sky_all);
+    drop(gnd_sky_bins);
+    drop(gnd_sky_all);
     drop(gnd_lum_samples);
 
     let sens = tree_sensitivity.clamp(0.1, 1.0);
@@ -431,9 +422,38 @@ fn compute_sky_ground_weights(
             let idx = y * w + x;
             let s_val = unsafe { *sdf.uget((y, x)) };
 
-            // Optical cosine feather
+            // Geometric cosine feather baseline
             let w_lin = ((s_val / 5.0) + 0.5).clamp(0.0, 1.0);
-            w_smooth[idx] = 0.5 - 0.5 * (std::f32::consts::PI * w_lin).cos();
+            let w_geo = 0.5 - 0.5 * (std::f32::consts::PI * w_lin).cos();
+
+            let need_gnd_lum = (s_val > -2.5 && s_val < 2.5)
+                || (s_val > 0.0 && s_val <= rad && tree_sensitivity > 0.05);
+
+            if !need_gnd_lum {
+                w_smooth[idx] = w_geo;
+                continue;
+            }
+
+            let r_g = unsafe { *gnd.uget((y, x, 0)) };
+            let g_g = unsafe { *gnd.uget((y, x, 1)) };
+            let b_g = unsafe { *gnd.uget((y, x, 2)) };
+            let lum_g = 0.299 * r_g + 0.587 * g_g + 0.114 * b_g;
+            let bin = (x * N_BINS / w_safe).min(N_BINS - 1);
+            let gnd_sky_local = gnd_sky_ref[bin];
+            let contrast = gnd_sky_local - gnd_ref_val;
+
+            // Luminance-guided edge matting: keeps dark leaves opaque (no sky wash-out)
+            // and pure sky outside leaves at 1.0 (no bright halo from ground_layer).
+            if s_val > -2.5 && s_val < 2.5 && contrast > 0.015 {
+                let alpha_phys = ((lum_g - gnd_ref_val) / contrast).clamp(0.0, 1.0);
+                w_smooth[idx] = if s_val < 0.0 {
+                    w_geo.min(alpha_phys)
+                } else {
+                    w_geo.max(alpha_phys)
+                };
+            } else {
+                w_smooth[idx] = w_geo;
+            }
 
             if s_val > 0.0 && s_val <= rad && tree_sensitivity > 0.05 {
                 let r_s = unsafe { *sky.uget((y, x, 0)) };
@@ -441,13 +461,7 @@ fn compute_sky_ground_weights(
                 let b_s = unsafe { *sky.uget((y, x, 2)) };
                 let lum_s = 0.299 * r_s + 0.587 * g_s + 0.114 * b_s;
 
-                let r_g = unsafe { *gnd.uget((y, x, 0)) };
-                let g_g = unsafe { *gnd.uget((y, x, 1)) };
-                let b_g = unsafe { *gnd.uget((y, x, 2)) };
-                let lum_g = 0.299 * r_g + 0.587 * g_g + 0.114 * b_g;
-
-                let bin = (x * N_BINS / w_safe).min(N_BINS - 1);
-                let thresh = gnd_ref_val + (sky_ref_bins[bin] - gnd_ref_val) * blend_ratio;
+                let thresh = gnd_ref_val + contrast.max(0.0) * blend_ratio;
                 if lum_g < thresh && lum_g < (lum_s - 0.005) {
                     dark_branch[idx] = 1.0;
                     has_branch = true;
@@ -493,7 +507,7 @@ fn compute_sky_ground_weights(
         }
         drop(dark_branch);
         if has_clean {
-            let branch_smooth = gaussian_blur_5x5(&dark_clean, h, w);
+            let branch_smooth = gaussian_blur_3x3(&dark_clean, h, w);
             for i in 0..total {
                 let branch_cover = dark_clean[i].max(branch_smooth[i]);
                 w_smooth[i] = w_smooth[i].min(1.0 - branch_cover);

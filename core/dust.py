@@ -569,15 +569,18 @@ def visualize_dust_spots(
 
     h, w = img.shape[:2]
     long_edge = float(max(w, h))
-    sy = max(1, h // 16)
-    sx = max(1, w // 16)
-    sig = hashlib.blake2b(np.ascontiguousarray(img[::sy, ::sx]).tobytes(), digest_size=16).digest()
-    cache_key = (img.shape, str(img.dtype), sig)
 
-    with _DUST_HP_LOCK:
-        high_pass = _DUST_HP_CACHE.get(cache_key)
-        if high_pass is not None:
-            _DUST_HP_CACHE.move_to_end(cache_key)
+    # Full-buffer hash for preview/crop sizes so single-pixel edits never collide; skip cache for >32 MiB exports
+    use_cache = img.nbytes <= 32 * 1024 * 1024
+    cache_key = None
+    high_pass = None
+    if use_cache:
+        sig = hashlib.blake2b(memoryview(np.ascontiguousarray(img)), digest_size=16).digest()
+        cache_key = (img.shape, str(img.dtype), sig)
+        with _DUST_HP_LOCK:
+            high_pass = _DUST_HP_CACHE.get(cache_key)
+            if high_pass is not None:
+                _DUST_HP_CACHE.move_to_end(cache_key)
 
     if high_pass is None:
         luma = _to_luma(img)
@@ -585,11 +588,12 @@ def visualize_dust_spots(
         ksize = int(math.ceil(spot_sigma * 4.0)) | 1
         blurred = cv2.GaussianBlur(luma, (ksize, ksize), spot_sigma)
         high_pass = np.abs(luma - blurred)
-        with _DUST_HP_LOCK:
-            _DUST_HP_CACHE[cache_key] = high_pass
-            _DUST_HP_CACHE.move_to_end(cache_key)
-            while len(_DUST_HP_CACHE) > 2:
-                _DUST_HP_CACHE.popitem(last=False)
+        if use_cache and cache_key is not None:
+            with _DUST_HP_LOCK:
+                _DUST_HP_CACHE[cache_key] = high_pass
+                _DUST_HP_CACHE.move_to_end(cache_key)
+                while len(_DUST_HP_CACHE) > 2:
+                    _DUST_HP_CACHE.popitem(last=False)
 
     # Threshold mapping: 100 shows faintest specks, 0 only strong ones
     k = 1.0 - np.clip(threshold, 0.0, 100.0) / 100.0

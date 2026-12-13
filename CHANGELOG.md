@@ -3,6 +3,43 @@
 Todas las novedades, mejoras y correcciones notables de **AstroLoom** (anteriormente *Apilator*) se documentan en este archivo.
 El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/) y este proyecto se adhiere a [Semantic Versioning](https://semver.org/lang/es/).
 
+## [Sin publicar]
+
+### Añadido
+* **Modo Portable Autocontenido y Migración (`core/config_manager.py`, `core/log_hub.py`, `core/lens_profiles.py`, `gui/tab_settings.py`, `run_app.py`, `build_exe.bat`, `.github/workflows/release.yml`):**
+  - Unificada la detección de modo portable (`is_portable_mode()` vía `portable.flag` o `ASTROLOOM_PORTABLE=1`) manteniendo `config.json`, `logs/`, `models/`, `lens_profiles/`, `presets/` y rutas de trabajo relativas dentro de la propia carpeta de la aplicación.
+  - Añadida la inclusión automática de `portable.flag` y `presets/` en el paquete portable, apertura directa de imágenes y proyectos desde línea de comandos / «Abrir con...» (`open_startup_paths`), y los botones **Importar ajustes y modelos de versión anterior...** e **Enviar presets al portable...** en `9. Configuración`.
+* **Traducción Completa ES ↔ EN en Tiempo Real (`locales/es.json`, `locales/en.json`, `core/i18n.py`, `gui/ui_translator.py`):**
+  - Añadida retraducción dinámica de toda la interfaz (`retranslate_widget_tree`), cubriendo pestañas, combos, secciones plegables, paneles de máscaras, visores Blink/Visor y avisos de lienzo.
+* **Proxy de Descargas, StarNet v2 y Modo Offline (`core/config_manager.py`, `core/starnet_onnx.py`, `core/ai_denoise.py`, `core/ai_horizon.py`, `core/plate_solver.py`, `core/lens_profiles.py`, `gui/tab_settings.py`):**
+  - Añadido soporte de proxy HTTP/HTTPS (`download_proxy` + `open_url`) compartido para todas las descargas online.
+  - Añadidos botones dedicados en `9. Configuración` para **Descargar StarNet v2** automáticamente y **Preparar modo offline (Descargar pendientes)** (modelos ONNX, catálogos estelares y base Lensfun).
+* **Comprobador Discreto de Actualizaciones (`core/update_checker.py`, `gui/main_window.py`, `core/config_manager.py`):**
+  - Consulta en segundo plano tras el arranque a GitHub Releases (respetando `download_proxy`, caché de 24 h `last_update_check_ts`, `check_updates_on_startup` y fallo silencioso sin red), mostrando una píldora discreta junto a `lbl_engine_badge` que abre la página de descarga en el navegador.
+* **Pruebas Unitarias y Contratos de Empaquetado (`tests/test_portable_and_i18n.py`, `tests/test_ci_contracts.py`, `tests/test_horizon_anti_streak.py`):**
+  - Cobertura de rutas portables, migración de ajustes/presets, cambio de idioma ES ↔ EN en vivo, proxy/StarNet, comprobador/píldora de actualizaciones, `opencv-python-headless`, filtro de plugins/traducciones Qt6 y roundtrips LZ4/TIFF con `imagecodecs` recortado.
+  - Pruebas de recuperación conectada de follaje fino bajo gradientes de polución lumínica, rechazo Kappa-Sigma iterativo frente a oclusiones oscuras y supresión de motas aisladas en la fusión anti-ghosting.
+
+### Modificado
+* **Reducción y Compresión del Portable (`requirements.txt`, `Astroloom.spec`, `.github/workflows/release.yml`):**
+  - Sustituido `opencv-python` por `opencv-python-headless>=4.8.0` (ahorro en Linux y ausencia de choques Qt5/Qt6 manteniendo `cv2.VideoWriter`).
+  - Excluidos en `Astroloom.spec` (`_keep_pyside6_entry`) los plugins C++ Qt6 no usados (`qtvirtualkeyboardplugin`, `qpdf`, `qtuiotouchplugin`), sus librerías (`Qt6Quick`, `Qt6Qml*`, `Qt6Network`, `Qt6Pdf`, `Qt6VirtualKeyboard`) y traducciones Qt distintas de `es`/`en` (**-26.01 MB** en `PySide6`).
+  - Recortados los submódulos sobrantes de `imagecodecs` (`_KEPT_IMAGECODECS_SUBMODULES`) conservando LZ4 y códecs estándar de `tifffile`/DNG (**-38.23 MB** en `imagecodecs`; `_internal` pasa de `411.71 MB` a `346.86 MB` en Windows).
+  - Reemplazado `Compress-Archive` por `7z a -tzip -mx=9` en `.github/workflows/release.yml` para el archivo portable de Windows (con fallback a `Compress-Archive`).
+  - Consolidada y endurecida la suite `tests/` en modo *headless* mediante [tests/conftest.py](tests/conftest.py) (`qapp`, `wait_until`, `close_widget` y purga de `DeferredDelete` en teardown), eliminando archivos redundantes/CSS y ajustando `.gitignore` para excluir únicamente benchmarks pesados y tests ligados a imágenes locales.
+
+### Corregido
+* **Presets, Capas y Renderizado del Revelador (`core/developer_presets.py`, `core/display_transfer.py`, `core/dust.py`, `core/mask_layers.py`, `gui/canvas.py`, `gui/developer/render_engine.py`, `gui/dialog_presets.py`, `gui/widgets/mask_layers/`):**
+  - Añadidos `clarity_log` y `texture_log` a `LAYER_PARAM_SPECS` y corregida la inferencia de `requires_sky_mask` / `requires_starnet` en `DeveloperPreset.from_dict` cuando llegan como `None`.
+  - Unificado `_get_layer_image_shape` (`MaskDefinitionWidget` / `MaskLayersWidget`) para priorizar las coordenadas del lienzo maestro, y aplicado el recorte por máscara/refinamiento en `MASK_TYPE_IMAGE_RASTER` dentro de `apply_all_mask_layers` aunque tenga máscara de pincel.
+  - Propagado `mtf_hp_val` hasta `compute_combined_stf_lut` en `_do_update_stretch_preview`, y corregida la lectura de `current_params` y umbral auto-MTF en `_init_thumbnail_data` (`PresetManagerDialog`).
+  - Reemplazado el hash por submuestreo `16x16` en `visualize_dust_spots` por hash completo `blake2b` sobre el buffer contiguo (con caché acotada a `<= 32 MiB`), y normalizada a `uint8` la ruta CPU de `MaskCanvas.set_before_image` para evitar salidas negras con matrices `float32`.
+* **Eliminación de Estelas de Desplazamiento Terrestre en Horizonte y Follaje (`core/ai_horizon.py`, `core/masking.py`, `core/stacking.py`, `gui/worker.py`, `astroloom_rs/src/stacking.rs`, `astroloom_rs/src/spatial_filters.rs`):**
+  - Mejorado `_recover_fine_foliage` (IA 1-Click, algoritmo de respaldo y `refine_mask_guided`) con alcance adaptativo (hasta ~260 px según resolución), estimación local del cielo libre de estrellas resistente a gradientes de polución lumínica, recuperación bidireccional de ramas finas 8-conexas al suelo y de valles/bolsones de cielo 4-conexos al cielo abierto.
+  - Pre-neutralizado el suelo en las tomas móviles mediante una envolvente cerrada guiada por luminancia (`build_sky_exclusion_mask`: detección de puntas sub-píxel + cierre morfológico + margen contra viento en `safe_sky` separada de la máscara fina de composición), nivelación del gradiente atmosférico 2D pre-warp (`estimate_smooth_sky_background` / `apply_sky_gradient_offset` en `fixed_tripod`) y sustracción uniforme de polución en la copia de cielo (`preprocess_subframe_lp`) para evitar huecos claros entre ramas.
+  - Actualizado `kappa_sigma_kernel` (Rust y respaldo Python) a rechazo Kappa-Sigma iterativo (hasta 3 pasadas) para expulsar ramas móviles o residuos oscuros en el horizonte sin inflar la MAD.
+  - Actualizado `compute_sky_ground_weights` en `compose_sky_ground_sdf_rs` (y respaldo Python) con *matting* de borde guiado por la luminancia local de `ground_layer` por franjas horizontales, filtrado de motas aisladas de 1 px y suavizado fino `3x3` preservando opaco el núcleo de ramas y hojas sin halos claros.
+
 ## [0.22.1] - 2026-12-09
 
 ### Añadido

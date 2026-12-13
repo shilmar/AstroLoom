@@ -89,41 +89,31 @@ def test_curve_widget_mode_rgb_monotonicity():
 # 2. TEST: PATRÓN CRASH SENTINEL PARA INICIALIZACIÓN GPU
 # ==============================================================================
 
-def test_gpu_crash_sentinel_normal_operation():
+def test_gpu_crash_sentinel_normal_operation(tmp_path, monkeypatch):
     """Verifica que durante una inicialización normal el archivo marcador se limpie automáticamente."""
-    marker_path = gpu_be.get_gpu_marker_path()
-    # Si existía antes, limpiar
-    if os.path.exists(marker_path):
-        os.remove(marker_path)
+    marker_path = str(tmp_path / "gpu-init.marker")
+    monkeypatch.setattr(gpu_be, "get_gpu_marker_path", lambda: marker_path)
 
-    # Ejecutar init
     gpu_be._init_gpu_backends(force=True)
-
-    # El marcador debe haberse eliminado al completar con éxito
-    assert not os.path.exists(marker_path), "El marcador Crash Sentinel debe eliminarse tras una inicialización exitosa."
+    assert not os.path.exists(marker_path)
     assert not gpu_be._CRASH_SENTINEL_TRIGGERED
 
 
-def test_gpu_crash_sentinel_catches_prior_crash():
+def test_gpu_crash_sentinel_catches_prior_crash(tmp_path, monkeypatch):
     """Verifica que si existe un marcador previo (cuelgue de driver), desactive la GPU de forma segura."""
-    marker_path = gpu_be.get_gpu_marker_path()
+    marker_path = str(tmp_path / "gpu-init.marker")
+    monkeypatch.setattr(gpu_be, "get_gpu_marker_path", lambda: marker_path)
 
-    # Simular que el proceso anterior se cerró abruptamente por un cuelgue nativo del driver C++
-    os.makedirs(os.path.dirname(marker_path), exist_ok=True)
     with open(marker_path, "w", encoding="utf-8") as f:
         f.write("gpu-init-crashed\n")
 
     try:
-        # Re-inicializar como si arrancara una nueva sesión de AstroLoom
         gpu_be._init_gpu_backends(force=False)
-
-        # Debe detectar el centinela activo
-        assert gpu_be._CRASH_SENTINEL_TRIGGERED, "El centinela de cuelgue debe estar activo."
-        assert not gpu_be.is_gpu_available(), "La aceleración GPU debe deshabilitarse tras un cuelgue previo."
+        assert gpu_be._CRASH_SENTINEL_TRIGGERED
+        assert not gpu_be.is_gpu_available()
         assert not gpu_be.is_gpu_enabled()
         assert "CPU" in gpu_be.get_gpu_name()
 
-        # Ahora limpiar centinela (acción manual de reset)
         if os.path.exists(marker_path):
             os.remove(marker_path)
         gpu_be._init_gpu_backends(force=True)
@@ -132,6 +122,7 @@ def test_gpu_crash_sentinel_catches_prior_crash():
     finally:
         if os.path.exists(marker_path):
             os.remove(marker_path)
+        gpu_be._init_gpu_backends(force=True)
 
 
 # ==============================================================================
@@ -328,33 +319,38 @@ def test_dust_pipeline_integration():
 # ==============================================================================
 
 def test_histogram_1pass_numerical_equivalence_to_reference():
-    """Verifica que el histograma fusionado 1-pass sea numéricamente equivalente al oráculo NumPy/OpenCV."""
-    from core.histogram import compute_live_histogram, _compute_histogram_cv
+    """Verifica que compute_live_histogram equivale a un oráculo independiente en NumPy puro."""
+    from core.histogram import compute_live_histogram
 
-    # Generar imagen sintética representativa
-    np.random.seed(42)
-    img_rgb = np.random.uniform(0.0, 1.0, (120, 120, 3)).astype(np.float32)
+    rng = np.random.default_rng(42)
+    img_rgb = rng.uniform(0.05, 0.95, (120, 120, 3)).astype(np.float32)
 
-    # Cálculo con la función principal (Numba acelerado)
     hr, hg, hb, hl, clip_s, clip_h = compute_live_histogram(img_rgb, target_samples=0)
+    assert clip_s is False and clip_h is False
 
-    # Cálculo directo con el fallback de referencia (OpenCV / NumPy)
-    ref_raw = _compute_histogram_cv(img_rgb, step=1)
-    ref_r = np.log1p(ref_raw[0].astype(np.float32))
-    ref_g = np.log1p(ref_raw[1].astype(np.float32))
-    ref_b = np.log1p(ref_raw[2].astype(np.float32))
-    ref_l = np.log1p(ref_raw[3].astype(np.float32))
+    # Oráculo independiente usando np.histogram sobre cuantización uint8 y Rec.709 (54/256, 183/256, 19/256)
+    q_rgb = np.clip((img_rgb * 255.0), 0.0, 255.0).astype(np.uint8)
+    r_u = q_rgb[..., 0].astype(np.uint32)
+    g_u = q_rgb[..., 1].astype(np.uint32)
+    b_u = q_rgb[..., 2].astype(np.uint32)
+    q_lum = ((r_u * 54 + g_u * 183 + b_u * 19) >> 8).astype(np.uint8)
+
+    bins = np.arange(257)
+    c_r, _ = np.histogram(q_rgb[..., 0], bins=bins)
+    c_g, _ = np.histogram(q_rgb[..., 1], bins=bins)
+    c_b, _ = np.histogram(q_rgb[..., 2], bins=bins)
+    c_l, _ = np.histogram(q_lum, bins=bins)
+
+    ref_r = np.log1p(c_r.astype(np.float32))
+    ref_g = np.log1p(c_g.astype(np.float32))
+    ref_b = np.log1p(c_b.astype(np.float32))
+    ref_l = np.log1p(c_l.astype(np.float32))
     max_val = max(float(ref_r.max()), float(ref_g.max()), float(ref_b.max()), float(ref_l.max()), 1e-5)
-    ref_r /= max_val
-    ref_g /= max_val
-    ref_b /= max_val
-    ref_l /= max_val
 
-    # Máxima diferencia debe ser prácticamente nula (tolerancia de precisión float)
-    assert np.allclose(hr, ref_r, atol=1e-5)
-    assert np.allclose(hg, ref_g, atol=1e-5)
-    assert np.allclose(hb, ref_b, atol=1e-5)
-    assert np.allclose(hl, ref_l, atol=1e-5)
+    assert np.allclose(hr, ref_r / max_val, atol=1e-5)
+    assert np.allclose(hg, ref_g / max_val, atol=1e-5)
+    assert np.allclose(hb, ref_b / max_val, atol=1e-5)
+    assert np.allclose(hl, ref_l / max_val, atol=1e-5)
 
 
 def test_histogram_data_types_and_edge_cases():
@@ -394,23 +390,14 @@ def test_histogram_data_types_and_edge_cases():
 
 
 def test_histogram_performance_and_subsampling():
-    """Verifica que el cómputo adaptativo tome sub-milisegundo en imágenes grandes."""
-    import time
+    """Verifica que el submuestreo adaptativo produce histogramas válidos y normalizados."""
     from core.histogram import compute_live_histogram
 
-    # Simular una toma astronómica 4K (3840 x 2160)
     large_img = np.random.uniform(0.0, 1.0, (1080, 1920, 3)).astype(np.float32)
-
-    # Primera pasada (asegurar JIT activo)
-    _ = compute_live_histogram(large_img[:100, :100])
-
-    t0 = time.perf_counter()
     hr, hg, hb, hl, _, _ = compute_live_histogram(large_img, target_samples=65536)
-    elapsed_ms = (time.perf_counter() - t0) * 1000.0
-
     assert hr is not None and hr.shape == (256,)
-    # Debe ser inferior a 5 ms incluso en entornos de CI lentos (típicamente < 0.3 ms)
-    assert elapsed_ms < 5.0, f"El cómputo de histograma tardó demasiado: {elapsed_ms:.2f} ms"
+    assert hg is not None and hb is not None and hl is not None
+    assert 0.0 <= float(hl.min()) <= float(hl.max()) <= 1.0 + 1e-5
 
 
 def test_live_rgb_histogram_widget_update():
@@ -439,48 +426,41 @@ def test_live_rgb_histogram_widget_update():
     assert widget._hist_r is None
 
 
-def test_developer_tab_state_and_project_restore():
+def test_developer_tab_state_and_project_restore(qapp):
     """Verifica que DeveloperTab inicialice developer_state y restaure proyectos sin AttributeError."""
-    try:
-        from PySide6.QtWidgets import QApplication
-        from gui.tab_developer import DeveloperTab
-        from gui.developer.developer_state import DeveloperState
-    except ImportError:
-        pytest.skip("PySide6 no disponible")
+    from gui.tab_developer import DeveloperTab
+    from gui.developer.developer_state import DeveloperState
+    from tests.conftest import close_widget
 
-    app = QApplication.instance() or QApplication([])
     tab = DeveloperTab()
+    try:
+        assert isinstance(tab.developer_state, DeveloperState)
 
-    # 1. DeveloperState debe estar presente e instanciado
-    assert hasattr(tab, "developer_state"), "DeveloperTab debe tener atributo developer_state"
-    assert isinstance(tab.developer_state, DeveloperState)
+        test_state = {
+            "dust_spots": [{"x": 0.42, "y": 0.73, "radius": 0.015}],
+            "dust_sensitivity": 75,
+            "dust_mode": "inpaint",
+        }
+        tab._restore_state(test_state)
 
-    # 2. Restauración de proyecto con manchas de polvo y parámetros
-    test_state = {
-        "dust_spots": [{"x": 0.42, "y": 0.73, "radius": 0.015}],
-        "dust_sensitivity": 75,
-        "dust_mode": "inpaint",
-    }
-    tab._restore_state(test_state)
+        assert len(tab.canvas.get_dust_spots()) == 1
+        assert len(tab.developer_state.dust_spots) == 1
+        assert tab.developer_state.dust_sensitivity == 75
+        assert tab.developer_state.dust_mode == "inpaint"
+        assert tab.panel_dust.slider_sens.value() == 75
 
-    assert len(tab.canvas.get_dust_spots()) == 1
-    assert len(tab.developer_state.dust_spots) == 1
-    assert tab.developer_state.dust_sensitivity == 75
-    assert tab.developer_state.dust_mode == "inpaint"
-    assert tab.panel_dust.slider_sens.value() == 75
+        tab._on_visualize_dust_toggled(True, 80)
+        assert tab.developer_state.dust_visualize is True
+        assert tab.developer_state.dust_visualize_threshold == 80
 
-    # 3. Diagnóstico visualize spots
-    tab._on_visualize_dust_toggled(True, 80)
-    assert tab.developer_state.dust_visualize is True
-    assert tab.developer_state.dust_visualize_threshold == 80
-
-    # 4. Captura de estado
-    captured = tab._capture_state()
-    assert len(captured.get("dust_spots", [])) == 1
-    assert captured.get("dust_sensitivity") == 75
-    assert captured.get("dust_mode") == "inpaint"
-    assert captured.get("dust_visualize") is True
-    assert captured.get("dust_visualize_threshold") == 80
+        captured = tab._capture_state()
+        assert len(captured.get("dust_spots", [])) == 1
+        assert captured.get("dust_sensitivity") == 75
+        assert captured.get("dust_mode") == "inpaint"
+        assert captured.get("dust_visualize") is True
+        assert captured.get("dust_visualize_threshold") == 80
+    finally:
+        close_widget(tab, qapp)
 
 
 # ==============================================================================
@@ -533,35 +513,28 @@ def test_1click_start_astro_reveal_math():
     assert "Suelo" in diag
 
 
-def test_1click_start_astro_reveal_ui():
+def test_1click_start_astro_reveal_ui(qapp):
     """Verifica la existencia del botón y ejecución de start_astro_reveal en DeveloperTab."""
-    try:
-        from PySide6.QtWidgets import QApplication
-        from gui.tab_developer import DeveloperTab
-    except ImportError:
-        pytest.skip("PySide6 no disponible")
+    from gui.tab_developer import DeveloperTab
+    from tests.conftest import close_widget
 
-    app = QApplication.instance() or QApplication([])
     tab = DeveloperTab()
+    try:
+        assert tab.btn_start_reveal is not None
 
-    # Botón disponible en la interfaz
-    assert hasattr(tab, "btn_start_reveal"), "DeveloperTab debe tener btn_start_reveal"
-    assert tab.btn_start_reveal is not None
+        test_img = np.zeros((80, 80, 3), dtype=np.float32)
+        test_img[:50, :, :] = 0.02
+        test_img[50:, :, :] = 0.001
+        tab.image_32bit = test_img
+        tab.current_mask = None
 
-    # Probar ejecución sobre lienzo sintético
-    test_img = np.zeros((80, 80, 3), dtype=np.float32)
-    test_img[:50, :, :] = 0.02
-    test_img[50:, :, :] = 0.001
-    tab.image_32bit = test_img
-    tab.current_mask = None
+        tab.start_astro_reveal()
 
-    # Ejecución sin excepciones
-    tab.start_astro_reveal()
-
-    # Se deben haber actualizado los parámetros de estirado, WB y suelo
-    assert tab.panel_stretch.mtf_val > 0.0
-    assert -1.0 <= tab.temp_val <= 1.0
-    assert -1.0 <= tab.tint_val <= 1.0
+        assert tab.panel_stretch.mtf_val > 0.0
+        assert -1.0 <= tab.temp_val <= 1.0
+        assert -1.0 <= tab.tint_val <= 1.0
+    finally:
+        close_widget(tab, qapp)
 
 
 

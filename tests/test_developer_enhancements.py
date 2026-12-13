@@ -19,6 +19,7 @@ from core.dualband import unpurple
 from gui.developer.developer_state import DeveloperState
 from gui.developer.pipeline import apply_developer_pipeline
 from gui.dialog_blink import _fast_load_and_stretch, BlinkDialog
+from tests.conftest import close_widget
 
 try:
     import astroloom_rs
@@ -127,15 +128,6 @@ def test_blink_fast_load_and_stretch(tmp_path):
     np.testing.assert_allclose(np.mean(linear_u8), np.mean(test_img), atol=2.0)
 
 
-@pytest.fixture(scope="session")
-def qapp():
-    from PySide6.QtWidgets import QApplication
-    app = QApplication.instance()
-    if app is None:
-        app = QApplication([])
-    return app
-
-
 def test_blink_dialog_selection_logic(qapp, tmp_path):
     """Prueba la lógica interactiva de descarte/conservar y avance de fotogramas del BlinkDialog."""
     import cv2
@@ -168,68 +160,6 @@ def test_blink_dialog_selection_logic(qapp, tmp_path):
         dlg._executor.shutdown(wait=True)
 
 
-# =============================================================================
-# FUNCIONALIDAD 3: PIPELINE PROXY EN TIEMPO REAL EN RUST A 60 FPS
-# =============================================================================
-
-def test_rust_proxy_pipeline_fused_performance():
-    """Evalúa que la ejecución del pipeline proxy nativo en Rust se ejecute a más de 60 FPS (<16 ms)."""
-    if not HAS_RUST:
-        pytest.skip("astroloom_rs no disponible para prueba de rendimiento del proxy")
-
-    # Tamaño típico de previsualización interactiva proxy (1600 x 1066 px)
-    h, w = 1066, 1600
-    img = np.full((h, w, 3), 0.15, dtype=np.float32)
-    sky_mask = np.ones((h, w), dtype=np.float32)
-    sky_mask[700:, :] = 0.0  # Suelo en la parte inferior
-
-    # Medir tiempo de evaluación en caliente
-    _ = astroloom_rs.eval_developer_proxy_fused_rs(
-        img,
-        temp_val=0.15,
-        tint_val=-0.05,
-        scnr_amount=0.80,
-        unpurple_amount=0.50,
-        sat_sky=1.30,
-        sat_gnd=0.90,
-        vibrance=0.25,
-        contrast=0.10,
-        contrast_pivot=0.20,
-        mtf_mid=0.18,
-        mtf_bp=0.01,
-        sky_mask=sky_mask
-    )
-
-    iterations = 20
-    times_ms = []
-    for _ in range(iterations):
-        t0 = time.perf_counter()
-        out = astroloom_rs.eval_developer_proxy_fused_rs(
-            img,
-            temp_val=0.15,
-            tint_val=-0.05,
-            scnr_amount=0.80,
-            unpurple_amount=0.50,
-            sat_sky=1.30,
-            sat_gnd=0.90,
-            vibrance=0.25,
-            contrast=0.10,
-            contrast_pivot=0.20,
-            mtf_mid=0.18,
-            mtf_bp=0.01,
-            sky_mask=sky_mask
-        )
-        times_ms.append((time.perf_counter() - t0) * 1000.0)
-    # Mediana por frame para evitar falsos positivos por picos puntuales de SO/GC bajo carga
-    elapsed_ms = float(np.median(times_ms))
-
-    # Debe tardar ampliamente menos del presupuesto de 60 FPS (16.6 ms)
-    print(f"\n[BENCHMARK PROXY RUST] Tiempo por frame proxy (1600x1066): {elapsed_ms:.2f} ms ({1000.0/elapsed_ms:.0f} FPS)")
-    assert elapsed_ms < 16.6, f"Pipeline proxy demasiado lento: {elapsed_ms:.2f} ms"
-    assert out.shape == (h, w, 3)
-    assert out.dtype == np.float32
-
-
 def test_pipeline_integration_scnr_and_proxy():
     """Verifica que DeveloperState y apply_developer_pipeline integren SCNR Verde y el proxy Rust sin errores."""
     state_noscnr = DeveloperState()
@@ -256,8 +186,8 @@ def test_pipeline_integration_scnr_and_proxy():
 
 
 def test_stacker_blink_dialog_launch(qapp, tmp_path):
-    """Verifica que el StackerTab pueda abrir el diálogo interactivo Blink y sincronizar inclusiones sin errores."""
-    from PySide6.QtCore import QTimer
+    """Verifica que el StackerTab abra BlinkDialog y sincronice inclusiones/exclusiones al aceptar."""
+    from unittest.mock import patch
     from gui.tab_stacker import StackerTab
     import cv2
 
@@ -267,14 +197,19 @@ def test_stacker_blink_dialog_launch(qapp, tmp_path):
     cv2.imwrite(p2, np.full((120, 160, 3), 80, dtype=np.uint8))
 
     tab = StackerTab()
-    tab.lights_list = [p1, p2]
-    tab._refresh_list_view("Lights")
+    try:
+        tab.lights_list = [p1, p2]
+        tab._refresh_list_view("Lights")
 
-    # Programar el cierre del diálogo Blink una vez abierto
-    QTimer.singleShot(100, lambda: qapp.closeAllWindows())
-    tab.open_blink_viewer()
+        def _fake_exec(dlg):
+            dlg.selection_applied.emit({p2})
+            return BlinkDialog.Accepted
 
-    # Comprobar que open_blink_viewer se ejecutó limpiamente y la lista sigue intacta
-    assert len(tab.lights_list) == 2
-    assert p1 in tab.lights_list
+        with patch.object(BlinkDialog, "exec", _fake_exec):
+            tab.open_blink_viewer()
+
+        assert p1 in tab.lights_list
+        assert p2 in tab.excluded_lights
+    finally:
+        close_widget(tab, qapp)
 

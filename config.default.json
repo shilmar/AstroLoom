@@ -16,5 +16,6 @@
     "preview_max_dim": 1500,
     "export_format_default": "TIFF 16-bit (*.tif *.tiff)",
     "language": "es",
-    "download_proxy": ""
+    "download_proxy": "",
+    "check_updates_on_startup": true
 }

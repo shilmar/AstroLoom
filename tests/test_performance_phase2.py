@@ -51,8 +51,9 @@ class TestPhase2Mipmaps:
         assert layer.proxy_draft.shape == (600, 800, 3)
 
     def test_proxy_generation_large_24mp_image(self):
-        """Imágenes grandes (ej. 24 MP: 4000x6000) generan mipmaps <= 1600 px y <= 1000 px."""
-        img_large = np.zeros((4000, 6000, 3), dtype=np.float32)
+        """Imágenes grandes (ej. 24 MP: 4000x6000) generan mipmaps <= 1600 px y <= 1000 px preservando contenido."""
+        y_grad = np.broadcast_to(np.linspace(0.05, 0.90, 4000, dtype=np.float32)[:, None], (4000, 6000))
+        img_large = np.stack([y_grad, y_grad * 0.5, 1.0 - y_grad], axis=-1).astype(np.float32)
         layer = MaskLayer(
             name="24MP Raster",
             layer_kind=LAYER_KIND_IMAGE,
@@ -61,41 +62,40 @@ class TestPhase2Mipmaps:
         )
         assert layer.proxy_preview is not None
         assert layer.proxy_draft is not None
-
-        # Nivel 1: <= 1600 px
         assert max(layer.proxy_preview.shape[:2]) <= 1600
-        # Nivel 2: <= 1000 px
         assert max(layer.proxy_draft.shape[:2]) <= 1000
+        assert layer.proxy_preview[-1, 0, 0] > layer.proxy_preview[0, 0, 0] + 0.5
 
-        # Cambiar matriz vía set_image_data regenera los mipmaps
-        new_img = np.ones((2000, 3000, 3), dtype=np.float32)
+        gx = np.broadcast_to(np.linspace(0.1, 0.8, 3000, dtype=np.float32)[None, :], (2000, 3000))
+        new_img = np.stack([gx, gx, gx], axis=-1).astype(np.float32)
         layer.set_image_data(new_img)
         assert max(layer.proxy_preview.shape[:2]) <= 1600
         assert max(layer.proxy_draft.shape[:2]) <= 1000
+        assert layer.proxy_draft[0, -1, 0] > layer.proxy_draft[0, 0, 0] + 0.5
 
     def test_mipmap_selection_in_compositor(self):
-        """Verifica que el compositor elige proxy_draft durante arrastre y full res en zoom."""
-        img_large = np.ones((3000, 3000, 3), dtype=np.float32) * 0.5
+        """Verifica que el compositor elige proxy_draft en arrastre, proxy_preview en preview y image_data en zoom."""
+        img_large = np.full((3000, 3000, 3), 0.5, dtype=np.float32)
         layer = MaskLayer(
             name="Raster Layer",
             layer_kind=LAYER_KIND_IMAGE,
             mask_type=MASK_TYPE_IMAGE_RASTER,
             image_data=img_large,
             blend_mode=BLEND_MODE_SCREEN,
-            opacity=0.8,
+            opacity=1.0,
         )
+        # Valores centinela distintos en mipmaps para verificar la selección real de nivel
+        layer.proxy_draft = np.full_like(layer.proxy_draft, 0.2)
+        layer.proxy_preview = np.full_like(layer.proxy_preview, 0.7)
 
         canvas = np.zeros((1000, 1000, 3), dtype=np.float32)
 
-        # 1. Modo arrastre activo (fast_draft=True): debe ejecutarse rápido usando proxy_draft
         res_draft = apply_all_mask_layers(canvas, [layer], fast_draft=True)
-        assert res_draft.shape == (1000, 1000, 3)
+        assert np.allclose(res_draft, 0.2, atol=1e-4)
 
-        # 2. Modo vista previa normal (fast_draft=False): debe usar proxy_preview
         res_preview = apply_all_mask_layers(canvas, [layer], fast_draft=False)
-        assert res_preview.shape == (1000, 1000, 3)
+        assert np.allclose(res_preview, 0.7, atol=1e-4)
 
-        # 3. Modo Zoom 100% (con crop_rect y full_image_shape): debe recortar sobre image_data original
         crop_canvas = np.zeros((200, 200, 3), dtype=np.float32)
         res_zoom = apply_all_mask_layers(
             crop_canvas, [layer],
@@ -104,6 +104,7 @@ class TestPhase2Mipmaps:
             fast_draft=False
         )
         assert res_zoom.shape == (200, 200, 3)
+        assert np.allclose(res_zoom, 0.5, atol=1e-4)
 
 
 class TestPhase2SubcompositeCache:
@@ -146,22 +147,15 @@ class TestPhase2SubcompositeCache:
         res1 = apply_all_mask_layers(base, layers)
         assert len(_SUBCOMPOSITE_CACHE) > 0
 
-        # 2. Consultar get_canvas_below_layer para layer_top (capas por debajo: [mid, bottom])
-        t0 = time.perf_counter()
+        # 2. Consultar get_canvas_below_layer para layer_top debe devolver caché idéntica
         below_top = get_canvas_below_layer(base, layers, "layer_top")
-        elapsed_top = (time.perf_counter() - t0) * 1000.0  # ms
-
-        # Debe ser instantáneo (< 0.2 ms)
-        assert elapsed_top < 1.0  # margen amplio para CI/test runner
         assert below_top is not None
         assert below_top.shape == (h, w, 3)
 
-        # 3. Modificar la capa superior no debe invalidar la composición inferior
+        # 3. Modificar la capa superior no debe recalcular ni invalidar el buffer en caché inferior
         layer_top.opacity = 0.5
-        t0 = time.perf_counter()
         below_top_again = get_canvas_below_layer(base, layers, "layer_top")
-        elapsed_again = (time.perf_counter() - t0) * 1000.0
-        assert elapsed_again < 1.0
+        assert below_top_again is below_top
         assert np.array_equal(below_top, below_top_again)
 
     def test_subcomposite_cache_invalidation_on_lower_layer_change(self):

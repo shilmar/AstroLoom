@@ -313,32 +313,60 @@ def _recover_fine_foliage(
 
     gnd_val = float(np.median(gray_guide[bin_gnd > 0]))
     contrast = np.maximum(0.0, local_sky - gnd_val)
+    out_mask = mask
+
+    # 1. Recuperar ramas finas oscuras conectadas al suelo sólido (cielo -> suelo)
     foliage_thresh = gnd_val + contrast * 0.72
     cand = fringe & (contrast > 0.01) & (gray_guide <= foliage_thresh)
+    if np.any(cand):
+        conn_src = cv2.morphologyEx(
+            ((bin_gnd > 0) | cand).astype(np.uint8),
+            cv2.MORPH_CLOSE,
+            np.ones((3, 3), np.uint8),
+        )
+        n_lbl, labels = cv2.connectedComponents(conn_src, connectivity=8)
+        gnd_labels = np.unique(labels[bin_gnd > 0])
+        lut = np.zeros(n_lbl, dtype=bool)
+        lut[gnd_labels[gnd_labels > 0]] = True
+        is_branch = lut[labels] & cand
 
-    if not np.any(cand):
-        return mask
+        if np.any(is_branch):
+            branch_f32 = is_branch.astype(np.float32)
+            branch_soft = cv2.GaussianBlur(branch_f32, (3, 3), sigmaX=0.8)
+            # Mantener núcleo opaco de rama fina (0.0) con antialiasing suave de 1 px hacia fuera
+            branch_cover = np.maximum(branch_f32, branch_soft)
+            out_mask = np.clip(np.minimum(out_mask, 1.0 - branch_cover), 0.0, 1.0).astype(np.float32)
 
-    # Filtrar por conectividad con el suelo sólido (puenteando huecos de 1 px de antialiasing)
-    conn_src = cv2.morphologyEx(
-        ((bin_gnd > 0) | cand).astype(np.uint8),
-        cv2.MORPH_CLOSE,
-        np.ones((3, 3), np.uint8),
-    )
-    n_lbl, labels = cv2.connectedComponents(conn_src, connectivity=8)
-    gnd_labels = np.unique(labels[bin_gnd > 0])
-    lut = np.zeros(n_lbl, dtype=bool)
-    lut[gnd_labels[gnd_labels > 0]] = True
-    is_branch = lut[labels] & cand
+    # 2. Abrir bolsones/valles de cielo atrapados en el borde del suelo (suelo -> cielo)
+    # Solo se aceptan píxeles 4-conexos al cielo abierto (mask > 0.85) con brillo de cielo local,
+    # evitando perforar rocas o terreno iluminado aislado.
+    sky_open = (out_mask > 0.85).astype(np.uint8)
+    if np.any(sky_open) and not np.all(sky_open):
+        reach_in = min(180, reach)
+        dist_to_sky = cv2.distanceTransform(1 - sky_open, cv2.DIST_L2, 5)
+        gray_sm = cv2.GaussianBlur(gray_guide, (3, 3), sigmaX=0.7)
+        sky_cand = (
+            (dist_to_sky > 0)
+            & (dist_to_sky <= reach_in)
+            & (out_mask < 0.85)
+            & (contrast > 0.01)
+            & (gray_sm >= gnd_val + contrast * 0.78)
+        )
+        if np.any(sky_cand):
+            n_lbl_s, labels_s = cv2.connectedComponents(
+                ((sky_open > 0) | sky_cand).astype(np.uint8), connectivity=4
+            )
+            sky_labels = np.unique(labels_s[sky_open > 0])
+            lut_s = np.zeros(n_lbl_s, dtype=bool)
+            lut_s[sky_labels[sky_labels > 0]] = True
+            is_sky_pocket = lut_s[labels_s] & sky_cand
+            if np.any(is_sky_pocket):
+                pocket_f32 = is_sky_pocket.astype(np.float32)
+                pocket_soft = cv2.GaussianBlur(pocket_f32, (3, 3), sigmaX=0.8)
+                pocket_cover = np.maximum(pocket_f32, pocket_soft)
+                out_mask = np.clip(np.maximum(out_mask, pocket_cover), 0.0, 1.0).astype(np.float32)
 
-    if np.any(is_branch):
-        branch_f32 = is_branch.astype(np.float32)
-        branch_soft = cv2.GaussianBlur(branch_f32, (3, 3), sigmaX=0.8)
-        # Mantener núcleo opaco de rama fina (0.0) con antialiasing suave de 1 px hacia fuera
-        branch_cover = np.maximum(branch_f32, branch_soft)
-        return np.clip(np.minimum(mask, 1.0 - branch_cover), 0.0, 1.0).astype(np.float32)
-
-    return mask
+    return out_mask
 
 
 def detect_sky_mask_algorithmic(

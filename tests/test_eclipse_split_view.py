@@ -4,16 +4,9 @@ from PySide6.QtCore import QPoint, QRectF, Qt
 from PySide6.QtGui import QImage, QPainter, QPixmap
 from PySide6.QtWidgets import QApplication
 
+from tests.conftest import close_widget
 from gui.widgets.split_view_helper import SplitViewHelper
 from gui.tab_eclipse import EclipseCanvas
-
-
-@pytest.fixture(scope="session")
-def qapp():
-    app = QApplication.instance()
-    if app is None:
-        app = QApplication([])
-    return app
 
 
 def test_split_view_helper_state(qapp):
@@ -59,13 +52,22 @@ def test_split_view_helper_images_and_draw(qapp):
     painter = QPainter(target_pix)
     target_rect = QRectF(0, 0, 100, 100)
 
-    # Vertical draw
+    # Vertical draw: left half (<50) must be darker before (0.2 -> ~51), right half (>50) white after (255)
     helper.draw(painter, target_rect, helper.before_pixmap, pix_after)
+    painter.end()
+    v_img = target_pix.toImage()
+    assert v_img.pixelColor(20, 50).red() < 100
+    assert v_img.pixelColor(80, 50).red() > 240
 
-    # Horizontal draw
+    # Horizontal draw: top half (<50) dark before, bottom half (>50) white after (sample away from center pill badge)
+    target_pix.fill(Qt.black)
+    painter.begin(target_pix)
     helper.toggle_orientation()
     helper.draw(painter, target_rect, helper.before_pixmap, pix_after)
     painter.end()
+    h_img = target_pix.toImage()
+    assert h_img.pixelColor(10, 20).red() < 100
+    assert h_img.pixelColor(10, 80).red() > 240
 
 
 def test_split_view_helper_mouse_interaction(qapp):
@@ -112,18 +114,21 @@ def test_split_view_helper_mouse_interaction(qapp):
 
 def test_eclipse_canvas_split_integration(qapp):
     canvas = EclipseCanvas()
-    img_after = np.ones((80, 80, 3), dtype=np.float32)
-    img_before = np.zeros((80, 80, 3), dtype=np.float32)
+    try:
+        img_after = np.ones((80, 80, 3), dtype=np.float32)
+        img_before = np.zeros((80, 80, 3), dtype=np.float32)
 
-    canvas.set_image(img_after)
-    canvas.set_before_image(img_before)
-    canvas.set_split_view_enabled(True)
-    canvas.set_split_orientation("vertical")
+        canvas.set_image(img_after)
+        canvas.set_before_image(img_before)
+        canvas.set_split_view_enabled(True)
+        canvas.set_split_orientation("vertical")
 
-    assert canvas.split_helper.enabled
-    assert canvas.split_helper.orientation == "vertical"
-    assert canvas.split_helper.before_pixmap is not None
+        assert canvas.split_helper.enabled
+        assert canvas.split_helper.orientation == "vertical"
+        assert canvas.split_helper.before_pixmap is not None
 
-    new_ori = canvas.toggle_split_orientation()
-    assert new_ori == "horizontal"
-    assert canvas.split_helper.orientation == "horizontal"
+        new_ori = canvas.toggle_split_orientation()
+        assert new_ori == "horizontal"
+        assert canvas.split_helper.orientation == "horizontal"
+    finally:
+        close_widget(canvas, qapp)

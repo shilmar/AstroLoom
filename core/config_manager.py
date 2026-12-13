@@ -69,6 +69,7 @@ DEFAULT_CONFIG = {
     "language": "es",
     "debug_mode": False,
     "download_proxy": "",
+    "check_updates_on_startup": True,
 }
 
 CONFIG_FILE = os.path.join(APP_ROOT, "config.json")

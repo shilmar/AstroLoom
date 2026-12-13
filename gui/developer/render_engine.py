@@ -1579,6 +1579,7 @@ class RenderMixin:
                     stretch_mode=st.get("stretch_mode", "mtf"),
                     bp=float(st.get("bp_val", 0.0)),
                     mtf=float(st.get("mtf_val", 0.15)),
+                    mtf_hp=float(st.get("mtf_hp_val", 0.0)),
                     ghs_sp=float(st.get("ghs_sp_val", 0.02)),
                     ghs_d=float(st.get("ghs_d_val", 5.0)),
                     ghs_b=float(st.get("ghs_b_val", 2.0)),

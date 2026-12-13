@@ -122,20 +122,19 @@ def test_vertical_and_both_banding_suppression():
     print("[PASS] Test 2: Vertical and bidirectional banding suppression verified successfully.")
 
 
-def test_high_resolution_performance():
-    """Benchmark on a high-resolution 12-Megapixel frame (3000x4000)."""
-    h, w = 3000, 4000
-    frame = np.full((h, w), 0.080, dtype=np.float32)
-    frame += np.random.normal(0, 0.005, (h, w)).astype(np.float32)
+def test_high_resolution_stability():
+    """Verify deterministic banding suppression on a larger multi-row frame without wall-clock assertions."""
+    rng = np.random.default_rng(7)
+    h, w = 1200, 1600
+    frame = np.full((h, w), 0.080, dtype=np.float32) + rng.normal(0, 0.005, (h, w)).astype(np.float32)
+    frame[::6, :] += 0.015  # Banding horizontal sintético
 
-    t0 = time.perf_counter()
-    _ = suppress_cmos_banding(frame, direction="horizontal", amount=1.0)
-    t1 = time.perf_counter()
+    before_std = float(np.std(np.median(frame, axis=1)))
+    out = suppress_cmos_banding(frame, direction="horizontal", amount=1.0)
+    after_std = float(np.std(np.median(out, axis=1)))
 
-    elapsed_ms = (t1 - t0) * 1000.0
-    print(f"  Benchmark 12MP (3000x4000) execution time: {elapsed_ms:.2f} ms")
-    assert elapsed_ms < 500.0, f"Expected < 500ms, took {elapsed_ms:.1f}ms"
-    print("[PASS] Test 3: High resolution performance verified successfully.")
+    assert out.shape == frame.shape and np.isfinite(out).all()
+    assert after_std < before_std * 0.25
 
 
 def test_nightscape_horizon_protection():

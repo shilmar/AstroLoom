@@ -81,8 +81,9 @@ def test_ui_fit_to_zoom_async_transition_stays_consistent(qapp):
         )
         assert ok
         assert tab.is_zoomed_100 is True
-        # El resultado tardío Fit no debe haber sobrescrito el estado Zoom 1:1
+        # El resultado tardío Fit no debe haber sobrescrito el estado Zoom 1:1 ni el preview activo
         assert tab._zoom_crop_rect == (64, 64, 320, 320)
+        assert tab._last_rendered_preview is None or tab._last_rendered_preview.shape[:2] == (256, 256)
     finally:
         tab.clear_session()
         tab.close()
@@ -110,6 +111,7 @@ def test_ui_wgpu_fit_vs_cpu_basic_parity(qapp):
 
         # Ruta WGPU Fit residente en UI (synchronous=False, image >= 1 MP)
         tab.update_stretch_preview(immediate=True, synchronous=False)
+        assert tab._wgpu_resident_id is not None, "WGPU cayó silenciosamente a CPU sin probar paridad real"
         gpu_out = tab._last_rendered_preview.copy()
 
         assert cpu_ref.shape == gpu_out.shape
@@ -190,6 +192,7 @@ def test_ui_gnd_edge_shift_gpu_vs_cpu_parity(qapp):
         cpu_ref = tab._last_rendered_preview.copy()
 
         tab.update_stretch_preview(immediate=True, synchronous=False)
+        assert tab._wgpu_resident_id is not None, "WGPU cayó silenciosamente a CPU sin probar paridad real"
         gpu_out = tab._last_rendered_preview.copy()
 
         diff = float(np.max(np.abs(cpu_ref - gpu_out)))
@@ -545,22 +548,22 @@ def test_ui_c1_reentrancy_guards_and_text_focus_shortcuts(qapp):
         spin.setFocus()
         qapp.processEvents()
 
-        if hasattr(tab, "btn_split_view"):
-            split_before = tab.btn_split_view.isChecked()
-            with patch.object(tab.curve_widget, "toggle_both_clipping") as spy_clip:
-                tab._on_toggle_clipping_shortcut()
-                tab._on_toggle_split_shortcut()
-                spy_clip.assert_not_called()
-            assert tab.btn_split_view.isChecked() == split_before
-
-            # Al devolver el foco al lienzo, los atajos sí actúan
-            tab.canvas.setFocus()
-            qapp.processEvents()
-            with patch.object(tab.curve_widget, "toggle_both_clipping") as spy_clip:
-                tab._on_toggle_clipping_shortcut()
-                spy_clip.assert_called_once()
+        assert hasattr(tab, "btn_split_view")
+        split_before = tab.btn_split_view.isChecked()
+        with patch.object(tab.curve_widget, "toggle_both_clipping") as spy_clip:
+            tab._on_toggle_clipping_shortcut()
             tab._on_toggle_split_shortcut()
-            assert tab.btn_split_view.isChecked() != split_before
+            spy_clip.assert_not_called()
+        assert tab.btn_split_view.isChecked() == split_before
+
+        # Al devolver el foco al lienzo, los atajos sí actúan
+        tab.canvas.setFocus()
+        qapp.processEvents()
+        with patch.object(tab.curve_widget, "toggle_both_clipping") as spy_clip:
+            tab._on_toggle_clipping_shortcut()
+            spy_clip.assert_called_once()
+        tab._on_toggle_split_shortcut()
+        assert tab.btn_split_view.isChecked() != split_before
     finally:
         tab.clear_session()
         tab.close()

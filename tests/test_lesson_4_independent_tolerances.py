@@ -137,18 +137,18 @@ def test_cloudy_session_minimum_stars_floor():
         for i in range(6)
     ]
 
-    # Frame with 2 stars (pure overcast)
+    # Frame with 2 stars and no pre-set DEFECTIVE flag so batch culling (clouds floor) is exercised
     overcast_frame = FrameQualityResult(
         filepath="overcast.tif",
         filename="overcast.tif",
         fwhm=3.2,
         eccentricity=0.35,
         star_count=2,
-        score=30.0,
-        status="DEFECTIVE",
-        status_label="🔴 Nubes",
-        defect_reason="No stars detected",
-        is_recommended=False,
+        score=60.0,
+        status="ACCEPTABLE",
+        status_label="🟡 Aceptable",
+        defect_reason="",
+        is_recommended=True,
         bg_noise=0.01,
         center_ecc=0.32,
         corner_ecc=0.38
@@ -160,6 +160,29 @@ def test_cloudy_session_minimum_stars_floor():
     overcast_res = [r for r in evaluated if r.filename == "overcast.tif"][0]
     assert overcast_res.status == "DEFECTIVE", "Overcast frame must be DEFECTIVE"
     assert not overcast_res.is_recommended, "Overcast frame must not be recommended"
+    assert "Caída de estrellas" in overcast_res.defect_reason
+
+    # Test strict and balanced modes enforce tighter thresholds than wide_angle (median_ecc ~0.32 -> strict~0.50, balanced~0.58)
+    strict_res = evaluate_session_quality(
+        clouded_session + [FrameQualityResult(
+            filepath="borderline.tif", filename="borderline.tif", fwhm=3.2, eccentricity=0.55,
+            star_count=6, score=70.0, status="ACCEPTABLE", status_label="🟡 Aceptable",
+            defect_reason="", is_recommended=True, bg_noise=0.01, center_ecc=0.55, corner_ecc=0.58,
+        )],
+        profile_mode="strict",
+    )
+    border_strict = [r for r in strict_res if r.filename == "borderline.tif"][0]
+    assert border_strict.status == "DEFECTIVE"
+    balanced_res = evaluate_session_quality(
+        clouded_session + [FrameQualityResult(
+            filepath="borderline.tif", filename="borderline.tif", fwhm=3.2, eccentricity=0.55,
+            star_count=6, score=70.0, status="ACCEPTABLE", status_label="🟡 Aceptable",
+            defect_reason="", is_recommended=True, bg_noise=0.01, center_ecc=0.55, corner_ecc=0.58,
+        )],
+        profile_mode="balanced",
+    )
+    border_balanced = [r for r in balanced_res if r.filename == "borderline.tif"][0]
+    assert border_balanced.status in ("EXCELLENT", "ACCEPTABLE")
     print("[PASS] Test 3: Cloudy session preserves independent minimum physical star count floor.")
 
 

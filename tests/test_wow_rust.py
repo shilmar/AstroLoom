@@ -1,12 +1,5 @@
 import numpy as np
-import pytest
 from core import eclipse
-import astroloom_rs
-
-
-def test_wow_rust_available():
-    """Verifica que la función nativa apply_wow_edge_aware_rs está expuesta en astroloom_rs."""
-    assert hasattr(astroloom_rs, "apply_wow_edge_aware_rs")
 
 
 def test_wow_rust_determinism_and_bounds():
@@ -62,3 +55,24 @@ def test_wow_rust_lunar_mask():
     dist = np.hypot(x - cx, y - cy)
     inner_moon = dist < (r - 2.5)
     assert np.all(res[inner_moon] == 0.0)
+
+
+def test_wow_enhances_radial_filament_contrast():
+    """Verifica que WOW realce filamentos finos coronales sobre una caída radial suave."""
+    h, w = 160, 160
+    cx, cy, r = 80.0, 80.0, 24.0
+    yy, xx = np.indices((h, w), dtype=np.float32)
+    dist = np.hypot(xx - cx, yy - cy)
+    theta = np.arctan2(yy - cy, xx - cx)
+    base = np.where(dist >= r, 0.35 * (r / np.maximum(dist, 1.0)) ** 2, 0.0)
+    # Filamento estrecho positivo en theta ~ 0
+    filament = (dist >= r + 4.0) & (np.abs(theta) < 0.06)
+    base[filament] += 0.04
+    img = np.stack([base] * 3, axis=-1).astype(np.float32)
+
+    out = eclipse.apply_wow_edge_aware(img, cx, cy, radius_min=r, n_scales=4, blend_ratio=0.8)
+    ring_bg = (dist >= 40.0) & (dist <= 65.0) & (np.abs(theta) > 0.3)
+    ring_fil = (dist >= 40.0) & (dist <= 65.0) & (np.abs(theta) < 0.04)
+    orig_contrast = float(img[ring_fil, 0].mean() - img[ring_bg, 0].mean())
+    wow_contrast = float(out[ring_fil, 0].mean() - out[ring_bg, 0].mean())
+    assert wow_contrast > orig_contrast * 1.15

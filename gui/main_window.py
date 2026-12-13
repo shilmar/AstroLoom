@@ -8,7 +8,8 @@ import shutil
 import glob
 import tempfile
 from typing import Optional
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import Qt, QThread, QTimer, QUrl, Signal
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QApplication, QMainWindow, QTabWidget, QLabel, QWidget, QHBoxLayout, QVBoxLayout, QPushButton
 
 from core import APP_VERSION
@@ -16,11 +17,29 @@ from core.i18n import tr, get_i18n, translate_text
 from gui.ui_translator import install_global_ui_translator, retranslate_widget_tree
 from gui.theme import (
     STYLE_STATUS_PILL, BG_CARD, BG_INPUT, BORDER_BASE, BORDER_HOVER,
-    ACCENT_COBALT, ACCENT_RED, TEXT_PRIMARY, ON_PRIMARY,
+    ACCENT_COBALT, ACCENT_GHOST_BG, ACCENT_GHOST_HOVER, ACCENT_RED, TEXT_PRIMARY, ON_PRIMARY,
     STATUS_WARNING, STATUS_ERROR, DOMAIN_GROUND
 )
 from gui.icons import get_icon
 from gui.tab_stacker import StackerTab
+
+
+class _UpdateCheckWorker(QThread):
+    """Consulta en segundo plano la última release sin bloquear la UI."""
+
+    update_found = Signal(str, str)
+
+    def run(self) -> None:
+        try:
+            from core.update_checker import check_latest_release, should_check_for_updates
+
+            if not should_check_for_updates():
+                return
+            result = check_latest_release()
+            if result:
+                self.update_found.emit(result[0], result[1])
+        except Exception:
+            pass
 
 
 class MainWindow(QMainWindow):
@@ -76,6 +95,22 @@ class MainWindow(QMainWindow):
         self.lbl_engine_badge.setStyleSheet(STYLE_STATUS_PILL)
         corner_layout.addWidget(self.lbl_engine_badge)
 
+        # 1b. Píldora discreta de nueva versión disponible (oculta hasta detectar actualización)
+        self._update_latest_version = ""
+        self._update_release_url = ""
+        self._update_worker: Optional[_UpdateCheckWorker] = None
+        self.btn_update_pill = QPushButton("")
+        self.btn_update_pill.setIcon(get_icon("download", color=ACCENT_COBALT, size=12))
+        self.btn_update_pill.setStyleSheet(
+            f"QPushButton {{ background-color: {ACCENT_GHOST_BG}; border: 1px solid {ACCENT_COBALT}; border-radius: 4px;"
+            f" padding: 2px 8px; color: {TEXT_PRIMARY}; font-weight: bold; font-size: 12px; }}"
+            f"QPushButton:hover {{ background-color: {ACCENT_GHOST_HOVER}; color: {ON_PRIMARY}; }}"
+        )
+        self.btn_update_pill.setVisible(False)
+        self.btn_update_pill.setCursor(Qt.PointingHandCursor)
+        self.btn_update_pill.clicked.connect(self._open_update_release_page)
+        corner_layout.addWidget(self.btn_update_pill)
+
         # 2. Píldora de aviso de Fallback GPU -> CPU
         self.lbl_gpu_fallback = QPushButton(" Fallback CPU (VRAM)")
         self.lbl_gpu_fallback.setIcon(get_icon("alert", color=STATUS_WARNING, size=12))
@@ -123,6 +158,58 @@ class MainWindow(QMainWindow):
         self._timer_ram.start(2500)
         self._update_system_stats()
 
+        # Comprobación discreta de actualizaciones tras el arranque
+        self._timer_update_check = QTimer(self)
+        self._timer_update_check.setSingleShot(True)
+        self._timer_update_check.timeout.connect(self._start_update_check)
+        self._timer_update_check.start(5000)
+
+    def _start_update_check(self) -> None:
+        """Lanza en segundo plano la consulta discreta de actualizaciones."""
+        if self._update_worker is not None:
+            return
+        if os.environ.get("QT_QPA_PLATFORM", "").strip().lower() == "offscreen":
+            return
+        worker = _UpdateCheckWorker()
+        worker.update_found.connect(self._on_update_available)
+        worker.finished.connect(self._clear_update_worker)
+        self._update_worker = worker
+        worker.start()
+
+    def _clear_update_worker(self) -> None:
+        worker = self._update_worker
+        self._update_worker = None
+        if worker is not None:
+            worker.deleteLater()
+
+    def _on_update_available(self, latest_version: str, release_url: str) -> None:
+        """Muestra la píldora discreta junto a lbl_engine_badge al detectar una nueva versión."""
+        self._update_latest_version = latest_version
+        self._update_release_url = release_url
+        self._refresh_update_pill_texts()
+        if hasattr(self, "btn_update_pill"):
+            self.btn_update_pill.setVisible(True)
+
+    def _refresh_update_pill_texts(self) -> None:
+        """Actualiza texto y tooltip traducidos de la píldora de actualización."""
+        if not getattr(self, "_update_latest_version", "") or not hasattr(self, "btn_update_pill"):
+            return
+        latest = self._update_latest_version
+        self.btn_update_pill.setText(tr("app.update_pill", f" Nuevo v{latest}", version=latest))
+        self.btn_update_pill.setToolTip(
+            tr(
+                "app.update_pill_tooltip",
+                f"Nueva versión disponible: v{latest} (actual: v{APP_VERSION}).\nClic para abrir la página de descarga en GitHub.",
+                latest=latest,
+                current=APP_VERSION,
+            )
+        )
+
+    def _open_update_release_page(self) -> None:
+        """Abre en el navegador la página de descarga de la nueva versión."""
+        url = self._update_release_url or "https://github.com/shilmar/AstroLoom/releases/latest"
+        QDesktopServices.openUrl(QUrl(url))
+
     def _open_activity_log(self) -> None:
         """Abre o enfoca la ventana flotante del Registro de Actividad."""
         if not hasattr(self, '_dialog_activity_log') or self._dialog_activity_log is None:
@@ -158,6 +245,7 @@ class MainWindow(QMainWindow):
         retranslate_widget_tree(self)
         if getattr(self, '_dialog_activity_log', None) is not None:
             retranslate_widget_tree(self._dialog_activity_log)
+        self._refresh_update_pill_texts()
 
     def _update_system_stats(self) -> None:
         """Actualiza el consumo de memoria RAM física del sistema."""
@@ -431,6 +519,10 @@ class MainWindow(QMainWindow):
         # 2. Detener temporizadores activos
         if hasattr(self, '_timer_ram') and self._timer_ram.isActive():
             self._timer_ram.stop()
+        if hasattr(self, '_timer_update_check') and self._timer_update_check.isActive():
+            self._timer_update_check.stop()
+        if getattr(self, '_update_worker', None) is not None and self._update_worker.isRunning():
+            self._update_worker.wait(500)
 
         # 3. Limpiar archivos temporales y pool VRAM de wgpu
         self._cleanup_temp_files()

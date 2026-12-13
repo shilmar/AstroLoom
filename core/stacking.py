@@ -623,64 +623,40 @@ def preprocess_subframe_lp(
             pedestal = np.percentile(sub_sample, 5, axis=(0, 1))
         del sub_sample
 
-        # 3. Máscara de cielo suavizada: el difuminado sólo atenúa en el cielo, NUNCA invade el suelo
-        m2d_smooth = None
-        if sky_mask is not None:
-            if sky_mask.shape[:2] != (h, w):
-                m2d_raw = cv2.resize(np.squeeze(sky_mask).astype(np.float32), (w, h), interpolation=cv2.INTER_LINEAR)
-            else:
-                m2d_raw = np.squeeze(sky_mask).astype(np.float32)
-            blurred = cv2.GaussianBlur(m2d_raw, (31, 31), sigmaX=8.0)
-            m2d_smooth = np.minimum(m2d_raw, blurred)
-            del m2d_raw, blurred
-
-        # 4. Sustracción in-place canal a canal
+        # 3. Sustracción in-place uniforme en la copia de cielo (el suelo se preserva aparte y se excluye del warp,
+        # por lo que atenuar delta con un blur de máscara dejaría huecos luminosos sin restar entre ramas)
         for ch in range(c):
             bg_ch = cv2.resize(bg_low[..., ch], (w, h), interpolation=cv2.INTER_LINEAR)
             ped_val = float(pedestal[ch])
 
-            # delta = (bg - ped) * strength
             delta = (bg_ch - ped_val) * strength
             del bg_ch
-
-            if m2d_smooth is not None:
-                delta *= m2d_smooth
 
             frame_rgb[..., ch] -= delta
             del delta
             np.clip(frame_rgb[..., ch], 0.0, 1.0, out=frame_rgb[..., ch])
 
-        if m2d_smooth is not None:
-            del m2d_smooth
         del bg_low
         return frame_rgb
 
     elif method == "local_norm" and ref_stats is not None:
         sub_sample = frame_rgb[::8, ::8]
-        curr_median = np.median(sub_sample, axis=(0, 1))
+        if sky_mask is not None:
+            sm_sub = sky_mask[::8, ::8] > 0.5
+            curr_median = np.median(sub_sample[sm_sub], axis=0) if np.any(sm_sub) else np.median(sub_sample, axis=(0, 1))
+        else:
+            curr_median = np.median(sub_sample, axis=(0, 1))
         del sub_sample
 
         target_median = ref_stats.get('median', curr_median)
         diff = (target_median - curr_median) * strength
 
-        m2d = None
-        if sky_mask is not None:
-            if sky_mask.shape[:2] != (h, w):
-                m2d = cv2.resize(np.squeeze(sky_mask).astype(np.float32), (w, h), interpolation=cv2.INTER_LINEAR)
-            else:
-                m2d = np.squeeze(sky_mask).astype(np.float32)
-
         for ch in range(c):
             d_val = float(diff[ch])
             if abs(d_val) > 1e-6:
-                if m2d is not None:
-                    frame_rgb[..., ch] += (d_val * m2d)
-                else:
-                    frame_rgb[..., ch] += d_val
+                frame_rgb[..., ch] += d_val
                 np.clip(frame_rgb[..., ch], 0.0, 1.0, out=frame_rgb[..., ch])
 
-        if m2d is not None:
-            del m2d
         return frame_rgb
 
     return frame_rgb
@@ -891,6 +867,146 @@ def _load_memmap_master(path: str, h: int, w: int, raw_shape: tuple = None) -> O
     return None
 
 
+def build_sky_exclusion_mask(
+    sky_mask: np.ndarray,
+    guide_gray: Optional[np.ndarray] = None,
+) -> np.ndarray:
+    """
+    Construye una máscara binaria (uint8: 1=cielo seguro, 0=suelo/envolvente excluida)
+    para las tomas móviles en alineación estelar.
+    Si se aporta `guide_gray` (luminancia [0, 1] de la referencia), detecta además puntas
+    sub-píxel tenues conectadas a los arbustos antes de aplicar el cierre morfológico y el
+    margen contra viento, sin afectar la máscara fina de composición.
+    """
+    mask_bin = (sky_mask > 0.75).astype(np.uint8)
+    if not np.any(mask_bin):
+        mask_bin = (sky_mask > 0.5).astype(np.uint8)
+    if not np.any(mask_bin == 0):
+        return mask_bin
+
+    h, w = sky_mask.shape[:2]
+    safe_base = cv2.erode(mask_bin, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7)))
+    gnd_bin = (mask_bin == 0).astype(np.uint8)
+
+    # Capturar puntas de ramas sub-píxel (hasta ~0.88 del cielo local) solo para exclusión móvil
+    if guide_gray is not None and guide_gray.shape[:2] == (h, w) and h >= 64 and w >= 64:
+        g_f32 = guide_gray.astype(np.float32, copy=False)
+        sh_g, sw_g = max(16, h // 8), max(16, w // 8)
+        g_s = cv2.resize(g_f32, (sw_g, sh_g), interpolation=cv2.INTER_AREA)
+        g_ns = cv2.morphologyEx(g_s, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3)))
+        m_s = cv2.resize(sky_mask.astype(np.float32, copy=False), (sw_g, sh_g), interpolation=cv2.INTER_AREA)
+        ps = (m_s > 0.85).astype(np.float32)
+        if np.any(ps):
+            sig = max(8.0, min(sh_g, sw_g) * 0.05)
+            num = cv2.GaussianBlur(g_ns * ps, (0, 0), sigmaX=sig, sigmaY=sig)
+            den = cv2.GaussianBlur(ps, (0, 0), sigmaX=sig, sigmaY=sig)
+            sky_fb = float(np.median(g_ns[ps > 0.5]))
+            local_sky = cv2.resize(
+                np.where(den > 1e-3, num / np.maximum(den, 1e-3), sky_fb),
+                (w, h),
+                interpolation=cv2.INTER_LINEAR,
+            )
+            gnd_val = float(np.median(g_f32[gnd_bin > 0]))
+            contrast = np.maximum(0.0, local_sky - gnd_val)
+            tip_reach = max(25, min(95, int(round(0.016 * max(h, w)))))
+            d_g = cv2.distanceTransform(1 - gnd_bin, cv2.DIST_L2, 5)
+            g_sm = cv2.GaussianBlur(g_f32, (3, 3), sigmaX=0.7)
+            tip_cand = (d_g > 0) & (d_g <= tip_reach) & (contrast > 0.01) & (g_sm <= gnd_val + contrast * 0.88)
+            if np.any(tip_cand):
+                conn_w = cv2.morphologyEx(
+                    ((gnd_bin > 0) | tip_cand).astype(np.uint8),
+                    cv2.MORPH_CLOSE,
+                    np.ones((3, 3), np.uint8),
+                )
+                n_lbl, labels = cv2.connectedComponents(conn_w, connectivity=8)
+                g_lbls = np.unique(labels[gnd_bin > 0])
+                lut = np.zeros(n_lbl, dtype=bool)
+                lut[g_lbls[g_lbls > 0]] = True
+                gnd_bin = np.where(lut[labels] & tip_cand, np.uint8(1), gnd_bin)
+
+    close_r = max(4, min(44, int(round(0.0075 * max(h, w)))))
+    pad_r = max(2, min(18, int(round(0.003 * max(h, w)))))
+
+    if close_r >= 10 and h >= 256 and w >= 256:
+        sw, sh = max(16, w // 4), max(16, h // 4)
+        gnd_s = (cv2.resize(gnd_bin.astype(np.float32), (sw, sh), interpolation=cv2.INTER_AREA) > 0.05).astype(np.uint8)
+        r_s = max(2, close_r // 4)
+        p_s = max(1, pad_r // 4)
+        k_close = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r_s + 1, 2 * r_s + 1))
+        k_pad = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * p_s + 1, 2 * p_s + 1))
+        gnd_s = cv2.morphologyEx(gnd_s, cv2.MORPH_CLOSE, k_close)
+        gnd_s = cv2.dilate(gnd_s, k_pad)
+        gnd_env = cv2.resize(gnd_s.astype(np.float32), (w, h), interpolation=cv2.INTER_LINEAR) > 0.5
+    else:
+        k_close = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * close_r + 1, 2 * close_r + 1))
+        k_pad = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * pad_r + 1, 2 * pad_r + 1))
+        gnd_closed = cv2.morphologyEx(gnd_bin, cv2.MORPH_CLOSE, k_close)
+        gnd_env = cv2.dilate(gnd_closed, k_pad) > 0
+
+    safe_sky = np.where(gnd_env, np.uint8(0), safe_base)
+    if not np.any(safe_sky):
+        return safe_base if np.any(safe_base) else mask_bin
+    return safe_sky
+
+
+def estimate_smooth_sky_background(frame_rgb: np.ndarray, safe_sky: np.ndarray) -> Optional[np.ndarray]:
+    """
+    Estima un modelo suave 2D de baja frecuencia del fondo celeste (polución lumínica/viñeteo)
+    en coordenadas de cámara usando exclusivamente píxeles de cielo abierto (`safe_sky > 0`).
+    Retorna un array pequeño float32 (sh, sw, C) o None si no hay cielo suficiente.
+    """
+    h, w, c = frame_rgb.shape
+    scale = max(1, min(h, w) // 100)
+    sh, sw = max(16, h // scale), max(16, w // scale)
+
+    small_img = cv2.resize(frame_rgb, (sw, sh), interpolation=cv2.INTER_AREA)
+    safe_s = cv2.resize(safe_sky.astype(np.float32), (sw, sh), interpolation=cv2.INTER_AREA)
+    valid_s = (safe_s > 0.9).astype(np.float32)
+    if float(np.sum(valid_s)) < 25.0:
+        valid_s = (safe_s > 0.5).astype(np.float32)
+    if float(np.sum(valid_s)) < 16.0:
+        return None
+
+    k_star = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
+    sigma = max(6.0, min(sh, sw) * 0.10)
+    den = cv2.GaussianBlur(valid_s, (0, 0), sigmaX=sigma, sigmaY=sigma)
+
+    bg_low = np.empty((sh, sw, c), dtype=np.float32)
+    valid_bool = valid_s > 0.5
+    for ch in range(c):
+        ch_ns = cv2.morphologyEx(small_img[..., ch], cv2.MORPH_OPEN, k_star)
+        sky_med = float(np.median(ch_ns[valid_bool]))
+        num = cv2.GaussianBlur(ch_ns * valid_s, (0, 0), sigmaX=sigma, sigmaY=sigma)
+        bg_low[..., ch] = np.where(den > 1e-3, num / np.maximum(den, 1e-3), sky_med)
+    return bg_low
+
+
+def apply_sky_gradient_offset(
+    frame_rgb: np.ndarray,
+    bg_low: np.ndarray,
+    anchor: np.ndarray,
+    sign: float = -1.0,
+    min_val: Optional[float] = -0.45,
+) -> np.ndarray:
+    """
+    Aplica in-place canal a canal `frame += sign * (upsample(bg_low) - anchor)`.
+    Con `sign=-1.0` nivela el gradiente atmosférico 2D antes del warp; con `sign=+1.0`
+    restaura el gradiente natural de la toma de referencia tras el apilado.
+    """
+    h, w, c = frame_rgb.shape
+    for ch in range(c):
+        bg_ch = cv2.resize(bg_low[..., ch], (w, h), interpolation=cv2.INTER_LINEAR)
+        bg_ch -= float(anchor[ch])
+        if sign < 0.0:
+            np.subtract(frame_rgb[..., ch], bg_ch, out=frame_rgb[..., ch])
+        else:
+            np.add(frame_rgb[..., ch], bg_ch, out=frame_rgb[..., ch])
+        del bg_ch
+        if min_val is not None:
+            np.maximum(frame_rgb[..., ch], float(min_val), out=frame_rgb[..., ch])
+    return frame_rgb
+
+
 def align_single_light_task(args: tuple) -> dict:
     (
         idx, path, total_lights, temp_dir, mode,
@@ -900,6 +1016,8 @@ def align_single_light_task(args: tuple) -> dict:
     ) = args[:18]
     use_ram_buffer = bool(args[18]) if len(args) > 18 else False
     lens_config = args[19] if len(args) > 19 else None
+    p_safe_sky = args[20] if len(args) > 20 else None
+    ref_bg_anchor = args[21] if len(args) > 21 else None
 
     filename = os.path.basename(path)
     res = {
@@ -1019,23 +1137,38 @@ def align_single_light_task(args: tuple) -> dict:
             res["fit_scale"] = fit_info["scale"]
             res["fit_offset"] = fit_info["offset"]
 
-        # 3. Pre-neutralizar suelo en la copia de cielo antes del warp para eliminar ringing oscuro de Lanczos4/Cubica
+        # 3. Envolvente segura del suelo + nivelación de gradiente 2D pre-warp (evita bandas y ringing)
         safe_sky = None
-        if sky_mask is not None:
-            mask_bin = (sky_mask > 0.75).astype(np.uint8)
-            if not np.any(mask_bin):
-                mask_bin = (sky_mask > 0.5).astype(np.uint8)
-            kernel_safe = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
-            safe_sky = cv2.erode(mask_bin, kernel_safe)
-            if not np.any(safe_sky):
-                safe_sky = mask_bin
-            del mask_bin
+        if p_safe_sky and os.path.exists(p_safe_sky):
+            safe_sky = np.fromfile(p_safe_sky, dtype=np.uint8).reshape((h, w))
+        elif sky_mask is not None:
+            safe_sky = build_sky_exclusion_mask(sky_mask)
+
+        if safe_sky is not None:
+            sky_fill = None
+            if mode == "fixed_tripod" and ref_bg_anchor is not None:
+                curr_bg_low = estimate_smooth_sky_background(calibrated_processed, safe_sky)
+                if curr_bg_low is not None:
+                    apply_sky_gradient_offset(
+                        calibrated_processed,
+                        curr_bg_low,
+                        ref_bg_anchor,
+                        sign=-1.0,
+                        min_val=-0.45,
+                    )
+                    sky_fill = np.asarray(ref_bg_anchor, dtype=np.float32)
+                    del curr_bg_low
             if np.any(safe_sky == 0):
-                sub_f = calibrated_processed[::8, ::8]
-                sub_s = safe_sky[::8, ::8] > 0
-                sky_fill = np.median(sub_f[sub_s], axis=0).astype(np.float32) if np.any(sub_s) else np.median(sub_f, axis=(0, 1)).astype(np.float32)
+                if sky_fill is None:
+                    sub_f = calibrated_processed[::8, ::8]
+                    sub_s = safe_sky[::8, ::8] > 0
+                    sky_fill = (
+                        np.median(sub_f[sub_s], axis=0).astype(np.float32)
+                        if np.any(sub_s)
+                        else np.median(sub_f, axis=(0, 1)).astype(np.float32)
+                    )
+                    del sub_f, sub_s
                 calibrated_processed[safe_sky == 0] = sky_fill
-                del sub_f, sub_s
 
         # Warp optico exacto del frame de cielo procesado (TPS Lanczos4 o Homografia Cubica)
         if tps_maps is not None:
@@ -1241,7 +1374,8 @@ def stream_stack_auto(
     lp_method: str = "standard",
     lp_strength: float = 0.5,
     weights: np.ndarray = None,
-    stack_method: str = "kappa_sigma"
+    stack_method: str = "kappa_sigma",
+    clip_output: bool = True,
 ) -> np.ndarray:
     """
     Motor canónico de integración matemática mediante franjas (chunks) 
@@ -1285,7 +1419,8 @@ def stream_stack_auto(
         del mms
 
     gc.collect()
-    np.clip(stacked_out, 0.0, 1.0, out=stacked_out)
+    if clip_output:
+        np.clip(stacked_out, 0.0, 1.0, out=stacked_out)
     return stacked_out
 
 
@@ -1354,10 +1489,34 @@ def compose_sky_ground_with_anti_ghosting(
             float(tree_sensitivity)
         )
 
-    # 1. Transición óptica natural (radio de 2.5 px, ancho total 5 px sin translúcidos anchos)
+    # 1. Transición óptica guiada por luminancia (sin halos claros en hojas ni ramas lavadas)
     optical_feather = 2.5
     w_linear = np.clip((sdf / (2.0 * optical_feather)) + 0.5, 0.0, 1.0)
     w_smooth = 0.5 - 0.5 * np.cos(np.pi * w_linear)
+
+    lum_gnd = cv2.cvtColor(ground_layer, cv2.COLOR_RGB2GRAY) if ground_layer.ndim == 3 else ground_layer
+    gnd_sky_global = float(np.median(lum_gnd[raw_mask > 0.6])) if np.any(raw_mask > 0.6) else 0.15
+    gnd_ref_val = float(np.median(lum_gnd[raw_mask < 0.4])) if np.any(raw_mask < 0.4) else 0.02
+
+    n_bins = 16
+    bin_w = max(1, (w + n_bins - 1) // n_bins)
+    gnd_sky_map = np.empty(w, dtype=np.float32)
+    for b in range(n_bins):
+        x0, x1 = b * bin_w, min(w, (b + 1) * bin_w)
+        if x0 >= x1:
+            continue
+        col_gnd_sky = lum_gnd[:, x0:x1][raw_mask[:, x0:x1] > 0.6]
+        gnd_sky_map[x0:x1] = float(np.median(col_gnd_sky)) if len(col_gnd_sky) > 0 else gnd_sky_global
+
+    contrast_map = gnd_sky_map[np.newaxis, :] - gnd_ref_val
+    edge_band = (sdf > -2.5) & (sdf < 2.5) & (contrast_map > 0.015)
+    if np.any(edge_band):
+        alpha_phys = np.clip((lum_gnd - gnd_ref_val) / np.maximum(contrast_map, 0.015), 0.0, 1.0)
+        w_smooth = np.where(
+            edge_band,
+            np.where(sdf < 0.0, np.minimum(w_smooth, alpha_phys), np.maximum(w_smooth, alpha_phys)),
+            w_smooth,
+        )
 
     # 2. Protección de follaje fino en la franja de seguridad del cielo
     rad = max(4, int(boundary_radius))
@@ -1365,35 +1524,20 @@ def compose_sky_ground_with_anti_ghosting(
 
     if np.any(in_safety_band) and tree_sensitivity > 0.05:
         lum_sky = cv2.cvtColor(sky_stacked, cv2.COLOR_RGB2GRAY) if sky_stacked.ndim == 3 else sky_stacked
-        lum_gnd = cv2.cvtColor(ground_layer, cv2.COLOR_RGB2GRAY) if ground_layer.ndim == 3 else ground_layer
-
-        sky_ref_global = float(np.median(lum_sky[raw_mask > 0.6])) if np.any(raw_mask > 0.6) else 0.15
-        gnd_ref_val = float(np.median(lum_gnd[raw_mask < 0.4])) if np.any(raw_mask < 0.4) else 0.02
-
-        n_bins = 16
-        bin_w = max(1, (w + n_bins - 1) // n_bins)
-        sky_ref_map = np.empty(w, dtype=np.float32)
-        for b in range(n_bins):
-            x0, x1 = b * bin_w, min(w, (b + 1) * bin_w)
-            if x0 >= x1:
-                continue
-            col_sky = lum_sky[:, x0:x1][raw_mask[:, x0:x1] > 0.6]
-            sky_ref_map[x0:x1] = float(np.median(col_sky)) if len(col_sky) > 0 else sky_ref_global
 
         # Una rama fina en ground_layer es fotométricamente similar al suelo y mucho más oscura que el cielo local
         sens = float(np.clip(tree_sensitivity, 0.1, 1.0))
-        thresh = gnd_ref_val + (sky_ref_map[np.newaxis, :] - gnd_ref_val) * (0.20 + 0.30 * sens)
+        thresh = gnd_ref_val + np.maximum(contrast_map, 0.0) * (0.20 + 0.30 * sens)
         dark_branch_mask = in_safety_band & (lum_gnd < thresh) & (lum_gnd < (lum_sky - 0.005))
 
         if np.any(dark_branch_mask):
             # Suprimir píxeles de ruido aislados de 1 px que no tocan el horizonte ni otro píxel de rama
             db_u8 = dark_branch_mask.astype(np.uint8)
-            # Contar vecinos reales con boxFilter suma-3x3 (centro incluido >= 2) o adyacente al suelo (sdf <= 1.5)
             nbr_sum = cv2.boxFilter(db_u8, ddepth=cv2.CV_16U, ksize=(3, 3), normalize=False)
             dark_branch_clean = dark_branch_mask & ((nbr_sum >= 2) | (sdf <= 1.5))
             if np.any(dark_branch_clean):
                 branch_f32 = dark_branch_clean.astype(np.float32)
-                branch_smooth = cv2.GaussianBlur(branch_f32, (5, 5), sigmaX=1.0)
+                branch_smooth = cv2.GaussianBlur(branch_f32, (3, 3), sigmaX=0.8)
                 branch_cover = np.maximum(branch_f32, branch_smooth)
                 w_smooth = np.minimum(w_smooth, 1.0 - branch_cover)
 

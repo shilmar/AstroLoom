@@ -34,7 +34,10 @@ from core.stacking import (
     save_frame_float32,
     evaluate_storage_mode,
     StorageModeDecision,
-    compose_sky_ground_with_anti_ghosting
+    compose_sky_ground_with_anti_ghosting,
+    build_sky_exclusion_mask,
+    estimate_smooth_sky_background,
+    apply_sky_gradient_offset,
 )
 from core.starnet_onnx import run_starnet_onnx
 from core.icc_manager import (
@@ -350,6 +353,29 @@ class StackingWorker(QThread):
                 mad_str = f"[{ref_stats['mad'][0]:.4f}, {ref_stats['mad'][1]:.4f}, {ref_stats['mad'][2]:.4f}]"
                 self.status_changed.emit(f"-> [FOTOMETRÍA] Base Linear Fit fijada: Mediana={med_str}, MAD={mad_str}")
 
+            # Envolvente cerrada del suelo para tomas móviles y nivelación de gradiente 2D en trípode fijo
+            p_safe_sky = None
+            ref_bg_low = None
+            ref_bg_anchor = None
+            if sky_mask is not None:
+                ref_guide_gray = cv2.cvtColor(ref_sky, cv2.COLOR_RGB2GRAY) if ref_sky.ndim == 3 else ref_sky
+                safe_sky_env = build_sky_exclusion_mask(sky_mask, guide_gray=ref_guide_gray)
+                del ref_guide_gray
+                p_safe_sky = os.path.join(temp_dir, "safe_sky.bin")
+                safe_sky_env.astype(np.uint8).tofile(p_safe_sky)
+                if mode == "fixed_tripod":
+                    ref_bg_low = estimate_smooth_sky_background(ref_sky_processed, safe_sky_env)
+                    if ref_bg_low is not None:
+                        ref_bg_anchor = np.asarray(ref_stats["median"], dtype=np.float32)
+                        apply_sky_gradient_offset(
+                            ref_sky_processed,
+                            ref_bg_low,
+                            ref_bg_anchor,
+                            sign=-1.0,
+                            min_val=-0.45,
+                        )
+                del safe_sky_env
+
             # Para el apilado de cielo, excluir el suelo de la referencia (-1.0).
             # La referencia no sufre deformación cúbica, por lo que mantener (> 0.5) sin erosión
             # garantiza al menos 1 muestra válida en todo el cielo y evita píxeles negros (cnt=0).
@@ -404,7 +430,7 @@ class StackingWorker(QThread):
                     p_md, p_mf, p_mb, p_mask, p_ref_gray,
                     ref_kps_pts, ref_desc, norm_type,
                     w, h, lp_method, lp_strength, ref_stats,
-                    use_ram_buffer, lens_config
+                    use_ram_buffer, lens_config, p_safe_sky, ref_bg_anchor
                 )
                 tasks.append(task_args)
 
@@ -548,8 +574,13 @@ class StackingWorker(QThread):
                 kappa=kappa,
                 lp_method=lp_method,
                 lp_strength=lp_strength,
-                weights=sky_weights
+                weights=sky_weights,
+                clip_output=(ref_bg_low is None),
             )
+
+            if ref_bg_low is not None and ref_bg_anchor is not None:
+                apply_sky_gradient_offset(sky_stacked, ref_bg_low, ref_bg_anchor, sign=1.0, min_val=None)
+                np.clip(sky_stacked, 0.0, 1.0, out=sky_stacked)
 
             # Liberación inmediata de la colección de cielo de la memoria RAM / disco
             sky_frames_collection.clear()

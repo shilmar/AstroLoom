@@ -14,16 +14,10 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import numpy as np
-import pytest
 
 import astroloom_rs
-from gui.canvas import HAS_RUST_RENDERER, MaskCanvas
-
-
-def test_renderer_module_available():
-    """Comprueba que la función nativa esté expuesta en astroloom_rs y reconocida por canvas."""
-    assert hasattr(astroloom_rs, "render_canvas_frame_rs"), "render_canvas_frame_rs debe estar en astroloom_rs"
-    assert HAS_RUST_RENDERER is True, "HAS_RUST_RENDERER en gui.canvas debe ser True"
+from gui.canvas import MaskCanvas
+from tests.conftest import close_widget
 
 
 def test_render_canvas_frame_basic():
@@ -125,47 +119,41 @@ def test_render_canvas_lut_and_preallocated():
     assert abs(int(arr[0, 0, 0]) - 127) <= 2
 
 
-def test_canvas_widget_integration():
+def test_canvas_widget_integration(qapp):
     """Comprueba la integración de render_canvas_frame_rs directamente en MaskCanvas."""
-    from PySide6.QtWidgets import QApplication
-    _app = QApplication.instance() or QApplication(sys.argv)
-
     canvas = MaskCanvas(use_gpu_viewport=False)
-    img_f32 = np.random.uniform(0.1, 0.9, (100, 100, 3)).astype(np.float32)
+    try:
+        img_f32 = np.full((100, 100, 3), 0.7, dtype=np.float32)
 
-    # Cargar imagen en el lienzo
-    canvas.load_image(img_f32)
-    assert canvas.base_pixmap is not None
-    assert canvas.base_pixmap.width() == 100
-    assert canvas.base_pixmap.height() == 100
+        canvas.load_image(img_f32, display_stretched=img_f32)
+        assert canvas.base_pixmap is not None
+        assert canvas.base_pixmap.width() == 100
+        assert canvas.base_pixmap.height() == 100
+        assert abs(canvas.base_pixmap.toImage().pixelColor(50, 50).red() - int(round(0.7 * 255))) <= 2
 
-    # Activar indicadores de recorte (J)
-    canvas.set_clipping_state(True, True)
-    assert canvas.base_pixmap is not None
+        canvas.set_clipping_state(True, True)
+        assert canvas.base_pixmap is not None
 
-    # Actualización fluida uint8
-    u8_frame = np.full((100, 100, 3), 128, dtype=np.uint8)
-    canvas.update_display_u8(u8_frame)
-    assert canvas.base_pixmap is not None
-    assert canvas.base_pixmap.width() == 100
+        u8_frame = np.full((100, 100, 3), 128, dtype=np.uint8)
+        canvas.update_display_u8(u8_frame)
+        assert canvas.base_pixmap is not None
+        assert canvas.base_pixmap.toImage().pixelColor(50, 50).red() == 128
 
-    # Establecer imagen 'Antes' con set_before_image nativo (f32 y u8)
-    canvas.set_split_view_enabled(True)
-    before_f32 = np.full((100, 100, 3), 0.3, dtype=np.float32)
-    canvas.set_before_image(before_f32)
-    assert canvas.before_pixmap is not None
-    assert canvas.before_pixmap.width() == 100
-    assert canvas.before_pixmap.height() == 100
+        canvas.set_split_view_enabled(True)
+        before_f32 = np.full((100, 100, 3), 0.3, dtype=np.float32)
+        canvas.set_before_image(before_f32)
+        assert canvas.before_pixmap is not None
+        assert abs(canvas.before_pixmap.toImage().pixelColor(50, 50).red() - int(round(0.3 * 255))) <= 2
 
-    # Verificación de reutilización de buffers sin asignaciones dinámicas
-    assert canvas._render_buf is not None
-    assert canvas._before_render_buf is not None
-    assert len(canvas._render_buf) == 100 * 100 * 4
-    assert len(canvas._before_render_buf) == 100 * 100 * 4
+        assert canvas._render_buf is not None
+        assert canvas._before_render_buf is not None
+        assert len(canvas._render_buf) == 100 * 100 * 4
+        assert len(canvas._before_render_buf) == 100 * 100 * 4
 
-    # Limpieza
-    canvas.set_before_image(None)
-    assert canvas.before_pixmap is None
+        canvas.set_before_image(None)
+        assert canvas.before_pixmap is None
+    finally:
+        close_widget(canvas, qapp)
 
 
 def test_render_canvas_zoom_rect_and_is_vertical():

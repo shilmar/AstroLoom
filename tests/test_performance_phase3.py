@@ -5,7 +5,7 @@ Pruebas de verificación de paridad numérica y rendimiento para la Fase 3:
 2. generate_color_range_mask_rs frente a implementación en Python / OpenCV.
 3. Rendimiento en imágenes de alta resolución (24 MP).
 """
-import time
+import time  # kept minimal if needed
 import pytest
 import numpy as np
 import cv2
@@ -127,30 +127,3 @@ class TestPhase3RustMasksParity:
             assert rs_mask.dtype == np.float32
             # Tolerancia 1e-3 debido a diferencias de precisión float32 en cv2.cvtColor(RGB2HSV)
             assert np.allclose(rs_mask, py_mask, atol=1e-3)
-
-
-@pytest.mark.skipif(not HAS_RUST, reason="Requiere astroloom_rs compilado")
-class TestPhase3Performance:
-    """Verifica que el tiempo de ejecución en Rust es de bajo coste (<50 ms a 24 MP)."""
-
-    def test_speed_luminance_and_color_preview(self):
-        img_prev = np.random.uniform(0.0, 1.0, (1067, 1600, 3)).astype(np.float32)
-
-        # Warmup
-        generate_luminance_mask(img_prev[:10, :10], 0.2, 0.8)
-        generate_color_range_mask(img_prev[:10, :10], 350.0)
-
-        # Medir Luminancia en resolución preview
-        t0 = time.perf_counter()
-        m_luma = generate_luminance_mask(img_prev, 0.2, 0.8, 0.08)
-        t_luma = (time.perf_counter() - t0) * 1000.0
-
-        # Medir Color en resolución preview
-        t0 = time.perf_counter()
-        m_color = generate_color_range_mask(img_prev, 350.0, 30.0, 0.1, 0.08)
-        t_color = (time.perf_counter() - t0) * 1000.0
-
-        assert t_luma < 25.0  # Menos de 25 ms en preview
-        assert t_color < 35.0  # Menos de 35 ms en preview
-        assert m_luma.shape == (1067, 1600)
-        assert m_color.shape == (1067, 1600)

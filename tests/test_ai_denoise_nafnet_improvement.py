@@ -62,37 +62,70 @@ def test_compute_image_stats():
     assert 0.003 < sigma_hat < 0.012
 
 
-def test_session_cache():
-    """Comprueba que _create_inference_session reutilice instancias cargadas en _SESSION_CACHE."""
-    model_path = get_nafnet_model_path()
-    if not model_path or not os.path.isfile(model_path):
-        pytest.skip("Modelo NAFNet ONNX no disponible localmente.")
+class _FakeNode:
+    def __init__(self, name, shape):
+        self.name = name
+        self.shape = shape
 
+
+class _FakeSession:
+    def __init__(self, *args, **kwargs):
+        self.calls = 0
+
+    def get_inputs(self):
+        return [_FakeNode("input", [1, 3, 64, 64])]
+
+    def get_outputs(self):
+        return [_FakeNode("output", [1, 3, 64, 64])]
+
+    def get_providers(self):
+        return ["CPUExecutionProvider"]
+
+    def run(self, output_names, feed_dict):
+        self.calls += 1
+        x = next(iter(feed_dict.values()))
+        return [np.clip(x * 0.9, 0.0, 1.0).astype(np.float32)]
+
+
+@pytest.fixture
+def mock_nafnet_onnx(tmp_path, monkeypatch):
+    import core.onnx_runtime as ort_mod
+    import core.ai_denoise as ad_mod
+
+    dummy_model = tmp_path / "nafnet_dummy.onnx"
+    dummy_model.write_bytes(b"dummy-onnx")
+    monkeypatch.setattr(ad_mod, "get_nafnet_model_path", lambda: str(dummy_model))
+    monkeypatch.setattr(ort_mod, "HAS_ONNX", True)
+    monkeypatch.setattr(ad_mod, "HAS_ONNX", True)
+    monkeypatch.setattr(ort_mod.ort, "InferenceSession", _FakeSession)
+    ort_mod.clear_session_cache()
+    yield str(dummy_model)
+    ort_mod.clear_session_cache()
+
+
+def test_session_cache(mock_nafnet_onnx):
+    """Comprueba que _create_inference_session reutilice instancias cargadas en _SESSION_CACHE."""
     _SESSION_CACHE.clear()
-    abs_path = os.path.abspath(model_path)
+    abs_path = os.path.abspath(mock_nafnet_onnx)
     assert abs_path not in _SESSION_CACHE
 
-    sess1 = _create_inference_session(model_path, use_cache=True)
+    sess1 = _create_inference_session(mock_nafnet_onnx, use_cache=True)
     assert abs_path in _SESSION_CACHE
     assert _SESSION_CACHE[abs_path] is sess1
 
-    sess2 = _create_inference_session(model_path, use_cache=True)
+    sess2 = _create_inference_session(mock_nafnet_onnx, use_cache=True)
     assert sess2 is sess1
 
     _SESSION_CACHE.clear()
     assert len(_SESSION_CACHE) == 0
 
 
-def test_photometric_invariance_zero_strength():
+def test_photometric_invariance_zero_strength(mock_nafnet_onnx):
     """
     Verifica que con strength=0.0 y chroma_strength=0.0 (con auto_mtf=True),
     la salida sea idéntica a la entrada dentro de tol < 10^-5.
     """
-    if not is_nafnet_available():
-        pytest.skip("Modelo NAFNet ONNX no disponible.")
-
     np.random.seed(42)
-    # Simulación de imagen lineal astronómica tenue (mediana < 0.05)
     img_linear = np.random.uniform(0.005, 0.08, (128, 128, 3)).astype(np.float32)
 
     out = run_nafnet_tiled_inference(
@@ -110,15 +143,11 @@ def test_photometric_invariance_zero_strength():
     assert max_diff < 1e-5, f"La invariancia fotométrica falló: max_diff={max_diff}"
 
 
-def test_progress_callback_continuity():
+def test_progress_callback_continuity(mock_nafnet_onnx):
     """
     Verifica que el callback de progreso reporte una secuencia monotónica y totalice
     la suma exacta de bloques 1.0x + 0.5x.
     """
-    if not is_nafnet_available():
-        pytest.skip("Modelo NAFNet ONNX no disponible.")
-
-    # Imagen de 128x128 con bloques de 64 y solape 16
     img = np.full((128, 128, 3), 0.2, dtype=np.float32)
 
     progress_calls = []
@@ -140,25 +169,17 @@ def test_progress_callback_continuity():
 
     assert len(progress_calls) > 0
     total_expected = progress_calls[0][1]
-
-    # Todos los reportes deben tener el mismo total anunciado
     assert all(t == total_expected for _, t in progress_calls)
-
-    # El progreso debe ser estrictamente creciente: 1, 2, ..., total
     curr_steps = [c for c, _ in progress_calls]
     assert curr_steps == list(range(1, total_expected + 1))
     assert out.shape == img.shape
 
 
-def test_tiling_small_image_padding():
+def test_tiling_small_image_padding(mock_nafnet_onnx):
     """
     Verifica que imágenes más pequeñas que tile_size (tanto en 1.0x como en 0.5x)
     se procesen sin desbordamiento ni fallos en Rust.
     """
-    if not is_nafnet_available():
-        pytest.skip("Modelo NAFNet ONNX no disponible.")
-
-    # Imagen pequeña: 48x48 con tile_size=64 (requiere relleno reflectivo en ambas escalas)
     img_small = np.random.uniform(0.1, 0.4, (48, 48, 3)).astype(np.float32)
 
     out = run_nafnet_tiled_inference(
@@ -196,19 +217,32 @@ def test_compute_denoise_mask_sobel_presmooth():
 
 
 def test_apply_astro_denoise_multiscale_chroma():
-    """Verifica que apply_astro_denoise limpie el croma sin errores de dimensionalidad."""
-    np.random.seed(42)
-    img = np.random.uniform(0.05, 0.8, (256, 256, 3)).astype(np.float32)
+    """Verifica que apply_astro_denoise reduzca ruido cromático de fondo preservando estructura estelar."""
+    rng = np.random.default_rng(42)
+    h, w = 256, 256
+    img = np.full((h, w, 3), 0.12, dtype=np.float32)
+    chroma_noise = rng.normal(0.0, 0.06, (h, w)).astype(np.float32)
+    img[..., 0] = np.clip(img[..., 0] + chroma_noise, 0.0, 1.0)
+    img[..., 2] = np.clip(img[..., 2] - chroma_noise, 0.0, 1.0)
 
+    # Estrella brillante neutra en el centro (128, 128)
+    yy, xx = np.ogrid[:h, :w]
+    star = 0.78 * np.exp(-((yy - 128) ** 2 + (xx - 128) ** 2) / (2.0 * 2.5 ** 2)).astype(np.float32)
+    img = np.clip(img + star[..., None], 0.0, 1.0)
+
+    orig_chroma_std = float(np.std((img[:90, :90, 0] - img[:90, :90, 2])))
     out_full = apply_astro_denoise(
         img,
         strength=0.7,
-        color_strength=0.8,
+        color_strength=0.9,
         masking=0.5,
         is_draft=False,
-        is_full_res=True
+        is_full_res=True,
     )
 
     assert out_full.shape == img.shape
     assert not np.isnan(out_full).any()
     assert np.all(out_full >= 0.0) and np.all(out_full <= 1.0)
+    out_chroma_std = float(np.std((out_full[:90, :90, 0] - out_full[:90, :90, 2])))
+    assert out_chroma_std < orig_chroma_std * 0.55
+    assert float(out_full[128, 128, 1]) > float(img[128, 128, 1]) * 0.75

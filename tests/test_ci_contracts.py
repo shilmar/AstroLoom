@@ -21,15 +21,8 @@ if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 
 from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import QApplication, QProgressDialog
-
-
-@pytest.fixture(scope="module")
-def qapp():
-    app = QApplication.instance()
-    if app is None:
-        app = QApplication([])
-    return app
+from PySide6.QtWidgets import QProgressDialog
+from tests.conftest import close_widget
 
 
 def test_no_ghost_pytest_files():
@@ -274,6 +267,10 @@ def test_star_diffusion_modes_and_sky_mask():
         assert np.isfinite(out).all()
         assert float(out.min()) >= 0.0 and float(out.max()) <= 1.0 + 1e-5
         assert np.allclose(out[56:, :, :], img[56:, :, :], atol=1e-5)
+        if mode in ("screen", "additive"):
+            # El halo difuso alrededor de la estrella en cielo (excluyendo el núcleo exacto) debe iluminarse
+            halo_ring = (yy >= 8) & (yy <= 40) & (np.hypot(xx - 48, yy - 24) >= 5.0)
+            assert float(out[..., 0][halo_ring].mean()) > float(img[..., 0][halo_ring].mean()) + 1e-3
 
     stars_only = np.zeros_like(img)
     stars_only[:48] = img[:48]
@@ -394,6 +391,4 @@ def test_modal_worker_cancellation_and_no_dialog_leak(qapp, tmp_path):
         ]
         assert not orphan_dialogs, "QProgressDialog quedó vivo sin deleteLater() tras load_project"
     finally:
-        tab.close()
-        tab.deleteLater()
-        qapp.processEvents()
+        close_widget(tab, qapp)

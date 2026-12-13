@@ -8,22 +8,12 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import pytest
 import logging
-from PySide6.QtWidgets import QApplication
-from PySide6.QtCore import QSettings
 
 from core.log_hub import log_hub
 from gui.dialog_activity_log import ActivityLogDialog
 from gui.main_window import MainWindow
-
-
-@pytest.fixture(scope="session")
-def qapp():
-    app = QApplication.instance()
-    if app is None:
-        app = QApplication([])
-    return app
+from tests.conftest import close_widget
 
 
 def test_log_hub_basic():
@@ -99,25 +89,18 @@ def test_activity_log_dialog(qapp):
         assert dialog.txt_view.toPlainText() == ""
         assert len(log_hub.get_history()) == 0
     finally:
-        dialog.close()
+        close_widget(dialog, qapp)
 
 
 def test_main_window_log_button_and_tab_delegation(qapp):
     """Verifica la existencia del botón de log en MainWindow y que las pestañas deleguen sin error."""
     win = MainWindow()
     try:
-        # El botón debe existir en la esquina superior
-        assert hasattr(win, "btn_activity_log")
-        assert win.btn_activity_log is not None
+        assert hasattr(win, "btn_activity_log") and win.btn_activity_log is not None
 
-        # Verificar que ninguna pestaña retenga la caja multilínea txt_log
-        assert not hasattr(win.tab_stacker, "txt_log")
-        assert not hasattr(win.tab_developer, "txt_log")
-        assert not hasattr(win.tab_startrails, "txt_log")
-        assert not hasattr(win.tab_eclipse, "txt_log")
-        assert not hasattr(win.tab_meteors, "txt_log")
+        for tab_attr in ("tab_stacker", "tab_developer", "tab_startrails", "tab_eclipse", "tab_meteors"):
+            assert not hasattr(getattr(win, tab_attr), "txt_log")
 
-        # Probar delegación transparente desde cada pestaña
         log_hub.clear()
         win.tab_stacker.log_message("Mensaje Stacker")
         win.tab_developer.log_message("Mensaje Developer")
@@ -125,44 +108,44 @@ def test_main_window_log_button_and_tab_delegation(qapp):
         win.tab_eclipse.log("Mensaje Eclipse")
         win.tab_meteors.log("Mensaje Meteors")
 
-        history = log_hub.get_history()
-        assert len(history) == 5
-        modules = [h[1] for h in history]
-        assert "Apilador" in modules
-        assert "Revelador" in modules
-        assert "Startrails" in modules
-        assert "Eclipses" in modules
-        assert "Meteoros" in modules
+        modules = [h[1] for h in log_hub.get_history()]
+        assert len(modules) == 5
+        for name in ("Apilador", "Revelador", "Startrails", "Eclipses", "Meteoros"):
+            assert name in modules
 
-        # Verificar apertura de la ventana de log
         win.btn_activity_log.click()
         assert hasattr(win, "_dialog_activity_log")
         assert win._dialog_activity_log.isVisible()
-        win._dialog_activity_log.close()
+        close_widget(win._dialog_activity_log, qapp)
     finally:
-        win.close()
+        close_widget(win, qapp)
 
 
 def test_activity_log_color_formatting_and_plain_export(qapp):
-    """Verifica que el formateo HTML coloree los segmentos y toPlainText() devuelva texto limpio sin etiquetas."""
+    """Verifica el formateo HTML y que toPlainText() preserve texto plano incluyendo caracteres <tag>."""
     from gui.theme import TEXT_MUTED, STATUS_INFO, STATUS_ERROR, STATUS_SUCCESS, STATUS_WARNING, TEXT_PRIMARY
+    log_hub.clear()
+    log_hub.log("Apilador", "<tag>Literal & escape")
     dialog = ActivityLogDialog()
     try:
+        plain = dialog.txt_view.toPlainText()
+        assert "<tag>Literal & escape" in plain
+
         html_out = dialog._format_entry_html("12:00:00", "Apilador", "[ERROR] Fallo de memoria")
-        assert TEXT_MUTED in html_out    # Timestamp gris apagado
-        assert STATUS_INFO in html_out   # Módulo info
-        assert STATUS_ERROR in html_out  # Error coral
+        assert TEXT_MUTED in html_out
+        assert STATUS_INFO in html_out
+        assert STATUS_ERROR in html_out
 
         html_succ = dialog._format_entry_html("12:00:01", "Revelador", "✓ Proceso COMPLETADO")
-        assert STATUS_SUCCESS in html_succ  # Verde esmeralda éxito
+        assert STATUS_SUCCESS in html_succ
 
         html_warn = dialog._format_entry_html("12:00:02", "Sistema", "[AVISO] Fallback CPU")
-        assert STATUS_WARNING in html_warn  # Ámbar advertencia
+        assert STATUS_WARNING in html_warn
 
         html_info = dialog._format_entry_html("12:00:03", "Startrails", "Procesando 10 tomas")
-        assert TEXT_PRIMARY in html_info  # Gris neutro base
+        assert TEXT_PRIMARY in html_info
     finally:
-        dialog.close()
+        close_widget(dialog, qapp)
 
 
 def test_dark_palette_and_popup_qss(qapp):
@@ -206,7 +189,7 @@ def test_debug_mode_and_writable_logs_dir(tmp_path, monkeypatch, qapp):
             assert hasattr(tab, "btn_open_logs")
             assert tab.chk_debug_mode.isChecked() is True
         finally:
-            tab.close()
+            close_widget(tab, qapp)
     finally:
         set_debug_enabled(prev)
 

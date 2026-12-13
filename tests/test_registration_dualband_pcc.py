@@ -21,6 +21,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 from core.stacking import compute_tps_remap_grid
 from core.dualband import (
     apply_dualband_palette,
+    apply_dualband_pipeline_fused,
     unclip_stars,
     unpurple,
 )
@@ -177,30 +178,55 @@ def test_stellar_repair():
 
 def test_dualband_palettes():
     print("\n=======================================================")
-    print("  TEST 3: PALETAS OSC DUAL-BAND (HOO, SHO, FORAXX)")
+    print("  TEST 3: PALETAS OSC DUAL-BAND (HOO, SHO, FORAXX, CANNISTRA)")
     print("=======================================================")
     img = np.zeros((100, 100, 3), dtype=np.float32)
-    img += 0.02 # fondo
+    img += 0.02  # fondo
 
-    # Componente Ha (en rojo)
+    # Componente Ha pura en [20:38, 20:38] (en rojo)
     img[20:60, 20:60, 0] += 0.70
-    # Componente OIII (en verde y azul)
+    # Componente OIII pura en [62:80, 62:80] (en verde y azul)
     img[40:80, 40:80, 1] += 0.50
     img[40:80, 40:80, 2] += 0.50
 
-    hoo = apply_dualband_palette(img, palette="HOO", boost_oiii=1.2)
+    # NONE debe devolver entrada sin alterar
+    none_out = apply_dualband_palette(img, palette="NONE", boost_oiii=1.5)
+    assert np.array_equal(none_out, img)
+
+    hoo = apply_dualband_palette(img, palette="HOO", boost_oiii=1.0)
+    hoo_boost = apply_dualband_palette(img, palette="HOO", boost_oiii=2.0)
     sho = apply_dualband_palette(img, palette="SHO", boost_oiii=1.0)
     foraxx = apply_dualband_palette(img, palette="Foraxx", boost_oiii=1.0)
+    cannistra = apply_dualband_palette(img, palette="Cannistra", boost_oiii=1.0)
 
-    print(f"  - HOO Bicolor: R_max={np.max(hoo[..., 0]):.2f}, G_max={np.max(hoo[..., 1]):.2f}, B_max={np.max(hoo[..., 2]):.2f}")
-    print(f"  - SHO Hubble:  R_max={np.max(sho[..., 0]):.2f}, G_max={np.max(sho[..., 1]):.2f}, B_max={np.max(sho[..., 2]):.2f}")
-    print(f"  - Foraxx Din.: R_max={np.max(foraxx[..., 0]):.2f}, G_max={np.max(foraxx[..., 1]):.2f}, B_max={np.max(foraxx[..., 2]):.2f}")
+    # Semántica física: zona Ha pura -> R > B; zona OIII pura -> G y B > R en HOO
+    ha_patch = hoo[25:35, 25:35]
+    oiii_patch = hoo[65:75, 65:75]
+    assert np.mean(ha_patch[..., 0]) > np.mean(ha_patch[..., 2]) + 0.3
+    assert np.mean(oiii_patch[..., 2]) > np.mean(oiii_patch[..., 0]) + 0.2
+    assert np.mean(hoo_boost[65:75, 65:75, 2]) > np.mean(oiii_patch[..., 2])
 
-    assert np.max(hoo[..., 0]) > 0.60, "HOO Ha channel too weak"
-    assert np.max(hoo[..., 2]) > 0.40, "HOO OIII channel too weak"
+    for name, out in [("SHO", sho), ("Foraxx", foraxx), ("Cannistra", cannistra)]:
+        assert out.shape == img.shape and np.all(np.isfinite(out))
+        assert not np.array_equal(hoo, out), f"HOO and {name} should differ"
+    assert not np.array_equal(sho, cannistra)
 
-    assert not np.array_equal(hoo, sho), "Palettes should differ"
-    assert not np.array_equal(hoo, foraxx), "Palettes should differ"
+    # Pipeline fusionado: paleta HOO con boost OIII y etapa unpurple con paleta NONE
+    img_fused = img.copy()
+    img_fused[80:92, 10:22] = [0.65, 0.10, 0.70]  # halo magenta fuera de nebulosa Ha
+    fused_hoo = apply_dualband_pipeline_fused(
+        img_fused, palette="HOO", boost_oiii=1.5, unclip_amount=0.0, unpurple_amount=0.0
+    )
+    assert fused_hoo.shape == img.shape
+    assert float(np.mean(fused_hoo[65:75, 65:75, 2])) > float(np.mean(oiii_patch[..., 2]))
+
+    fused_plain = apply_dualband_pipeline_fused(
+        img_fused, palette="NONE", boost_oiii=1.0, unclip_amount=0.0, unpurple_amount=0.0
+    )
+    fused_unpurple = apply_dualband_pipeline_fused(
+        img_fused, palette="NONE", boost_oiii=1.0, unclip_amount=0.0, unpurple_amount=0.8
+    )
+    assert float(np.mean(fused_unpurple[82:90, 12:20, 2])) < float(np.mean(fused_plain[82:90, 12:20, 2]))
     print("  [OK] Prueba de paletas dual-band completada exitosamente.")
 
 
@@ -294,6 +320,16 @@ def test_pcc_calibration():
 
     assert error_pcc < 0.10, f"PCC error too high: {error_pcc}"
     assert error_pcc < error_naive * 0.35, "PCC did not vastly outperform naive WB on asymmetric field"
+
+    # Aplicar ganancias reales PCC y verificar conservación de fondo neutro + corrección de sesgo R/B
+    calibrated = apply_pcc_gains(img, pcc_kr, pcc_kb, preserve_neutral_bg=True)
+    assert calibrated.shape == img.shape
+    bg_med = np.median(calibrated, axis=(0, 1))
+    assert np.allclose(bg_med, 0.05, atol=0.015), f"Fondo neutro desplazado: {bg_med}"
+
+    # Fallback sin catálogo externo (bp_rp_catalog=None) debe devolver ganancias finitas positivas
+    fb_kr, fb_kg, fb_kb = fit_theil_sen_pcc(stars_phot, bp_rp_catalog=None)
+    assert fb_kr > 0.0 and fb_kg > 0.0 and fb_kb > 0.0
     print("  [OK] Prueba de calibración fotométrica PCC completada exitosamente.")
 
 

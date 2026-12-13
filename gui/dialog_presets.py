@@ -527,9 +527,18 @@ class PresetManagerDialog(QDialog):
             if curr_st is not None:
                 self.thumb_stars = cv2.resize(curr_st, (tw, th), interpolation=cv2.INTER_AREA)
 
-            st_mtf = getattr(getattr(parent_tab, 'state', None), 'mtf_val', 0.5)
-            st_bp = getattr(getattr(parent_tab, 'state', None), 'bp_val', 0.0)
-            if st_mtf >= 0.499 and st_bp == 0.0:
+            params = self.current_params if isinstance(self.current_params, dict) else {}
+            st_obj = getattr(parent_tab, 'state', None)
+            raw_mtf = params.get('mtf_val')
+            if raw_mtf is None:
+                raw_mtf = getattr(st_obj, 'mtf_val', getattr(parent_tab, 'mtf_val', 0.5))
+            raw_bp = params.get('bp_val')
+            if raw_bp is None:
+                raw_bp = getattr(st_obj, 'bp_val', getattr(parent_tab, 'bp_val', 0.0))
+            st_mtf = float(0.5 if raw_mtf is None else raw_mtf)
+            st_bp = float(0.0 if raw_bp is None else raw_bp)
+            stretch_mode = str(params.get('stretch_mode') or getattr(st_obj, 'stretch_mode', 'mtf'))
+            if stretch_mode == 'mtf' and st_mtf >= 0.499 and st_bp == 0.0:
                 bp_calc, m_calc = calculate_mtf_params(self.raw_thumb_base, target_background=0.20)
                 self.thumb_bp = bp_calc
                 self.thumb_mtf = m_calc

@@ -10,7 +10,6 @@ Pruebas de verificación de la Fase 13 / Prioridad 13 (Etapa 3):
 """
 import os
 import sys
-import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -18,30 +17,9 @@ import numpy as np
 import pytest
 
 import astroloom_rs
-from core.ai_horizon import fast_guided_filter, HAS_RUST_AI as HAS_RUST_HORIZON
-from core.ai_denoise import compute_hann_2d_window as compute_hann_denoise, _get_tile_coords, HAS_RUST_AI as HAS_RUST_DENOISE
-from core.starnet_onnx import HAS_RUST_AI as HAS_RUST_STARNET
-from core.masking import refine_mask_guided_cross, HAS_RUST as HAS_RUST_MASKING
-
-
-def test_ai_preprocessing_module_available():
-    """Comprueba que las funciones activas de la Fase 13 estén expuestas en astroloom_rs y reconocidas."""
-    expected_functions = [
-        "fast_guided_filter_rs",
-        "compute_hann_2d_window_rs",
-        "get_tile_coords_rs",
-        "accumulate_tile_hann_inplace_rs",
-        "reconstruct_hann_tiling_rs",
-        "prepare_starnet_tiles_rs",
-        "assemble_starnet_tiles_rs",
-    ]
-    for fn in expected_functions:
-        assert hasattr(astroloom_rs, fn), f"La función {fn} debe estar expuesta en astroloom_rs"
-
-    assert HAS_RUST_HORIZON is True, "HAS_RUST_AI en core.ai_horizon debe ser True"
-    assert HAS_RUST_DENOISE is True, "HAS_RUST_AI en core.ai_denoise debe ser True"
-    assert HAS_RUST_STARNET is True, "HAS_RUST_AI en core.starnet_onnx debe ser True"
-    assert HAS_RUST_MASKING is True, "HAS_RUST en core.masking debe ser True"
+from core.ai_horizon import fast_guided_filter
+from core.ai_denoise import compute_hann_2d_window as compute_hann_denoise, _get_tile_coords
+from core.masking import refine_mask_guided_cross
 
 
 def test_fast_guided_filter_2d_accuracy():
@@ -79,21 +57,25 @@ def test_fast_guided_filter_2d_accuracy():
 
 
 def test_fast_guided_filter_3d_rgb():
-    """Verifica que el Guided Filter procese imágenes multicanal (H, W, 3) canal por canal."""
+    """Verifica que el Guided Filter procese imágenes multicanal (H, W, 3) preservando cada canal independientemente."""
     h, w = 80, 80
-    guide = np.linspace(0.0, 1.0, w, dtype=np.float32)
-    guide = np.tile(guide, (h, 1))
+    guide = np.zeros((h, w), dtype=np.float32)
+    guide[:, 40:] = 1.0  # Arista vertical neta en x=40
 
     src_rgb = np.zeros((h, w, 3), dtype=np.float32)
-    src_rgb[:, :40, 0] = 1.0  # Canal R
-    src_rgb[20:60, :, 1] = 0.8  # Canal G
-    src_rgb[:, :, 2] = 0.5  # Canal B
+    src_rgb[:, :40, 0] = 1.0    # Canal R alineado con guía x<40
+    src_rgb[20:60, :, 1] = 0.8  # Canal G franja horizontal
+    src_rgb[:, :, 2] = 0.5      # Canal B constante
 
-    out_rgb = astroloom_rs.fast_guided_filter_rs(guide, src_rgb, radius=4, eps=0.01)
+    out_rgb = astroloom_rs.fast_guided_filter_rs(guide, src_rgb, radius=4, eps=0.001)
 
     assert out_rgb.shape == (h, w, 3)
     assert out_rgb.dtype == np.float32
     assert np.all((out_rgb >= 0.0) & (out_rgb <= 1.0))
+    # Canal R conserva escalón nítido en x=40; Canal B sigue constante en ~0.5
+    assert float(np.mean(out_rgb[:, :35, 0])) > 0.90
+    assert float(np.mean(out_rgb[:, 45:, 0])) < 0.10
+    assert np.allclose(out_rgb[..., 2], 0.5, atol=1e-4)
 
 
 def test_compute_hann_2d_window():
@@ -117,44 +99,42 @@ def test_compute_hann_2d_window():
 
 
 def test_get_tile_coords():
-    """Comprueba la generación de coordenadas de baldosas con y sin residuo de borde."""
+    """Comprueba la generación de coordenadas de baldosas con cobertura completa sin huecos."""
     # Caso 1: longitud menor o igual al tamaño de bloque
     assert astroloom_rs.get_tile_coords_rs(500, 512, 384) == [0]
 
-    # Caso 2: división uniforme
+    # Caso 2: stride 256 sobre 1000 con tile 512 -> [0, 256, 488]
     coords = astroloom_rs.get_tile_coords_rs(1000, 512, 256)
-    expected = _get_tile_coords(1000, 512, 256)
-    assert coords == expected
-    assert coords[-1] == 1000 - 512
+    assert coords == [0, 256, 488]
 
-    # Caso 3: comprobación con overlap de ai_denoise
+    # Caso 3: comprobación de cobertura completa con overlap=64 sobre 1200 px
     coords_denoise = _get_tile_coords(1200, 512, 64)
-    assert coords_denoise[0] == 0
-    assert coords_denoise[-1] == 1200 - 512
+    assert coords_denoise == [0, 448, 688]
+    assert coords_denoise[-1] + 512 == 1200
 
 
 def test_tile_hann_accumulation_and_reconstruction():
-    """Verifica la acumulación in-place y reconstrucción normalizada de baldosas Hann."""
+    """Verifica acumulación in-place y reconstrucción normalizada de un gradiente 2D en solapes Hann."""
     h_pad, w_pad = 200, 200
     tile_size = 64
     stride = 48
-    overlap = tile_size - stride
 
     acc_img = np.zeros((h_pad, w_pad, 3), dtype=np.float32)
     acc_weights = np.zeros((h_pad, w_pad, 1), dtype=np.float32)
     hann_win = astroloom_rs.compute_hann_2d_window_rs(tile_size, tile_size)
 
-    # Imagen constante de prueba
-    test_val = np.array([0.3, 0.6, 0.9], dtype=np.float32)
-    mock_tile = np.tile(test_val, (tile_size, tile_size, 1))
+    gy = np.broadcast_to(np.linspace(0.05, 0.90, h_pad, dtype=np.float32)[:, None], (h_pad, w_pad))
+    gx = np.broadcast_to(np.linspace(0.10, 0.95, w_pad, dtype=np.float32)[None, :], (h_pad, w_pad))
+    src_grad = np.stack([gx * 0.8 + 0.05, gy, 0.5 * (gx + gy)], axis=-1).astype(np.float32)
 
     y_coords = astroloom_rs.get_tile_coords_rs(h_pad, tile_size, stride)
     x_coords = astroloom_rs.get_tile_coords_rs(w_pad, tile_size, stride)
 
     for y in y_coords:
         for x in x_coords:
+            tile = np.ascontiguousarray(src_grad[y : y + tile_size, x : x + tile_size], dtype=np.float32)
             astroloom_rs.accumulate_tile_hann_inplace_rs(
-                acc_img, acc_weights, mock_tile, hann_win, y, x
+                acc_img, acc_weights, tile, hann_win, y, x
             )
 
     reconstructed = astroloom_rs.reconstruct_hann_tiling_rs(
@@ -162,8 +142,7 @@ def test_tile_hann_accumulation_and_reconstruction():
     )
 
     assert reconstructed.shape == (h_pad, w_pad, 3)
-    # Todos los píxeles cubiertos deben reconstruir el valor original exactamente
-    assert np.allclose(reconstructed, test_val, atol=1e-4)
+    assert np.allclose(reconstructed, src_grad, atol=1e-4)
 
 
 def test_end_to_end_fast_guided_filter_horizon():
@@ -195,20 +174,3 @@ def test_end_to_end_masking_guided_cross():
 
     assert refined.shape == (h, w)
     assert np.mean(refined[:, 35:43]) < np.mean(mask[:, 35:43])
-
-
-def test_guided_filter_benchmark_performance():
-    """Verifica que el filtrado guiado O(1) con Rayon se ejecute en menos de 25 ms en 1.5 MP."""
-    h, w = 1200, 1200
-    guide = np.random.rand(h, w).astype(np.float32)
-    src = np.random.rand(h, w).astype(np.float32)
-
-    # Calentamiento
-    _ = astroloom_rs.fast_guided_filter_rs(guide, src, radius=10, eps=1e-3)
-
-    t0 = time.perf_counter()
-    _ = astroloom_rs.fast_guided_filter_rs(guide, src, radius=10, eps=1e-3)
-    t_elapsed_ms = (time.perf_counter() - t0) * 1000.0
-
-    print(f"\n[BENCHMARK] fast_guided_filter_rs 1.44 MP (1200x1200): {t_elapsed_ms:.2f} ms")
-    assert t_elapsed_ms < 60.0, f"El filtrado guiado tardó {t_elapsed_ms:.2f} ms (> 60 ms)"

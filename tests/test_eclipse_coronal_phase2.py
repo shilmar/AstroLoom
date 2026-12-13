@@ -139,13 +139,13 @@ def test_larson_sekanina_prominence_protection_and_keys():
         radius_min=r_moon
     )
 
-    # Sin protección, los flancos angulares adyacentes a la protuberancia sufren caída destructiva (artefacto fantasma)
-    # Con protección, la zona enmascarada preserva la continuidad del flujo
+    # Sin protección vs con protección: la protección debe cambiar el resultado sobre la protuberancia H-alfa
     assert out_protected.shape == rgb.shape
     assert np.all(np.isfinite(out_protected))
     assert float(np.min(out_protected)) >= 0.0
     assert float(np.max(out_protected)) <= 1.0
     assert out_unprotected.shape == rgb.shape
+    assert float(np.max(np.abs(out_protected[prom_mask] - out_unprotected[prom_mask]))) > 0.05
 
 
 def test_swap_filter_autonomous():

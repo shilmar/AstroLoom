@@ -269,17 +269,16 @@ def test_p2_15_caches_bounded_gpu_lock_and_worker_cancel(tmp_path):
         app.processEvents()
 
 
-def test_p3_16_milestone_cache_reuses_and_invalidates_mtf_hp():
-    """#16: cached_pre_deconv se reutiliza con contrast/gnd_dn activos y key_stretch incluye mtf_hp_val."""
-    from PySide6.QtWidgets import QApplication
+def test_p3_16_milestone_cache_reuses_and_invalidates_mtf_hp(qapp):
+    """#16: la caché de milestone graded se reutiliza al mover deconv y key_stretch invalida al cambiar mtf_hp_val."""
     from gui.tab_developer import DeveloperTab
+    from tests.conftest import close_widget
     from tests.test_ui_audit_verification import _load_synthetic_image_in_tab
 
-    app = QApplication.instance() or QApplication([])
     tab = DeveloperTab()
     try:
         _load_synthetic_image_in_tab(tab, h=128, w=128)
-        tab.panel_stretch.set_state({"contrast_val": 25.0, "mtf_hp_val": 0.50})
+        tab.panel_stretch.set_state({"contrast_val": 25.0, "mtf_val": 0.25, "mtf_hp_val": 0.50})
         tab.contrast_val = 0.25
         tab.panel_starnet.set_state({"contrast_starless_val": -15.0})
         tab.contrast_starless_val = -0.15
@@ -289,29 +288,30 @@ def test_p3_16_milestone_cache_reuses_and_invalidates_mtf_hp():
         tab.update_stretch_preview(immediate=True, synchronous=True)
         ms_img = tab._cache_ms_graded_img
         assert ms_img is not None
+        graded_sig_before = tab._cache_ms_graded_sig
 
-        # Al mover solo deconvolución/nitidez debe acertar cached_pre_contrast / pre_deconv en _cache_ms_graded_img
-        seen_pre_graded = []
-        orig_apply = tab._apply_pipeline_on_image
+        # Al cambiar solo deconvolución, debe reutilizar el milestone graded sin recomputar run_tone_and_contrast_stage
+        tone_calls = []
+        import gui.developer.pipeline_stages as ps
+        orig_tone = ps.run_tone_and_contrast_stage
 
-        def _spy_apply(*args, **kwargs):
-            out = orig_apply(*args, **kwargs)
-            seen_pre_graded.append(tab._cache_ms_graded_sig)
-            return out
+        def _spy_tone(*args, **kwargs):
+            tone_calls.append(True)
+            return orig_tone(*args, **kwargs)
 
-        tab._apply_pipeline_on_image = _spy_apply
-        tab.deconv_iterations = 2
-        tab.update_stretch_preview(immediate=True, synchronous=True)
-        assert seen_pre_graded and tab._cache_ms_graded_sig is not None
+        with patch("gui.developer.pipeline_stages.run_tone_and_contrast_stage", side_effect=_spy_tone):
+            tab.deconv_iterations = 2
+            tab.update_stretch_preview(immediate=True, synchronous=True)
 
-        # Cambiar mtf_hp_val debe producir preview distinto (sin hit falso de key_stretch)
+        assert len(tone_calls) == 0, "No debía recalcular etapa de tono al cambiar solo deconvolución"
+        assert tab._cache_ms_graded_sig == graded_sig_before
+
+        # Cambiar mtf_hp_val debe invalidar key_stretch y producir un preview con distinta respuesta en altas luces
         prev_out = tab._last_rendered_preview.copy()
         tab.panel_stretch.set_state({"mtf_val": 0.25, "mtf_hp_val": 0.90})
         tab.update_stretch_preview(immediate=True, synchronous=True)
-        # Basta comprobar que _cache_ms_stretch_sig cambió con mtf_hp_val=0.90
         assert 0.9 in tab._cache_ms_stretch_sig
-        assert prev_out is not None
+        assert not np.allclose(prev_out, tab._last_rendered_preview, atol=1e-4)
     finally:
         tab.clear_session()
-        tab.close()
-        app.processEvents()
+        close_widget(tab, qapp)

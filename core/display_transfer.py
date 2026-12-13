@@ -31,6 +31,7 @@ def compute_combined_stf_lut(
     stretch_mode: str = "mtf",
     bp: float = 0.0,
     mtf: float = 0.1,
+    mtf_hp: float = 0.0,
     ghs_sp: float = 0.02,
     ghs_d: float = 5.0,
     ghs_b: float = 2.0,
@@ -55,7 +56,7 @@ def compute_combined_stf_lut(
             lut_size=lut_size
         )
     else:
-        y = manual_stretch(x, black_point=bp, midtone=mtf)
+        y = manual_stretch(x, black_point=bp, midtone=mtf, highlight_protection=mtf_hp)
 
     if curve_lut_rgb is not None and len(curve_lut_rgb) > 0:
         c_len = len(curve_lut_rgb)

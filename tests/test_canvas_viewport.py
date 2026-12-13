@@ -15,14 +15,7 @@ from gui.canvas_viewport import (
     resolve_use_gpu_viewport,
     validate_gl_context,
 )
-
-
-@pytest.fixture(scope="module")
-def qapp():
-    app = QApplication.instance()
-    if app is None:
-        app = QApplication([])
-    return app
+from tests.conftest import close_widget
 
 
 def _make_mock_gl_ctx(valid=True, major=4, minor=6, vendor=b"NVIDIA Corporation", renderer=b"NVIDIA GeForce RTX 4070"):
@@ -152,9 +145,12 @@ def test_settings_tab_persists_gpu_viewport_option(qapp):
         patch.object(SettingsTab, "_verify_all_ai_models"),
     ):
         tab = SettingsTab()
-        assert tab.chk_gpu_viewport.isChecked() is False
-        tab.chk_gpu_viewport.setChecked(True)
-        tab.save_settings()
+        try:
+            assert tab.chk_gpu_viewport.isChecked() is False
+            tab.chk_gpu_viewport.setChecked(True)
+            tab.save_settings()
+        finally:
+            close_widget(tab, qapp)
 
     assert len(saved_calls) == 1
     assert saved_calls[0]["use_gpu_viewport"] is True
@@ -222,29 +218,146 @@ def test_cpu_u16_lut_fallback_builds_base_pixmap(qapp):
     assert canvas._base_pixmap_stale is False
 
 
+def test_cpu_split_view_renders_before_and_after_pixels(qapp):
+    """Verifica renderizado Before/After en split view vertical y horizontal en modo CPU/offscreen."""
+    from PySide6.QtGui import QImage, QPainter
+
+    canvas = MaskCanvas(enable_masking=False, use_gpu_viewport=False)
+    try:
+        canvas.resize(200, 200)
+        after = np.full((64, 64, 3), 200, dtype=np.uint8)
+        before = np.full((64, 64, 3), 40, dtype=np.uint8)
+        canvas.update_display_u8(after)
+        canvas.set_before_image(before)
+        canvas.set_split_view_enabled(True)
+
+        out_v = QImage(200, 200, QImage.Format_RGB32)
+        p = QPainter(out_v)
+        try:
+            canvas._paint_surface(p)
+        finally:
+            p.end()
+        assert out_v.pixelColor(40, 100).red() == 40
+        assert out_v.pixelColor(160, 100).red() == 200
+
+        canvas.set_split_orientation("horizontal")
+        out_h = QImage(200, 200, QImage.Format_RGB32)
+        p2 = QPainter(out_h)
+        try:
+            canvas._paint_surface(p2)
+        finally:
+            p2.end()
+        assert out_h.pixelColor(100, 40).red() == 40
+        assert out_h.pixelColor(100, 160).red() == 200
+    finally:
+        close_widget(canvas, qapp)
+
+
 def test_gpu_split_view_renders_before_and_after_pixels(qapp):
     import os
     if os.environ.get("QT_QPA_PLATFORM") == "offscreen":
         pytest.skip("Requires non-offscreen OpenGL context")
 
     canvas = MaskCanvas(enable_masking=False, use_gpu_viewport=True)
-    canvas.resize(200, 200)
-    canvas.show()
-    qapp.processEvents()
+    try:
+        canvas.resize(200, 200)
+        canvas.show()
+        qapp.processEvents()
 
-    after = np.full((32, 32, 3), 200, dtype=np.uint8)
-    before = np.full((32, 32, 3), 40, dtype=np.uint8)
-    canvas.update_display_u8(after)
-    canvas.set_before_image(before)
-    canvas.set_split_view_enabled(True)
+        after = np.full((32, 32, 3), 200, dtype=np.uint8)
+        before = np.full((32, 32, 3), 40, dtype=np.uint8)
+        canvas.update_display_u8(after)
+        canvas.set_before_image(before)
+        canvas.set_split_view_enabled(True)
 
-    img_v = canvas._viewport.grabFramebuffer()
-    assert img_v.pixelColor(40, 150).red() == 40
-    assert img_v.pixelColor(260, 150).red() == 200
+        img_v = canvas._viewport.grabFramebuffer()
+        assert img_v.pixelColor(40, 100).red() == 40
+        assert img_v.pixelColor(160, 100).red() == 200
 
-    canvas.set_split_orientation("horizontal")
-    img_h = canvas._viewport.grabFramebuffer()
-    assert img_h.pixelColor(150, 40).red() == 40
-    assert img_h.pixelColor(150, 260).red() == 200
+        canvas.set_split_orientation("horizontal")
+        img_h = canvas._viewport.grabFramebuffer()
+        assert img_h.pixelColor(100, 40).red() == 40
+        assert img_h.pixelColor(100, 160).red() == 200
+    finally:
+        close_widget(canvas, qapp)
 
-    canvas.close()
+
+def test_gpu_viewport_marks_dirty_on_inplace_u8_update(qapp):
+    if GpuViewportSurface is None:
+        pytest.skip("GpuViewportSurface unavailable")
+
+    vp = GpuViewportSurface(paint_callback=lambda p: None)
+    try:
+        mosaic = np.zeros((32, 32, 3), dtype=np.uint8)
+        vp.set_after_image(mosaic)
+        assert vp._after_dirty is True
+        vp._after_dirty = False
+
+        mosaic[8:24, 8:24] = 200
+        vp.set_after_image(mosaic)
+        assert vp._after_dirty is True
+
+        vp.set_before_image(mosaic)
+        assert vp._before_dirty is True
+        vp._before_dirty = False
+        mosaic[0:8, 0:8] = 128
+        vp.set_before_image(mosaic)
+        assert vp._before_dirty is True
+    finally:
+        close_widget(vp, qapp)
+
+
+def test_gpu_viewport_reuses_u16_texture_during_lut_scrub(qapp):
+    if GpuViewportSurface is None:
+        pytest.skip("GpuViewportSurface unavailable")
+
+    vp = GpuViewportSurface(paint_callback=lambda p: None)
+    try:
+        img_u16 = np.zeros((32, 32, 3), dtype=np.uint16)
+        lut1 = np.zeros((256, 256), dtype=np.uint8)
+        lut2 = np.full((256, 256), 255, dtype=np.uint8)
+
+        vp.set_after_image(img_u16, lut_u8=lut1)
+        assert vp._after_dirty is True
+        vp._after_dirty = False
+
+        vp.set_after_image(img_u16, lut_u8=lut2)
+        assert vp._after_dirty is False
+        assert vp._lut_after_dirty is True
+    finally:
+        close_widget(vp, qapp)
+
+
+def test_canvas_zoom_100_materializes_base_pixmap_after_update_display_u8(qapp):
+    from PySide6.QtGui import QImage, QPainter, QPixmap
+
+    canvas = MaskCanvas(use_gpu_viewport=True)
+    try:
+        if canvas.get_viewport_backend() != "gpu":
+            pytest.skip("GPU viewport backend unavailable")
+
+        canvas.resize(64, 64)
+        canvas.external_zoom_handler = True
+        canvas.is_zoomed = True
+        canvas._zoom_background_pixmap = QPixmap(64, 64)
+        canvas.set_external_crop((0, 0, 64, 64), (128, 128), sensor_center=(32.0, 32.0))
+
+        raw = np.zeros((64, 64, 3), dtype=np.float32)
+        mosaic = np.full((64, 64, 3), (10, 20, 30), dtype=np.uint8)
+        canvas.load_image(raw, display_stretched=mosaic)
+
+        mosaic[:, :] = (200, 150, 100)
+        canvas.update_display_u8(mosaic)
+
+        out_img = QImage(64, 64, QImage.Format_RGB32)
+        painter = QPainter(out_img)
+        try:
+            canvas._paint_surface(painter)
+        finally:
+            painter.end()
+
+        assert canvas._base_pixmap_stale is False
+        px = canvas.base_pixmap.toImage().pixelColor(10, 10)
+        assert (px.red(), px.green(), px.blue()) == (200, 150, 100)
+    finally:
+        close_widget(canvas, qapp)

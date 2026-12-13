@@ -14,11 +14,6 @@ from gui.tab_startrails import StartrailWorker
 from gui.tab_meteors import MeteorWorker
 
 
-@pytest.fixture
-def qapp():
-    return QApplication.instance() or QApplication([])
-
-
 def _run_and_cancel_qthread(qapp, worker, started_evt: threading.Event, success_sig, cancelled_sig):
     finished_called = []
     cancelled_called = []
@@ -112,17 +107,24 @@ def test_startrail_worker_qthread_cancellation(qapp, monkeypatch):
 
 
 def test_meteor_worker_qthread_cancellation(qapp, monkeypatch):
-    """Verifica cancelación cooperativa real en QThread para MeteorWorker."""
+    """Verifica cancelación cooperativa real en QThread para MeteorWorker (comprueba _is_cancelled)."""
+    import core.meteors as core_meteors_mod
     import gui.tab_meteors as meteors_mod
 
     started = threading.Event()
+    worker = MeteorWorker(task_type="scan_meteors", params={"files": ["a.tif", "b.tif"]})
 
     def fake_load(path):
+        return np.zeros((32, 32, 3), dtype=np.float32), 1.0
+
+    def fake_detect(*args, **kwargs):
         started.set()
-        # Espera breve para que cancel() ocurra antes de terminar la carga
-        threading.Event().wait(0.05)
-        raise InterruptedError("cancelled")
+        deadline = threading.Event()
+        while not worker._is_cancelled:
+            deadline.wait(0.01)
+        return []
 
     monkeypatch.setattr(meteors_mod, "load_fast_meteor_frame", fake_load)
-    worker = MeteorWorker(task_type="scan_meteors", params={"files": ["a.tif", "b.tif"]})
+    monkeypatch.setattr(core_meteors_mod, "load_fast_meteor_frame", fake_load)
+    monkeypatch.setattr(meteors_mod, "detect_streaks_in_frame", fake_detect)
     _run_and_cancel_qthread(qapp, worker, started, worker.finished, worker.cancelled)

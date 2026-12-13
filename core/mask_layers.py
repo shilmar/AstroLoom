@@ -2252,8 +2252,14 @@ def apply_all_mask_layers(
                         edge_mask=edge_m
                     )
 
-                # Ponderación por máscara si está presente o invertida
-                has_mask = (layer.brush_mask is not None or layer.inverted or layer.custom_mask is not None)
+                # Ponderación por máscara si está presente, invertida o limitada a cielo/suelo
+                has_mask = (
+                    getattr(layer, "has_brush_mask", layer.brush_mask is not None)
+                    or layer.inverted
+                    or layer.custom_mask is not None
+                    or getattr(layer, "limit_mask", LIMIT_MASK_NONE) != LIMIT_MASK_NONE
+                    or (getattr(layer, "refine_edges", False) and getattr(layer, "refine_strength", 0.0) > 1e-4)
+                )
                 if has_mask:
                     m_eff = compute_effective_layer_mask(
                         layer, canvas,

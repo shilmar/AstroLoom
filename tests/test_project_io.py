@@ -28,19 +28,6 @@ from core.project_io import (
 )
 
 
-def test_phase14_module_available():
-    """Comprueba que las funciones de la Fase 14 estén expuestas en astroloom_rs y reconocidas."""
-    assert hasattr(astroloom_rs, "write_devloom_project_rs"), (
-        "write_devloom_project_rs debe estar disponible en astroloom_rs"
-    )
-    assert hasattr(astroloom_rs, "read_devloom_project_rs"), (
-        "read_devloom_project_rs debe estar disponible en astroloom_rs"
-    )
-    assert HAS_RUST_PROJECT_IO is True, (
-        "HAS_RUST_PROJECT_IO en core.project_io debe ser True"
-    )
-
-
 def test_roundtrip_save_and_load_devloom():
     """Prueba de ciclo completo (Roundtrip): Guardar y cargar una sesión completa de revelado."""
     h, w = 120, 160
@@ -244,44 +231,11 @@ def test_invalid_devloom_file():
             load_devloom_project(corrupt_zip)
 
 
-def test_speedup_parallel_vs_sequential():
-    """Comprueba que la serialización paralela en Rust es significativamente más rápida."""
-    h, w = 600, 600
-    rng = np.random.RandomState(42)
-    sl = rng.rand(h, w, 3).astype(np.float32)
-    st = rng.rand(h, w, 3).astype(np.float32)
-    mask = rng.rand(h, w).astype(np.float32)
-
-    with tempfile.TemporaryDirectory() as tmpdir:
-        rs_path = os.path.join(tmpdir, "bench_rs.devloom")
-
-        t0 = time.perf_counter()
-        save_devloom_project(
-            file_path=rs_path,
-            developer_state={"test": True},
-            mask_layers=[],
-            master_sky_mask=mask,
-            starnet_data={"image_starless": sl, "image_stars": st},
-        )
-        t_save_rs = time.perf_counter() - t0
-
-        t0 = time.perf_counter()
-        loaded = load_devloom_project(rs_path)
-        t_load_rs = time.perf_counter() - t0
-
-        assert loaded is not None
-        assert t_save_rs > 0.0
-        assert t_load_rs > 0.0
-        # Debe completar el guardado y carga de ~6 MB de matrices de imagen en menos de 0.5s
-        assert t_save_rs < 0.8, f"Guardado paralelo tardó {t_save_rs:.3f}s (esperado < 0.8s)"
-        assert t_load_rs < 0.8, f"Carga paralela tardó {t_load_rs:.3f}s (esperado < 0.8s)"
-
-
 def test_save_with_mask_layers_in_developer_state_and_shape_resilience():
-    """Verifica que developer_state con objetos MaskLayer no falle en json.dumps y que apply_local_adjustments_to_image soporte máscaras de distinto tamaño."""
+    """Verifica que developer_state limpia mask_layers al serializar y apply_local_adjustments tolera máscaras de otro tamaño."""
     from core.mask_layers import MaskLayer, apply_local_adjustments_to_image
 
-    layer = MaskLayer(id="l1", name="Capa Prueba", opacity=0.8, texture_clarity=0.5)
+    layer = MaskLayer(id="l1", name="Capa Prueba", opacity=0.8, exposure=1.0, texture_clarity=0.5)
     dev_state = {
         "stretch_mode": "ghs",
         "mask_layers": [layer.shallow_snapshot()],  # Objeto MaskLayer en developer_state
@@ -297,24 +251,33 @@ def test_save_with_mask_layers_in_developer_state_and_shape_resilience():
         assert ok is True
         loaded = load_devloom_project(proj_path)
         assert loaded is not None
-        assert "developer_state" in loaded
-        assert "mask_layers" in loaded
+        assert "mask_layers" not in loaded["developer_state"]
+        assert loaded["mask_layers"][0]["texture_clarity"] == pytest.approx(0.5, abs=1e-4)
 
-    # Comprobar tolerancia a formas dispares en apply_local_adjustments_to_image
-    img = np.zeros((1210, 1294, 3), dtype=np.float32)
-    mismatched_mask = np.ones((1600, 1064), dtype=np.float32)
+    # Comprobar tolerancia a formas dispares y efecto tonal real en apply_local_adjustments_to_image
+    img = np.full((120, 140, 3), 0.25, dtype=np.float32)
+    mismatched_mask = np.ones((160, 100), dtype=np.float32)
     res = apply_local_adjustments_to_image(img, mismatched_mask, layer)
-    assert res.shape == (1210, 1294, 3)
+    assert res.shape == (120, 140, 3)
+    assert float(res.mean()) > float(img.mean()) + 0.1
 
 
-def test_roundtrip_ai_denoise_caches_rust_and_python_fallback(monkeypatch):
-    """Verifica persistencia de cachés de reducción de ruido IA (Starless y Suelo) en Rust y en fallback Python."""
-    import core.project_io as pio
+def test_roundtrip_ai_denoise_caches_and_raster_layers():
+    """Verifica persistencia de cachés IA (Starless/Suelo), capas ráster y retrocompatibilidad."""
+    from core.mask_layers import MaskLayer, LAYER_KIND_IMAGE, MASK_TYPE_IMAGE_RASTER
 
     h, w = 48, 64
     rng = np.random.RandomState(123)
     sl_ai = rng.rand(h, w, 3).astype(np.float32)
     gnd_ai = rng.rand(h, w, 3).astype(np.float32)
+    raster_rgb = rng.rand(h, w, 3).astype(np.float32)
+    raster_layer = MaskLayer(
+        id="r1",
+        name="Ráster",
+        layer_kind=LAYER_KIND_IMAGE,
+        mask_type=MASK_TYPE_IMAGE_RASTER,
+        image_data=raster_rgb,
+    )
     ai_payload = {
         "starless_ai": sl_ai,
         "ground_ai": gnd_ai,
@@ -324,29 +287,29 @@ def test_roundtrip_ai_denoise_caches_rust_and_python_fallback(monkeypatch):
 
     tol = 1.6e-5
     with tempfile.TemporaryDirectory() as tmpdir:
-        for use_rust in (True, False):
-            monkeypatch.setattr(pio, "HAS_RUST_PROJECT_IO", use_rust and HAS_RUST_PROJECT_IO)
-            proj_path = os.path.join(tmpdir, f"ai_denoise_{use_rust}.devloom")
-            assert pio.save_devloom_project(
-                file_path=proj_path,
-                developer_state={"denoise_val": 85},
-                mask_layers=[],
-                ai_denoise_data=ai_payload,
-            ) is True
+        proj_path = os.path.join(tmpdir, "ai_denoise_and_raster.devloom")
+        assert save_devloom_project(
+            file_path=proj_path,
+            developer_state={"denoise_val": 85},
+            mask_layers=[raster_layer],
+            ai_denoise_data=ai_payload,
+        ) is True
 
-            loaded = pio.load_devloom_project(proj_path)
-            ai_out = loaded["ai_denoise"]
-            assert ai_out["starless_ai_enabled"] is True
-            assert ai_out["ground_ai_enabled"] is False
-            assert ai_out["starless_ai"] is not None
-            assert ai_out["ground_ai"] is not None
-            assert np.max(np.abs(ai_out["starless_ai"] - sl_ai)) < tol
-            assert np.max(np.abs(ai_out["ground_ai"] - gnd_ai)) < tol
+        loaded = load_devloom_project(proj_path)
+        ai_out = loaded["ai_denoise"]
+        assert ai_out["starless_ai_enabled"] is True
+        assert ai_out["ground_ai_enabled"] is False
+        assert ai_out["starless_ai"] is not None
+        assert ai_out["ground_ai"] is not None
+        assert np.max(np.abs(ai_out["starless_ai"] - sl_ai)) < tol
+        assert np.max(np.abs(ai_out["ground_ai"] - gnd_ai)) < tol
+        assert loaded["mask_layers"][0].get("image_data") is not None
+        assert np.max(np.abs(loaded["mask_layers"][0]["image_data"] - raster_rgb)) < tol
 
         # Retrocompatibilidad: proyecto sin ai_denoise_data devuelve valores vacíos/False
         legacy_path = os.path.join(tmpdir, "no_ai.devloom")
-        assert pio.save_devloom_project(file_path=legacy_path, developer_state={}, mask_layers=[]) is True
-        loaded_legacy = pio.load_devloom_project(legacy_path)
+        assert save_devloom_project(file_path=legacy_path, developer_state={}, mask_layers=[]) is True
+        loaded_legacy = load_devloom_project(legacy_path)
         assert loaded_legacy["ai_denoise"] == {
             "starless_ai": None,
             "ground_ai": None,

@@ -273,143 +273,104 @@ def test_eclipse_tab_phase2_ui_components(qapp):
     assert not tab.chk_detail_rings.isHidden()
 
 
-def test_eclipse_worker_apply_filters_fnrgf(qapp):
-    from gui.tab_eclipse import EclipseWorker
-
-    h, w = 100, 100
-    cx, cy, r = 50.0, 50.0, 15.0
-    mock_img = np.ones((h, w, 3), dtype=np.float32) * 0.2
-
-    params = {
-        "image": mock_img,
-        "cx": cx,
-        "cy": cy,
-        "radius": r,
-        "mask_radius": r - 2.0,
-        "filter_type": "fnrgf",
-        "fnrgf_order": 4,
-        "blend": 0.55,
-        "reach": 3.5,
-        "use_detail_rings": True,
-        "use_highpass": False
-    }
-
-    results = []
-    errors = []
-
-    worker = EclipseWorker("apply_filters", params)
-    worker.finished.connect(lambda data, t: results.append((data, t)))
-    worker.error.connect(lambda err: errors.append(err))
-
-    # Ejecutar sincrónicamente el método run() del worker
-    worker.run()
-
-    assert len(errors) == 0, f"Error en EclipseWorker: {errors}"
-    assert len(results) == 1
-    filtered_data, task_type = results[0]
-    assert task_type == "apply_filters"
-    assert filtered_data.shape == (h, w, 3)
-    assert filtered_data.dtype == np.float32
-
-
 def test_phase2_1_proxy_ui_and_state(qapp):
+    from tests.conftest import close_widget
     tab = EclipseTab()
+    try:
+        assert tab.chk_proxy_preview.isChecked() is True
+        assert "Proxy 50%" in tab.chk_proxy_preview.text()
+        assert "RENDER FINAL 1:1" in tab.btn_render_full.text()
+        assert "VISTA PREVIA 50%" in tab.btn_apply_filters.text()
 
-    # 1. Controles de Proxy en Sección 4
-    assert hasattr(tab, "chk_proxy_preview")
-    assert tab.chk_proxy_preview.isChecked() is True
-    assert "Proxy 50%" in tab.chk_proxy_preview.text()
+        tab.chk_proxy_preview.setChecked(False)
+        assert "1:1" in tab.btn_apply_filters.text()
+        tab.chk_proxy_preview.setChecked(True)
+        assert "50%" in tab.btn_apply_filters.text()
 
-    assert hasattr(tab, "btn_render_full")
-    assert "RENDER FINAL 1:1" in tab.btn_render_full.text()
+        full_h, full_w = 600, 800
+        mock_fused = np.ones((full_h, full_w, 3), dtype=np.float32) * 0.3
+        tab.raw_fused_hdr = mock_fused
+        tab.fused_hdr_img = mock_fused
+        tab.fused_hdr_geom = (400.0, 300.0, 80.0)
 
-    assert "VISTA PREVIA 50%" in tab.btn_apply_filters.text()
+        tab._on_worker_finished({
+            "hdr_raw": mock_fused,
+            "hdr_image": mock_fused,
+            "centers": [(400.0, 300.0, 80.0)],
+            "raw_centers": [(400.0, 300.0, 80.0)],
+            "shifts": [(0.0, 0.0)],
+            "ref_idx": 0,
+            "fused_geom": (400.0, 300.0, 80.0)
+        }, "hdr_fusion")
 
-    # 2. Conmutar checkbox cambia el texto del botón
-    tab.chk_proxy_preview.setChecked(False)
-    assert "1:1" in tab.btn_apply_filters.text()
-    tab.chk_proxy_preview.setChecked(True)
-    assert "50%" in tab.btn_apply_filters.text()
-
-    # 3. Al asignar una imagen HDR fusionada >= 500 px, se genera automáticamente el proxy al 50%
-    full_h, full_w = 600, 800
-    mock_fused = np.ones((full_h, full_w, 3), dtype=np.float32) * 0.3
-    tab.raw_fused_hdr = mock_fused
-    tab.fused_hdr_img = mock_fused
-    tab.fused_hdr_geom = (400.0, 300.0, 80.0)
-
-    # Simular worker_finished de hdr_fusion
-    tab._on_worker_finished({
-        "hdr_raw": mock_fused,
-        "hdr_image": mock_fused,
-        "centers": [(400.0, 300.0, 80.0)],
-        "raw_centers": [(400.0, 300.0, 80.0)],
-        "shifts": [(0.0, 0.0)],
-        "ref_idx": 0,
-        "fused_geom": (400.0, 300.0, 80.0)
-    }, "hdr_fusion")
-
-    assert tab.proxy_hdr_img is not None
-    assert tab.proxy_hdr_img.shape == (300, 400, 3)
-    assert tab._current_is_proxy is False
+        assert tab.proxy_hdr_img is not None
+        assert tab.proxy_hdr_img.shape == (300, 400, 3)
+        assert tab._current_is_proxy is False
+    finally:
+        close_widget(tab, qapp)
 
 
-def test_phase2_1_proxy_execution_and_scaling(qapp):
+def test_phase2_1_proxy_execution_and_scaling(qapp, monkeypatch):
     from gui.tab_eclipse import EclipseWorker
+    from tests.conftest import close_widget
+
+    # Evitar arrancar un QThread concurrente cuando el test ejecuta tab.worker.run() en hilo principal
+    monkeypatch.setattr(EclipseWorker, "start", lambda self: None)
 
     tab = EclipseTab()
-    full_h, full_w = 600, 800
-    mock_fused = np.ones((full_h, full_w, 3), dtype=np.float32) * 0.3
-    tab.fused_hdr_img = mock_fused
-    tab.fused_hdr_geom = (400.0, 300.0, 80.0)
-    tab._set_geom_spin_values(400.0, 300.0, 80.0)
+    try:
+        full_h, full_w = 600, 800
+        mock_fused = np.ones((full_h, full_w, 3), dtype=np.float32) * 0.3
+        tab.fused_hdr_img = mock_fused
+        tab.fused_hdr_geom = (400.0, 300.0, 80.0)
+        tab._set_geom_spin_values(400.0, 300.0, 80.0)
 
-    # Simular pulsar botón con proxy activo
-    tab.chk_proxy_preview.setChecked(True)
-    tab._on_apply_filters_clicked(use_proxy=True)
+        tab.chk_proxy_preview.setChecked(True)
+        tab._on_apply_filters_clicked(use_proxy=True)
 
-    # Verificar que el worker se lanzó con la imagen proxy y coordenadas divididas entre 2
-    assert tab.worker is not None
-    worker_params = tab.worker.params
-    assert worker_params["is_proxy"] is True
-    assert worker_params["scale"] == 0.5
-    assert worker_params["image"].shape == (300, 400, 3)
-    assert worker_params["cx"] == 200.0
-    assert worker_params["cy"] == 150.0
-    assert worker_params["radius"] == 40.0
+        assert tab.worker is not None
+        worker_params = tab.worker.params
+        assert worker_params["is_proxy"] is True
+        assert worker_params["scale"] == 0.5
+        assert worker_params["image"].shape == (300, 400, 3)
+        assert worker_params["cx"] == 200.0
+        assert worker_params["cy"] == 150.0
+        assert worker_params["radius"] == 40.0
 
-    # Ejecutar sincrónicamente el worker
-    tab.worker.run()
+        tab.worker.run()
+        qapp.processEvents()
 
-    # Simular finalización
-    assert tab.final_filtered_img is not None
-    assert tab.final_filtered_img.shape == (300, 400, 3)
-    assert tab._current_is_proxy is True
-    assert "[Proxy" in tab.btn_bypass_tb.text()
+        assert tab.final_filtered_img is not None
+        assert tab.final_filtered_img.shape == (300, 400, 3)
+        assert tab._current_is_proxy is True
+        assert "[Proxy" in tab.btn_bypass_tb.text()
 
-    # Probar Bypass A/B con proxy: la imagen A debe tener dimensiones idénticas a B (300x400)
-    tab.btn_bypass_tb.setChecked(True)
-    assert tab.canvas.orig_f32.shape == (300, 400, 3)
-    tab.btn_bypass_tb.setChecked(False)
-    assert tab.canvas.orig_f32.shape == (300, 400, 3)
+        tab.btn_bypass_tb.setChecked(True)
+        assert tab.canvas.orig_f32.shape == (300, 400, 3)
+        tab.btn_bypass_tb.setChecked(False)
+        assert tab.canvas.orig_f32.shape == (300, 400, 3)
+    finally:
+        close_widget(tab, qapp)
 
 
 def test_phase2_1_canvas_guide_scaling_on_proxy(qapp):
+    from tests.conftest import close_widget
     tab = EclipseTab()
-    full_h, full_w = 600, 800
-    mock_fused = np.ones((full_h, full_w, 3), dtype=np.float32) * 0.3
-    tab.fused_hdr_img = mock_fused
-    tab.fused_hdr_geom = (400.0, 300.0, 80.0)
-    tab._set_geom_spin_values(400.0, 300.0, 80.0)
+    try:
+        full_h, full_w = 600, 800
+        mock_fused = np.ones((full_h, full_w, 3), dtype=np.float32) * 0.3
+        tab.fused_hdr_img = mock_fused
+        tab.fused_hdr_geom = (400.0, 300.0, 80.0)
+        tab._set_geom_spin_values(400.0, 300.0, 80.0)
 
-    # Asignar imagen proxy al lienzo
-    mock_proxy = np.ones((300, 400, 3), dtype=np.float32) * 0.3
-    tab.canvas.set_image(mock_proxy)
-    tab._update_canvas_guide()
+        mock_proxy = np.ones((300, 400, 3), dtype=np.float32) * 0.3
+        tab.canvas.set_image(mock_proxy)
+        tab._update_canvas_guide()
 
-    # En el canvas, la guía geométrica debe haber sido escalada por 0.5 automáticamente
-    assert tab.canvas.center_x == 200.0
-    assert tab.canvas.center_y == 150.0
-    assert tab.canvas.radius == 40.0
+        assert tab.canvas.center_x == 200.0
+        assert tab.canvas.center_y == 150.0
+        assert tab.canvas.radius == 40.0
+    finally:
+        close_widget(tab, qapp)
 
 

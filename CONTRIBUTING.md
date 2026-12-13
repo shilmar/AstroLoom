@@ -139,18 +139,22 @@ En Windows también puedes utilizar el lanzador local:
 
 ## Ejecución de Pruebas (Tests)
 
-Antes de enviar cualquier cambio, verifica que todos los tests pasen exitosamente:
+Antes de enviar cualquier cambio, verifica que la suite de pruebas y las comprobaciones de CI pasen en modo *headless*:
 
 ```bash
-# Ejecutar suite completa
-pytest tests/
+# En Windows PowerShell:
+$env:QT_QPA_PLATFORM="offscreen"
+pytest -q --tb=short --ignore=tests/test_developer_pipeline_real_benchmarks.py -k "not test_meteor_real_dataset_throughput"
+python .github/ci/verify_ci.py
 
-# Ejecutar tests de integración del motor Rust
-pytest tests/test_rust_integration.py
+# En Linux/macOS:
+QT_QPA_PLATFORM=offscreen pytest -q --tb=short --ignore=tests/test_developer_pipeline_real_benchmarks.py -k "not test_meteor_real_dataset_throughput"
 
-# Ejecutar un test específico en modo detallado
-pytest tests/test_cfa_calibration.py -v
+# Ejecutar un módulo específico en modo detallado
+pytest tests/test_presets_system.py -v
 ```
+
+> Si añades tests de interfaz con ventanas o pestañas Qt (`DeveloperTab`, `MainWindow`, etc.), reutiliza la fixture `qapp` y el helper `close_widget` de `tests/conftest.py` dentro de un bloque `try/finally` para evitar hilos o eventos pendientes al cerrar `pytest`.
 
 Si realizaste cambios dentro de `astroloom_rs/`, asegúrate de verificar el formato y linting de Rust:
 

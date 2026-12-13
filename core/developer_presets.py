@@ -158,6 +158,8 @@ LAYER_PARAM_SPECS: Dict[str, Tuple[float, float, float]] = {
     "temp": (0.0, -1.0, 1.0),
     "tint": (0.0, -1.0, 1.0),
     "texture_clarity": (0.0, -2.0, 2.0),
+    "clarity_log": (0.0, -1.0, 1.0),
+    "texture_log": (0.0, -1.0, 1.0),
     "sharp_amount": (0.0, 0.0, 150.0),
     "sharp_radius": (1.0, 0.5, 3.0),
     "sharp_detail": (25.0, 0.0, 100.0),
@@ -384,6 +386,8 @@ class DeveloperPreset:
         prepared = list(data.get("prepared_layers", []) or [])
         auto_mtf = bool(data.get("auto_mtf", False))
         inferred_sky, inferred_starnet = infer_preset_requirements(params, prepared)
+        raw_sky = data.get("requires_sky_mask")
+        raw_starnet = data.get("requires_starnet")
         return cls(
             id=str(data.get("id", str(uuid.uuid4()))),
             name=str(data.get("name", "Preset sin nombre")),
@@ -393,8 +397,8 @@ class DeveloperPreset:
             author=str(data.get("author", "Usuario")),
             created_at=str(data.get("created_at", datetime.datetime.now().isoformat())),
             params=params,
-            requires_sky_mask=bool(data.get("requires_sky_mask", inferred_sky)),
-            requires_starnet=bool(data.get("requires_starnet", inferred_starnet)),
+            requires_sky_mask=inferred_sky if raw_sky is None else bool(raw_sky),
+            requires_starnet=inferred_starnet if raw_starnet is None else bool(raw_starnet),
             prepared_layers=prepared,
             auto_mtf=auto_mtf,
         )

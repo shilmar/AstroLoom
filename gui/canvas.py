@@ -752,7 +752,10 @@ class MaskCanvas(QWidget):
         if img is None:
             self.before_pixmap = None
         else:
-            self.before_pixmap = self._materialize_pixmap_u8(np.ascontiguousarray(img), "_before_render_buf")
+            arr_u8 = img if img.dtype == np.uint8 else cv2.convertScaleAbs(np.clip(img, 0.0, 1.0), alpha=255.0)
+            self.before_pixmap = self._materialize_pixmap_u8(
+                np.ascontiguousarray(arr_u8, dtype=np.uint8), "_before_render_buf"
+            )
 
         if self.split_view_enabled:
             self.update()

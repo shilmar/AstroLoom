@@ -23,15 +23,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from core.startrails import clean_frame_streaks, generate_startrail
 from gui.tab_startrails import StartrailsTab
-from PySide6.QtWidgets import QApplication
-
-
-@pytest.fixture(scope="session")
-def qapp():
-    app = QApplication.instance()
-    if app is None:
-        app = QApplication(sys.argv)
-    return app
+from tests.conftest import close_widget
 
 
 def test_hough_purge_straight_satellite_trail():
@@ -206,19 +198,20 @@ def test_generate_startrail_end_to_end_with_hough():
 def test_startrails_gui_algorithm_selector(qapp):
     """Verifica que StartrailsTab tiene el selector de algoritmo de purga configurado con Hough."""
     tab = StartrailsTab()
-    assert hasattr(tab, "combo_streak_method")
-    assert tab.combo_streak_method.count() >= 3
+    try:
+        assert hasattr(tab, "combo_streak_method")
+        assert tab.combo_streak_method.count() >= 3
 
-    # Por defecto debe ser Hough
-    assert tab.combo_streak_method.currentData() == "hough"
+        assert tab.combo_streak_method.currentData() == "hough"
 
-    # Verificar que el método se propaga en los parámetros
-    params = {
-        "suppress_streaks": tab.chk_suppress_streaks.isChecked(),
-        "streak_sensitivity": float(tab.combo_streak_sens.currentData() or 0.5),
-        "streak_method": str(tab.combo_streak_method.currentData() or "hough"),
-    }
-    assert params["streak_method"] == "hough"
+        params = {
+            "suppress_streaks": tab.chk_suppress_streaks.isChecked(),
+            "streak_sensitivity": float(tab.combo_streak_sens.currentData() or 0.5),
+            "streak_method": str(tab.combo_streak_method.currentData() or "hough"),
+        }
+        assert params["streak_method"] == "hough"
+    finally:
+        close_widget(tab, qapp)
 
 
 def test_hough_purge_50_percent_half_scale_faint_streak():

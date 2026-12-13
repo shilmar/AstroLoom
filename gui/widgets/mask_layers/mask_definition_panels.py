@@ -798,8 +798,6 @@ class MaskDefinitionWidget(QGroupBox):
 
     # --- Acciones Ráster ---
     def _get_layer_image_shape(self, layer: MaskLayer) -> Tuple[int, int]:
-        if getattr(layer, 'image_data', None) is not None and hasattr(layer.image_data, 'shape') and len(layer.image_data.shape) >= 2:
-            return layer.image_data.shape[:2]
         if self._image_reference_getter:
             try:
                 base = self._image_reference_getter()
@@ -807,6 +805,8 @@ class MaskDefinitionWidget(QGroupBox):
                     return base.shape[:2]
             except Exception:
                 pass
+        if getattr(layer, 'image_data', None) is not None and hasattr(layer.image_data, 'shape') and len(layer.image_data.shape) >= 2:
+            return layer.image_data.shape[:2]
         return 1000, 1500
 
     def _add_raster_layer_mask_white(self) -> None:

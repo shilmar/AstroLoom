@@ -9,19 +9,12 @@ from datetime import datetime
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
 from PySide6.QtCore import Qt, QPoint
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QLabel
 from PySide6.QtGui import QMouseEvent
 
 from gui.widgets.session_timeline_widget import SessionTimelineWidget
 from gui.dialog_blink import BlinkDialog
-
-
-@pytest.fixture(scope="session")
-def qapp():
-    app = QApplication.instance()
-    if app is None:
-        app = QApplication([])
-    return app
+from tests.conftest import close_widget
 
 
 def test_session_timeline_creation_and_gaps(qapp):
@@ -261,19 +254,20 @@ def test_eclipse_phase_band_colors_and_auto_contacts(qapp):
 
     # 3. BlinkDialog con leyenda de fases en modo eclipse
     dlg = BlinkDialog(file_list=files, metadata_cache=cache, mode="eclipse")
-    assert dlg.mode == "eclipse"
-    assert "Fases:" in dlg.text() if hasattr(dlg, "text") else True
+    try:
+        assert dlg.mode == "eclipse"
+        assert any(lbl.text() == "Fases:" for lbl in dlg.findChildren(QLabel))
 
-    # Verificar que el título muestra la fase de la toma
-    assert "Entrada C1-C2" in dlg.lbl_title.text()
+        # Verificar que el título muestra la fase de la toma
+        assert "Entrada C1-C2" in dlg.lbl_title.text()
 
-    dlg.set_current_index(1)
-    assert "Anillo de Diamante" in dlg.lbl_title.text()
+        dlg.set_current_index(1)
+        assert "Anillo de Diamante" in dlg.lbl_title.text()
 
-    dlg.set_current_index(2)
-    assert "TOTALIDAD" in dlg.lbl_title.text()
-
-    dlg.close()
+        dlg.set_current_index(2)
+        assert "TOTALIDAD" in dlg.lbl_title.text()
+    finally:
+        close_widget(dlg, qapp)
 
 
 def test_session_timeline_modes_and_advanced_features(qapp):
@@ -349,37 +343,85 @@ def test_session_timeline_modes_and_advanced_features(qapp):
 
 
 def test_blink_dialog_mode_controls_and_table_sizing(qapp):
-    """Verifica botones específicos por modo y anchos de columna sin truncamiento en BlinkDialog."""
-    files = [f"d:/photos/test_{i:02d}.jpg" for i in range(5)]
-    cache = {f: {"timestamp": 1700000000.0 + i * 30.0, "exp_str": "1/1000s", "iso_str": "1600"} for i, f in enumerate(files)}
+    """Verifica botones específicos por modo, auto-selección Eclipse y anchos de columna."""
+    base_t = 1700000000.0
+    files = [f"d:/photos/test_{i:02d}.jpg" for i in range(6)]
+    cache = {
+        files[0]: {"timestamp": base_t + 0.0, "exp_str": "1/1000s", "iso_str": "1600", "phase_label": "Parcial"},
+        files[1]: {"timestamp": base_t + 30.0, "exp_str": "1/1000s", "iso_str": "1600", "phase_label": "Parcial"},
+        files[2]: {"timestamp": base_t + 60.0, "exp_str": "1/1000s", "iso_str": "1600", "phase_label": "Parcial"},
+        files[3]: {"timestamp": base_t + 90.0, "exp_str": "1/500s", "iso_str": "1600", "phase_label": "TOTALIDAD (100%)"},
+        files[4]: {"timestamp": base_t + 100.0, "exp_str": "1/250s", "iso_str": "1600", "phase_label": "TOTALIDAD (100%)"},
+        files[5]: {"timestamp": base_t + 150.0, "exp_str": "1/1000s", "iso_str": "1600", "phase_label": "Parcial"},
+    }
 
-    # A. Modo Eclipse: debe tener botón Zoom Totalidad
     dlg_ecl = BlinkDialog(file_list=files, metadata_cache=cache, mode="eclipse")
-    assert hasattr(dlg_ecl, "btn_zoom_totality")
-    assert dlg_ecl.btn_zoom_totality is not None
-
-    # Verificar auto-selección en Eclipse
-    dlg_ecl._on_timeline_auto_select(interval_seconds=60.0)
-    # Deben haberse filtrado algunas tomas de parcialidad espaciadas cada 60s
-    assert hasattr(dlg_ecl, "excluded_files")
-
-    # B. Modo Meteors: debe tener botones de navegación por meteoros
     dlg_met = BlinkDialog(file_list=files, metadata_cache=cache, mode="meteors")
-    assert hasattr(dlg_met, "btn_prev_meteor")
-    assert hasattr(dlg_met, "btn_next_meteor")
-
-    # C. Modo Startrails: debe tener indicador de continuidad
     dlg_str = BlinkDialog(file_list=files, metadata_cache=cache, mode="startrails")
-    assert hasattr(dlg_str, "lbl_startrails_continuity")
-    assert "Continuidad:" in dlg_str.lbl_startrails_continuity.text()
+    try:
+        # A. Modo Eclipse: Zoom Totalidad y auto-selección conservando totalidad y espaciando parciales
+        assert dlg_ecl.btn_zoom_totality is not None
+        dlg_ecl._on_timeline_auto_select(interval_seconds=60.0)
+        assert files[1] in dlg_ecl.excluded_files
+        assert files[0] not in dlg_ecl.excluded_files
+        assert files[2] not in dlg_ecl.excluded_files
+        assert files[3] not in dlg_ecl.excluded_files
+        assert files[4] not in dlg_ecl.excluded_files
 
-    # D. Anchos mínimos de columna en la tabla de subframes
-    tbl = dlg_str.table_blink
-    # Columna 1 (Uso): mínimo 50px para mostrar "● INCL" o "Collage" sin "• ..."
-    assert tbl.columnWidth(1) >= 50
-    # Columna 4 (ISO): mínimo 45px para mostrar "1600" sin "8..."
-    assert tbl.columnWidth(4) >= 45
+        # B. Modo Meteors: botones de navegación por meteoros
+        assert dlg_met.btn_prev_meteor is not None
+        assert dlg_met.btn_next_meteor is not None
 
-    dlg_ecl.close()
-    dlg_met.close()
-    dlg_str.close()
+        # C. Modo Startrails: indicador de continuidad y anchos mínimos de columna
+        assert "Continuidad:" in dlg_str.lbl_startrails_continuity.text()
+        tbl = dlg_str.table_blink
+        assert tbl.columnWidth(1) >= 50
+        assert tbl.columnWidth(4) >= 45
+    finally:
+        close_widget(dlg_ecl, qapp)
+        close_widget(dlg_met, qapp)
+        close_widget(dlg_str, qapp)
+
+
+def test_timeline_hdr_bursts_and_exposure_scaling(qapp):
+    """Verifica detección de ráfagas HDR (bracketing) y monotonía de altura por exposición."""
+    widget = SessionTimelineWidget(mode="eclipse")
+    try:
+        # Altura por exposición: fallback positivo y estrictamente creciente con el tiempo de exposición
+        assert widget._calc_bar_height(None) > 0
+        bracket_exps = [1 / 4000, 1 / 1000, 1 / 250, 1 / 60, 1 / 25, 1 / 4, 1.0, 2.0]
+        heights = [widget._calc_bar_height(e) for e in bracket_exps]
+        assert all(heights[i] < heights[i + 1] for i in range(len(heights) - 1))
+
+        base_t = 1000.0
+        files_g1 = [f"/fake/b1_{i}.jpg" for i in range(5)]
+        exps_g1 = [1 / 1000, 1 / 250, 1 / 60, 1 / 15, 1 / 4]
+        cache = {
+            files_g1[i]: {"timestamp": base_t + i * 0.5, "exp": exps_g1[i], "phase_label": "Totalidad"}
+            for i in range(5)
+        }
+        f_iso = "/fake/iso.jpg"
+        files = list(files_g1) + [f_iso]
+        cache[f_iso] = {"timestamp": base_t + 60.0, "exp": 1 / 1000, "phase_label": "Parcial"}
+
+        files_g2 = [f"/fake/b2_{i}.jpg" for i in range(3)]
+        for i, exp in enumerate((1 / 500, 1 / 125, 1 / 30)):
+            files.append(files_g2[i])
+            cache[files_g2[i]] = {"timestamp": base_t + 120.0 + i * 0.8, "exp": exp, "phase_label": "Baily / Diamante"}
+
+        widget.set_data(files=files, metadata_cache=cache, current_idx=2)
+        bursts = widget.get_hdr_bursts()
+        assert len(bursts) == 2
+        assert bursts[0]["count"] == 5 and 2 in bursts[0]["indices"]
+        assert bursts[1]["count"] == 3
+
+        # Ráfagas con misma exposición o separadas > 2s no son bracketing HDR
+        same_exp = [f"/fake/same_{i}.jpg" for i in range(4)]
+        widget.set_data(files=same_exp, metadata_cache={f: {"timestamp": base_t + i * 0.2, "exp": 1 / 2000} for i, f in enumerate(same_exp)})
+        assert len(widget.get_hdr_bursts()) == 0
+
+        spaced = [f"/fake/spaced_{i}.jpg" for i in range(3)]
+        widget.set_data(files=spaced, metadata_cache={f: {"timestamp": base_t + i * 5.0, "exp": 1.0 / (100 * (i + 1))} for i, f in enumerate(spaced)})
+        assert len(widget.get_hdr_bursts()) == 0
+    finally:
+        close_widget(widget, qapp)

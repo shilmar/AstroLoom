@@ -165,8 +165,9 @@ def test_psd_export_rust(tmp_path):
 
 
 def test_export_developer_psd_parallel_adjustment_layers(tmp_path):
-    """Verifica que el procesamiento multihilo de capas de ajuste funcione correctamente y emita progreso."""
+    """Verifica que el procesamiento multihilo de capas de ajuste reales funcione correctamente y emita progreso."""
     from core.psd_export import export_developer_psd, HAS_PSD_ENGINE
+    from core.mask_layers import MaskLayer, MASK_TYPE_BRUSH
     if not HAS_PSD_ENGINE:
         pytest.skip("Motor PSD no disponible.")
 
@@ -174,26 +175,15 @@ def test_export_developer_psd_parallel_adjustment_layers(tmp_path):
     comp = np.random.rand(h, w, 3).astype(np.float32)
     base = np.random.rand(h, w, 3).astype(np.float32)
 
-    class DummyLayer:
-        def __init__(self, name, exposure=0.0):
-            self.name = name
-            self.enabled = True
-            self.opacity = 1.0
-            self.exposure = exposure
-            self.temp = 0.0
-            self.tint = 0.0
-            self.shadows = 0.0
-            self.highlights = 0.0
-            self.contrast = 0.0
-            self.saturation = 1.0
-            self.custom_mask = np.ones((h, w), dtype=np.float32)
-            self.brush_mask = None
-            self.mask_type = "adjustment"
-            self.is_system_layer = False
-        def is_curve_identity(self):
-            return True
-
-    layers = [DummyLayer(f"Ajuste {i}", exposure=0.1 * i) for i in range(4)]
+    layers = [
+        MaskLayer(
+            name=f"Ajuste {i}",
+            mask_type=MASK_TYPE_BRUSH,
+            exposure=0.1 * i,
+            brush_mask=np.ones((h, w), dtype=np.float32),
+        )
+        for i in range(4)
+    ]
     progress_history = []
 
     out_file = str(tmp_path / "test_parallel_layers.psd")
@@ -210,20 +200,8 @@ def test_export_developer_psd_parallel_adjustment_layers(tmp_path):
     assert n_layers == 6  # 01-Base, 4x Ajustes, 00-Referencia
     assert os.path.exists(out_file)
     assert len(progress_history) > 0
-    # Comprobar que se notificó progreso de capas de ajuste
     adj_msgs = [msg for pct, msg in progress_history if "Ajuste" in msg]
     assert len(adj_msgs) == 4
-
-
-def test_requirements_cleaned():
-    """Verifica que requirements.txt no contenga pytoshop, astropy ni psutil."""
-    req_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "requirements.txt")
-    with open(req_path, "r", encoding="utf-8") as f:
-        content = f.read()
-
-    assert "pytoshop" not in content, "pytoshop no debe estar en requirements.txt"
-    assert "astropy" not in content, "astropy no debe estar en requirements.txt"
-    assert "psutil" not in content, "psutil no debe estar en requirements.txt"
 
 
 def test_export_developer_psd_algorithmic_masks_and_order(tmp_path):

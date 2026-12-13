@@ -91,44 +91,47 @@ def test_stack_panel_group_tripod_aligns_wide_sky_without_doubling(tmp_path: Pat
     assert peak_hits_nm >= int(0.85 * len(star_xs))
 
 
-def test_burst_mask_wiring_and_session_roundtrip(tmp_path: Path):
-    app = QApplication.instance() or QApplication([])
+def test_burst_mask_wiring_and_session_roundtrip(tmp_path: Path, qapp):
     from gui.tab_panorama import PanoramaTab
+    from tests.conftest import close_widget
 
     tab = PanoramaTab()
-    tab.chk_auto_mask.setChecked(False)
-    tab.chk_auto_mask_pano.setChecked(True)
+    try:
+        tab.chk_auto_mask.setChecked(False)
+        tab.chk_auto_mask_pano.setChecked(True)
 
-    f1 = tmp_path / "a.tif"
-    f2 = tmp_path / "b.tif"
-    f3 = tmp_path / "c.tif"
-    f4 = tmp_path / "d.tif"
-    dummy = np.zeros((32, 32, 3), dtype=np.float32)
-    for f in (f1, f2, f3, f4):
-        tifffile.imwrite(str(f), dummy, photometric="rgb")
+        f1 = tmp_path / "a.tif"
+        f2 = tmp_path / "b.tif"
+        f3 = tmp_path / "c.tif"
+        f4 = tmp_path / "d.tif"
+        dummy = np.zeros((32, 32, 3), dtype=np.float32)
+        for f in (f1, f2, f3, f4):
+            tifffile.imwrite(str(f), dummy, photometric="rgb")
 
-    tab.load_filepaths([str(f1), str(f2), str(f3), str(f4)])
-    tab.box_burst.setChecked(True)
+        tab.load_filepaths([str(f1), str(f2), str(f3), str(f4)])
+        tab.box_burst.setChecked(True)
 
-    captured = {}
+        captured = {}
 
-    class _FakeWorker:
-        def __init__(self, paths, settings, grouped_panels=None):
-            captured["settings"] = settings
-            captured["grouped"] = grouped_panels
-            self.progress = type("Sig", (), {"connect": lambda *a: None})()
-            self.finished = type("Sig", (), {"connect": lambda *a: None})()
-            self.cancelled = type("Sig", (), {"connect": lambda *a: None})()
-            self.error = type("Sig", (), {"connect": lambda *a: None})()
+        class _FakeWorker:
+            def __init__(self, paths, settings, grouped_panels=None):
+                captured["settings"] = settings
+                captured["grouped"] = grouped_panels
+                self.progress = type("Sig", (), {"connect": lambda *a: None})()
+                self.finished = type("Sig", (), {"connect": lambda *a: None})()
+                self.cancelled = type("Sig", (), {"connect": lambda *a: None})()
+                self.error = type("Sig", (), {"connect": lambda *a: None})()
 
-        def start(self):
-            pass
+            def start(self):
+                pass
 
-    with patch("gui.tab_panorama.PanoramaStitchWorker", _FakeWorker):
-        tab._start_stitching(is_preview=False)
+        with patch("gui.tab_panorama.PanoramaStitchWorker", _FakeWorker):
+            tab._start_stitching(is_preview=False)
 
-    assert captured["settings"].burst_use_mask is False
-    assert captured["settings"].use_auto_mask is True
+        assert captured["settings"].burst_use_mask is False
+        assert captured["settings"].use_auto_mask is True
+    finally:
+        close_widget(tab, qapp)
 
     # Verificar que stack_and_stitch_nightscape_panorama respeta burst_use_mask
     seen_use_masks = []

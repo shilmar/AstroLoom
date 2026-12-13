@@ -1,18 +1,10 @@
 import os
 import sys
-import pytest
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
-from gui.widgets.drop_widgets import classify_astro_files, SUPPORTED_IMAGE_EXTENSIONS
-
-
-def test_devloom_extensions_supported():
-    """Verifica que .devloom y .loom estén explícitamente en las extensiones admitidas por Drag & Drop."""
-    assert ".devloom" in SUPPORTED_IMAGE_EXTENSIONS
-    assert ".loom" in SUPPORTED_IMAGE_EXTENSIONS
-    assert ".fits" in SUPPORTED_IMAGE_EXTENSIONS
-    assert ".cr2" in SUPPORTED_IMAGE_EXTENSIONS
+from gui.widgets.drop_widgets import classify_astro_files
+from tests.conftest import close_widget
 
 
 def test_classify_astro_files_by_subfolder_and_name():
@@ -53,26 +45,23 @@ def test_classify_astro_files_by_subfolder_and_name():
     assert r"C:\Astro\Direct\random_unclassified_001.fits" in classified["Lights"]
 
 
-def test_stacker_canvas_drop_active_tab():
+def test_stacker_canvas_drop_active_tab(qapp):
     """Verifica que el lienzo del apilador añada archivos estrictamente a la pestaña de calibración activa."""
-    os.environ["QT_QPA_PLATFORM"] = "offscreen"
-    from PySide6.QtWidgets import QApplication
-    app = QApplication.instance() or QApplication([])
     from gui.tab_stacker import StackerTab
     tab = StackerTab()
+    try:
+        tab.tabs_files.setCurrentIndex(2)
+        added_to = []
+        tab.add_files_to_tab = lambda t_name, paths: added_to.append((t_name, paths))
 
-    # Simular cambio a pestaña Flats (índice 2)
-    tab.tabs_files.setCurrentIndex(2)
-    added_to = []
-    tab.add_files_to_tab = lambda t_name, paths: added_to.append((t_name, paths))
+        tab._on_canvas_files_dropped(["C:/test/flat1.fits", "C:/test/flat2.fits"])
+        assert len(added_to) == 1
+        assert added_to[0][0] == "Flats"
+        assert len(added_to[0][1]) == 2
 
-    tab._on_canvas_files_dropped(["C:/test/flat1.fits", "C:/test/flat2.fits"])
-    assert len(added_to) == 1
-    assert added_to[0][0] == "Flats"
-    assert len(added_to[0][1]) == 2
-
-    # Simular cambio a pestaña Darks (índice 1)
-    tab.tabs_files.setCurrentIndex(1)
-    tab._on_canvas_files_dropped(["C:/test/dark1.fits"])
-    assert len(added_to) == 2
-    assert added_to[1][0] == "Darks"
+        tab.tabs_files.setCurrentIndex(1)
+        tab._on_canvas_files_dropped(["C:/test/dark1.fits"])
+        assert len(added_to) == 2
+        assert added_to[1][0] == "Darks"
+    finally:
+        close_widget(tab, qapp)

@@ -119,149 +119,153 @@ def test_arch_curvature_mask():
 
 
 def test_core_panorama_arch_curvature_dispatch():
-    """Verifica que core.panorama.apply_arch_curvature_deformation despache a Rust correctamente."""
+    """Verifica que core.panorama.apply_arch_curvature_deformation despache a Rust con paridad numérica."""
     img_rgb = np.random.uniform(0, 1, (50, 80, 3)).astype(np.float32)
     res_rgb = pano.apply_arch_curvature_deformation(img_rgb, -0.03)
-    assert res_rgb.shape == img_rgb.shape
-    assert res_rgb.dtype == np.float32
+    ref_rgb = astroloom_rs.apply_arch_curvature_rgb_rs(img_rgb, -0.03)
+    assert res_rgb.shape == img_rgb.shape and res_rgb.dtype == np.float32
+    assert np.allclose(res_rgb, ref_rgb, atol=1e-6)
 
     mask = np.ones((50, 80), dtype=np.uint8) * 255
     res_mask = pano.apply_arch_curvature_deformation(mask, -0.03)
-    assert res_mask.shape == mask.shape
-    assert res_mask.dtype == np.uint8
+    ref_mask = astroloom_rs.apply_arch_curvature_mask_rs(mask, -0.03)
+    assert res_mask.shape == mask.shape and res_mask.dtype == np.uint8
+    assert np.array_equal(res_mask, ref_mask)
 
 
-def test_panorama_tab_signals_and_loading():
-    """Verifica que PanoramaTab tenga todas las señales conectadas y cargue archivos."""
-    import sys, tempfile, os
-    from PySide6.QtWidgets import QApplication
-    app = QApplication.instance() or QApplication(sys.argv)
+def test_panorama_tab_signals_and_loading(qapp, monkeypatch):
+    """Verifica que PanoramaTab tenga las señales conectadas antes del __init__ y cargue archivos."""
+    import tempfile, os
     from gui.tab_panorama import PanoramaTab
+    from tests.conftest import close_widget
+
+    called = []
+    monkeypatch.setattr(PanoramaTab, "_on_add_files", lambda self: called.append("add_files"))
+    monkeypatch.setattr(PanoramaTab, "_on_add_dir", lambda self: called.append("add_dir"))
 
     tab = PanoramaTab()
-    assert tab.acceptDrops(), "acceptDrops debe estar activo en PanoramaTab"
-
-    # Verificar que los botones disparen sus handlers
-    called = []
-    tab._on_add_files = lambda: called.append("add_files")
-    tab._on_add_dir = lambda: called.append("add_dir")
-    tab.btn_add_files.click()
-    tab.btn_add_dir.click()
-    assert "add_files" in called, "btn_add_files no estaba conectado"
-    assert "add_dir" in called, "btn_add_dir no estaba conectado"
-
-    # Verificar carga de archivos
-    with tempfile.NamedTemporaryFile(suffix='.jpg', delete=False) as f1, \
-         tempfile.NamedTemporaryFile(suffix='.jpg', delete=False) as f2:
-        p1, p2 = f1.name, f2.name
     try:
-        tab.load_filepaths([p1, p2])
-        assert len(tab.panels_metadata) == 2
-        assert tab.table_panels.rowCount() == 2
+        assert tab.acceptDrops(), "acceptDrops debe estar activo en PanoramaTab"
+
+        tab.btn_add_files.click()
+        tab.btn_add_dir.click()
+        assert called == ["add_files", "add_dir"]
+
+        with tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as f1, \
+             tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as f2:
+            p1, p2 = f1.name, f2.name
+        try:
+            tab.load_filepaths([p1, p2])
+            assert len(tab.panels_metadata) == 2
+            assert tab.table_panels.rowCount() == 2
+        finally:
+            os.remove(p1)
+            os.remove(p2)
     finally:
-        os.remove(p1)
-        os.remove(p2)
+        close_widget(tab, qapp)
 
 
-def test_panorama_activity_logging():
+def test_panorama_activity_logging(qapp):
     """Verifica la integración del módulo de Panorámicas con el Registro de Actividad (log_hub)."""
-    import sys, tempfile, os
-    from PySide6.QtWidgets import QApplication
-    app = QApplication.instance() or QApplication(sys.argv)
+    import tempfile, os
     from core.log_hub import log_hub
     from gui.tab_panorama import PanoramaTab
     from core.panorama import PanoramaResult, logger as pano_logger
+    from tests.conftest import close_widget
 
     log_hub.clear()
     tab = PanoramaTab()
-
-    # 1. Log manual desde PanoramaTab
-    tab.log("Mensaje de prueba en Panorámicas")
-    history = log_hub.get_history()
-    assert any(h[1] == "Panorámicas" and "Mensaje de prueba en Panorámicas" in h[2] for h in history)
-
-    # 2. Carga de archivos
-    with tempfile.NamedTemporaryFile(suffix='.jpg', delete=False) as f1:
-        p1 = f1.name
     try:
-        tab.load_filepaths([p1])
+        tab.log("Mensaje de prueba en Panorámicas")
         history = log_hub.get_history()
-        assert any(h[1] == "Panorámicas" and "Añadidos 1 paneles a la lista" in h[2] for h in history)
+        assert any(h[1] == "Panorámicas" and "Mensaje de prueba en Panorámicas" in h[2] for h in history)
+
+        with tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as f1:
+            p1 = f1.name
+        try:
+            tab.load_filepaths([p1])
+            history = log_hub.get_history()
+            assert any(h[1] == "Panorámicas" and "Añadidos 1 paneles a la lista" in h[2] for h in history)
+        finally:
+            os.remove(p1)
+
+        tab._on_stitch_progress(25, "Identificando estrellas brillantes...")
+        tab._on_stitch_progress(25, "Identificando estrellas brillantes...")
+        tab._on_stitch_progress(50, "Calculando dimensiones del lienzo...")
+        history = [h for h in log_hub.get_history() if h[1] == "Panorámicas"]
+        star_msgs = [h for h in history if "Identificando estrellas brillantes..." in h[2]]
+        assert len(star_msgs) == 1
+        assert any("[50%] Calculando dimensiones del lienzo..." in h[2] for h in history)
+
+        mock_res = PanoramaResult(
+            image=np.zeros((100, 200, 3), dtype=np.float32),
+            cropped_image=np.zeros((80, 160, 3), dtype=np.float32),
+            crop_rect=(10, 10, 160, 80),
+            mask=np.ones((100, 200), dtype=np.uint8) * 255,
+            panels_stitched=4,
+            total_panels=4,
+            resolution=(200, 100),
+            projection="spherical",
+            processing_time_s=5.2,
+            message="Se cosieron exitosamente 4 de 4 paneles en 5.2 segundos.",
+        )
+        tab._on_stitch_finished(mock_res)
+        history = [h for h in log_hub.get_history() if h[1] == "Panorámicas"]
+        assert any("Resultado final: 200x100 px" in h[2] for h in history)
+        assert any("Recorte máximo inscrito (auto-crop): 160x80 px" in h[2] for h in history)
+
+        tab._on_clear_panels()
+        history = [h for h in log_hub.get_history() if h[1] == "Panorámicas"]
+        assert any("Lista de paneles vaciada. Sesión restablecida" in h[2] for h in history)
+
+        pano_logger.info("Test de logger automático de core/panorama")
+        history = [h for h in log_hub.get_history() if h[1] == "Panorámicas"]
+        assert any("Test de logger automático de core/panorama" in h[2] for h in history)
     finally:
-        os.remove(p1)
-
-    # 3. Progreso de cosido y deduplicación
-    tab._on_stitch_progress(25, "Identificando estrellas brillantes...")
-    tab._on_stitch_progress(25, "Identificando estrellas brillantes...")  # repetido, deduplicado
-    tab._on_stitch_progress(50, "Calculando dimensiones del lienzo...")
-    history = [h for h in log_hub.get_history() if h[1] == "Panorámicas"]
-    star_msgs = [h for h in history if "Identificando estrellas brillantes..." in h[2]]
-    assert len(star_msgs) == 1, "Debe deduplicar mensajes de progreso repetidos"
-    assert any("[50%] Calculando dimensiones del lienzo..." in h[2] for h in history)
-
-    # 4. Finalización exitosa
-    mock_res = PanoramaResult(
-        image=np.zeros((100, 200, 3), dtype=np.float32),
-        cropped_image=np.zeros((80, 160, 3), dtype=np.float32),
-        crop_rect=(10, 10, 160, 80),
-        mask=np.ones((100, 200), dtype=np.uint8) * 255,
-        panels_stitched=4,
-        total_panels=4,
-        resolution=(200, 100),
-        projection="spherical",
-        processing_time_s=5.2,
-        message="Se cosieron exitosamente 4 de 4 paneles en 5.2 segundos."
-    )
-    tab._on_stitch_finished(mock_res)
-    history = [h for h in log_hub.get_history() if h[1] == "Panorámicas"]
-    assert any("Resultado final: 200x100 px" in h[2] for h in history)
-    assert any("Recorte máximo inscrito (auto-crop): 160x80 px" in h[2] for h in history)
-
-    # 5. Vaciado de lista
-    tab._on_clear_panels()
-    history = [h for h in log_hub.get_history() if h[1] == "Panorámicas"]
-    assert any("Lista de paneles vaciada. Sesión restablecida" in h[2] for h in history)
-
-    # 6. Logger estándar de core/panorama.py
-    pano_logger.info("Test de logger automático de core/panorama")
-    history = [h for h in log_hub.get_history() if h[1] == "Panorámicas"]
-    assert any("Test de logger automático de core/panorama" in h[2] for h in history)
+        close_widget(tab, qapp)
 
 
-def test_panorama_draft_preview_ui_and_settings():
-    """Verifica que el botón de borrador rápido configure preview_scale a 0.25 y UI reactiva."""
-    import sys, tempfile, os
-    from PySide6.QtWidgets import QApplication
-    app = QApplication.instance() or QApplication(sys.argv)
+def test_panorama_draft_preview_ui_and_settings(qapp, monkeypatch):
+    """Verifica que Borrador Rápido configura preview_scale=0.25 en PanoramaSettings y Alta Resolución 1.0."""
+    import tempfile, os
+    import gui.tab_panorama as tab_pano_mod
     from gui.tab_panorama import PanoramaTab
-    from core.panorama import PanoramaSettings
+    from tests.conftest import close_widget
+
+    captured_scales = []
+
+    class _FakeWorker:
+        def __init__(self, panels, settings, *args, **kwargs):
+            captured_scales.append(float(settings.preview_scale))
+            self.progress = type("S", (), {"connect": lambda *_: None})()
+            self.finished = type("S", (), {"connect": lambda *_: None})()
+            self.error = type("S", (), {"connect": lambda *_: None})()
+            self.cancelled = type("S", (), {"connect": lambda *_: None})()
+
+        def isRunning(self):
+            return False
+
+        def start(self):
+            pass
+
+    monkeypatch.setattr(tab_pano_mod, "PanoramaStitchWorker", _FakeWorker)
 
     tab = PanoramaTab()
-    assert hasattr(tab, "btn_preview"), "btn_preview debe existir en PanoramaTab"
-    assert "25%" in tab.btn_preview.text()
-
-    # Interceptar _stitch_worker creation para verificar settings pasados
-    captured_settings = []
-    original_stitch_worker = pano.stitch_nightscape_panorama
-
-    with tempfile.NamedTemporaryFile(suffix='.jpg', delete=False) as f1, \
-         tempfile.NamedTemporaryFile(suffix='.jpg', delete=False) as f2:
-        p1, p2 = f1.name, f2.name
     try:
-        tab.load_filepaths([p1, p2])
-        # Al pulsar Borrador Rápido
-        tab._start_stitching = lambda is_preview=False: captured_settings.append(is_preview)
-        tab.btn_preview.click()
-        assert len(captured_settings) == 1
-        assert captured_settings[0] is True, "btn_preview debe invocar _start_stitching con is_preview=True"
-
-        # Al pulsar Coser en Alta Resolución
-        tab.btn_stitch.click()
-        assert len(captured_settings) == 2
-        assert captured_settings[1] is False, "btn_stitch debe invocar _start_stitching con is_preview=False"
+        assert "25%" in tab.btn_preview.text()
+        with tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as f1, \
+             tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as f2:
+            p1, p2 = f1.name, f2.name
+        try:
+            tab.load_filepaths([p1, p2])
+            tab.btn_preview.click()
+            tab.btn_stitch.click()
+            assert captured_scales == [0.25, 1.0]
+        finally:
+            os.remove(p1)
+            os.remove(p2)
     finally:
-        os.remove(p1)
-        os.remove(p2)
+        close_widget(tab, qapp)
 
 
 def test_stitch_draft_end_to_end():

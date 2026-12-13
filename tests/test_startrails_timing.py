@@ -12,14 +12,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from core.startrails import generate_startrail
 from core.log_hub import log_hub
 from gui.tab_startrails import StartrailsTab
-
-
-@pytest.fixture(scope="session")
-def qapp():
-    app = QApplication.instance()
-    if app is None:
-        app = QApplication(sys.argv)
-    return app
+from tests.conftest import close_widget
 
 
 def test_startrails_generation_timing_traces():
@@ -93,18 +86,20 @@ def test_startrails_streak_detection_timing_traces():
 def test_startrails_gui_horizon_detection_timing(qapp):
     """Verifica que la detección de suelo/horizonte en StartrailsTab registre la duración."""
     tab = StartrailsTab()
-    test_img = np.zeros((80, 80, 3), dtype=np.float32)
-    # Mitad superior clara (cielo) y mitad inferior oscura (suelo)
-    test_img[:40, :] = 0.8
-    test_img[40:, :] = 0.1
-    tab.canvas.load_image(test_img)
+    try:
+        test_img = np.zeros((80, 80, 3), dtype=np.float32)
+        test_img[:40, :] = 0.8
+        test_img[40:, :] = 0.1
+        tab.canvas.load_image(test_img)
 
-    log_hub.clear()
-    tab._run_ai_mask_startrails(force_algorithmic=True)
+        log_hub.clear()
+        tab._run_ai_mask_startrails(force_algorithmic=True)
 
-    assert tab.current_mask is not None
-    logs = [msg for _, mod, msg in log_hub.get_history() if mod == "Startrails"]
-    assert any("DETECCIÓN HORIZONTE" in msg and "s" in msg for msg in logs)
+        assert tab.current_mask is not None
+        logs = [msg for _, mod, msg in log_hub.get_history() if mod == "Startrails"]
+        assert any("DETECCIÓN HORIZONTE" in msg and "s" in msg for msg in logs)
+    finally:
+        close_widget(tab, qapp)
 
 
 def test_startrails_calibration_with_flats_and_darks():
@@ -168,55 +163,48 @@ def test_startrails_calibration_with_flats_and_darks():
 def test_startrails_gui_tabs_and_calibration_lists(qapp):
     """Verifica la navegación por pestañas (Lights/Darks/Flats) y las acciones de calibración."""
     tab = StartrailsTab()
+    try:
+        assert tab.tabs_files.count() == 3
+        assert tab.tabs_files.tabText(0) == "Lights"
+        assert tab.tabs_files.tabText(1) == "Darks"
+        assert tab.tabs_files.tabText(2) == "Flats"
 
-    # Comprobar pestañas unificadas
-    assert tab.tabs_files.count() == 3
-    assert tab.tabs_files.tabText(0) == "Lights"
-    assert tab.tabs_files.tabText(1) == "Darks"
-    assert tab.tabs_files.tabText(2) == "Flats"
+        tab.tabs_files.setCurrentIndex(0)
+        assert not tab.btn_set_ref.isHidden()
+        assert not tab.btn_blink.isHidden()
 
-    # En Lights, los botones REF y Blink deben estar visibles
-    tab.tabs_files.setCurrentIndex(0)
-    assert not tab.btn_set_ref.isHidden()
-    assert not tab.btn_blink.isHidden()
+        tab.tabs_files.setCurrentIndex(1)
+        assert tab.btn_set_ref.isHidden()
+        assert tab.btn_blink.isHidden()
 
-    # En Darks, se deben ocultar botones específicos de Lights
-    tab.tabs_files.setCurrentIndex(1)
-    assert tab.btn_set_ref.isHidden()
-    assert tab.btn_blink.isHidden()
+        tab.add_darks_files(["/fake/path/dark1.tif", "/fake/path/dark2.tif"])
+        assert len(tab.dark_files) == 2
+        assert tab.table_darks.rowCount() == 2
+        assert tab.table_darks.columnCount() == 4
 
-    # Añadir darks
-    tab.add_darks_files(["/fake/path/dark1.tif", "/fake/path/dark2.tif"])
-    assert len(tab.dark_files) == 2
-    assert tab.table_darks.rowCount() == 2
-    assert tab.table_darks.columnCount() == 4
+        tab.tabs_files.setCurrentIndex(2)
+        assert tab.btn_set_ref.isHidden()
+        tab.add_flats_files(["/fake/path/flat1.tif", "/fake/path/flat2.tif"])
+        assert len(tab.flat_files) == 2
+        assert tab.table_flats.rowCount() == 2
+        assert tab.table_flats.columnCount() == 5
 
-    # Añadir flats
-    tab.tabs_files.setCurrentIndex(2)
-    assert tab.btn_set_ref.isHidden()
-    tab.add_flats_files(["/fake/path/flat1.tif", "/fake/path/flat2.tif"])
-    assert len(tab.flat_files) == 2
-    assert tab.table_flats.rowCount() == 2
-    assert tab.table_flats.columnCount() == 5
+        tab.table_widget_flats.remove_file("/fake/path/flat1.tif")
+        assert len(tab.flat_files) == 1
+        assert tab.table_flats.rowCount() == 1
 
-    # Borrado individual en flats
-    tab.table_widget_flats.remove_file("/fake/path/flat1.tif")
-    assert len(tab.flat_files) == 1
-    assert tab.table_flats.rowCount() == 1
+        tab._on_clear_current_tab_files()
+        assert len(tab.flat_files) == 0
+        assert tab.table_flats.rowCount() == 0
 
-    # Limpieza de pestaña activa
-    tab._on_clear_current_tab_files()
-    assert len(tab.flat_files) == 0
-    assert tab.table_flats.rowCount() == 0
-
-    # Comprobar columnas de la tabla de Lights (ahora 7 incluyendo Hora) y redimensionado
-    assert tab.table_files.columnCount() == 7
-    assert tab.table_widget_lights.headers == ["Usar", "REF", "Archivo", "Hora", "Exp.", "ISO", "f/"]
-    initial_h = tab.tabs_files.height()
-    tab._on_tabs_height_adjusted(40)
-    assert tab.tabs_files.height() == initial_h + 40
-    tab._on_reset_tabs_auto_fit()
-    tab.close()
+        assert tab.table_files.columnCount() == 7
+        assert tab.table_widget_lights.headers == ["Usar", "REF", "Archivo", "Hora", "Exp.", "ISO", "f/"]
+        initial_h = tab.tabs_files.height()
+        tab._on_tabs_height_adjusted(40)
+        assert tab.tabs_files.height() == initial_h + 40
+        tab._on_reset_tabs_auto_fit()
+    finally:
+        close_widget(tab, qapp)
 
 
 def test_blink_dialog_sidebar_and_navigation(qapp):
@@ -224,32 +212,29 @@ def test_blink_dialog_sidebar_and_navigation(qapp):
     from gui.dialog_blink import BlinkDialog
     files = ["/fake/shot1.tif", "/fake/shot2.tif", "/fake/shot3.tif"]
     dlg = BlinkDialog(file_list=files, current_index=0)
+    try:
+        assert dlg.table_blink.rowCount() == 3
+        assert dlg.table_blink.columnCount() == 5
+        assert not dlg.side_panel.isHidden()
 
-    # Tabla lateral presente con 3 tomas y 5 columnas (#, Uso, Archivo, Exp, ISO)
-    assert dlg.table_blink.rowCount() == 3
-    assert dlg.table_blink.columnCount() == 5
-    assert not dlg.side_panel.isHidden()
+        dlg._toggle_side_panel()
+        assert dlg.side_panel.isHidden()
+        dlg._toggle_side_panel()
+        assert not dlg.side_panel.isHidden()
 
-    # Ocultar y mostrar panel lateral
-    dlg._toggle_side_panel()
-    assert dlg.side_panel.isHidden()
-    dlg._toggle_side_panel()
-    assert not dlg.side_panel.isHidden()
-
-    # Descartar toma actual y verificar actualización de badge en la tabla
-    dlg.discard_current_frame()
-    assert dlg.file_list[0] in dlg.excluded_files
-    assert dlg.table_blink.item(0, 1).text() == "·"
-    assert "Descartada" in dlg.table_blink.item(0, 1).toolTip()
-    dlg.close()
+        dlg.discard_current_frame()
+        assert dlg.file_list[0] in dlg.excluded_files
+        assert dlg.table_blink.item(0, 1).text() == "·"
+        assert "Descartada" in dlg.table_blink.item(0, 1).toolTip()
+    finally:
+        close_widget(dlg, qapp)
+        dlg._executor.shutdown(wait=True)
 
 
 def test_series_files_table_widget_async_and_metadata(qapp, tmp_path):
     """Verifica el widget genérico SeriesFilesTableWidget, carga inmediata y escaneo asíncrono."""
-    import time
     from gui.widgets.series_table_widget import SeriesFilesTableWidget
 
-    # Crear archivos temporales de prueba
     files = []
     for i in range(3):
         f = tmp_path / f"test_shot_{i:02d}.tif"
@@ -257,41 +242,37 @@ def test_series_files_table_widget_async_and_metadata(qapp, tmp_path):
         files.append(str(f))
 
     w = SeriesFilesTableWidget(mode="lights")
-    assert w.headers == ["Usar", "REF", "Archivo", "Hora", "Exp.", "ISO", "f/"]
-    assert w.rowCount() == 0
+    try:
+        assert w.headers == ["Usar", "REF", "Archivo", "Hora", "Exp.", "ISO", "f/"]
+        assert w.rowCount() == 0
 
-    # Ingesta instantánea de archivos
-    w.add_files(files)
-    assert w.rowCount() == 3
-    assert len(w.files_list) == 3
-    # Comprobar que los nombres de archivo se poblaron al instante
-    assert "test_shot_00.tif" in w.table.item(0, 2).text()
+        w.add_files(files)
+        assert w.rowCount() == 3
+        assert len(w.files_list) == 3
+        assert "test_shot_00.tif" in w.table.item(0, 2).text()
 
-    # Esperar brevemente a que el worker asíncrono de metadatos complete la extracción
-    if w._worker is not None and w._worker.isRunning():
-        w._worker.wait(2000)
-    qapp.processEvents()
+        if w._worker is not None and w._worker.isRunning():
+            w._worker.wait(2000)
+        qapp.processEvents()
 
-    # Las celdas de Hora deben tener un valor (hora del archivo)
-    time_text = w.table.item(0, 3).text()
-    assert time_text != ""
-    assert time_text != "—"  # Fallback a mtime genera HH:MM:SS
+        time_text = w.table.item(0, 3).text()
+        assert time_text != ""
+        assert time_text != "—"
 
-    # Probar cambio de toma de referencia
-    w.set_reference_index(1)
-    assert w.get_reference_index() == 1
-    assert w.table.item(0, 1).text() == ""
-    assert "● REF" in w.table.item(1, 1).text()
+        w.set_reference_index(1)
+        assert w.get_reference_index() == 1
+        assert w.table.item(0, 1).text() == ""
+        assert "● REF" in w.table.item(1, 1).text()
 
-    # Probar exclusión de tomas
-    w.set_excluded_files({files[0]})
-    assert files[0] in w.excluded_files
-    assert len(w.get_active_files()) == 2
+        w.set_excluded_files({files[0]})
+        assert files[0] in w.excluded_files
+        assert len(w.get_active_files()) == 2
 
-    # Probar cancelación y limpieza
-    w.clear_files()
-    assert w.rowCount() == 0
-    assert len(w.files_list) == 0
-
-    w.close()
+        w.clear_files()
+        assert w.rowCount() == 0
+        assert len(w.files_list) == 0
+    finally:
+        if w._worker is not None and w._worker.isRunning():
+            w._worker.wait(2000)
+        close_widget(w, qapp)
 

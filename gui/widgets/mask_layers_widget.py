@@ -1125,6 +1125,8 @@ class MaskLayersWidget(QWidget):
         self.raster_layer_import_requested.emit()
 
     def _get_layer_image_shape(self, layer: MaskLayer) -> Tuple[int, int]:
+        if hasattr(self, 'grp_mask_def') and self.grp_mask_def is not None:
+            return self.grp_mask_def._get_layer_image_shape(layer)
         if self._image_reference_getter:
             try:
                 base = self._image_reference_getter()

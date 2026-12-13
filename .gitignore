@@ -19,15 +19,25 @@ __pycache__/
 *.psd
 .vscode/
 venv/
+.venv/
 env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.hypothesis/
 
 # Registros de depuracion y caidas
 logs/
 *.log
 
-# Entorno de desarrollo e IDEs
-.vscode/
+# Desarrollo interno / Graphify / IDEs
 INDEX.md
+INDEX_TEST.md
+INDEX_RS.md
+ROADMAP.md
+config.json
+docs/
+scripts/
 .archify/
 graphify-out/
 
@@ -36,7 +46,6 @@ build/
 dist/
 *-crash-report.xml
 # ¡NOTA IMPORTANTE! No ignores *.spec porque AstroLoom.spec debe subirse a Git.
-# Si quieres ignorar specs temporales, usa algo específico, pero lo ideal es trackear el principal.
 
 # Rust y Maturin (Crucial para no subir los binarios compilados de desarrollo)
 astroloom_rs/target/
@@ -73,34 +82,11 @@ models/.cache/
 models/catalogs/
 !models/.gitkeep
 
-# Graphify
-graphify-out/
-# Desarrollo interno
-INDEX.md
-ROADMAP.md
-config.json
-docs/
-scripts/
-.archify/
-
-# Build artifacts
-build/
-dist/
-*-crash-report.xml
-
-# Tests que dependen de ficheros locales de imágenes
+# Tests que dependen de ficheros locales de imágenes o benchmarks pesados
 tests/test_cfa_calibration.py
 tests/test_developer_pipeline_real_benchmarks.py
 tests/test_devloom_load_optimization.py
-tests/test_eclipse_coronal_phase1.py
 tests/test_meteor_config_threads.py
-tests/test_streaming_io.py
-
-# Rust y Maturin (Crucial para no subir los binarios compilados ni temporales)
-astroloom_rs/target/
-*.pyd
-*.so
-*.dll
 
 # Utilidades locales / scripts no trackeados
 build_wiki.py

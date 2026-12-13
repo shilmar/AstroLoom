@@ -8,6 +8,8 @@
     "title": "AstroLoom - Suite de Astrofotografía y Paisaje Nocturno (v{version})",
     "ready": "Listo para procesar",
     "engine_badge": "● AstroLoom Engine v{version}",
+    "update_pill": " Nuevo v{version}",
+    "update_pill_tooltip": "Nueva versión disponible: v{latest} (actual: v{current}).\nClic para abrir la página de descarga en GitHub.",
     "ram_monitor": "RAM: {pct}% ({used:.1f} / {total:.1f} GB)",
     "language": "Idioma",
     "log_btn": " Registro",

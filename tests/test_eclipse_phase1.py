@@ -143,22 +143,23 @@ def test_eclipse_canvas_double_radius(qapp):
 
 def test_eclipse_tab_mask_offset_ui(qapp):
     """Verifica la vinculación en EclipseTab del offset de máscara lunar y la etiqueta R_mask."""
+    from tests.conftest import close_widget
     tab = EclipseTab()
-    tab.resize(800, 600)
+    try:
+        tab.resize(800, 600)
 
-    # Valores iniciales
-    assert hasattr(tab, 'spin_mask_offset')
-    assert hasattr(tab, 'lbl_mask_r_disp')
-    assert tab.spin_mask_offset.value() == -2.5
+        assert hasattr(tab, 'spin_mask_offset')
+        assert hasattr(tab, 'lbl_mask_r_disp')
+        assert tab.spin_mask_offset.value() == -2.5
 
-    # Modificar radio y offset
-    tab.spin_radius.setValue(100.0)
-    tab.spin_mask_offset.setValue(-5.0)
+        tab.spin_radius.setValue(100.0)
+        tab.spin_mask_offset.setValue(-5.0)
 
-    # Debe actualizar la guía y la etiqueta de máscara (100 - 5 = 95 px)
-    tab._update_canvas_guide()
-    assert "95.0" in tab.lbl_mask_r_disp.text()
-    assert tab.canvas.mask_offset == -5.0
+        tab._update_canvas_guide()
+        assert "95.0" in tab.lbl_mask_r_disp.text()
+        assert tab.canvas.mask_offset == -5.0
+    finally:
+        close_widget(tab, qapp)
 
 
 # ============================================================================
@@ -167,43 +168,41 @@ def test_eclipse_tab_mask_offset_ui(qapp):
 
 def test_eclipse_tab_bypass_toggle_and_shortcuts(qapp):
     """Verifica que el botón Bypass A/B conmute correctamente entre HDR Base y Filtrada."""
+    from tests.conftest import close_widget
     tab = EclipseTab()
-    tab.resize(800, 600)
+    try:
+        tab.resize(800, 600)
 
-    assert hasattr(tab, 'btn_bypass_tb')
-    # Inicialmente deshabilitado hasta que haya ambas imágenes
-    assert not tab.btn_bypass_tb.isEnabled()
+        assert hasattr(tab, 'btn_bypass_tb')
+        assert not tab.btn_bypass_tb.isEnabled()
 
-    # Simular presencia de ambas imágenes
-    fused_hdr = np.full((100, 100, 3), 0.3, dtype=np.float32)
-    final_filtered = np.full((100, 100, 3), 0.7, dtype=np.float32)
+        fused_hdr = np.full((100, 100, 3), 0.3, dtype=np.float32)
+        final_filtered = np.full((100, 100, 3), 0.7, dtype=np.float32)
 
-    tab.fused_hdr_img = fused_hdr
-    tab.final_filtered_img = final_filtered
+        tab.fused_hdr_img = fused_hdr
+        tab.final_filtered_img = final_filtered
 
-    # Simular finalización de worker de filtros
-    tab._on_worker_finished(final_filtered, "apply_filters")
+        tab._on_worker_finished(final_filtered, "apply_filters")
 
-    assert tab.btn_bypass_tb.isEnabled()
-    assert not tab.btn_bypass_tb.isChecked()
-    assert "B: Filtrada" in tab.btn_bypass_tb.text()
-    assert np.allclose(tab.canvas.orig_f32, final_filtered)
+        assert tab.btn_bypass_tb.isEnabled()
+        assert not tab.btn_bypass_tb.isChecked()
+        assert "B: Filtrada" in tab.btn_bypass_tb.text()
+        assert np.allclose(tab.canvas.orig_f32, final_filtered)
 
-    # 1. Conmutar a estado Bypass (A: Base HDR)
-    tab.btn_bypass_tb.setChecked(True)
-    assert "A: Base HDR" in tab.btn_bypass_tb.text()
-    assert np.allclose(tab.canvas.orig_f32, fused_hdr)
+        tab.btn_bypass_tb.setChecked(True)
+        assert "A: Base HDR" in tab.btn_bypass_tb.text()
+        assert np.allclose(tab.canvas.orig_f32, fused_hdr)
 
-    # 2. Conmutar de vuelta a Filtrada (B: Filtrada)
-    tab.btn_bypass_tb.setChecked(False)
-    assert "B: Filtrada" in tab.btn_bypass_tb.text()
-    assert np.allclose(tab.canvas.orig_f32, final_filtered)
+        tab.btn_bypass_tb.setChecked(False)
+        assert "B: Filtrada" in tab.btn_bypass_tb.text()
+        assert np.allclose(tab.canvas.orig_f32, final_filtered)
 
-    # 3. Probar atajo de teclado (toggle_bypass_shortcut)
-    tab._toggle_bypass_shortcut()
-    assert tab.btn_bypass_tb.isChecked()
-    assert np.allclose(tab.canvas.orig_f32, fused_hdr)
+        tab._toggle_bypass_shortcut()
+        assert tab.btn_bypass_tb.isChecked()
+        assert np.allclose(tab.canvas.orig_f32, fused_hdr)
 
-    tab._toggle_bypass_shortcut()
-    assert not tab.btn_bypass_tb.isChecked()
-    assert np.allclose(tab.canvas.orig_f32, final_filtered)
+        tab._toggle_bypass_shortcut()
+        assert not tab.btn_bypass_tb.isChecked()
+        assert np.allclose(tab.canvas.orig_f32, final_filtered)
+    finally:
+        close_widget(tab, qapp)

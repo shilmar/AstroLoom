@@ -174,20 +174,23 @@ def test_ui_panel_swatch_and_custom_tint():
     print("[PASS] LightPollutionPanel swatch and custom tint tests passed.")
 
 
-def test_eyedropper_integration_with_developer_tab():
+def test_eyedropper_integration_with_developer_tab(qapp=None):
     from PySide6.QtWidgets import QApplication
-    app = QApplication.instance() or QApplication(sys.argv)
+    app = qapp or QApplication.instance() or QApplication([])
     from gui.tab_developer import DeveloperTab
+    from tests.conftest import close_widget
     tab = DeveloperTab()
-
-    tab._on_toggle_lp_color_pipette(True)
-    assert tab._eyedropper_target == 'lp_color'
-    tab.canvas.color_sampled.emit(0.2, 0.9, 0.3)
-    assert tab.panel_lp.lp_tint_type == 'custom'
-    expected_tint = (0.2 / 0.9, 1.0, 0.3 / 0.9)
-    assert np.allclose(tab.panel_lp.lp_custom_tint, expected_tint)
-    assert np.allclose(tab.lp_custom_tint, expected_tint)
-    assert np.allclose(tab._capture_state()['lp_custom_tint'], expected_tint)
+    try:
+        tab._on_toggle_lp_color_pipette(True)
+        assert tab._eyedropper_target == 'lp_color'
+        tab.canvas.color_sampled.emit(0.2, 0.9, 0.3)
+        assert tab.panel_lp.lp_tint_type == 'custom'
+        expected_tint = (0.2 / 0.9, 1.0, 0.3 / 0.9)
+        assert np.allclose(tab.panel_lp.lp_custom_tint, expected_tint)
+        assert np.allclose(tab.lp_custom_tint, expected_tint)
+        assert np.allclose(tab._capture_state()['lp_custom_tint'], expected_tint)
+    finally:
+        close_widget(tab, app)
 
     print("[PASS] DeveloperTab eyedropper integration test passed.")
 

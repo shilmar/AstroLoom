@@ -25,20 +25,28 @@ def test_2b_display_lut_contrast_matches_pipeline_adjust_contrast():
     img = np.broadcast_to(x[:, None, None], (256, 4, 3)).copy()
     u16 = np.clip(img * 65535.0, 0, 65535).astype(np.uint16)
 
-    for c in (-0.40, 0.30, 0.60):
-        lut = compute_combined_stf_lut(
-            stretch_mode="mtf",
-            bp=0.0,
-            mtf=0.15,
-            contrast=c,
-        )
-        out_u8 = np.empty_like(u16, dtype=np.uint8)
-        apply_display_lut16(u16, lut, out_u8)
-        lut_f = out_u8.astype(np.float32) / 255.0
+    for bp, mtf_hp in ((0.0, 0.0), (0.02, 0.50)):
+        for c in (-0.40, 0.30, 0.60):
+            lut = compute_combined_stf_lut(
+                stretch_mode="mtf",
+                bp=bp,
+                mtf=0.15,
+                mtf_hp=mtf_hp,
+                contrast=c,
+            )
+            out_u8 = np.empty_like(u16, dtype=np.uint8)
+            apply_display_lut16(u16, lut, out_u8)
+            lut_f = out_u8.astype(np.float32) / 255.0
 
-        ref_f = adjust_contrast(manual_stretch(img, black_point=0.0, midtone=0.15), contrast=c, pivot=None)
-        max_diff = float(np.max(np.abs(lut_f - ref_f)))
-        assert max_diff < 0.008, f"Divergencia LUT vs pipeline demasiado alta ({max_diff:.5f}) para contrast={c}"
+            ref_f = adjust_contrast(
+                manual_stretch(img, black_point=bp, midtone=0.15, highlight_protection=mtf_hp),
+                contrast=c,
+                pivot=None,
+            )
+            max_diff = float(np.max(np.abs(lut_f - ref_f)))
+            assert max_diff < 0.008, (
+                f"Divergencia LUT vs pipeline demasiado alta ({max_diff:.5f}) para bp={bp}, mtf_hp={mtf_hp}, contrast={c}"
+            )
 
 
 def test_2b_no_double_orton_when_mask_layers_none():
@@ -72,12 +80,12 @@ def test_2b_no_double_orton_when_mask_layers_none():
         assert mock_orton.call_count == 1
 
 
-def test_2b_shared_sharpening_luma_and_dust_visualize_cache():
+def test_2b_shared_sharpening_luma():
     rng = np.random.default_rng(17)
     img = rng.uniform(0.05, 0.85, (96, 96, 3)).astype(np.float32)
     state = DeveloperState(sharp_amount=50, sharp_masking=20, sharp_radius=12, sharp_detail=25)
 
-    # Verifica coincidencia exacta con precomputed_luma compartida y un único cálculo de luminancia
+    # Verifica un único cálculo de luminancia en el pipeline de sharpening
     import core.sharpening as sh
     orig_extract = sh._extract_sharpening_luma
     extract_calls = []
@@ -90,6 +98,8 @@ def test_2b_shared_sharpening_luma_and_dust_visualize_cache():
         out = apply_developer_pipeline(img, state, is_preview=True)
     assert out.shape == img.shape and len(extract_calls) == 1
 
+
+def test_2b_dust_visualize_cache_full_hash_invalidation():
     # visualize_dust_spots reutiliza high-pass ante cambios de threshold sobre la misma imagen
     orig_blur = cv2.GaussianBlur
     blur_calls = []
@@ -98,7 +108,7 @@ def test_2b_shared_sharpening_luma_and_dust_visualize_cache():
         blur_calls.append(args[1])
         return orig_blur(*args, **kwargs)
 
-    img_dust = rng.uniform(0.1, 0.6, (128, 128, 3)).astype(np.float32)
+    img_dust = np.full((128, 128, 3), 0.30, dtype=np.float32)
     img_dust[64, 64, :] = 0.95
     with patch("core.dust.cv2.GaussianBlur", side_effect=_spy_blur):
         v1 = visualize_dust_spots(img_dust, threshold=20.0)
@@ -106,8 +116,10 @@ def test_2b_shared_sharpening_luma_and_dust_visualize_cache():
         assert len(blur_calls) == 1
         assert not np.array_equal(v1, v2)
 
-        # Imagen distinta recalcula blur normalmente
+        # Mutar un píxel fuera de cualquier rejilla de submuestreo 16x16 (stride 8 en 128x128) debe invalidar la caché
         img_other = img_dust.copy()
-        img_other[16, 16, :] = 0.0
-        visualize_dust_spots(img_other, threshold=90.0)
+        img_other[17, 17, :] = 0.0
+        v_other = visualize_dust_spots(img_other, threshold=90.0)
         assert len(blur_calls) == 2
+        assert v2[17, 17, 0] == 0.0
+        assert v_other[17, 17, 0] == 1.0

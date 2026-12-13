@@ -305,3 +305,95 @@ def test_export_presets_to_portable(tmp_path, monkeypatch):
     summary = cm.export_presets_to_portable(str(dst_portable))
     assert summary["presets_copied"] == 1
     assert (dst_portable / "presets" / "developer" / "milkyway.json").is_file()
+
+
+def test_discrete_update_checker_and_pill(qapp, tmp_path, monkeypatch):
+    import io
+    import json
+    import core.config_manager as cm
+    import core.update_checker as uc
+    from core.i18n import get_i18n
+    from gui.main_window import MainWindow
+    from PySide6.QtGui import QDesktopServices
+
+    cfg_dir = tmp_path / "app_upd"
+    cfg_dir.mkdir()
+    monkeypatch.setattr(cm, "APP_ROOT", str(cfg_dir))
+    monkeypatch.setattr(cm, "CONFIG_FILE", str(cfg_dir / "config.json"))
+    monkeypatch.setattr(cm, "_CACHED_CONFIG", None)
+    cm.save_config({"language": "es", "check_updates_on_startup": True, "last_update_check_ts": 0})
+
+    assert uc.parse_version_tuple("v0.22.1") == (0, 22, 1)
+    assert uc.is_newer_version("v0.23.0", "0.22.1") is True
+    assert uc.is_newer_version("v0.22.1", "0.22.1") is False
+    assert uc.is_newer_version("v0.21.9", "0.22.1") is False
+    assert uc.is_newer_version("invalid", "0.22.1") is False
+    assert uc.should_check_for_updates(now_ts=100000.0) is True
+
+    class _JsonResp:
+        def __init__(self, obj):
+            self._bio = io.BytesIO(json.dumps(obj).encode("utf-8"))
+        def read(self):
+            return self._bio.read()
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+
+    # 1. Release más nueva válida
+    monkeypatch.setattr(
+        uc,
+        "open_url",
+        lambda req, timeout=6: _JsonResp({
+            "tag_name": "v0.99.0",
+            "html_url": "https://github.com/shilmar/AstroLoom/releases/tag/v0.99.0",
+            "draft": False,
+            "prerelease": False,
+        }),
+    )
+    res = uc.check_latest_release(current_version="0.22.1")
+    assert res == ("0.99.0", "https://github.com/shilmar/AstroLoom/releases/tag/v0.99.0")
+    assert uc.should_check_for_updates() is False
+
+    # 2. Prerelease o error de red -> None silencioso
+    monkeypatch.setattr(
+        uc,
+        "open_url",
+        lambda req, timeout=6: _JsonResp({"tag_name": "v1.0.0", "prerelease": True}),
+    )
+    assert uc.check_latest_release(current_version="0.22.1") is None
+    monkeypatch.setattr(uc, "open_url", lambda req, timeout=6: (_ for _ in ()).throw(OSError("offline")))
+    assert uc.check_latest_release(current_version="0.22.1") is None
+
+    # 3. Píldora discreta en MainWindow junto a lbl_engine_badge
+    mgr = get_i18n()
+    orig_lang = mgr.get_current_language()
+    opened_urls = []
+    monkeypatch.setattr(QDesktopServices, "openUrl", lambda url: opened_urls.append(url.toString()) or True)
+
+    win = MainWindow()
+    try:
+        mgr.set_language("es", save_to_config=False)
+        assert win.btn_update_pill.isHidden() is True
+
+        win._on_update_available("0.99.0", "https://github.com/shilmar/AstroLoom/releases/tag/v0.99.0")
+        qapp.processEvents()
+        assert win.btn_update_pill.isHidden() is False
+        assert "0.99.0" in win.btn_update_pill.text()
+        assert "Nueva versión" in win.btn_update_pill.toolTip()
+
+        mgr.set_language("en", save_to_config=False)
+        qapp.processEvents()
+        assert "New v0.99.0" in win.btn_update_pill.text()
+        assert "New version available" in win.btn_update_pill.toolTip()
+
+        mgr.set_language("es", save_to_config=False)
+        qapp.processEvents()
+        assert "Nuevo v0.99.0" in win.btn_update_pill.text()
+        assert "Nueva versión" in win.btn_update_pill.toolTip()
+
+        win.btn_update_pill.click()
+        assert opened_urls == ["https://github.com/shilmar/AstroLoom/releases/tag/v0.99.0"]
+    finally:
+        mgr.set_language(orig_lang, save_to_config=False)
+        win.close()
