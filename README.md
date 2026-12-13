@@ -135,13 +135,16 @@ Para una guía detallada de cada módulo, parámetros y atajos de teclado, consu
 ```text
 AstroLoom/
 ├── astroloom_rs/            # Motor nativo de alto rendimiento en Rust (PyO3 + Rayon + SIMD)
-│   ├── src/                 # Kernels de apilado, RBF, deconvolución, lentes, FITS, PSD...
+│   ├── src/                 # Kernels de apilado, GPU (wgpu), filtros espaciales, eclipse, FITS, PSD...
 │   └── Cargo.toml           # Manifiesto y dependencias del paquete Rust
-├── core/                    # Lógica astronómica en Python (calibración, IA, máscaras, PCC...)
+├── core/                    # Lógica astronómica en Python (calibración, IA, máscaras/capas, eclipse, PCC...)
 ├── gui/                     # Interfaz gráfica en PySide6 (Qt)
-│   ├── developer/           # Pipeline asíncrono, teselas y estado del revelador
-│   ├── widgets/             # Lienzo GPU/CPU, gestor de capas, curvas, histograma...
-│   └── tab_*.py             # Módulos: Apilador, Revelador, Eclipses, Startrails, Panos...
+│   ├── canvas/              # Lienzo interactivo GPU/CPU, herramientas de recorte, pincel y overlays
+│   ├── developer/           # Pipeline asíncrono, teselas, herramientas de lienzo y estado del revelador
+│   ├── eclipse/             # Paneles, bracketing y procesado coronal de Eclipses
+│   ├── stacker/             # Paneles, cribado de series, máscaras y ejecución del Apilador
+│   ├── widgets/             # Gestor de capas, curvas, histograma, visores auxiliares...
+│   └── tab_*.py             # Pestañas: Apilador, Revelador, Eclipses, Startrails, Panorámicas...
 ├── locales/                 # Traducciones (es.json, en.json)
 ├── packaging/               # Instalador Inno Setup y recursos de distribución
 ├── tests/                   # Suite de pruebas automatizadas (pytest)

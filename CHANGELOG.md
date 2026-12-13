@@ -27,6 +27,8 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/
   - Recortados los submódulos sobrantes de `imagecodecs` (`_KEPT_IMAGECODECS_SUBMODULES`) conservando LZ4 y códecs estándar de `tifffile`/DNG (**-38.23 MB** en `imagecodecs`; `_internal` pasa de `411.71 MB` a `346.86 MB` en Windows).
   - Reemplazado `Compress-Archive` por `7z a -tzip -mx=9` en `.github/workflows/release.yml` para el archivo portable de Windows (con fallback a `Compress-Archive`).
   - Consolidada y endurecida la suite `tests/` en modo *headless* mediante [tests/conftest.py](tests/conftest.py) (`qapp`, `wait_until`, `close_widget` y purga de `DeferredDelete` en teardown), eliminando archivos redundantes/CSS y ajustando `.gitignore` para excluir únicamente benchmarks pesados y tests ligados a imágenes locales.
+* **Modularización de Módulos Monolíticos (`core/mask_layers/`, `core/eclipse/`, `gui/canvas/`, `gui/developer/canvas_tools/`, `gui/eclipse/`, `gui/stacker/`, `astroloom_rs/src/gpu/kernels/`, `astroloom_rs/src/spatial_filters/`):**
+  - Fragmentados en subpaquetes cohesivos manteniendo compatibilidad total de APIs, reexportaciones y `monkeypatch`: `core/mask_layers.py`, `core/eclipse.py`, `gui/canvas.py`, `gui/developer/canvas_tools.py`, `gui/tab_eclipse.py`, `gui/tab_stacker.py`, `astroloom_rs/src/gpu/kernels.rs` y `astroloom_rs/src/spatial_filters.rs`.
 
 ### Corregido
 * **Presets, Capas y Renderizado del Revelador (`core/developer_presets.py`, `core/display_transfer.py`, `core/dust.py`, `core/mask_layers.py`, `gui/canvas.py`, `gui/developer/render_engine.py`, `gui/dialog_presets.py`, `gui/widgets/mask_layers/`):**

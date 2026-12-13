@@ -1,0 +1,640 @@
+"""Composición multicapa Bottom-Up en CPU y GPU (wgpu)."""
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+import cv2
+import numpy as np
+
+from core.stretch import adjust_contrast, apply_curve_lut
+from core.mask_layers.adjustments import (
+    apply_local_adjustments_to_image,
+    apply_pre_curve_adjustments,
+    compute_curve_lut_from_points,
+)
+from core.mask_layers.blending import apply_blend_mode
+from core.mask_layers.cache import (
+    _MAX_SUBCOMPOSITE_BYTES,
+    _MAX_SUBCOMPOSITE_CACHE,
+    _SUBCOMPOSITE_CACHE,
+    _cache_limit,
+    _compute_subcomposite_key,
+    _lru_cache_get,
+    _lru_cache_put,
+)
+from core.mask_layers.constants import (
+    BLEND_MODE_NORMAL,
+    BLEND_MODE_SCREEN,
+    LAYER_KIND_IMAGE,
+    LIMIT_MASK_NONE,
+    MASK_TYPE_COLOR,
+    MASK_TYPE_IMAGE_BASE,
+    MASK_TYPE_IMAGE_GROUND,
+    MASK_TYPE_IMAGE_RASTER,
+    MASK_TYPE_IMAGE_STARLESS,
+    MASK_TYPE_IMAGE_STARS,
+    MASK_TYPE_LUMA,
+    astroloom_rs,
+    _use_rust,
+)
+from core.mask_layers.masks import compute_effective_layer_mask, compute_layer_mask
+from core.mask_layers.model import MaskLayer
+
+
+def compose_layers_gpu_if_eligible(
+    composite_image: np.ndarray,
+    mask_layers: List[MaskLayer],
+    master_sky_mask: Optional[np.ndarray] = None,
+    starless_image: Optional[np.ndarray] = None,
+    stars_image: Optional[np.ndarray] = None,
+    crop_rect: Optional[Tuple[int, int, int, int]] = None,
+    full_image_shape: Optional[Tuple[int, int]] = None,
+    abort_flag: Optional[Callable[[], bool]] = None,
+) -> Optional[np.ndarray]:
+    """
+    6C: Compone en un único envío GPU (`compose_layers.wgsl`) una pila de capas de ajuste
+    elegibles (EV, Contraste, Sombras, Luces, Sat, WB, Curvas f32, Blend Modes y Blend If).
+    Devuelve None para caer al camino CPU cuando alguna capa usa filtros espaciales locales
+    o la imagen es pequeña (< 512x512).
+    """
+    if composite_image is None or composite_image.ndim != 3 or composite_image.shape[2] != 3:
+        return None
+    h, w = composite_image.shape[:2]
+    if h * w < 262_144:
+        return None
+    active = [l for l in mask_layers if l.enabled and float(l.opacity) > 1e-4]
+    if not active:
+        return composite_image
+
+    for idx, layer in enumerate(active):
+        if layer.layer_kind == LAYER_KIND_IMAGE:
+            return None
+        if (
+            getattr(layer, "sharp_amount", 0.0) > 1e-4
+            or abs(getattr(layer, "texture_clarity", 0.0)) > 1e-3
+            or abs(getattr(layer, "clarity_log", 0.0)) > 1e-3
+            or abs(getattr(layer, "texture_log", 0.0)) > 1e-3
+        ):
+            return None
+        if idx > 0 and (
+            layer.mask_type in (MASK_TYPE_LUMA, MASK_TYPE_COLOR)
+            or (getattr(layer, "refine_edges", False) and getattr(layer, "refine_strength", 0.0) > 1e-4)
+        ):
+            return None
+
+    try:
+        from core.gpu_backend import get_wgpu_session, get_wgpu_info, is_wgpu_available
+        if not is_wgpu_available():
+            return None
+        sess = get_wgpu_session()
+        if sess is None or not hasattr(sess, "compose_layers_gpu"):
+            return None
+        max_bind = int(get_wgpu_info().get("max_storage_buffer_binding_size", 0))
+        if (h * w * 12) > max_bind:
+            return None
+
+        specs: List[Dict[str, Any]] = []
+        for layer in active:
+            if abort_flag and abort_flag():
+                return None
+            has_adj = (
+                abs(layer.temp) > 1e-4
+                or abs(layer.tint) > 1e-4
+                or abs(layer.exposure) > 1e-3
+                or abs(layer.shadows) > 1e-3
+                or abs(layer.highlights) > 1e-3
+                or abs(layer.contrast) > 1e-3
+                or abs(layer.saturation - 1.0) > 1e-3
+                or not layer.is_curve_identity()
+            )
+            if not has_adj:
+                continue
+            m_eff = compute_effective_layer_mask(
+                layer,
+                composite_image,
+                master_sky_mask=master_sky_mask,
+                starless_image=starless_image,
+                stars_image=stars_image,
+                crop_rect=crop_rect,
+                full_image_shape=full_image_shape,
+            )
+            m2 = m_eff[..., 0] if m_eff.ndim == 3 else m_eff
+            if m2.shape[:2] != (h, w):
+                m2 = cv2.resize(m2, (w, h), interpolation=cv2.INTER_LINEAR)
+
+            has_curve = not layer.is_curve_identity()
+            has_contrast = abs(layer.contrast) > 1e-3
+            lut_c = None
+            if has_curve or has_contrast:
+                if has_curve:
+                    if layer.curve_lut is None:
+                        layer.curve_lut = compute_curve_lut_from_points(layer.curve_points)
+                    lut = layer.curve_lut.copy()
+                else:
+                    lut = np.linspace(0.0, 1.0, 4096, dtype=np.float32)
+                if has_contrast:
+                    lut = adjust_contrast(lut, layer.contrast, fast_draft=False)
+                lut_c = np.ascontiguousarray(np.clip(lut, 0.0, 1.0), dtype=np.float32)
+
+            bif = layer.blend_if_tuple() if hasattr(layer, "blend_if_tuple") else None
+            specs.append({
+                "blend_mode": BLEND_MODE_NORMAL,
+                "opacity": float(layer.opacity),
+                "exposure": float(layer.exposure),
+                "shadows": float(layer.shadows),
+                "highlights": float(layer.highlights),
+                "saturation": float(layer.saturation),
+                "vibrance": 0.0,
+                "temp": float(layer.temp),
+                "tint": float(layer.tint),
+                "mask": np.ascontiguousarray(m2, dtype=np.float32),
+                "top_rgb": None,
+                "curve_lut": lut_c,
+                "blend_if": list(bif) if bif is not None else None,
+            })
+
+        if not specs:
+            return composite_image.copy()
+        base_c = np.ascontiguousarray(composite_image, dtype=np.float32)
+        return np.asarray(sess.compose_layers_gpu(base_c, specs), dtype=np.float32)
+    except Exception:
+        return None
+
+
+def apply_all_mask_layers(
+    composite_image: np.ndarray,
+    mask_layers: List[MaskLayer],
+    master_sky_mask: Optional[np.ndarray] = None,
+    starless_image: Optional[np.ndarray] = None,
+    stars_image: Optional[np.ndarray] = None,
+    crop_rect: Optional[Tuple[int, int, int, int]] = None,
+    full_image_shape: Optional[Tuple[int, int]] = None,
+    fast_draft: bool = False,
+    abort_flag: Optional[Callable[[], bool]] = None,
+    use_cache: bool = True,
+) -> Optional[np.ndarray]:
+    """
+    Aplica secuencialmente la composición de capas,
+    integrando capas de imagen (Fondo Starless, Suelo, Estrellas) y capas de ajuste locales.
+    Soporta modo Zoom 100% mediante crop_rect y full_image_shape para alineación exacta 1:1.
+    """
+    if abort_flag and abort_flag():
+        return None
+    if not mask_layers:
+        return composite_image
+
+    has_image_layers = any(l.layer_kind == LAYER_KIND_IMAGE for l in mask_layers)
+    if not has_image_layers:
+        # 6C: Ruta GPU fusionada en VRAM (Ajustes + Curvas f32 + Blend If) cuando es elegible
+        gpu_res = compose_layers_gpu_if_eligible(
+            composite_image,
+            mask_layers,
+            master_sky_mask=master_sky_mask,
+            starless_image=starless_image,
+            stars_image=stars_image,
+            crop_rect=crop_rect,
+            full_image_shape=full_image_shape,
+            abort_flag=abort_flag,
+        )
+        if gpu_res is not None:
+            return gpu_res
+
+        # Modo clásico de solo máscaras de ajuste sobre la imagen compuesta
+        img = composite_image.copy()
+        for layer in mask_layers:
+            if abort_flag and abort_flag():
+                return None
+            if not layer.enabled or layer.opacity <= 1e-4:
+                continue
+            m_eff = compute_effective_layer_mask(
+                layer, img,
+                master_sky_mask=master_sky_mask,
+                starless_image=starless_image,
+                stars_image=stars_image,
+                crop_rect=crop_rect,
+                full_image_shape=full_image_shape
+            )
+            img = apply_local_adjustments_to_image(img, m_eff, layer, fast_draft=fast_draft)
+        return img
+
+    # =========================================================================
+    # MODO COMPOSITOR MULTICAPA COMPLETO (evaluación Bottom-Up)
+    # =========================================================================
+    # Aceleración incremental: reutilizar prefijo ya compuesto si está en caché (también en Zoom 1:1)
+    start_cut = len(mask_layers)
+    canvas = None
+    if use_cache and len(mask_layers) > 1:
+        for cut in range(1, len(mask_layers)):
+            if abort_flag and abort_flag():
+                return None
+            ck = _compute_subcomposite_key(
+                composite_image, mask_layers[cut:], master_sky_mask, starless_image, stars_image, crop_rect, fast_draft
+            )
+            cached_sub = _lru_cache_get(_SUBCOMPOSITE_CACHE, ck)
+            if cached_sub is not None:
+                canvas = cached_sub.copy()
+                start_cut = cut
+                break
+    if canvas is None:
+        canvas = composite_image.copy()
+
+    img_h, img_w = canvas.shape[:2]
+
+    # Máscara 2D de cielo y suelo normalizada
+    sky_m = None
+    gnd_m = None
+    if master_sky_mask is not None:
+        sky_m = master_sky_mask[..., 0] if master_sky_mask.ndim == 3 else master_sky_mask
+        if sky_m.shape[:2] != (img_h, img_w):
+            if crop_rect is not None and full_image_shape is not None:
+                x1, y1, x2, y2 = crop_rect
+                h_f, w_f = full_image_shape
+                h_m, w_m = sky_m.shape[:2]
+                sx = w_m / float(w_f)
+                sy = h_m / float(h_f)
+                sx1 = max(0, min(w_m, int(round(x1 * sx))))
+                sy1 = max(0, min(h_m, int(round(y1 * sy))))
+                sx2 = max(0, min(w_m, int(round(x2 * sx))))
+                sy2 = max(0, min(h_m, int(round(y2 * sy))))
+                sky_sub = sky_m[sy1:sy2, sx1:sx2]
+                if sky_sub.shape[:2] != (img_h, img_w):
+                    sky_m = cv2.resize(sky_sub, (img_w, img_h), interpolation=cv2.INTER_LINEAR)
+                else:
+                    sky_m = sky_sub
+            else:
+                sky_m = cv2.resize(sky_m, (img_w, img_h), interpolation=cv2.INTER_LINEAR)
+        gnd_m = np.clip(1.0 - sky_m, 0.0, 1.0).astype(np.float32)
+
+    # Iterar de fondo a cima desde start_cut - 1 hasta la cima (índice 0)
+    for i in range(start_cut - 1, -1, -1):
+        if abort_flag and abort_flag():
+            return None
+        # Poblar la caché de subcomposición para consultas O(1) de capas superiores
+        if use_cache and i + 1 < len(mask_layers):
+            ck = _compute_subcomposite_key(
+                composite_image, mask_layers[i + 1:], master_sky_mask, starless_image, stars_image, crop_rect, fast_draft
+            )
+            if _lru_cache_get(_SUBCOMPOSITE_CACHE, ck) is None:
+                _lru_cache_put(
+                    _SUBCOMPOSITE_CACHE,
+                    "sub",
+                    ck,
+                    canvas.copy(),
+                    _cache_limit('_MAX_SUBCOMPOSITE_CACHE', _MAX_SUBCOMPOSITE_CACHE),
+                    _cache_limit('_MAX_SUBCOMPOSITE_BYTES', _MAX_SUBCOMPOSITE_BYTES),
+                )
+
+        layer = mask_layers[i]
+        if not layer.enabled:
+            continue
+
+        if layer.mask_type in (MASK_TYPE_IMAGE_STARLESS, MASK_TYPE_IMAGE_BASE):
+            # Capa 🖼️ Fondo Base o 🌌 Fondo Starless
+            has_adj = (abs(layer.temp) > 1e-4 or abs(layer.tint) > 1e-4 or 
+                       abs(layer.exposure) > 1e-3 or abs(layer.contrast) > 1e-3 or 
+                       abs(layer.saturation - 1.0) > 1e-3 or abs(layer.shadows) > 1e-3 or 
+                       abs(layer.highlights) > 1e-3 or layer.has_curve() or
+                       abs(getattr(layer, 'texture_clarity', 0.0)) > 1e-3 or
+                       abs(getattr(layer, 'clarity_log', 0.0)) > 1e-3 or
+                       abs(getattr(layer, 'texture_log', 0.0)) > 1e-3 or
+                       getattr(layer, 'sharp_amount', 0.0) > 1e-4)
+            if has_adj:
+                eff_starless_m = sky_m if (layer.mask_type == MASK_TYPE_IMAGE_STARLESS and sky_m is not None) else np.ones((img_h, img_w), dtype=np.float32)
+                canvas = apply_local_adjustments_to_image(canvas, eff_starless_m, layer, fast_draft=fast_draft)
+            if layer.opacity < 0.999:
+                if layer.mask_type == MASK_TYPE_IMAGE_STARLESS and sky_m is not None:
+                    w = (sky_m * (1.0 - layer.opacity))[..., np.newaxis]
+                    canvas = canvas * (1.0 - w)
+                else:
+                    canvas = canvas * layer.opacity
+
+        elif layer.mask_type == MASK_TYPE_IMAGE_GROUND:
+            # Capa 🏞️ Suelo / Terreno
+            if gnd_m is not None:
+                eff_m = np.clip(gnd_m * layer.opacity, 0.0, 1.0)
+                # Si el suelo está encima de las estrellas, restaura el suelo limpio sin estrellas debajo
+                canvas = apply_blend_mode(canvas, composite_image, BLEND_MODE_NORMAL, eff_m, blend_if=layer.blend_if_tuple())
+                canvas = apply_local_adjustments_to_image(canvas, eff_m, layer, fast_draft=fast_draft)
+
+        elif layer.mask_type == MASK_TYPE_IMAGE_STARS:
+            # Capa ⭐ Estrellas (ajustes locales preservan balance B-V espectral sin mutar layer)
+            if stars_image is not None and layer.opacity > 1e-4:
+                if stars_image.shape[:2] != (img_h, img_w):
+                    if crop_rect is not None and full_image_shape is not None:
+                        x1, y1, x2, y2 = crop_rect
+                        h_f, w_f = full_image_shape
+                        h_s, w_s = stars_image.shape[:2]
+                        sx = w_s / float(w_f)
+                        sy = h_s / float(h_f)
+                        sx1 = max(0, min(w_s, int(round(x1 * sx))))
+                        sy1 = max(0, min(h_s, int(round(y1 * sy))))
+                        sx2 = max(0, min(w_s, int(round(x2 * sx))))
+                        sy2 = max(0, min(h_s, int(round(y2 * sy))))
+                        st_sub = stars_image[sy1:sy2, sx1:sx2]
+                        if st_sub.shape[:2] != (img_h, img_w):
+                            st = cv2.resize(st_sub, (img_w, img_h), interpolation=cv2.INTER_LINEAR)
+                        else:
+                            st = st_sub
+                    else:
+                        st = cv2.resize(stars_image, (img_w, img_h), interpolation=cv2.INTER_LINEAR)
+                else:
+                    st = stars_image
+                
+                # Ajustes cromáticos propios de la capa de estrellas (Temp y Tinte ignorados para preservar física espectral B-V)
+                has_adj = (abs(layer.exposure) > 1e-3 or abs(layer.contrast) > 1e-3 or 
+                           abs(layer.saturation - 1.0) > 1e-3 or layer.has_curve())
+                if has_adj:
+                    st_layer = layer.shallow_snapshot()
+                    st_layer.temp = 0.0
+                    st_layer.tint = 0.0
+                    st = apply_local_adjustments_to_image(st, np.ones((img_h, img_w), dtype=np.float32), st_layer, fast_draft=fast_draft)
+
+                has_spatial_mask = (
+                    getattr(layer, "has_brush_mask", layer.brush_mask is not None)
+                    or layer.inverted
+                    or getattr(layer, "limit_mask", LIMIT_MASK_NONE) != LIMIT_MASK_NONE
+                    or (getattr(layer, "refine_edges", False) and getattr(layer, "refine_strength", 0.0) > 1e-4)
+                    or layer.has_blend_if()
+                )
+                if has_spatial_mask:
+                    m_stars = compute_layer_mask(
+                        layer,
+                        canvas,
+                        master_sky_mask=master_sky_mask,
+                        crop_rect=crop_rect,
+                        full_image_shape=full_image_shape,
+                    )
+                    eff_m = np.clip(m_stars * float(layer.opacity), 0.0, 1.0).astype(np.float32)
+                    canvas = apply_blend_mode(canvas, st, BLEND_MODE_SCREEN, eff_m, blend_if=layer.blend_if_tuple())
+                else:
+                    # Mezcla Screen (Trama): 1 - (1 - canvas) * (1 - st * opacity)
+                    # Garantiza que las estrellas no quemen núcleos y se fundan de forma natural
+                    if _use_rust():
+                        st_c = np.ascontiguousarray(st, dtype=np.float32)
+                        canvas = astroloom_rs.screen_blend(canvas, st_c, float(layer.opacity))
+                    else:
+                        st_weighted = np.clip(st * float(layer.opacity), 0.0, 1.0)
+                        canvas = 1.0 - (1.0 - canvas) * (1.0 - st_weighted)
+
+        elif layer.mask_type == MASK_TYPE_IMAGE_RASTER:
+            # Capa 🎨 Imagen Ráster Genérica (Filtros Eclipses, Composición Externa)
+            if layer.image_data is not None and layer.opacity > 1e-4:
+                flt_img = layer.image_data
+                # shortcut: image_data is sanitized on ingest in MaskLayer.__post_init__, avoid 28ms NaN scan per frame
+                if flt_img.dtype != np.float32 or flt_img.ndim != 3 or flt_img.shape[2] != 3:
+                    flt_img = MaskLayer._sanitize_image_data(flt_img)
+                    layer.image_data = flt_img
+                    layer._generate_proxies()
+
+                # Selección del mipmap óptimo (Fase 2: Mipmaps multi-escala por capa)
+                is_zoomed = (crop_rect is not None and full_image_shape is not None)
+                if not is_zoomed:
+                    if fast_draft and getattr(layer, 'proxy_draft', None) is not None:
+                        flt_img = layer.proxy_draft
+                    elif getattr(layer, 'proxy_preview', None) is not None and (img_w <= 1600 and img_h <= 1600):
+                        flt_img = layer.proxy_preview
+                    else:
+                        flt_img = layer.image_data
+                else:
+                    flt_img = layer.image_data
+
+                h_r, w_r = flt_img.shape[:2]
+                has_transform = not getattr(layer, 'is_transform_identity', lambda: True)()
+                is_zoomed = (crop_rect is not None and full_image_shape is not None)
+
+                if is_zoomed:
+                    x1, y1, x2, y2 = crop_rect
+                    h_f, w_f = float(full_image_shape[0]), float(full_image_shape[1])
+                else:
+                    x1, y1 = 0.0, 0.0
+                    h_f, w_f = float(img_h), float(img_w)
+
+                valid_alpha = None
+                if has_transform or (is_zoomed and (abs(w_r - w_f) > 1 or abs(h_r - h_f) > 1)):
+                    scale_x = max(0.01, float(getattr(layer, 'scale_x', getattr(layer, 'scale', 1.0))))
+                    scale_y = max(0.01, float(getattr(layer, 'scale_y', getattr(layer, 'scale', 1.0))))
+                    angle_val = float(getattr(layer, 'angle', 0.0))
+                    theta = np.deg2rad(angle_val)
+                    cos_t, sin_t = np.cos(theta), np.sin(theta)
+                    a = scale_x * cos_t
+                    b = -scale_y * sin_t
+                    c = scale_x * sin_t
+                    d = scale_y * cos_t
+
+                    cx = w_f / 2.0
+                    cy = h_f / 2.0
+                    tx = float(getattr(layer, 'offset_x', 0.0)) * w_f
+                    ty = float(getattr(layer, 'offset_y', 0.0)) * h_f
+
+                    M = np.array([
+                        [a * (w_f / float(w_r)), b * (h_f / float(h_r)), cx - a * cx - b * cy + tx - x1],
+                        [c * (w_f / float(w_r)), d * (h_f / float(h_r)), cy - c * cx - d * cy + ty - y1]
+                    ], dtype=np.float32)
+
+                    flt_img = cv2.warpAffine(
+                        flt_img, M, (img_w, img_h),
+                        flags=cv2.INTER_LINEAR,
+                        borderMode=cv2.BORDER_CONSTANT,
+                        borderValue=(0.0, 0.0, 0.0)
+                    )
+
+                    if has_transform:
+                        pts = np.array([[0.0, 0.0], [float(w_r), 0.0], [float(w_r), float(h_r)], [0.0, float(h_r)]], dtype=np.float32)
+                        pts_dst = cv2.transform(pts.reshape(1, -1, 2), M).reshape(-1, 2)
+                        valid_alpha = np.zeros((img_h, img_w), dtype=np.float32)
+                        cv2.fillConvexPoly(valid_alpha, np.int32(np.round(pts_dst)), 1.0)
+                elif is_zoomed:
+                    # Zoom 100% sin transformación espacial: recorte directo 1:1 nativo
+                    rx1 = max(0, min(w_r, int(round(x1))))
+                    ry1 = max(0, min(h_r, int(round(y1))))
+                    rx2 = max(0, min(w_r, int(round(x2))))
+                    ry2 = max(0, min(h_r, int(round(y2))))
+                    sub_crop = flt_img[ry1:ry2, rx1:rx2]
+                    if sub_crop.shape[:2] != (img_h, img_w):
+                        flt_img = cv2.resize(sub_crop, (img_w, img_h), interpolation=cv2.INTER_LINEAR)
+                    else:
+                        flt_img = sub_crop.copy()
+                else:
+                    # Vista previa / ajuste sin transformación
+                    if flt_img.shape[:2] != (img_h, img_w):
+                        cache_key = (id(layer.image_data), img_h, img_w)
+                        cached = getattr(layer, "_cached_resized", None)
+                        if cached is not None and cached[0] == cache_key:
+                            flt_img = cached[1]
+                        else:
+                            flt_img = cv2.resize(flt_img, (img_w, img_h), interpolation=cv2.INTER_LINEAR)
+                            layer._cached_resized = (cache_key, flt_img)
+
+                # Ajustes locales tonales de la capa ráster si existen
+                has_adj = (abs(layer.temp) > 1e-4 or abs(layer.tint) > 1e-4 or 
+                           abs(layer.exposure) > 1e-3 or abs(layer.contrast) > 1e-3 or 
+                           abs(layer.saturation - 1.0) > 1e-3 or abs(layer.shadows) > 1e-3 or 
+                           abs(layer.highlights) > 1e-3 or layer.has_curve())
+                if has_adj:
+                    if _use_rust() and hasattr(astroloom_rs, "apply_layer_adjustments_fused"):
+                        orig_c = np.ascontiguousarray(np.clip(flt_img, 0.0, 1.0), dtype=np.float32)
+                        has_curve = not layer.is_curve_identity()
+                        has_contrast = abs(layer.contrast) > 1e-3
+                        if has_curve or has_contrast:
+                            if has_curve:
+                                if layer.curve_lut is None:
+                                    layer.curve_lut = compute_curve_lut_from_points(layer.curve_points)
+                                lut = layer.curve_lut.copy()
+                            else:
+                                lut = np.linspace(0.0, 1.0, 4096, dtype=np.float32)
+
+                            if has_contrast:
+                                lut = adjust_contrast(lut, layer.contrast, fast_draft=False)
+                            lut_c = np.ascontiguousarray(np.clip(lut, 0.0, 1.0), dtype=np.float32)
+                        else:
+                            lut_c = None
+
+                        flt_img = np.asarray(
+                            astroloom_rs.apply_layer_adjustments_fused(
+                                orig_c,
+                                None,
+                                lut_c,
+                                opacity=1.0,
+                                exposure=float(layer.exposure),
+                                contrast=0.0,
+                                highlights=float(layer.highlights),
+                                shadows=float(layer.shadows),
+                                saturation=float(layer.saturation),
+                                vibrance=0.0,
+                                temp=float(layer.temp),
+                                tint=float(layer.tint)
+                            ),
+                            dtype=np.float32
+                        )
+                    else:
+                        flt_img = apply_pre_curve_adjustments(flt_img, layer, fast_draft=fast_draft)
+                        if not layer.is_curve_identity():
+                            if layer.curve_lut is None:
+                                layer.curve_lut = compute_curve_lut_from_points(layer.curve_points)
+                            flt_img = apply_curve_lut(flt_img, layer.curve_lut)
+
+                # Claridad de textura de la capa ráster si está activa
+                if abs(getattr(layer, 'texture_clarity', 0.0)) > 1e-3:
+                    from core.sharpening import apply_texture_clarity
+                    flt_img = apply_texture_clarity(flt_img, strength=float(layer.texture_clarity))
+
+                # Claridad y Textura log2(Y) de la capa ráster si están activas
+                if abs(getattr(layer, 'clarity_log', 0.0)) > 1e-3 or abs(getattr(layer, 'texture_log', 0.0)) > 1e-3:
+                    from core.sharpening import apply_guided_log_clarity_texture
+                    flt_img = apply_guided_log_clarity_texture(
+                        flt_img,
+                        clarity=float(getattr(layer, 'clarity_log', 0.0)),
+                        texture=float(getattr(layer, 'texture_log', 0.0)),
+                        scope="global",
+                    )
+
+                # Máscara de Enfoque y Nitidez de la capa ráster si está activa
+                if getattr(layer, 'sharp_amount', 0.0) > 1e-3:
+                    from core.sharpening import compute_edge_mask, apply_unsharp_mask
+                    edge_m = compute_edge_mask(flt_img, masking=float(layer.sharp_masking), scope="global")
+                    flt_img = apply_unsharp_mask(
+                        flt_img,
+                        amount=float(layer.sharp_amount),
+                        radius=float(layer.sharp_radius),
+                        detail=float(layer.sharp_detail),
+                        edge_mask=edge_m
+                    )
+
+                # Ponderación por máscara si está presente, invertida o limitada a cielo/suelo
+                has_mask = (
+                    getattr(layer, "has_brush_mask", layer.brush_mask is not None)
+                    or layer.inverted
+                    or layer.custom_mask is not None
+                    or getattr(layer, "limit_mask", LIMIT_MASK_NONE) != LIMIT_MASK_NONE
+                    or (getattr(layer, "refine_edges", False) and getattr(layer, "refine_strength", 0.0) > 1e-4)
+                )
+                if has_mask:
+                    m_eff = compute_effective_layer_mask(
+                        layer, canvas,
+                        master_sky_mask=master_sky_mask,
+                        starless_image=starless_image,
+                        stars_image=stars_image,
+                        crop_rect=crop_rect,
+                        full_image_shape=full_image_shape
+                    )
+                    # shortcut: brush_mask is authored in canvas coordinate space, so valid_alpha clips boundaries
+                    if valid_alpha is not None:
+                        m_eff = m_eff * valid_alpha
+                    weight = np.clip(m_eff * layer.opacity, 0.0, 1.0).astype(np.float32)
+                else:
+                    if valid_alpha is not None:
+                        weight = np.clip(valid_alpha * layer.opacity, 0.0, 1.0).astype(np.float32)
+                    else:
+                        weight = float(layer.opacity)
+
+                # Fusión con el lienzo subyacente según blend_mode (+ Blend If si activo)
+                canvas = apply_blend_mode(canvas, flt_img, getattr(layer, "blend_mode", BLEND_MODE_NORMAL), weight, blend_if=layer.blend_if_tuple())
+
+        else:
+            # Capas de ajuste estándar (Pincel, Luminancia, Color, etc.)
+            if layer.opacity > 1e-4:
+                m_eff = compute_effective_layer_mask(
+                    layer, canvas,
+                    master_sky_mask=master_sky_mask,
+                    starless_image=starless_image,
+                    stars_image=stars_image,
+                    crop_rect=crop_rect,
+                    full_image_shape=full_image_shape
+                )
+                canvas = apply_local_adjustments_to_image(canvas, m_eff, layer, fast_draft=fast_draft)
+
+    return np.ascontiguousarray(np.clip(canvas, 0.0, 1.0), dtype=np.float32)
+
+
+def get_canvas_below_layer(
+    composite_image: np.ndarray,
+    mask_layers: List[MaskLayer],
+    target_layer_id: str,
+    master_sky_mask: Optional[np.ndarray] = None,
+    starless_image: Optional[np.ndarray] = None,
+    stars_image: Optional[np.ndarray] = None,
+    crop_rect: Optional[Tuple[int, int, int, int]] = None,
+    full_image_shape: Optional[Tuple[int, int]] = None
+) -> np.ndarray:
+    """
+    Calcula el estado del lienzo directamente por debajo de la capa indicada (target_layer_id).
+    Una capa evalúa su máscara (ej. Luminancia/Color) y sus ajustes
+    sobre el lienzo compuesto por todas las capas que tiene situadas por debajo en la pila.
+    """
+    if not mask_layers or not target_layer_id:
+        return composite_image
+
+    idx = next((i for i, l in enumerate(mask_layers) if l.id == target_layer_id), -1)
+    if idx < 0:
+        return composite_image
+
+    # En la lista de UI (fila 0 = TOP, fila N-1 = BOTTOM):
+    # Las capas estrictamente por debajo de 'target_layer_id' son las que tienen índice > idx
+    layers_below = mask_layers[idx + 1 :]
+    if not layers_below:
+        return composite_image
+
+    # Consulta O(1) en caché de subcomposición incremental (<0.05 ms)
+    ck = _compute_subcomposite_key(
+        composite_image, layers_below, master_sky_mask, starless_image, stars_image, crop_rect
+    )
+    cached = _lru_cache_get(_SUBCOMPOSITE_CACHE, ck)
+    if cached is not None:
+        return cached
+
+    res = apply_all_mask_layers(
+        composite_image,
+        layers_below,
+        master_sky_mask=master_sky_mask,
+        starless_image=starless_image,
+        stars_image=stars_image,
+        crop_rect=crop_rect,
+        full_image_shape=full_image_shape
+    )
+    _lru_cache_put(
+        _SUBCOMPOSITE_CACHE,
+        "sub",
+        ck,
+        res,
+        _cache_limit('_MAX_SUBCOMPOSITE_CACHE', _MAX_SUBCOMPOSITE_CACHE),
+        _cache_limit('_MAX_SUBCOMPOSITE_BYTES', _MAX_SUBCOMPOSITE_BYTES),
+    )
+    return res
