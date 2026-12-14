@@ -262,6 +262,11 @@ class MaskDefinitionWidget(QGroupBox):
 
         brush_layout.addWidget(self.container_raster_mask_actions)
 
+        self.container_brush_controls = QWidget()
+        brush_ctrl_layout = QVBoxLayout(self.container_brush_controls)
+        brush_ctrl_layout.setContentsMargins(0, 0, 0, 0)
+        brush_ctrl_layout.setSpacing(6)
+
         # Fila Radio / Tamaño
         row_b_radius = QHBoxLayout()
         row_b_radius.addWidget(make_resettable_label(QLabel("Radio (Tamaño):"), lambda: self.slider_b_radius.setValue(35), "35 px"))
@@ -273,7 +278,7 @@ class MaskDefinitionWidget(QGroupBox):
         self.slider_b_radius.setValue(35)
         self.slider_b_radius.valueChanged.connect(self._on_brush_param_changed)
         row_b_radius.addWidget(self.slider_b_radius, stretch=1)
-        brush_layout.addLayout(row_b_radius)
+        brush_ctrl_layout.addLayout(row_b_radius)
 
         # Fila Dureza
         row_b_hard = QHBoxLayout()
@@ -286,7 +291,7 @@ class MaskDefinitionWidget(QGroupBox):
         self.slider_b_hardness.setValue(50)
         self.slider_b_hardness.valueChanged.connect(self._on_brush_param_changed)
         row_b_hard.addWidget(self.slider_b_hardness, stretch=1)
-        brush_layout.addLayout(row_b_hard)
+        brush_ctrl_layout.addLayout(row_b_hard)
 
         # Fila Flujo
         row_b_flow = QHBoxLayout()
@@ -299,7 +304,7 @@ class MaskDefinitionWidget(QGroupBox):
         self.slider_b_flow.setValue(80)
         self.slider_b_flow.valueChanged.connect(self._on_brush_param_changed)
         row_b_flow.addWidget(self.slider_b_flow, stretch=1)
-        brush_layout.addLayout(row_b_flow)
+        brush_ctrl_layout.addLayout(row_b_flow)
 
         brush_toggle_qss = f"""
             QPushButton {{
@@ -357,7 +362,8 @@ class MaskDefinitionWidget(QGroupBox):
         self.btn_b_clear.clicked.connect(self._clear_brush_mask)
         row_b_mode.addWidget(self.btn_b_clear)
 
-        brush_layout.addLayout(row_b_mode)
+        brush_ctrl_layout.addLayout(row_b_mode)
+        brush_layout.addWidget(self.container_brush_controls)
         self.layout_mask_def.addWidget(self.panel_brush)
 
     def _setup_luma_panel(self) -> None:
@@ -665,30 +671,21 @@ class MaskDefinitionWidget(QGroupBox):
             if idx >= 0:
                 self.combo_grad_limit.setCurrentIndex(idx)
 
-        # Acciones de máscara de capa (Ráster / Estrellas / Pincel)
+        # Acciones de máscara de capa (Ráster / Estrellas / Ajustes / Pincel)
         self.container_raster_mask_actions.setVisible(is_opt_mask or is_brush)
         if is_opt_mask:
             has_mask = getattr(layer, "has_brush_mask", layer.brush_mask is not None)
             self.btn_raster_del_mask.setVisible(has_mask)
-            self.btn_b_paint.setVisible(has_mask)
-            self.btn_b_erase.setVisible(has_mask)
-            self.btn_b_invert.setVisible(has_mask)
-            self.btn_b_clear.setVisible(has_mask)
+            self.container_brush_controls.setVisible(has_mask)
             self.row_rma_basic.setVisible(not has_mask)
             self.row_rma_horizon.setVisible(True)
         elif is_brush:
             self.btn_raster_del_mask.setVisible(False)
+            self.container_brush_controls.setVisible(True)
             self.row_rma_basic.setVisible(False)
             self.row_rma_horizon.setVisible(True)
-            self.btn_b_paint.setVisible(True)
-            self.btn_b_erase.setVisible(True)
-            self.btn_b_invert.setVisible(True)
-            self.btn_b_clear.setVisible(True)
         else:
-            self.btn_b_paint.setVisible(True)
-            self.btn_b_erase.setVisible(True)
-            self.btn_b_invert.setVisible(True)
-            self.btn_b_clear.setVisible(True)
+            self.container_brush_controls.setVisible(True)
 
         # Actualizar valores de controles según el tipo
         if is_brush:
@@ -784,6 +781,8 @@ class MaskDefinitionWidget(QGroupBox):
                 layer.active_target = "image"
                 self.update_for_layer(layer)
             self.brush_tool_toggled.emit(not is_opt, layer)
+            if is_opt and getattr(layer, 'is_gradient', False):
+                self.gradient_tool_toggled.emit(True, layer)
             self.set_preview_active(False)
             self.preview_mask_requested.emit(None)
             self.mask_param_changed.emit()
@@ -808,6 +807,8 @@ class MaskDefinitionWidget(QGroupBox):
 
         h_m, w_m = self._get_layer_image_shape(layer)
         has_mask = getattr(layer, "has_brush_mask", layer.brush_mask is not None)
+        if getattr(layer, "supports_layer_mask", False) and not has_mask:
+            return
         if not has_mask:
             from core.tiled_mask import TiledMask256
             layer.set_brush_mask(TiledMask256(h_m, w_m, 0.0))
@@ -824,6 +825,8 @@ class MaskDefinitionWidget(QGroupBox):
         self._update_brush_buttons_state(new_mode)
         self._updating_ui = False
 
+        if layer.mask_type == MASK_TYPE_BRUSH or (getattr(layer, 'supports_layer_mask', False) and getattr(layer, 'active_target', 'image') == 'mask'):
+            self.brush_tool_toggled.emit(True, layer)
         self.mask_param_changed.emit()
         self.action_committed.emit()
         if self.btn_preview_mask.isChecked():
@@ -854,6 +857,8 @@ class MaskDefinitionWidget(QGroupBox):
         self._last_brush_mode = "erase"
         self._update_brush_buttons_state("erase")
         self.update_for_layer(layer)
+        if getattr(layer, 'is_gradient', False):
+            self.gradient_tool_toggled.emit(False, None)
         self.brush_tool_toggled.emit(True, layer)
         self.mask_param_changed.emit()
         self.mask_structure_changed.emit()
@@ -871,6 +876,8 @@ class MaskDefinitionWidget(QGroupBox):
         self._last_brush_mode = "paint"
         self._update_brush_buttons_state("paint")
         self.update_for_layer(layer)
+        if getattr(layer, 'is_gradient', False):
+            self.gradient_tool_toggled.emit(False, None)
         self.brush_tool_toggled.emit(True, layer)
         self.mask_param_changed.emit()
         self.mask_structure_changed.emit()
@@ -1048,6 +1055,8 @@ class MaskDefinitionWidget(QGroupBox):
             self.master_mask_updated.emit(chosen_sky_mask)
 
         self.update_for_layer(layer)
+        if getattr(layer, 'is_gradient', False):
+            self.gradient_tool_toggled.emit(False, None)
         self.brush_tool_toggled.emit(True, layer)
         self.mask_param_changed.emit()
         self.mask_structure_changed.emit()
@@ -1069,6 +1078,8 @@ class MaskDefinitionWidget(QGroupBox):
         layer.active_target = "image"
         self.update_for_layer(layer)
         self.brush_tool_toggled.emit(False, layer)
+        if getattr(layer, 'is_gradient', False):
+            self.gradient_tool_toggled.emit(True, layer)
         self.mask_param_changed.emit()
         self.mask_structure_changed.emit()
         self.action_committed.emit()
@@ -1147,6 +1158,8 @@ class MaskDefinitionWidget(QGroupBox):
         layer.color_sat_min = float(sat_val)
         self._updating_ui = False
         self.set_color_picker_active(False)
+        if layer.mask_type == MASK_TYPE_BRUSH or (getattr(layer, 'supports_layer_mask', False) and getattr(layer, 'active_target', 'image') == 'mask'):
+            self.brush_tool_toggled.emit(True, layer)
         self.mask_param_changed.emit()
         self.action_committed.emit()
         if self.btn_preview_mask.isChecked():

@@ -165,8 +165,9 @@ def test_gradient_mask_serialization_and_footprint():
         inverted=True
     )
 
-    # Verificar que no es compatible con pincel de trazos libres ráster
-    assert not layer.supports_brush
+    # Admite máscara de capa opcional bajo demanda, pero parte con 0 bytes ráster
+    assert layer.supports_layer_mask and layer.supports_brush
+    assert not layer.has_brush_mask
     assert layer.brush_mask is None
 
     # Serializar a dict

@@ -1310,7 +1310,11 @@ class MaskLayersWidget(QWidget):
                 lbl_thumb_img.setToolTip(
                     "Contenido de Capa de Estrellas.\nHaz clic para seleccionarlo."
                     if layer.mask_type == MASK_TYPE_IMAGE_STARS
-                    else "Contenido de Imagen Ráster.\nHaz clic para seleccionarlo."
+                    else (
+                        "Contenido de Imagen Ráster.\nHaz clic para seleccionarlo."
+                        if layer.layer_kind == LAYER_KIND_IMAGE
+                        else "Selección Base de la Capa.\nHaz clic para editar sus parámetros o gizmo."
+                    )
                 )
                 row_layout.addWidget(lbl_thumb_img)
 
@@ -1591,7 +1595,12 @@ class MaskLayersWidget(QWidget):
             self.gradient_tool_toggled.emit(False, None)
             self.layer_move_tool_toggled.emit(False)
             self.preview_mask_requested.emit(None)
-        elif getattr(layer, 'is_gradient', False):
+            return
+
+        is_opt_mask = getattr(layer, 'supports_layer_mask', False)
+        is_mask_target = is_opt_mask and (getattr(layer, 'active_target', 'image') == "mask") and getattr(layer, 'has_brush_mask', layer.brush_mask is not None)
+
+        if getattr(layer, 'is_gradient', False) and not is_mask_target:
             self.brush_tool_toggled.emit(False, None)
             self.gradient_tool_toggled.emit(True, layer)
             self.layer_move_tool_toggled.emit(False)
@@ -1601,8 +1610,7 @@ class MaskLayersWidget(QWidget):
                 self.preview_mask_requested.emit(None)
         elif getattr(layer, 'supports_brush', False):
             self.gradient_tool_toggled.emit(False, None)
-            if getattr(layer, 'supports_layer_mask', False):
-                is_mask_target = (getattr(layer, 'active_target', 'image') == "mask" and getattr(layer, 'has_brush_mask', layer.brush_mask is not None))
+            if is_opt_mask:
                 self.brush_tool_toggled.emit(is_mask_target, layer if is_mask_target else None)
                 if is_mask_target:
                     self.layer_move_tool_toggled.emit(False)

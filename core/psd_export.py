@@ -368,18 +368,17 @@ def export_developer_psd(
                     eff = (r_mask * opacity)[..., np.newaxis] if r_mask is not None else opacity
                     running_canvas = r_rgb * eff + running_canvas * (1.0 - eff)
             elif not is_raster:
-                if bmask is None:
-                    try:
-                        from core.mask_layers import compute_effective_layer_mask
-                        bmask = compute_effective_layer_mask(
-                            adj,
-                            running_canvas,
-                            master_sky_mask=clean_mask,
-                            starless_image=starless_image,
-                            stars_image=stars_image,
-                        )
-                    except Exception:
-                        bmask = None
+                try:
+                    from core.mask_layers import compute_effective_layer_mask
+                    bmask = compute_effective_layer_mask(
+                        adj,
+                        running_canvas,
+                        master_sky_mask=clean_mask,
+                        starless_image=starless_image,
+                        stars_image=stars_image,
+                    )
+                except Exception:
+                    bmask = None
                 if bmask is None:
                     continue
                 try:

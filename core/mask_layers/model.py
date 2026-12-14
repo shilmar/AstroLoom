@@ -14,12 +14,23 @@ from core.mask_layers.constants import (
     LAYER_KIND_ADJUSTMENT,
     LIMIT_MASK_NONE,
     MASK_TYPE_BRUSH,
+    MASK_TYPE_COLOR,
     MASK_TYPE_GRADIENT_LINEAR,
     MASK_TYPE_GRADIENT_RADIAL,
     MASK_TYPE_IMAGE_RASTER,
     MASK_TYPE_IMAGE_STARS,
+    MASK_TYPE_LUMA,
     SCOPE_TARGET_ALL,
     _MASK_LAYER_EXCLUDED_FIELDS,
+)
+
+_LAYER_MASK_SUPPORTED_TYPES = (
+    MASK_TYPE_IMAGE_RASTER,
+    MASK_TYPE_IMAGE_STARS,
+    MASK_TYPE_GRADIENT_RADIAL,
+    MASK_TYPE_GRADIENT_LINEAR,
+    MASK_TYPE_LUMA,
+    MASK_TYPE_COLOR,
 )
 
 
@@ -389,8 +400,8 @@ class MaskLayer:
 
     @property
     def supports_layer_mask(self) -> bool:
-        """Indica si una capa de imagen admite máscara espacial opcional (doble miniatura y pincel)."""
-        return self.mask_type in (MASK_TYPE_IMAGE_RASTER, MASK_TYPE_IMAGE_STARS)
+        """Indica si la capa admite máscara de recorte opcional (doble miniatura y pincel)."""
+        return self.mask_type in _LAYER_MASK_SUPPORTED_TYPES
 
     @property
     def supports_brush(self) -> bool:

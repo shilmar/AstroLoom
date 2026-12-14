@@ -65,6 +65,7 @@ from gui.theme import (
 )
 from gui.icons import get_icon
 from gui.widgets.collapsible_section import CollapsibleSection
+from gui.widgets.lens_profile_widget import LensProfileWidget
 from gui.widgets.precision_slider import PrecisionSliderRow
 from gui.widgets.export_button import ExportSplitButton
 
@@ -111,6 +112,8 @@ class MeteorWorker(QThread):
         ground_mask: Optional[np.ndarray] = self.params.get("ground_mask")
         mount_mode: str = self.params.get("mount_mode", "fixed_tripod")
         mask_mode: str = self.params.get("mask_mode", "fixed")
+        lens_cfg: Optional[Dict[str, Any]] = self.params.get("lens_config")
+        mask_already_corrected: bool = bool(self.params.get("mask_already_lens_corrected", False))
 
         total = len(files)
         if total < 2:
@@ -118,6 +121,11 @@ class MeteorWorker(QThread):
 
         self.progress.emit(2, f"Cargando toma de referencia maestra ({os.path.basename(files[ref_idx])})...")
         ref_img_scan, scale_ref = load_fast_meteor_frame(files[ref_idx])
+        if lens_cfg is not None:
+            from core.lens_profiles import apply_lens_correction_to_frame, apply_lens_correction_to_mask
+            ref_img_scan = apply_lens_correction_to_frame(ref_img_scan, lens_cfg)
+            if ground_mask is not None and not mask_already_corrected:
+                ground_mask = apply_lens_correction_to_mask(ground_mask, lens_cfg)
         h_ref_scan, w_ref_scan = ref_img_scan.shape[:2]
         h_ref_full = int(round(h_ref_scan * scale_ref))
         w_ref_full = int(round(w_ref_scan * scale_ref))
@@ -145,7 +153,7 @@ class MeteorWorker(QThread):
             cpu_cnt = os.cpu_count() or 4
             eff_workers = min(max(2, cpu_cnt - 1), 8, total)
 
-        frame_cache = ThreadSafeFrameCache(max_items=max(eff_workers * 2, 8))
+        frame_cache = ThreadSafeFrameCache(max_items=max(eff_workers * 2, 8), lens_config=lens_cfg)
         work_gate = get_global_work_gate()
         meteor_frame_weight = estimate_frame_work_bytes(w_ref_scan, h_ref_scan, channels=3, working_multiplier=3.5)
 
@@ -292,6 +300,16 @@ class MeteorWorker(QThread):
         old_ref_idx: Optional[int] = self.params.get("old_ref_idx")
         new_ref_path: Optional[str] = self.params.get("new_ref_path")
         mount_mode: str = self.params.get("mount_mode", "fixed_tripod")
+        lens_cfg: Optional[Dict[str, Any]] = self.params.get("lens_config")
+        mask_already_corrected: bool = bool(self.params.get("mask_already_lens_corrected", False))
+        base_is_custom_sky: bool = bool(self.params.get("base_is_custom_sky", False))
+
+        if lens_cfg is not None:
+            from core.lens_profiles import apply_lens_correction_to_frame, apply_lens_correction_to_mask
+            if not base_is_custom_sky:
+                base_img = apply_lens_correction_to_frame(base_img, lens_cfg)
+            if ground_mask is not None and not mask_already_corrected:
+                ground_mask = apply_lens_correction_to_mask(ground_mask, lens_cfg)
 
         new_ref_idx = old_ref_idx
         radiant_pt = None
@@ -312,6 +330,7 @@ class MeteorWorker(QThread):
                     candidates=candidates,
                     ground_mask=ground_mask,
                     progress_callback=self.progress.emit,
+                    lens_config=lens_cfg,
                 )
                 new_ref_idx = target_idx
                 radiant_pt = estimate_radiant_intersection(candidates, base_img.shape[:2])
@@ -324,7 +343,8 @@ class MeteorWorker(QThread):
             include_sporadics=include_sporadics,
             ground_mask=ground_mask,
             feather_px=feather,
-            progress_callback=self.progress.emit
+            progress_callback=self.progress.emit,
+            lens_config=lens_cfg,
         )
         self.finished.emit(
             {
@@ -361,6 +381,10 @@ class MeteorTab(QWidget):
         self._frame_masks_key: Optional[Tuple[Tuple[str, ...], str]] = None
         self._session_path: Optional[str] = None
         self._mask_provider: Optional[Callable[[], Optional[np.ndarray]]] = None
+        self._pending_ai_lens_sig: Optional[tuple] = None
+        self._inflight_ai_lens_sig: Optional[tuple] = None
+        self._canvas_lens_sig: Optional[tuple] = None
+        self._current_preview_idx: Optional[int] = None
         self.worker: Optional[MeteorWorker] = None
         self.ai_worker: Optional[AIHorizonWorker] = None
 
@@ -458,8 +482,15 @@ class MeteorTab(QWidget):
 
         panel_layout.addWidget(sec_ingest)
 
-        # SECCIÓN 2: Máscara de Horizonte y Suelo (Prioridad antes del Escaneo)
-        sec_mask = CollapsibleSection("2. Máscara de Horizonte y Suelo", is_expanded=True, icon_name="brush")
+        # SECCIÓN 2: Corrección Óptica de Lente (.lcp)
+        self.sec_lens = CollapsibleSection("2. Corrección Óptica de Lente (.lcp)", is_expanded=False, icon_name="camera")
+        self.lens_widget = LensProfileWidget(show_preview_button=False)
+        self.lens_widget.config_changed.connect(self._on_lens_config_changed)
+        self.sec_lens.content_layout.addWidget(self.lens_widget)
+        panel_layout.addWidget(self.sec_lens)
+
+        # SECCIÓN 3: Máscara de Horizonte y Suelo (Prioridad antes del Escaneo)
+        sec_mask = CollapsibleSection("3. Máscara de Horizonte y Suelo", is_expanded=True, icon_name="brush")
         mask_l = sec_mask.content_layout
 
         row_mask_btns = QHBoxLayout()
@@ -509,8 +540,8 @@ class MeteorTab(QWidget):
 
         panel_layout.addWidget(sec_mask)
 
-        # SECCIÓN 3: Detector Automático de Trazas y Bólidos
-        sec_detect = CollapsibleSection("3. Detector de Meteoros y Trazas", is_expanded=True, icon_name="zap")
+        # SECCIÓN 4: Detector Automático de Trazas y Bólidos
+        sec_detect = CollapsibleSection("4. Detector de Meteoros y Trazas", is_expanded=True, icon_name="zap")
         det_l = sec_detect.content_layout
 
         row_mount = QHBoxLayout()
@@ -594,8 +625,8 @@ class MeteorTab(QWidget):
 
         panel_layout.addWidget(sec_detect)
 
-        # SECCIÓN 4: Radiante Celeste y Clasificación
-        sec_radiant = CollapsibleSection("4. Radiante Celeste y Clasificación", is_expanded=True, icon_name="sparkles")
+        # SECCIÓN 5: Radiante Celeste y Clasificación
+        sec_radiant = CollapsibleSection("5. Radiante Celeste y Clasificación", is_expanded=True, icon_name="sparkles")
         rad_l = sec_radiant.content_layout
 
         self.slider_tol = PrecisionSliderRow(
@@ -621,8 +652,8 @@ class MeteorTab(QWidget):
 
         panel_layout.addWidget(sec_radiant)
 
-        # SECCIÓN 5: Fusión Fotométrica y Acabado
-        sec_fuse = CollapsibleSection("5. Fusión Fotométrica y Acabado", is_expanded=True, icon_name="sliders")
+        # SECCIÓN 6: Fusión Fotométrica y Acabado
+        sec_fuse = CollapsibleSection("6. Fusión Fotométrica y Acabado", is_expanded=True, icon_name="sliders")
         fuse_l = sec_fuse.content_layout
 
         row_sky = QHBoxLayout()
@@ -656,8 +687,8 @@ class MeteorTab(QWidget):
 
         panel_layout.addWidget(sec_fuse)
 
-        # SECCIÓN 6: Exportación y Acabado
-        sec_export = CollapsibleSection("6. Exportación y Acabado", is_expanded=True, icon_name="save")
+        # SECCIÓN 7: Exportación y Acabado
+        sec_export = CollapsibleSection("7. Exportación y Acabado", is_expanded=True, icon_name="save")
         exp_l = sec_export.content_layout
 
         btn_row_exp = QHBoxLayout()
@@ -970,6 +1001,8 @@ class MeteorTab(QWidget):
         self.log(f"Serie de meteoros: {len(self.files_list)} tomas registradas.")
 
         if self.files_list:
+            if hasattr(self, "lens_widget"):
+                self.lens_widget.detect_from_image(self.files_list[0])
             self._preview_frame(self.ref_idx)
 
     def _on_load_series_clicked(self) -> None:
@@ -994,6 +1027,8 @@ class MeteorTab(QWidget):
         self.base_reference_img = None
         self._base_ref_is_fast_preview = False
         self.current_preview_img = None
+        self._current_preview_idx = None
+        self._canvas_lens_sig = None
         if hasattr(self, 'btn_view_composite'):
             self.btn_view_composite.setChecked(False)
             self.btn_view_composite.setEnabled(False)
@@ -1248,12 +1283,39 @@ class MeteorTab(QWidget):
             h, w = img.shape[:2]
             self.canvas_footer.set_image_info(w, h, "32-bit Float", "sRGB")
 
+    def _build_lens_state(self) -> Tuple[Optional[Dict[str, Any]], bool]:
+        lens_cfg = self.lens_widget.build_lens_config() if hasattr(self, "lens_widget") else None
+        mask_already_corrected = False
+        mask_sig = getattr(self, "_pending_ai_lens_sig", None)
+        if lens_cfg is not None and mask_sig is not None:
+            from core.lens_profiles import lens_config_signature
+            mask_already_corrected = (mask_sig == lens_config_signature(lens_cfg))
+        return lens_cfg, mask_already_corrected
+
+    def _on_lens_config_changed(self) -> None:
+        if not self.files_list:
+            return
+        if hasattr(self, "btn_view_composite") and self.btn_view_composite.isChecked():
+            return
+        idx = self._current_preview_idx if self._current_preview_idx is not None else self.ref_idx
+        if 0 <= idx < len(self.files_list):
+            self._preview_frame(idx)
+
     def _preview_frame(self, idx: int) -> None:
         try:
             img = load_image_as_float32(self.files_list[idx])
             if idx == self.ref_idx:
                 self.base_reference_img = img.copy()
                 self._base_ref_is_fast_preview = False
+                self._base_ref_path = self.files_list[idx]
+            lens_cfg = self.lens_widget.build_lens_config() if hasattr(self, "lens_widget") else None
+            if lens_cfg is not None:
+                from core.lens_profiles import apply_lens_correction_to_frame, lens_config_signature
+                img = apply_lens_correction_to_frame(img, lens_cfg)
+                self._canvas_lens_sig = lens_config_signature(lens_cfg)
+            else:
+                self._canvas_lens_sig = None
+            self._current_preview_idx = idx
             self._display_image_in_canvas(img)
             self.lbl_view_status.setText(f"Toma ({idx + 1}/{len(self.files_list)}): {os.path.basename(self.files_list[idx])}")
             self._update_multi_highlight_reticles()
@@ -1288,7 +1350,10 @@ class MeteorTab(QWidget):
 
         mount_mode = self.combo_mount_mode.currentData()
         mask_mode = self.combo_mask_mode.currentData()
-        scan_key = (tuple(active_files), str(mask_mode))
+        lens_cfg, mask_already_corrected = self._build_lens_state()
+        from core.lens_profiles import lens_config_signature
+        lens_sig = lens_config_signature(lens_cfg) if lens_cfg is not None else None
+        scan_key = (tuple(active_files), str(mask_mode), lens_sig)
         cached_masks = (
             self.frame_masks
             if (self.frame_masks and self._frame_masks_key == scan_key)
@@ -1307,6 +1372,8 @@ class MeteorTab(QWidget):
             "mount_mode": mount_mode,
             "mask_mode": mask_mode,
             "cached_frame_masks": cached_masks,
+            "lens_config": lens_cfg,
+            "mask_already_lens_corrected": mask_already_corrected,
         }
 
         self.worker = MeteorWorker("scan_meteors", params)
@@ -1361,6 +1428,7 @@ class MeteorTab(QWidget):
         self.btn_fuse.setEnabled(False)
         self.btn_scan.setEnabled(False)
 
+        lens_cfg, mask_already_corrected = self._build_lens_state()
         params = {
             "base_img": base_img,
             "candidates": self.candidates,
@@ -1372,6 +1440,9 @@ class MeteorTab(QWidget):
             "old_ref_idx": self._scanned_ref_idx,
             "new_ref_path": target_ref_path if self.custom_stacked_sky is None else None,
             "mount_mode": self.combo_mount_mode.currentData(),
+            "lens_config": lens_cfg,
+            "mask_already_lens_corrected": mask_already_corrected,
+            "base_is_custom_sky": self.custom_stacked_sky is not None,
         }
 
         self.worker = MeteorWorker("fuse_meteors", params)
@@ -1778,6 +1849,7 @@ class MeteorTab(QWidget):
             self.canvas.set_mask_visible(False)
 
     def _set_active_mask(self, mask: Optional[np.ndarray], source_name: str) -> None:
+        self._pending_ai_lens_sig = None
         self.current_mask = mask
         if mask is not None:
             txt = f"Máscara activa: {source_name} (Suelo protegido ✓)"
@@ -1814,8 +1886,10 @@ class MeteorTab(QWidget):
             return
 
         target: Any = None
+        target_from_canvas = False
         if self.canvas.orig_rgb is not None:
             target = self.canvas.orig_rgb
+            target_from_canvas = True
         elif self.base_reference_img is not None:
             target = self.base_reference_img
         elif self.files_list:
@@ -1825,6 +1899,20 @@ class MeteorTab(QWidget):
             if hasattr(self, "canvas_footer"):
                 self.canvas_footer.show_notice("Carga primero la serie temporal para detectar el horizonte con IA.")
             return
+
+        lens_cfg = self.lens_widget.build_lens_config() if hasattr(self, "lens_widget") else None
+        self._inflight_ai_lens_sig = None
+        if lens_cfg is not None:
+            from core.lens_profiles import apply_lens_correction_to_frame, lens_config_signature
+            cur_sig = lens_config_signature(lens_cfg)
+            self._inflight_ai_lens_sig = cur_sig
+            if not (target_from_canvas and self._canvas_lens_sig == cur_sig):
+                if isinstance(target, str):
+                    target = load_image_as_float32(target)
+                target = apply_lens_correction_to_frame(
+                    target.astype(np.float32) / 255.0 if target.dtype == np.uint8 else target,
+                    lens_cfg,
+                )
 
         self.btn_detect_ai_mask.setEnabled(False)
         self.btn_detect_ai_mask.setText("Detectando IA...")
@@ -1857,6 +1945,8 @@ class MeteorTab(QWidget):
         self.progress_bar.setRange(0, 100)
 
         self._set_active_mask(mask.astype(np.float32), f"IA ({method_name})")
+        self._pending_ai_lens_sig = self._inflight_ai_lens_sig
+        self._inflight_ai_lens_sig = None
         if hasattr(self, 'chk_show_mask'):
             self.chk_show_mask.setChecked(True)
         self.log(f"✓ [IA HORIZONTE] Suelo y cielo detectados con éxito usando {method_name}.")
@@ -1942,7 +2032,14 @@ class MeteorTab(QWidget):
             QMessageBox.critical(self, "Error", f"No se pudo guardar la imagen: {e}")
 
     def _do_save_psd(self, path: str) -> None:
-        base = self.custom_stacked_sky if self.custom_stacked_sky is not None else self.base_reference_img
+        lens_cfg, _ = self._build_lens_state()
+        if self.custom_stacked_sky is not None:
+            base = self.custom_stacked_sky
+        else:
+            base = self.base_reference_img
+            if base is not None and lens_cfg is not None:
+                from core.lens_profiles import apply_lens_correction_to_frame
+                base = apply_lens_correction_to_frame(base, lens_cfg)
         if base is None:
             if hasattr(self, "canvas_footer"):
                 self.canvas_footer.show_notice("No hay imagen base para exportar en capas PSD.")
@@ -1954,7 +2051,8 @@ class MeteorTab(QWidget):
             candidates=self.candidates,
             homographies_map=self.homographies_map,
             include_sporadics=self.chk_include_sporadics.isChecked(),
-            boost_flux=self.slider_boost.float_value()
+            boost_flux=self.slider_boost.float_value(),
+            lens_config=lens_cfg,
         )
 
         if ok:

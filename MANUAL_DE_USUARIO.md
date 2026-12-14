@@ -209,7 +209,7 @@ Muchos objetivos gran angulares luminosos muy usados en fotografía nocturna (co
 - **Venus Optics (Laowa):** Disponibles en las fichas de producto o soporte de `venuslens.net`.
 - **Biblioteca general (Nikon, Canon, Sony, Sigma, Tamron, Zeiss):** Si instalas gratuitamente **Adobe DNG Converter**, AstroLoom detectará automáticamente su carpeta de perfiles sin necesidad de copiar archivos.
 
-**Instalación:** Pulsa el botón **`+ Importar .lcp`** en la sección *Corrección Óptica de Lente (.lcp)* (disponible en Apilador, Startrails, Panorámicas y Revelador), o copia el archivo `.lcp` dentro de `~/.astroloom/lens_profiles/` y pulsa **Refrescar**.
+**Instalación:** Pulsa el botón **`+ Importar .lcp`** en la sección *Corrección Óptica de Lente (.lcp)* (disponible en Apilador, Startrails, Lluvias de Meteoros, Panorámicas y Revelador), o copia el archivo `.lcp` dentro de `~/.astroloom/lens_profiles/` y pulsa **Refrescar** (o usa **`↓ Lensfun`** para descargar la base XML oficial).
 
 > **Nota sobre el viñeteo:** Si utilizas tomas de calibración **Master Flat**, AstroLoom dará prioridad absoluta a tu *Master Flat* y desactivará automáticamente el viñeteo del perfil de lente para evitar sobrecorregir las esquinas.
 
@@ -536,6 +536,10 @@ El compositor multicapa de AstroLoom ofrece un flujo de composición por capas n
   - **Filtro Graduado Radial / Elíptico (Radial):** Diseñado para centrarse en objetos celestes específicos (núcleo de la Vía Láctea, Galaxia de Andrómeda, nebulosas de emisión o cúmulos estelares).
     - Permite definir de forma interactiva el centro, radio horizontal ($R_x$), radio vertical ($R_y$), ángulo de rotación libre y suavizado periférico (*feather*).
     - Evaluado analíticamente en Rust Rayon (`compute_radial_gradient_rs`) con previsualización fluida a 60 FPS sin asignaciones de memoria intermedias.
+  - **Máscara de Capa de Recorte en Capas de Ajuste (Radial, Lineal, Luminancia y Color):**
+    - Además de las capas ráster y de estrellas, las capas de **Gradiente Radial**, **Gradiente Lineal**, **Luminancia** y **Color HSV** admiten una segunda **Máscara de Capa** pintable para restringir el ajuste solo a una parte de la imagen (por ejemplo, crear una máscara radial o de luminancia y borrarla con el pincel sobre el suelo o sobre un objeto concreto).
+    - **Doble Miniatura:** La miniatura izquierda representa la selección base (clic para ajustar parámetros de luminancia/color o arrastrar el gizmo vectorial del radial/lineal; su casilla *Invertir* invierte la selección base) y la miniatura derecha (`+ M`) gestiona la máscara de recorte (clic para añadirla/pintar, desactivando temporalmente el gizmo mientras usas el pincel).
+    - Usa **`+ Revelar Todo`** (para borrar zonas puntuales), **`+ Ocultar Todo`** (para pintar dónde actúa), **`+ Máscara Suelo`** / **`+ Máscara Cielo`** o **`Quitar Máscara`** desde el panel de definición de máscara; la exportación PSD exporta automáticamente la máscara combinada resultante.
   - **Restricción Espacial Automática (`Limitar a:` — Edge-Snapping al Suelo/Cielo):**
     - En el panel de definición de máscara de capas de **Pincel**, **Luminancia**, **Color HSV**, **Gradiente Lineal**, **Gradiente Radial**, **Ráster** y **Estrellas**, puedes elegir la restricción espacial en el selector **«Limitar a:»**:
       - `Sin límite (Toda la escena)`: Afecta a toda la escena de borde a borde.
@@ -702,6 +706,12 @@ Durante un eclipse total de sol o de luna, el rango dinámico de la corona y el 
 
 Especializado en transformar cientos de fotos fijas en espectaculares círculos de movimiento celeste con acumulación secuencial en streaming SIMD y recuperación cartesiana de color en Rust (`accumulate_startrail_step_rs` y `recover_star_trail_colors_rs`).
 
+* **Flujo y Secciones de Trabajo:**
+  1. `1. Calibración y Tomas`: carga las tomas *Lights*, *Darks*, *Flats*, *Bias* y *Suelo*.
+  2. `Corrección Óptica de Lente (.lcp)`: activa opcionalmente la rectificación de distorsión geométrica y TCA (si hay *Master Flat*, el viñeteo del perfil se desactiva automáticamente).
+  3. `2. Fusión de Suelo Limpio (Separación Cielo / Suelo)`: define o detecta por IA la máscara de horizonte justo tras elegir el perfil óptico, alineada automáticamente con la geometría del objetivo.
+  4. `3. Algoritmo de Trazas (Cielo)`: elige *Máximo Estándar* o *Efecto Cometa*, supresión de satélites, relleno de huecos y realce de color estelar.
+  5. `4. Vídeo Time-Lapse de la Circumpolar (Opcional)` y `5. Exportación y Acabado`.
 * **Modos de Apilado:**
   * *Máximo (Lighten):* El modo clásico que mantiene los trazos continuos sin oscurecer.
   * *Efecto Cometa:* Añade una cola decreciente a cada estrella para emular una lluvia de meteoros.
@@ -746,38 +756,42 @@ El módulo de **Lluvias de Meteoros** está diseñado específicamente para capt
 
 ```mermaid
 flowchart TD
-    A["1. Cargar Tomas de la Sesión y Toma de Referencia"] --> B["2. Definir Máscara de Suelo (Proteger Paisaje)"]
-    B --> C["3. Configurar Parámetros y Filtros de Detección"]
-    C --> D["4. Escanear Sesión (Detección Rápida Rust/OpenCV)"]
-    D --> E["5. Curación en Galería de Culling (Aceptar/Descartar Trazas)"]
-    E --> F["6. Fusión 1:1 de Meteoros en el Lienzo"]
-    F --> G["7. Exportar Imagen Final (TIFF / PSD Multicapa / Revelador)"]
+    A["1. Ingesta de Serie Temporal"] --> B["2. Corrección Óptica de Lente (.lcp)"]
+    B --> C["3. Máscara de Horizonte y Suelo"]
+    C --> D["4. Detector de Meteoros y Trazas"]
+    D --> E["5. Radiante Celeste y Clasificación"]
+    E --> F["6. Fusión Fotométrica y Acabado"]
+    F --> G["7. Exportación y Acabado"]
 ```
 
-#### Paso 1: Carga de Archivos de la Sesión
-1. Haz clic en **"📂 Cargar Tomas de la Sesión"** y selecciona la serie completa de imágenes continuas capturadas durante la noche (archivos RAW, DNG o TIFF).
-2. Haz clic en **"⭐ Seleccionar Toma de Referencia"** y escoge el fotograma base que servirá de encuadre final (una toma limpia donde el paisaje terrestre o la Vía Láctea tengan la mejor exposición). También puedes usar una toma ya apilada en el Módulo Stacker.
+#### Paso 1: Ingesta de Serie Temporal
+1. Haz clic en **"Cargar Serie..."** (o arrastra archivos) para añadir la serie continua de tomas (RAW, DNG, TIFF o FITS). Al cargar las tomas se detecta automáticamente el perfil de lente por EXIF.
+2. Selecciona una toma base y pulsa **"Marcar REF"** para fijar el encuadre de referencia astronómica y composición.
 
-#### Paso 2: Configuración de Parámetros de Detección
+#### Paso 2: Corrección Óptica de Lente (.lcp)
+* Opcionalmente activa **"Corregir distorsión geométrica"** y elige un perfil `.lcp` o Lensfun (con corrección de aberración cromática lateral TCA y *Auto-Crop*).
+* Cuando está activo, AstroLoom rectifica la previsualización, la detección de horizonte por IA, el escaneo rápido, las homografías hacia la toma de referencia, la fusión 1:1 y la exportación PSD multicapa. Esto mejora la alineación en bordes y el cálculo del radiante en objetivos gran angulares (14–24 mm) y mantiene coherencia geométrica si cargas un cielo apilado rectificado desde el Apilador.
+* *Nota:* Si usas **"Cargar Cielo Apilado..."** en la Sección 6 con una imagen ya rectificada en el Apilador, AstroLoom la conserva sin aplicar una segunda corrección encima.
+
+#### Paso 3: Máscara de Horizonte y Suelo
+Para evitar que el viento en copas de árboles, antenas o luces en tierra provoquen falsas detecciones:
+1. Haz clic en **"Detectar por IA"**, **"Cargar Archivo..."** o **"Del Apilador"**.
+2. Si generas la máscara por IA con el perfil de lente activo, la segmentación se calcula directamente sobre la geometría rectificada; si cargas o importas una máscara sin rectificar, se adapta automáticamente al perfil activo durante el escaneo y la fusión.
+
+#### Paso 4: Detector de Meteoros y Trazas
 En el panel lateral izquierdo encontrarás los controles que gobiernan el algoritmo de detección diferencial:
-* **Umbral de Sensibilidad ($\sigma$ sobre el fondo):** Define cuántas desviaciones estándar por encima del ruido de fondo debe elevarse una traza para ser detectada (recomendado: $2.5\sigma$ a $3.5\sigma$).
-* **Longitud Mínima (px):** Filtra destellos de ruido térmico, rayos cósmicos o estrellas brillantes parpadeantes.
+* **Montura:** *Trípode Fijo (Suelo Estático)* o *Star Tracker (Seguimiento)* (con máscara fija o dinámica IA).
+* **Sensibilidad Detección ($\sigma$):** Define cuántas desviaciones estándar por encima del ruido de fondo debe elevarse una traza para ser detectada (por defecto `4.2 σ`).
+* **Longitud Mínima (px):** Filtra destellos de ruido térmico, rayos cósmicos o residuos estelares cortos en esquinas de gran angular (por defecto `24 px`; en objetivos muy luminosos/angulares con coma en bordes puede convenir subirlo a `35–45 px`).
 * **Relación de Aspecto (Elongación):** Exige que el objeto sea visiblemente lineal (largo vs ancho), descartando estrellas puntuales o manchas circulares.
 * **Filtros Inteligentes Anti-Parásitos:**
-  * *🛡️ Filtro Anti-Satélites:* Analiza la continuidad colineal a través de fotogramas contiguos (satélites que cruzan en 2 o 3 tomas sucesivas) y los cruces en 'X' dentro del mismo fotograma, clasificándolos automáticamente como satélite.
-  * *✈️ Filtro Anti-Aviones y Balizas Aeronáuticas (Novedad v0.17.0):* Analiza la fotometría espectral a lo largo de la traza para detectar la alternancia cromática de luces estroboscópicas y patrones periódicos de balizas intermitentes de navegación aérea, excluyéndolas automáticamente del catálogo de candidatos.
-  * *Filtrado de Esporádicos:* Compara la inclinación del vector de la traza respecto a la posición calculada del radiante astronómico. Las trazas que divergen significativamente se catalogan como "Esporádico".
+  * *Descartar trazas de satélites (Starlink):* Analiza la continuidad colineal a través de fotogramas contiguos (satélites que cruzan en 2 o 3 tomas sucesivas) y los cruces en 'X' dentro del mismo fotograma, clasificándolos automáticamente como satélite.
+  * *Descartar balizas de aviones (Rojo/Verde):* Analiza la fotometría espectral a lo largo de la traza para detectar luces estroboscópicas rojas y verdes de navegación aérea.
+  * *Clasificación de Esporádicos (Sección 5):* Compara la inclinación del vector de la traza respecto a la posición calculada del radiante astronómico. Las trazas que divergen por encima de la tolerancia se catalogan como "Meteoro Esporádico".
 
-#### Paso 3: Definición del Suelo (Máscara de Terreno)
-Para evitar que el viento en copas de árboles, antenas o luces en tierra provoquen falsas detecciones:
-1. Haz clic en **"🎨 Editar Máscara de Suelo"** o utiliza la detección automática de horizonte con IA.
-2. El sistema aplica automáticamente una erosión morfológica de seguridad sobre los bordes del suelo para garantizar que ninguna rama en movimiento se confunda con un meteoro.
-
-#### Paso 4: Escaneo y Detección Automática
-1. Pulsa **"⚡ Escanear Meteoros"**.
-2. El motor procesará en segundo plano todas las tomas a gran velocidad. Al finalizar, la tabla inferior (**Galería de Trazas Detectadas / Culling**) se poblará automáticamente con cada candidato hallado.
-
-#### Paso 5: Galería de Culling Interactiva y Curación Manual
+#### Paso 5: Escaneo, Galería de Culling y Radiante
+1. Pulsa **"ESCANEAR SERIE DE METEOROS"**.
+2. El motor procesará en segundo plano todas las tomas a gran velocidad. Al finalizar, la tabla inferior (**Galería de Trazas Detectadas / Culling Interactivo**) se poblará automáticamente con cada candidato hallado.
 La tabla de culling es la herramienta central de supervisión del fotógrafo:
 * **Información por Traza:** Cada fila muestra la casilla de inclusión, el ID único, el nombre de archivo origen, su clasificación (*Meteoro Radiante*, *Esporádico*, *Satélite*, *Avión*), longitud en píxeles, ángulo de inclinación, brillo de pico y divergencia en grados respecto al radiante.
 * **Acciones Masivas Rápidas:**

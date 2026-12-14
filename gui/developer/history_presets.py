@@ -978,19 +978,26 @@ class HistoryPresetsMixin:
                 self.mask_layers_widget.select_layer_by_id(current_id)
 
             sel_layer = self.mask_layers_widget.get_selected_layer()
-            if sel_layer and getattr(sel_layer, 'is_gradient', False) and sel_layer.enabled:
+            is_opt = bool(sel_layer and getattr(sel_layer, 'supports_layer_mask', False))
+            is_mask_target = bool(
+                sel_layer and is_opt and getattr(sel_layer, 'active_target', 'image') == "mask" and sel_layer.has_brush_mask
+            )
+            if sel_layer and getattr(sel_layer, 'is_gradient', False) and sel_layer.enabled and not is_mask_target:
+                self.canvas.set_layer_brush_enabled(False)
+                self.canvas.set_active_layer_mask(None)
                 self.canvas.set_active_gradient_layer(sel_layer)
             elif sel_layer and getattr(sel_layer, 'supports_brush', False) and sel_layer.enabled:
                 self.canvas.set_active_gradient_layer(None)
                 show_overlay = self.mask_layers_widget.is_mask_preview_active()
-                is_opt = getattr(sel_layer, 'supports_layer_mask', False)
-                is_mask_target = (not is_opt) or (getattr(sel_layer, 'active_target', 'image') == "mask" and sel_layer.has_brush_mask)
-                self.canvas.set_layer_brush_enabled(is_mask_target)
+                brush_active = (not is_opt) or is_mask_target
+                self.canvas.set_layer_brush_enabled(brush_active)
                 self.canvas.set_active_layer_mask(
-                    sel_layer.brush_tiled if (is_mask_target and sel_layer.has_brush_mask) else None,
+                    sel_layer.brush_tiled if (brush_active and sel_layer.has_brush_mask) else None,
                     show_overlay=show_overlay,
                 )
             else:
+                self.canvas.set_layer_brush_enabled(False)
+                self.canvas.set_active_layer_mask(None)
                 self.canvas.set_active_gradient_layer(None)
                 if not self.mask_layers_widget.is_mask_preview_active():
                     self.canvas.set_refined_mask(None)

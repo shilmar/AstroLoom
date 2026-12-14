@@ -370,6 +370,18 @@ def compute_layer_mask(
     if layer.inverted:
         m = 1.0 - m
 
+    # Máscara de capa secundaria opcional (recorte por pincel/horizonte sobre selección base)
+    if (
+        layer.mask_type in (
+            MASK_TYPE_GRADIENT_RADIAL,
+            MASK_TYPE_GRADIENT_LINEAR,
+            MASK_TYPE_LUMA,
+            MASK_TYPE_COLOR,
+        )
+        and layer.has_brush_mask
+    ):
+        m = m * np.clip(_eval_brush_mask(default_one=True), 0.0, 1.0)
+
     # Refinamiento de bordes por Filtro Cruzado Guiado (guided_cross) con caché
     if getattr(layer, "refine_edges", False) and getattr(layer, "refine_strength", 0.0) > 1e-4:
         ref_key = (

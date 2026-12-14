@@ -48,7 +48,7 @@ Su arquitectura híbrida combina una interfaz reactiva en **Python (`PySide6`)**
 | **Eclipses HDR** | Fusión HDR de series de bracketing solar y lunar con transición gradual anti-anillos, filtros coronales (Steerable G2, Larson-Sekanina, SWAP, WOW Bilateral, NAFE, NRGF, MGN) y exportación PSD multicapa de 16 bits. |
 | **Eclipses Collage** | Composición cronológica automatizada de fases sobre paisajes con trayectorias geométricas (diagonal, arco, romboide), espaciado regular y fusión transparente. |
 | **Startrails** | Circumpolares continuas o efecto cometa en streaming *O*(1), supresión de satélites y aviones, relleno de pausas (*gap filling*), recuperación cromática estelar y exportación de vídeo 4K. |
-| **Lluvias de Meteoros** | Detección algorítmica de bólidos, cribado en galería interactiva, filtrado anti-tráfico aéreo y alineación astrométrica en 3 niveles con reproyección al radiante celeste. |
+| **Lluvias de Meteoros** | Detección algorítmica de bólidos, corrección óptica `.lcp`/Lensfun, cribado en galería interactiva, filtrado anti-tráfico aéreo y alineación astrométrica en 3 niveles con reproyección al radiante celeste. |
 | **Panorámicas** | Cosido 2D multifila con alineación por asterismos en Rust, ajuste radial conjunto, nivelación en SO(3), fusión multibanda *Dual-Zone* y auto-recorte rectangular. |
 | **Visor** | Visor rápido multi-formato y `.devloom` (acabado final), tabla filtrable de metadatos (EXIF, FITS, XISF, TIFF), estirado STF en GPU, zoom continuo y comparador A/B sincronizado. |
 

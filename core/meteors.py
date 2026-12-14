@@ -158,9 +158,10 @@ def load_fast_meteor_frame(filepath: str, max_dim: int = 2400) -> Tuple[np.ndarr
 
 class ThreadSafeFrameCache:
     """Caché LRU concurrente con hilo seguro para tomas de previsualización/escaneo."""
-    def __init__(self, max_items: int = 12):
+    def __init__(self, max_items: int = 12, lens_config: Optional[Dict[str, Any]] = None):
         self.lock = threading.Lock()
         self.max_items = max_items
+        self.lens_config = dict(lens_config) if lens_config else None
         self.cache: Dict[str, Tuple[np.ndarray, float]] = {}
         self.order: List[str] = []
 
@@ -171,6 +172,9 @@ class ThreadSafeFrameCache:
 
         # Decodificación fuera del lock para liberar concurrencia de otros hilos
         img, scale = load_fast_meteor_frame(path)
+        if self.lens_config is not None:
+            from core.lens_profiles import apply_lens_correction_to_frame
+            img = apply_lens_correction_to_frame(img, self.lens_config)
 
         with self.lock:
             if path not in self.cache:
@@ -1025,6 +1029,7 @@ def rebase_meteor_homographies(
     candidates: List[MeteorCandidate],
     ground_mask: Optional[np.ndarray] = None,
     progress_callback: Optional[Callable[[int, str], None]] = None,
+    lens_config: Optional[Dict[str, Any]] = None,
 ) -> Dict[int, Optional[np.ndarray]]:
     """
     Reproyecta un mapa de homografías existente desde `old_ref_idx` hacia `new_ref_idx`
@@ -1037,7 +1042,10 @@ def rebase_meteor_homographies(
         progress_callback(5, f"Reproyectando alineación hacia nueva referencia ({os.path.basename(files[new_ref_idx])})...")
 
     new_ref_img, scale_new = load_fast_meteor_frame(files[new_ref_idx])
-    frame_cache = ThreadSafeFrameCache(max_items=8)
+    if lens_config is not None:
+        from core.lens_profiles import apply_lens_correction_to_frame
+        new_ref_img = apply_lens_correction_to_frame(new_ref_img, lens_config)
+    frame_cache = ThreadSafeFrameCache(max_items=8, lens_config=lens_config)
     new_map: Dict[int, Optional[np.ndarray]] = {new_ref_idx: np.eye(3, dtype=np.float32)}
 
     if 0 <= old_ref_idx < len(files):
@@ -1292,6 +1300,21 @@ def classify_sporadics(
 # 5. FUSIÓN FOTOMÉTRICA DE FLUJO NETO
 # =============================================================================
 
+def _load_meteor_source_frame(
+    filepath: str,
+    lens_config: Optional[Dict[str, Any]],
+    last_loaded: Optional[Tuple[str, np.ndarray]],
+) -> Tuple[np.ndarray, Tuple[str, np.ndarray]]:
+    """Carga una toma nativa en float32 y aplica rectificado óptico si está activo, reutilizando el último frame."""
+    if last_loaded is not None and last_loaded[0] == filepath:
+        return last_loaded[1], last_loaded
+    src_img = load_image_as_float32(filepath)
+    if lens_config is not None:
+        from core.lens_profiles import apply_lens_correction_to_frame
+        src_img = apply_lens_correction_to_frame(src_img, lens_config)
+    return src_img, (filepath, src_img)
+
+
 def compose_meteor_shower_image(
     base_image: np.ndarray,
     candidates: List[MeteorCandidate],
@@ -1300,12 +1323,14 @@ def compose_meteor_shower_image(
     include_sporadics: bool = False,
     ground_mask: Optional[np.ndarray] = None,
     feather_px: int = 10,
-    progress_callback: Optional[Callable[[int, str], None]] = None
+    progress_callback: Optional[Callable[[int, str], None]] = None,
+    lens_config: Optional[Dict[str, Any]] = None,
 ) -> np.ndarray:
     """
     Funde los meteoros aprobados sobre la imagen base limpia. Aísla el flujo fotométrico
     neto de cada traza (restando el pedestal de cielo local) y la deforma geométricamente
     al sistema de coordenadas de referencia sin acumular ruido estocástico de fondo.
+    Si `lens_config` está activo, rectifica cada fotograma fuente para igualar `c.bbox` y `base_image`.
     """
     out_img = base_image.copy().astype(np.float32)
     h_out, w_out = out_img.shape[:2]
@@ -1320,13 +1345,14 @@ def compose_meteor_shower_image(
     if total == 0:
         return out_img
 
+    last_loaded: Optional[Tuple[str, np.ndarray]] = None
     for idx, c in enumerate(active):
         if progress_callback:
             progress_callback(int((idx / total) * 100), f"Fundiendo meteoro {idx + 1}/{total}...")
 
         try:
             # Cargar fotograma de origen del meteoro
-            src_img = load_image_as_float32(c.filepath)
+            src_img, last_loaded = _load_meteor_source_frame(c.filepath, lens_config, last_loaded)
             h_src, w_src = src_img.shape[:2]
 
             pad = max(24, int(round(c.thickness_px * 2.0)) + feather_px)
@@ -1519,7 +1545,8 @@ def export_meteor_layered_psd(
     candidates: List[MeteorCandidate],
     homographies_map: Dict[int, Optional[np.ndarray]],
     include_sporadics: bool = False,
-    boost_flux: float = 1.0
+    boost_flux: float = 1.0,
+    lens_config: Optional[Dict[str, Any]] = None,
 ) -> bool:
     """
     Exporta la composición en un archivo PSD de 16 bits donde cada
@@ -1547,9 +1574,10 @@ def export_meteor_layered_psd(
         if not active:
             active = [c for c in candidates if c.is_meteor]
 
+        last_loaded: Optional[Tuple[str, np.ndarray]] = None
         for idx, c in enumerate(active):
             try:
-                src_img = load_image_as_float32(c.filepath)
+                src_img, last_loaded = _load_meteor_source_frame(c.filepath, lens_config, last_loaded)
                 h_src, w_src = src_img.shape[:2]
                 pad = max(24, int(round(c.thickness_px * 2.0)))
                 x1, y1, x2, y2 = c.bbox

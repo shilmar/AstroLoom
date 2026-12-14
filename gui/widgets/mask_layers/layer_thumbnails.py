@@ -187,7 +187,8 @@ def get_layer_thumbnail_pixmap(
 
     cache_key = (
         thumb_mode, tw, th, layer.enabled, layer.inverted,
-        getattr(layer, 'refine_edges', False), getattr(layer, 'refine_strength', 0.0)
+        getattr(layer, 'refine_edges', False), getattr(layer, 'refine_strength', 0.0),
+        getattr(layer, 'brush_mask_version', 0), bool(getattr(layer, 'has_brush_mask', False)),
     )
     if cache_key in cache:
         return cache[cache_key]
@@ -362,7 +363,8 @@ def get_raster_mask_thumbnail_pixmap(
 
     tiled = getattr(layer, "brush_tiled", None)
     has_mask = tiled is not None or layer.brush_mask is not None
-    cache_key = (thumb_mode, tw, th, getattr(layer, "brush_mask_version", 0), has_mask, layer.inverted, layer.enabled)
+    invert_mask = (layer.layer_kind == LAYER_KIND_IMAGE) and layer.inverted
+    cache_key = (thumb_mode, tw, th, getattr(layer, "brush_mask_version", 0), has_mask, invert_mask, layer.enabled)
     if cache_key in cache:
         return cache[cache_key]
 
@@ -374,7 +376,7 @@ def get_raster_mask_thumbnail_pixmap(
                 m = tiled.extract_region(0, 0, mh, mw, max(th * 2, 96), max(tw * 2, 96))
             else:
                 m = layer.brush_mask
-            m_eval = 1.0 - m if layer.inverted else m
+            m_eval = 1.0 - m if invert_mask else m
             if m_eval.ndim == 3:
                 m_eval = m_eval[..., 0]
             small = cv2.resize(m_eval, (tw, th), interpolation=cv2.INTER_AREA)

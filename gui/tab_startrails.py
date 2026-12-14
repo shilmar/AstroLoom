@@ -327,8 +327,86 @@ class StartrailsTab(QWidget):
         self.grp_lens.content_layout.addWidget(self.lens_widget)
         left_layout.addWidget(self.grp_lens)
 
-        # 2. GRUPO: ALGORITMO DE TRAZAS (CIELO)
-        grp_modes = CollapsibleSection("2. Algoritmo de Trazas (Cielo)", icon_name="sliders")
+        # 2. GRUPO: FUSIÓN DE SUELO LIMPIO (SEPARACIÓN CIELO / SUELO)
+        grp_ground = CollapsibleSection("2. Fusión de Suelo Limpio (Separación Cielo / Suelo)", icon_name="mountain")
+        ground_layout = grp_ground.content_layout
+        ground_layout.setContentsMargins(10, 8, 10, 10)
+        ground_layout.setSpacing(8)
+
+        self.chk_clean_ground = QCheckBox("Activar Suelo Limpio (Eliminación de Ruido)")
+        self.chk_clean_ground.setStyleSheet(f"font-weight: bold; color: {TEXT_PRIMARY};")
+        self.chk_clean_ground.toggled.connect(self._on_clean_ground_toggled)
+        ground_layout.addWidget(self.chk_clean_ground)
+
+        self.container_ground = QWidget()
+        gnd_sub_layout = QVBoxLayout(self.container_ground)
+        gnd_sub_layout.setContentsMargins(12, 4, 4, 4)
+        gnd_sub_layout.setSpacing(8)
+
+        row_gnd_mode = QHBoxLayout()
+        row_gnd_mode.addWidget(QLabel("Integración del Suelo:"))
+        self.combo_gnd_mode = QComboBox()
+        self.combo_gnd_mode.addItem("Promedio temporal (Ruido mínimo)", "average")
+        self.combo_gnd_mode.addItem("Toma de referencia única", "ref")
+        row_gnd_mode.addWidget(self.combo_gnd_mode)
+        gnd_sub_layout.addLayout(row_gnd_mode)
+
+        # Máscara de horizonte
+        self.btn_ai_mask = QPushButton("Auto-Detectar Suelo (IA)")
+        self.btn_ai_mask.setIcon(get_icon("sparkles", size=15, color=ACCENT_COBALT))
+        self.btn_ai_mask.setCursor(Qt.PointingHandCursor)
+        self.btn_ai_mask.setStyleSheet(STYLE_SPECIAL_ACTION_BTN)
+        self.btn_ai_mask.setToolTip("Segmenta automáticamente el horizonte con IA ligera U²-Net y Guided Filter sobre la toma de referencia")
+        self.btn_ai_mask.clicked.connect(self._on_ai_mask_clicked)
+        gnd_sub_layout.addWidget(self.btn_ai_mask)
+
+        row_mask_btns = QHBoxLayout()
+        self.btn_load_mask = QPushButton("Cargar...")
+        self.btn_load_mask.setIcon(get_icon("folder", size=13, color=TEXT_SECONDARY))
+        self.btn_load_mask.setStyleSheet(STYLE_SECONDARY_BTN)
+        self.btn_load_mask.setToolTip("Carga un archivo PNG, TIFF o FITS con la máscara de cielo/suelo")
+        self.btn_load_mask.clicked.connect(self._on_load_mask_clicked)
+
+        self.btn_import_stacker_mask = QPushButton("Del Apilador")
+        self.btn_import_stacker_mask.setIcon(get_icon("brush", size=13, color=TEXT_SECONDARY))
+        self.btn_import_stacker_mask.setStyleSheet(STYLE_SECONDARY_BTN)
+        self.btn_import_stacker_mask.setToolTip("Importa con un solo clic la máscara de horizonte calculada en la Pestaña 1")
+        self.btn_import_stacker_mask.clicked.connect(self._on_import_stacker_mask_clicked)
+
+        row_mask_btns.addWidget(self.btn_load_mask)
+        row_mask_btns.addWidget(self.btn_import_stacker_mask)
+        gnd_sub_layout.addLayout(row_mask_btns)
+
+        self.lbl_mask_status = QLabel("Sin máscara de horizonte asignada")
+        self.lbl_mask_status.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
+        gnd_sub_layout.addWidget(self.lbl_mask_status)
+
+        # Suavizado de bordes (Feathering)
+        self.slider_feather = PrecisionSliderRow(
+            label="Suavizado de Borde:",
+            min_val=0,
+            max_val=30,
+            default_val=5,
+            step=1,
+            unit=" px"
+        )
+        self.lbl_feather_val = QLabel("5 px")
+        self.lbl_feather_val.setVisible(False)
+        self.slider_feather.valueChanged.connect(lambda v: self.lbl_feather_val.setText(f"{v} px"))
+        gnd_sub_layout.addWidget(self.slider_feather)
+
+        self.chk_show_mask = QCheckBox("Superponer máscara en el visor")
+        self.chk_show_mask.setChecked(False)
+        self.chk_show_mask.toggled.connect(self._on_show_mask_toggled)
+        gnd_sub_layout.addWidget(self.chk_show_mask)
+
+        ground_layout.addWidget(self.container_ground)
+        self.container_ground.setEnabled(False)
+
+        left_layout.addWidget(grp_ground)
+
+        # 3. GRUPO: ALGORITMO DE TRAZAS (CIELO)
+        grp_modes = CollapsibleSection("3. Algoritmo de Trazas (Cielo)", icon_name="sliders")
         modes_layout = grp_modes.content_layout
         modes_layout.setContentsMargins(10, 8, 10, 10)
         modes_layout.setSpacing(8)
@@ -543,84 +621,6 @@ class StartrailsTab(QWidget):
         modes_layout.addWidget(self.container_star_color)
 
         left_layout.addWidget(grp_modes)
-
-        # 3. GRUPO: FUSIÓN DE SUELO LIMPIO (ANTI-RUIDO)
-        grp_ground = CollapsibleSection("3. Fusión de Suelo Limpio (Separación Cielo / Suelo)", icon_name="mountain")
-        ground_layout = grp_ground.content_layout
-        ground_layout.setContentsMargins(10, 8, 10, 10)
-        ground_layout.setSpacing(8)
-
-        self.chk_clean_ground = QCheckBox("Activar Suelo Limpio (Eliminación de Ruido)")
-        self.chk_clean_ground.setStyleSheet(f"font-weight: bold; color: {TEXT_PRIMARY};")
-        self.chk_clean_ground.toggled.connect(self._on_clean_ground_toggled)
-        ground_layout.addWidget(self.chk_clean_ground)
-
-        self.container_ground = QWidget()
-        gnd_sub_layout = QVBoxLayout(self.container_ground)
-        gnd_sub_layout.setContentsMargins(12, 4, 4, 4)
-        gnd_sub_layout.setSpacing(8)
-
-        row_gnd_mode = QHBoxLayout()
-        row_gnd_mode.addWidget(QLabel("Integración del Suelo:"))
-        self.combo_gnd_mode = QComboBox()
-        self.combo_gnd_mode.addItem("Promedio temporal (Ruido mínimo)", "average")
-        self.combo_gnd_mode.addItem("Toma de referencia única", "ref")
-        row_gnd_mode.addWidget(self.combo_gnd_mode)
-        gnd_sub_layout.addLayout(row_gnd_mode)
-
-        # Máscara de horizonte
-        self.btn_ai_mask = QPushButton("Auto-Detectar Suelo (IA)")
-        self.btn_ai_mask.setIcon(get_icon("sparkles", size=15, color=ACCENT_COBALT))
-        self.btn_ai_mask.setCursor(Qt.PointingHandCursor)
-        self.btn_ai_mask.setStyleSheet(STYLE_SPECIAL_ACTION_BTN)
-        self.btn_ai_mask.setToolTip("Segmenta automáticamente el horizonte con IA ligera U²-Net y Guided Filter sobre la toma de referencia")
-        self.btn_ai_mask.clicked.connect(self._on_ai_mask_clicked)
-        gnd_sub_layout.addWidget(self.btn_ai_mask)
-
-        row_mask_btns = QHBoxLayout()
-        self.btn_load_mask = QPushButton("Cargar...")
-        self.btn_load_mask.setIcon(get_icon("folder", size=13, color=TEXT_SECONDARY))
-        self.btn_load_mask.setStyleSheet(STYLE_SECONDARY_BTN)
-        self.btn_load_mask.setToolTip("Carga un archivo PNG, TIFF o FITS con la máscara de cielo/suelo")
-        self.btn_load_mask.clicked.connect(self._on_load_mask_clicked)
-
-        self.btn_import_stacker_mask = QPushButton("Del Apilador")
-        self.btn_import_stacker_mask.setIcon(get_icon("brush", size=13, color=TEXT_SECONDARY))
-        self.btn_import_stacker_mask.setStyleSheet(STYLE_SECONDARY_BTN)
-        self.btn_import_stacker_mask.setToolTip("Importa con un solo clic la máscara de horizonte calculada en la Pestaña 1")
-        self.btn_import_stacker_mask.clicked.connect(self._on_import_stacker_mask_clicked)
-
-        row_mask_btns.addWidget(self.btn_load_mask)
-        row_mask_btns.addWidget(self.btn_import_stacker_mask)
-        gnd_sub_layout.addLayout(row_mask_btns)
-
-        self.lbl_mask_status = QLabel("Sin máscara de horizonte asignada")
-        self.lbl_mask_status.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
-        gnd_sub_layout.addWidget(self.lbl_mask_status)
-
-        # Suavizado de bordes (Feathering)
-        self.slider_feather = PrecisionSliderRow(
-            label="Suavizado de Borde:",
-            min_val=0,
-            max_val=30,
-            default_val=5,
-            step=1,
-            unit=" px"
-        )
-        self.lbl_feather_val = QLabel("5 px")
-        self.lbl_feather_val.setVisible(False)
-        self.slider_feather.valueChanged.connect(lambda v: self.lbl_feather_val.setText(f"{v} px"))
-        gnd_sub_layout.addWidget(self.slider_feather)
-
-        self.chk_show_mask = QCheckBox("Superponer máscara en el visor")
-        self.chk_show_mask.setChecked(False)
-        self.chk_show_mask.toggled.connect(self._on_show_mask_toggled)
-        gnd_sub_layout.addWidget(self.chk_show_mask)
-
-        ground_layout.addWidget(self.container_ground)
-        self.container_ground.setEnabled(False)
-
-        left_layout.addWidget(grp_ground)
 
         # 4. GRUPO: VÍDEO TIME-LAPSE
         grp_timelapse = CollapsibleSection("4. Vídeo Time-Lapse de la Circumpolar (Opcional)", icon_name="video")
