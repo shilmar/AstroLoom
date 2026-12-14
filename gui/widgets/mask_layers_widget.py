@@ -74,7 +74,10 @@ class MaskLayersWidget(QWidget):
     ground_denoise_changed = Signal(int)         # (val 0 a 100) sincronizar slider de ruido de suelo
     ground_antihalo_changed = Signal(int)        # (val 0 a 100) fuerza anti-halo en la frontera
     ground_edge_shift_changed = Signal(int)      # (val -15 a 15) desplazamiento de borde en px
+    ground_feather_changed = Signal(int)         # (val 0 a 20) suavizado guiado de frontera en px
+    ground_inspect_horizon_requested = Signal()  # centrar zoom 1:1 en la transición de horizonte
     ground_ai_denoise_requested = Signal()       # Solicitud de alternar o calcular Denoise IA para Suelo
+    ground_ai_denoise_recalc_requested = Signal() # Fuerza recálculo de NAFNet para Suelo
     ground_reset_requested = Signal()            # reset tono suelo
     ground_slider_released = Signal()            # commit de deshacer tras soltar deslizador de suelo
     action_committed = Signal()                  # commit de deshacer consolidado para historial
@@ -98,6 +101,7 @@ class MaskLayersWidget(QWidget):
     starless_denoise_color_changed = Signal(int) # (val 0 a 100)
     starless_denoise_mask_changed = Signal(int)  # (val 0 a 100)
     starless_ai_denoise_requested = Signal()
+    starless_ai_denoise_recalc_requested = Signal()
     starless_orton_strength_changed = Signal(int)   # (val 0 a 100)
     starless_orton_radius_changed = Signal(int)     # (val 10 a 150)
     starless_orton_threshold_changed = Signal(int)  # (val 0 a 50)
@@ -200,6 +204,10 @@ class MaskLayersWidget(QWidget):
         """Asigna el valor del deslizador de desplazamiento de borde de suelo."""
         self.grp_gnd_special.slider_gnd_special_edge_shift.setValue(val)
 
+    def set_ground_feather_value(self, val: int) -> None:
+        """Asigna el valor del deslizador de suavizado guiado de frontera."""
+        self.grp_gnd_special.slider_gnd_special_feather.setValue(val)
+
     def set_starless_denoise_value(self, val: int) -> None:
         """Asigna el valor del deslizador de reducción de ruido de fondo nebular."""
         self.grp_starless_special.slider_sl_denoise.setValue(val)
@@ -228,6 +236,10 @@ class MaskLayersWidget(QWidget):
     @property
     def slider_gnd_special_edge_shift(self):
         return self.grp_gnd_special.slider_gnd_special_edge_shift
+
+    @property
+    def slider_gnd_special_feather(self):
+        return self.grp_gnd_special.slider_gnd_special_feather
 
     @property
     def slider_sl_denoise(self):
@@ -709,7 +721,10 @@ class MaskLayersWidget(QWidget):
         self.grp_gnd_special.ground_denoise_changed.connect(self.ground_denoise_changed)
         self.grp_gnd_special.ground_antihalo_changed.connect(self.ground_antihalo_changed)
         self.grp_gnd_special.ground_edge_shift_changed.connect(self.ground_edge_shift_changed)
+        self.grp_gnd_special.ground_feather_changed.connect(self.ground_feather_changed)
+        self.grp_gnd_special.ground_inspect_horizon_requested.connect(self.ground_inspect_horizon_requested)
         self.grp_gnd_special.ground_ai_denoise_requested.connect(self.ground_ai_denoise_requested)
+        self.grp_gnd_special.ground_ai_denoise_recalc_requested.connect(self.ground_ai_denoise_recalc_requested)
         self.grp_gnd_special.ground_reset_requested.connect(self.ground_reset_requested)
         self.grp_gnd_special.slider_released.connect(self.ground_slider_released)
         props_layout.addWidget(self.grp_gnd_special)
@@ -737,6 +752,7 @@ class MaskLayersWidget(QWidget):
         self.grp_starless_special.starless_denoise_color_changed.connect(self.starless_denoise_color_changed)
         self.grp_starless_special.starless_denoise_mask_changed.connect(self.starless_denoise_mask_changed)
         self.grp_starless_special.starless_ai_denoise_requested.connect(self.starless_ai_denoise_requested)
+        self.grp_starless_special.starless_ai_denoise_recalc_requested.connect(self.starless_ai_denoise_recalc_requested)
         self.grp_starless_special.starless_orton_strength_changed.connect(self.starless_orton_strength_changed)
         self.grp_starless_special.starless_orton_radius_changed.connect(self.starless_orton_radius_changed)
         self.grp_starless_special.starless_orton_threshold_changed.connect(self.starless_orton_threshold_changed)

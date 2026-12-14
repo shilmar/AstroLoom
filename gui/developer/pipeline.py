@@ -144,9 +144,18 @@ def apply_developer_pipeline(
         if precomputed_mask.shape[:2] != (th, tw):
             precomputed_mask = cv2.resize(precomputed_mask, (tw, th), interpolation=cv2.INTER_LINEAR)
     edge_shift = getattr(state, "gnd_edge_shift_val", 0)
-    if edge_shift != 0 and precomputed_mask is not None:
-        from core.masking import shift_mask_edge
-        precomputed_mask = shift_mask_edge(precomputed_mask, edge_shift)
+    feather_px = getattr(state, "gnd_feather_val", 0)
+    if (edge_shift != 0 or feather_px > 0) and precomputed_mask is not None:
+        from core.masking import prepare_horizon_mask
+        from gui.developer.pipeline_stages import compute_scale_vs_1_1
+        mask_scale = compute_scale_vs_1_1(tw, full_shape, crop_rect)
+        precomputed_mask = prepare_horizon_mask(
+            precomputed_mask,
+            guide_rgb=target_img,
+            edge_shift=edge_shift,
+            feather_px=feather_px,
+            scale=mask_scale,
+        )
     if image_starless is not None and image_starless.shape[:2] != (th, tw):
         image_starless = cv2.resize(image_starless, (tw, th), interpolation=cv2.INTER_AREA)
     if image_stars is not None and image_stars.shape[:2] != (th, tw):

@@ -212,6 +212,16 @@ def apply_texture_clarity(
     midtones_mask = 4.0 * luma * (1.0 - luma)
     midtones_mask = np.clip(midtones_mask, 0.0, 1.0)
 
+    if sky_mask is not None and scope in ("ground", "sky"):
+        from core.masking import pad_outside_mask
+        sm = sky_mask[..., 0] if sky_mask.ndim == 3 else sky_mask
+        if sm.shape[:2] != (h, w):
+            sm = cv2.resize(sm, (w, h), interpolation=cv2.INTER_LINEAR)
+        active_m = (1.0 - np.clip(sm, 0.0, 1.0)) if scope == "ground" else np.clip(sm, 0.0, 1.0)
+        luma = pad_outside_mask(luma, active_m)
+        luma_smooth = astroloom_rs.self_guided_filter_rs(luma, radius=r_gf, eps=0.0144)
+        texture = luma - luma_smooth
+
     # Ponderación por scope y sky_mask si procede
     if scope == "ground" and sky_mask is not None:
         sm = sky_mask[..., 0] if sky_mask.ndim == 3 else sky_mask
@@ -253,13 +263,18 @@ def apply_guided_log_clarity_texture(
         return image
 
     h, w = image.shape[:2]
-    img_c = np.ascontiguousarray(image[..., :3], dtype=np.float32)
+    orig_c = np.ascontiguousarray(image[..., :3], dtype=np.float32)
+    img_c = orig_c
     mask_c: Optional[np.ndarray] = None
+    active_m: Optional[np.ndarray] = None
     if scope != "global" and sky_mask is not None:
+        from core.masking import pad_outside_mask
         sm = sky_mask[..., 0] if sky_mask.ndim == 3 else sky_mask
         if sm.shape[:2] != (h, w):
             sm = cv2.resize(sm.astype(np.float32, copy=False), (w, h), interpolation=cv2.INTER_LINEAR)
         mask_c = np.ascontiguousarray(np.clip(sm, 0.0, 1.0), dtype=np.float32)
+        active_m = (1.0 - mask_c) if scope == "ground" else mask_c
+        img_c = np.ascontiguousarray(pad_outside_mask(orig_c, active_m), dtype=np.float32)
 
     out = astroloom_rs.apply_guided_log_clarity_texture_rs(
         img_c,
@@ -269,4 +284,10 @@ def apply_guided_log_clarity_texture(
         str(scope or "global"),
         float(fit_scale),
     )
+    if active_m is not None:
+        # Restaurar los píxeles originales donde pad_outside_mask reemplazó la zona inactiva (<= 0.05)
+        inv = active_m <= 0.05
+        if np.any(inv):
+            out = np.array(out, dtype=np.float32, copy=True)
+            out[inv] = np.clip(orig_c[inv] + (out[inv] - img_c[inv]), 0.0, 1.0)
     return np.ascontiguousarray(out, dtype=np.float32)

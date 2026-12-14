@@ -280,7 +280,8 @@ def _run_single_scale_tiled(
     total_tiles_all: int = 0,
     progress_callback: Optional[Callable[[int, int], None]] = None,
     cancel_check: Optional[Callable[[], bool]] = None,
-    model_path: Optional[str] = None
+    model_path: Optional[str] = None,
+    active_mask: Optional[np.ndarray] = None,
 ) -> np.ndarray:
     """
     Ejecuta una pasada completa de inferencia NAFNet tesela por tesela con ventana Hann 2D.
@@ -294,6 +295,13 @@ def _run_single_scale_tiled(
         padded_img = cv2.copyMakeBorder(img_rgb, 0, pad_h, 0, pad_w, cv2.BORDER_REFLECT)
     else:
         padded_img = img_rgb
+
+    padded_mask = None
+    if active_mask is not None:
+        m2 = active_mask[..., 0] if active_mask.ndim == 3 else active_mask
+        if m2.shape[:2] != (orig_h, orig_w):
+            m2 = cv2.resize(m2.astype(np.float32, copy=False), (orig_w, orig_h), interpolation=cv2.INTER_LINEAR)
+        padded_mask = cv2.copyMakeBorder(m2, 0, pad_h, 0, pad_w, cv2.BORDER_REFLECT) if (pad_h > 0 or pad_w > 0) else m2
 
     h_pad, w_pad = padded_img.shape[:2]
     y_coords = _get_tile_coords(h_pad, tile_size, overlap)
@@ -311,7 +319,23 @@ def _run_single_scale_tiled(
 
     from concurrent.futures import ThreadPoolExecutor
 
-    coords_list = [(y, x) for y in y_coords for x in x_coords]
+    all_coords = [(y, x) for y in y_coords for x in x_coords]
+    coords_list: List[Tuple[int, int]] = []
+    skipped_tiles = 0
+    for by, bx in all_coords:
+        if padded_mask is not None and float(np.max(padded_mask[by:by + tile_size, bx:bx + tile_size])) <= 1e-4:
+            passthru_tile = np.ascontiguousarray(padded_img[by:by + tile_size, bx:bx + tile_size], dtype=np.float32)
+            if HAS_RUST_AI and hasattr(astroloom_rs, 'accumulate_tile_hann_inplace_rs'):
+                astroloom_rs.accumulate_tile_hann_inplace_rs(
+                    accumulator_img, accumulator_weights, passthru_tile, hann_win, by, bx
+                )
+            else:
+                w2 = hann_win[..., np.newaxis]
+                accumulator_img[by:by + tile_size, bx:bx + tile_size] += passthru_tile * w2
+                accumulator_weights[by:by + tile_size, bx:bx + tile_size] += w2
+            skipped_tiles += 1
+        else:
+            coords_list.append((by, bx))
     try:
         in_shape = session.get_inputs()[0].shape
         supports_batch = bool(in_shape) and (in_shape[0] is None or isinstance(in_shape[0], str) or in_shape[0] == -1)
@@ -331,7 +355,9 @@ def _run_single_scale_tiled(
                 bx,
             )
 
-    current_tile = 0
+    current_tile = skipped_tiles
+    if progress_callback and total_tiles_all > 0 and skipped_tiles > 0:
+        progress_callback(progress_offset + current_tile, total_tiles_all)
     idx = 0
     pending_acc = None
     with ThreadPoolExecutor(max_workers=1) as acc_exec:
@@ -421,6 +447,7 @@ def run_nafnet_tiled_inference(
     auto_mtf: bool = True,
     detail_recovery: float = 0.0,
     sky_mask: Optional[np.ndarray] = None,
+    ground_floor_strength: float = 0.45,
     progress_callback: Optional[Callable[[int, int], None]] = None,
     cancel_check: Optional[Callable[[], bool]] = None
 ) -> np.ndarray:
@@ -469,13 +496,24 @@ def run_nafnet_tiled_inference(
 
     orig_h, orig_w = base.shape[:2]
 
+    sm_norm: Optional[np.ndarray] = None
+    if sky_mask is not None:
+        sm = sky_mask[..., 0] if sky_mask.ndim == 3 else sky_mask
+        if sm.shape[:2] != (orig_h, orig_w):
+            sm = cv2.resize(sm.astype(np.float32, copy=False), (orig_w, orig_h), interpolation=cv2.INTER_LINEAR)
+        sm_norm = np.clip(sm, 0.0, 1.0).astype(np.float32)
+
+    gf = float(np.clip(ground_floor_strength, 0.0, 1.0))
+    active_tile_mask = sm_norm if (sm_norm is not None and gf <= 1e-4) else None
+
     # Pre-estirado MTF global reversible si los datos son lineales o sub-estirados
     s_bp = 0.0
     m_param = 0.5
     is_mtf_applied = False
 
     if auto_mtf:
-        med, mad, sigma_hat = _compute_image_stats(base)
+        stats_src = base[sm_norm > 0.5] if (sm_norm is not None and np.sum(sm_norm > 0.5) > 256) else base
+        med, mad, sigma_hat = _compute_image_stats(stats_src)
         if med < 0.15:
             s_bp = max(0.0, float(med - 2.8 * sigma_hat))
             s_bp = min(s_bp, max(0.0, med - 1e-4))
@@ -524,7 +562,8 @@ def run_nafnet_tiled_inference(
         tile_size=tile_size, overlap=overlap,
         progress_offset=0, total_tiles_all=total_tiles_all,
         progress_callback=progress_callback, cancel_check=cancel_check,
-        model_path=path
+        model_path=path,
+        active_mask=active_tile_mask,
     )
 
     # Pasada 2: Escala media (0.5x) para croma desacoplado
@@ -534,12 +573,18 @@ def run_nafnet_tiled_inference(
         input_name = session.get_inputs()[0].name
         output_name = session.get_outputs()[0].name
         small_in = cv2.resize(base_stretched, (w_half, h_half), interpolation=cv2.INTER_AREA)
+        small_mask = (
+            cv2.resize(active_tile_mask, (w_half, h_half), interpolation=cv2.INTER_AREA)
+            if active_tile_mask is not None
+            else None
+        )
         out_05x_small = _run_single_scale_tiled(
             small_in, session, input_name, output_name,
             tile_size=tile_size, overlap=overlap,
             progress_offset=tiles_1x, total_tiles_all=total_tiles_all,
             progress_callback=progress_callback, cancel_check=cancel_check,
-            model_path=path
+            model_path=path,
+            active_mask=small_mask,
         )
         out_05x = cv2.resize(out_05x_small, (orig_w, orig_h), interpolation=cv2.INTER_LINEAR)
 
@@ -562,14 +607,9 @@ def run_nafnet_tiled_inference(
     residual = base_stretched - clean_stretched
     eff_strength = float(strength)
 
-    if sky_mask is not None:
-        sm = sky_mask
-        if sm.shape[:2] != (orig_h, orig_w):
-            sm = cv2.resize(sm, (orig_w, orig_h), interpolation=cv2.INTER_LINEAR)
-        if sm.ndim == 2:
-            sm = sm[..., np.newaxis]
-        sm = np.clip(sm, 0.0, 1.0).astype(np.float32)
-        eff_strength = eff_strength * (0.45 + 0.55 * sm)
+    if sm_norm is not None:
+        sm_3d = sm_norm[..., np.newaxis]
+        eff_strength = eff_strength * (gf + (1.0 - gf) * sm_3d)
 
     blended_stretched = np.clip(base_stretched - eff_strength * residual, 0.0, 1.0).astype(np.float32)
 
@@ -582,6 +622,8 @@ def run_nafnet_tiled_inference(
         _, _, sigma_y = _compute_image_stats(y_orig)
         hf_mask = (np.abs(d_hf) > (2.5 * sigma_y)).astype(np.float32)
         d_hf_protected = d_hf * hf_mask * float(detail_recovery)
+        if sm_norm is not None and gf <= 1e-4:
+            d_hf_protected = d_hf_protected * sm_norm
 
         ycrcb_blended = cv2.cvtColor(blended_stretched, cv2.COLOR_RGB2YCrCb)
         ycrcb_blended[..., 0] = np.clip(ycrcb_blended[..., 0] + d_hf_protected, 0.0, 1.0)
@@ -593,5 +635,8 @@ def run_nafnet_tiled_inference(
         clean_out = np.clip(inv_mtf * (1.0 - s_bp) + s_bp, 0.0, 1.0).astype(np.float32)
     else:
         clean_out = blended_stretched
+
+    if sm_norm is not None and gf <= 1e-4:
+        clean_out = np.where(sm_norm[..., np.newaxis] <= 1e-4, base, clean_out)
 
     return clean_out

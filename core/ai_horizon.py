@@ -312,11 +312,27 @@ def _recover_fine_foliage(
         local_sky = np.full((h, w), sky_val, dtype=np.float32)
 
     gnd_val = float(np.median(gray_guide[bin_gnd > 0]))
-    contrast = np.maximum(0.0, local_sky - gnd_val)
+    if h >= 64 and w >= 64:
+        bin_gnd_s = cv2.resize(bin_gnd.astype(np.float32), (sw, sh), interpolation=cv2.INTER_AREA)
+        pure_gnd_s = (bin_gnd_s > 0.85).astype(np.float32)
+        if not np.any(pure_gnd_s):
+            pure_gnd_s = (bin_gnd_s > 0.5).astype(np.float32)
+        if np.any(pure_gnd_s):
+            sig_g = max(8.0, min(sh, sw) * 0.05)
+            num_g = cv2.GaussianBlur(g_small * pure_gnd_s, (0, 0), sigmaX=sig_g, sigmaY=sig_g)
+            den_g = cv2.GaussianBlur(pure_gnd_s, (0, 0), sigmaX=sig_g, sigmaY=sig_g)
+            local_gnd_s = np.where(den_g > 1e-3, num_g / np.maximum(den_g, 1e-3), gnd_val)
+            local_gnd = cv2.resize(local_gnd_s, (w, h), interpolation=cv2.INTER_LINEAR)
+        else:
+            local_gnd = np.full((h, w), gnd_val, dtype=np.float32)
+    else:
+        local_gnd = np.full((h, w), gnd_val, dtype=np.float32)
+
+    contrast = np.maximum(0.0, local_sky - local_gnd)
     out_mask = mask
 
     # 1. Recuperar ramas finas oscuras conectadas al suelo sólido (cielo -> suelo)
-    foliage_thresh = gnd_val + contrast * 0.72
+    foliage_thresh = local_gnd + contrast * 0.72
     cand = fringe & (contrast > 0.01) & (gray_guide <= foliage_thresh)
     if np.any(cand):
         conn_src = cv2.morphologyEx(
@@ -331,14 +347,16 @@ def _recover_fine_foliage(
         is_branch = lut[labels] & cand
 
         if np.any(is_branch):
-            branch_f32 = is_branch.astype(np.float32)
+            branch_alpha = np.clip((local_sky - gray_guide) / np.maximum(contrast, 1e-4), 0.0, 1.0)
+            core_branch = gray_guide <= (local_gnd + contrast * 0.35)
+            branch_f32 = np.where(is_branch, np.where(core_branch, 1.0, branch_alpha), 0.0).astype(np.float32)
             branch_soft = cv2.GaussianBlur(branch_f32, (3, 3), sigmaX=0.8)
-            # Mantener núcleo opaco de rama fina (0.0) con antialiasing suave de 1 px hacia fuera
+            # Mantener núcleo opaco de rama fina (0.0) con antialiasing suave hacia fuera
             branch_cover = np.maximum(branch_f32, branch_soft)
             out_mask = np.clip(np.minimum(out_mask, 1.0 - branch_cover), 0.0, 1.0).astype(np.float32)
 
     # 2. Abrir bolsones/valles de cielo atrapados en el borde del suelo (suelo -> cielo)
-    # Solo se aceptan píxeles 4-conexos al cielo abierto (mask > 0.85) con brillo de cielo local,
+    # Solo se aceptan píxeles 8-conexos al cielo abierto (mask > 0.85) con brillo de cielo local,
     # evitando perforar rocas o terreno iluminado aislado.
     sky_open = (out_mask > 0.85).astype(np.uint8)
     if np.any(sky_open) and not np.all(sky_open):
@@ -350,18 +368,20 @@ def _recover_fine_foliage(
             & (dist_to_sky <= reach_in)
             & (out_mask < 0.85)
             & (contrast > 0.01)
-            & (gray_sm >= gnd_val + contrast * 0.78)
+            & (gray_sm >= local_gnd + contrast * 0.72)
         )
         if np.any(sky_cand):
             n_lbl_s, labels_s = cv2.connectedComponents(
-                ((sky_open > 0) | sky_cand).astype(np.uint8), connectivity=4
+                ((sky_open > 0) | sky_cand).astype(np.uint8), connectivity=8
             )
             sky_labels = np.unique(labels_s[sky_open > 0])
             lut_s = np.zeros(n_lbl_s, dtype=bool)
             lut_s[sky_labels[sky_labels > 0]] = True
             is_sky_pocket = lut_s[labels_s] & sky_cand
             if np.any(is_sky_pocket):
-                pocket_f32 = is_sky_pocket.astype(np.float32)
+                pocket_alpha = np.clip((gray_sm - local_gnd) / np.maximum(contrast, 1e-4), 0.0, 1.0)
+                core_sky = gray_sm >= (local_gnd + contrast * 0.88)
+                pocket_f32 = np.where(is_sky_pocket, np.where(core_sky, 1.0, pocket_alpha), 0.0).astype(np.float32)
                 pocket_soft = cv2.GaussianBlur(pocket_f32, (3, 3), sigmaX=0.8)
                 pocket_cover = np.maximum(pocket_f32, pocket_soft)
                 out_mask = np.clip(np.maximum(out_mask, pocket_cover), 0.0, 1.0).astype(np.float32)

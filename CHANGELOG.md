@@ -16,7 +16,12 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/
   - Añadidos botones dedicados en `9. Configuración` para **Descargar StarNet v2** automáticamente y **Preparar modo offline (Descargar pendientes)** (modelos ONNX, catálogos estelares y base Lensfun).
 * **Comprobador Discreto de Actualizaciones (`core/update_checker.py`, `gui/main_window.py`, `core/config_manager.py`):**
   - Consulta en segundo plano tras el arranque a GitHub Releases (respetando `download_proxy`, caché de 24 h `last_update_check_ts`, `check_updates_on_startup` y fallo silencioso sin red), mostrando una píldora discreta junto a `lbl_engine_badge` que abre la página de descarga en el navegador.
-* **Pruebas Unitarias y Contratos de Empaquetado (`tests/test_portable_and_i18n.py`, `tests/test_ci_contracts.py`, `tests/test_horizon_anti_streak.py`):**
+* **Suavizado Guiado de Frontera e Inspección de Horizonte 1:1 (`gui/developer/panels/panel_ground_sky.py`, `gui/widgets/mask_layers/special_layers_panels.py`, `gui/tab_developer.py`, `core/masking.py`, `gui/developer/developer_state.py`):**
+  - Añadido deslizador **Suavizado Frontera** (`gnd_feather_val`, 0–20 px) sincronizado entre el panel de Paisaje/Suelo y la tarjeta de capa de Suelo para refinar la transición mediante `prepare_horizon_mask`.
+  - Añadido botón **Inspeccionar Borde 1:1** (`_inspect_horizon_border_1_1`) para centrar la vista 1:1 directamente sobre la transición del horizonte.
+  - Añadido botón dedicado `↻` (y soporte `Ctrl+Clic` en el botón principal NAFNet) para forzar el recálculo de la reducción de ruido IA en *Starless* o *Suelo* sin perder ni re-estirar la escena.
+* **Pruebas Unitarias y Contratos de Empaquetado (`tests/test_portable_and_i18n.py`, `tests/test_ci_contracts.py`, `tests/test_horizon_anti_streak.py`, `tests/test_horizon_integration.py`):**
+  - Cobertura de aislamiento cielo/suelo (`pad_outside_mask`), anti-halo bidireccional y croma acotada, recuperación de follaje fino bajo gradientes, omisión de teselas 100 % suelo en NAFNet, `gnd_feather_val`, recálculo NAFNet sin re-estirar y transiciones entre Zoom 1:1 / **Inspeccionar Borde 1:1** / Fit.
   - Cobertura de rutas portables, migración de ajustes/presets, cambio de idioma ES ↔ EN en vivo, proxy/StarNet, comprobador/píldora de actualizaciones, `opencv-python-headless`, filtro de plugins/traducciones Qt6 y roundtrips LZ4/TIFF con `imagecodecs` recortado.
   - Pruebas de recuperación conectada de follaje fino bajo gradientes de polución lumínica, rechazo Kappa-Sigma iterativo frente a oclusiones oscuras y supresión de motas aisladas en la fusión anti-ghosting.
 
@@ -34,6 +39,12 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/
   - Mantenidas visibles las acciones **`+ Máscara Suelo`** y **`+ Máscara Cielo`** en capas ráster y de estrellas aunque ya dispongan de máscara de capa, y habilitadas también en capas de **Pincel** para inicializar la máscara a partir del horizonte de la escena o detección IA.
 
 ### Corregido
+* **Integración y Aislamiento Cielo/Suelo en el Revelador (`core/masking.py`, `core/mask_layers/adjustments.py`, `core/sharpening.py`, `core/stretch.py`, `core/orton.py`, `core/ai_horizon.py`, `core/ai_denoise.py`, `astroloom_rs/src/spatial_filters/horizon.rs`, `gui/developer/`):**
+  - Aislados los filtros espaciales respecto a la frontera cielo/suelo mediante `pad_outside_mask` (con restauración exacta de los píxeles originales fuera de la máscara activa en `apply_guided_log_clarity_texture` y `apply_dehaze`, manteniendo la paridad GPU/CPU de `test_p1_05_gpu_cpu_usm_and_clarity_parity`), y enmascarado `st_stretched` tras `star_diffusion`.
+  - Mejorado `suppress_horizon_halos_rs` en Rust con supresión bidireccional (erosión interior, percentil $P_{75}$ en roca/suelo y mediana en cielo con validación de luminancia) y mezcla cromática guiada con pendiente acotada `[-0.75, 0.75]` y `eps = 0.01` para evitar amplificar ruido de color en follaje poroso.
+  - Reforzado `_recover_fine_foliage` con estimación local del nivel de suelo y recuperación 8-conexa de huecos de cielo entre ramas sin perforar roca iluminada.
+  - Pasado `sky_mask` al worker de NAFNet en *Starless* y fijado `ground_floor_strength=0.0`, preservando el suelo intacto y omitiendo teselas 100 % suelo.
+  - Corregido el estado de transición en Zoom `1:1` / **Inspeccionar Borde 1:1** (`on_canvas_zoom_toggled`, `center_on_image_point`, `set_zoom_100`, `restore_base_pixmap`) para no sobrescribir `_fit_view_pixmap` ni dejar `_zoom_crop_rect` / `_zoom_factor` residuales al re-centrar o volver a Vista Fit.
 * **Re-estirado Adaptativo RGB en Capa Starless (`gui/widgets/mask_layers/special_layers_panels.py`):**
   - Corregidos los nombres de clave devueltos por `StarlessSpecialPanel.get_autostretch_params()` (`target_bg`, `shadow_clip_sigma`, `saturation_boost`, `feather_radius`) para coincidir con `on_auto_stretch_starless_requested()`, evitando que los reajustes del usuario volvieran a los valores por defecto.
 * **Presets, Capas y Renderizado del Revelador (`core/developer_presets.py`, `core/display_transfer.py`, `core/dust.py`, `core/mask_layers.py`, `gui/canvas.py`, `gui/developer/render_engine.py`, `gui/dialog_presets.py`, `gui/widgets/mask_layers/`):**

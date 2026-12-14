@@ -30,7 +30,7 @@ SCOPE_DETAILS = "details"
 KEYS_EXCLUDED_FROM_PRESETS = {"bp_val", "mtf_val", "mask_layers", "dust_spots", "clarity_val"}
 
 PARAM_KEYS_TONE = {
-    "contrast_val", "gnd_ev_val", "gnd_sh_val", "gnd_bp_val", "gnd_antihalo_val", "gnd_edge_shift_val", "curves"
+    "contrast_val", "gnd_ev_val", "gnd_sh_val", "gnd_bp_val", "gnd_antihalo_val", "gnd_edge_shift_val", "gnd_feather_val", "curves"
 }
 
 PARAM_KEYS_COLOR = {
@@ -58,6 +58,7 @@ PARAM_BOUNDS: Dict[str, Tuple[int, int]] = {
     "gnd_bp_val": (-50, 100),
     "gnd_antihalo_val": (0, 100),
     "gnd_edge_shift_val": (-15, 15),
+    "gnd_feather_val": (0, 20),
     "stars_val": (0, 200),
     "contrast_starless_val": (-100, 100),
     "texture_clarity_val": (-200, 200),
@@ -107,6 +108,7 @@ DEFAULT_NEUTRAL_PARAMS: Dict[str, Any] = {
     "gnd_bp_val": 0,
     "gnd_antihalo_val": 0,
     "gnd_edge_shift_val": 0,
+    "gnd_feather_val": 0,
     "curves": None,
 }
 
@@ -124,7 +126,7 @@ def infer_preset_requirements(
     needs_starnet = False
 
     if isinstance(params, dict):
-        for k in ("gnd_ev_val", "gnd_sh_val", "gnd_bp_val", "gnd_antihalo_val", "gnd_edge_shift_val"):
+        for k in ("gnd_ev_val", "gnd_sh_val", "gnd_bp_val", "gnd_antihalo_val", "gnd_edge_shift_val", "gnd_feather_val"):
             if params.get(k, 0) != 0:
                 needs_sky = True
                 break

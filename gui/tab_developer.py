@@ -225,10 +225,9 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
         self.gnd_ev_val = 0.0        # -2.00 EV a +3.00 EV
         self.gnd_shadows_val = 0.0   # 0.0 a 1.0 (0% a 100%)
         self.gnd_bp_val = 0.0
-        self.gnd_antihalo_val = 0.0
-        self.gnd_edge_shift_val = 0        # -0.050 a +0.100
         self.gnd_antihalo_val = 0.0  # 0.0 a 1.0 (0% a 100%)
         self.gnd_edge_shift_val = 0  # -15 a +15 px
+        self.gnd_feather_val = 0     # 0 a 20 px
         
         self.star_intensity = 1.0    # 1.0 = 100%, 0.0 = Starless puro
         self.view_layer_mode = 0     # 0: Compuesta, 1: Solo Fondo, 2: Solo Estrellas
@@ -829,6 +828,7 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
         self.panel_starnet.jump_to_masks_requested.connect(lambda: self._jump_to_mask_layers(MASK_TYPE_IMAGE_STARLESS))
         self.panel_starnet.auto_stretch_starless_requested.connect(self.on_auto_stretch_starless_requested)
         self.panel_starnet.run_ai_denoise_requested.connect(self.on_run_ai_denoise_requested)
+        self.panel_starnet.recalc_ai_denoise_requested.connect(lambda: self.on_run_ai_denoise_requested(force_recalc=True))
         self.combo_layer.currentIndexChanged.connect(self.on_layer_mode_changed)
         self.slider_stars.valueChanged.connect(self.on_stars_slider_changed)
         self.slider_texture_clarity.valueChanged.connect(self.on_texture_clarity_changed)
@@ -923,7 +923,10 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
         self.mask_layers_widget.ground_denoise_changed.connect(self.on_gnd_denoise_changed)
         self.mask_layers_widget.ground_antihalo_changed.connect(self.on_gnd_antihalo_changed)
         self.mask_layers_widget.ground_edge_shift_changed.connect(self.on_gnd_edge_shift_changed)
+        self.mask_layers_widget.ground_feather_changed.connect(self.on_gnd_feather_changed)
+        self.mask_layers_widget.ground_inspect_horizon_requested.connect(self._inspect_horizon_border_1_1)
         self.mask_layers_widget.ground_ai_denoise_requested.connect(self.on_run_ground_ai_denoise_requested)
+        self.mask_layers_widget.ground_ai_denoise_recalc_requested.connect(lambda: self.on_run_ground_ai_denoise_requested(force_recalc=True))
         self.mask_layers_widget.raster_layer_import_requested.connect(self._on_import_raster_layer)
         self.mask_layers_widget.sky_annotations_requested.connect(self._on_generate_sky_annotations)
         self.mask_layers_widget.master_mask_updated.connect(self._on_master_mask_updated_from_raster)
@@ -939,6 +942,7 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
             self.panel_ground_sky.denoise_changed.connect(self.on_gnd_denoise_changed)
             self.panel_ground_sky.antihalo_changed.connect(self.on_gnd_antihalo_changed)
             self.panel_ground_sky.edge_shift_changed.connect(self.on_gnd_edge_shift_changed)
+            self.panel_ground_sky.feather_changed.connect(self.on_gnd_feather_changed)
         self.mask_layers_widget.ground_reset_requested.connect(self.reset_gnd_tone)
         self.mask_layers_widget.ground_slider_released.connect(self._commit_action)
         self.mask_layers_widget.action_committed.connect(self._commit_action)
@@ -948,7 +952,8 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
             self.slider_gnd_bp.value(),
             int(round(getattr(self, 'gnd_denoise_val', 0.0) * 100.0)),
             int(getattr(self, 'gnd_antihalo_val', 0) * 100),
-            int(getattr(self, 'gnd_edge_shift_val', 0))
+            int(getattr(self, 'gnd_edge_shift_val', 0)),
+            int(getattr(self, 'gnd_feather_val', 0)),
         )
 
         # Sincronización contextual de Estrellas y Fondo Nebular (Starless)
@@ -975,6 +980,7 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
         self.mask_layers_widget.starless_reset_requested.connect(self.reset_starless_adjustments)
         self.mask_layers_widget.auto_stretch_starless_requested.connect(self.on_auto_stretch_starless_requested)
         self.mask_layers_widget.starless_ai_denoise_requested.connect(self.on_run_ai_denoise_requested)
+        self.mask_layers_widget.starless_ai_denoise_recalc_requested.connect(lambda: self.on_run_ai_denoise_requested(force_recalc=True))
 
         self.mask_layers_widget.set_stars_special_values(
             presence=self.slider_stars.value(),
@@ -1610,7 +1616,8 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
                 val, self.slider_gnd_sh.value(), self.slider_gnd_bp.value(),
                 int(round(getattr(self, 'gnd_denoise_val', 0.0) * 100.0)),
                 int(getattr(self, 'gnd_antihalo_val', 0) * 100),
-                int(getattr(self, 'gnd_edge_shift_val', 0))
+                int(getattr(self, 'gnd_edge_shift_val', 0)),
+                int(getattr(self, 'gnd_feather_val', 0)),
             )
         self.update_stretch_preview()
 
@@ -1622,7 +1629,8 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
                 self.slider_gnd_ev.value(), val, self.slider_gnd_bp.value(),
                 int(round(getattr(self, 'gnd_denoise_val', 0.0) * 100.0)),
                 int(getattr(self, 'gnd_antihalo_val', 0) * 100),
-                int(getattr(self, 'gnd_edge_shift_val', 0))
+                int(getattr(self, 'gnd_edge_shift_val', 0)),
+                int(getattr(self, 'gnd_feather_val', 0)),
             )
         self.update_stretch_preview()
 
@@ -1635,7 +1643,8 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
                 self.slider_gnd_ev.value(), self.slider_gnd_sh.value(), val,
                 int(round(getattr(self, 'gnd_denoise_val', 0.0) * 100.0)),
                 int(getattr(self, 'gnd_antihalo_val', 0) * 100),
-                int(getattr(self, 'gnd_edge_shift_val', 0))
+                int(getattr(self, 'gnd_edge_shift_val', 0)),
+                int(getattr(self, 'gnd_feather_val', 0)),
             )
         self.update_stretch_preview()
 
@@ -1662,6 +1671,43 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
         if hasattr(self, 'spin_mask_shift') and self.spin_mask_shift.value() != val:
             self.spin_mask_shift.setValue(val)
         self.update_stretch_preview()
+
+    def on_gnd_feather_changed(self, val: int):
+        self.gnd_feather_val = int(val)
+        if hasattr(self, 'panel_ground_sky') and self.panel_ground_sky is not None:
+            if hasattr(self.panel_ground_sky, 'slider_gnd_feather') and self.panel_ground_sky.slider_gnd_feather.value() != val:
+                self.panel_ground_sky.slider_gnd_feather.setValue(val)
+        if hasattr(self, 'mask_layers_widget'):
+            if hasattr(self.mask_layers_widget, 'slider_gnd_special_feather') and self.mask_layers_widget.slider_gnd_special_feather.value() != val:
+                self.mask_layers_widget.slider_gnd_special_feather.setValue(val)
+        self.update_stretch_preview()
+
+    def _inspect_horizon_border_1_1(self):
+        """Centra el zoom 1:1 sobre la transición del horizonte para calibrar fusión y anti-halo."""
+        mask = getattr(self, 'current_mask', None)
+        if mask is None or not hasattr(self, 'canvas') or not self.canvas.base_pixmap or self.canvas.base_pixmap.isNull():
+            return
+        m2 = mask[..., 0] if mask.ndim == 3 else mask
+        mh, mw = m2.shape[:2]
+        trans = (m2 > 0.05) & (m2 < 0.95)
+        if not np.any(trans):
+            trans = np.abs(np.diff(m2, axis=0, prepend=m2[:1, :])) > 0.2
+        if np.any(trans):
+            ys, xs = np.where(trans)
+            mid_band = (xs >= mw * 0.2) & (xs <= mw * 0.8)
+            if np.any(mid_band):
+                ys, xs = ys[mid_band], xs[mid_band]
+            cy_rel = float(np.median(ys)) / max(1.0, float(mh))
+            cx_rel = float(np.median(xs)) / max(1.0, float(mw))
+        else:
+            cx_rel, cy_rel = 0.5, 0.5
+        ref_pm = getattr(self, '_fit_view_pixmap', None)
+        if self.is_zoomed_100 and ref_pm is not None and not ref_pm.isNull():
+            pw, ph = ref_pm.width(), ref_pm.height()
+        else:
+            pw = self.canvas.base_pixmap.width()
+            ph = self.canvas.base_pixmap.height()
+        self.canvas.center_on_image_point((cx_rel * pw, cy_rel * ph), zoom_in=True)
 
     def _on_lens_preview_toggled(self, enabled: bool):
         """Previsualiza la corrección óptica en tiempo real sobre el proxy de baja resolución."""

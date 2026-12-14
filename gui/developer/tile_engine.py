@@ -247,13 +247,14 @@ def compute_tile_pad_margin(
             or bool(getattr(state, "dust_spots", None))
         )
         edge_shift = abs(int(getattr(state, "gnd_edge_shift_val", 0)))
+        feather_px = int(getattr(state, "gnd_feather_val", 0))
         if has_local_spatial:
             sharp_pad = int(min(96, max(32, round(3.0 * (float(getattr(state, "sharp_radius", 10)) / 10.0) * fit_scale)))) if abs(float(getattr(state, "sharp_amount", 0))) > 1e-2 else 32
             if has_log_ct:
                 sharp_pad = max(sharp_pad, 96)
             margin = max(margin, sharp_pad)
-        elif edge_shift > 0:
-            margin = max(margin, min(64, max(16, edge_shift * 2)))
+        elif edge_shift > 0 or feather_px > 0:
+            margin = max(margin, min(64, max(16, max(edge_shift, feather_px) * 2)))
 
         if margin < 32 and mask_layers:
             for l in mask_layers:
@@ -296,7 +297,12 @@ def compute_global_pipeline_stats(
     sp = starless_params or {}
     dehaze_v = abs(float(sp.get("dehaze_starless_val", state.dehaze_val / 100.0)))
     if dehaze_v > 1e-4 and preview_img is not None:
-        dark_ch = np.min(preview_img[::2, ::2], axis=2)
+        dehaze_src = preview_img[::2, ::2]
+        if preview_mask is not None:
+            from core.masking import pad_outside_mask
+            pm = preview_mask[..., 0] if preview_mask.ndim == 3 else preview_mask
+            dehaze_src = pad_outside_mask(dehaze_src, pm[::2, ::2])
+        dark_ch = np.min(dehaze_src, axis=2)
         h_s, w_s = dark_ch.shape[:2]
         r = int(max(7, (min(h_s, w_s) // 25) | 1))
         if r % 2 == 0:
@@ -521,7 +527,9 @@ def _process_starless_tile(
     if abs(tex_clarity_v) > 1e-4:
         from core.sharpening import apply_texture_clarity
 
-        t_clarified = apply_texture_clarity(proc, strength=tex_clarity_v, fit_scale=tile_fit_scale)
+        t_clarified = apply_texture_clarity(
+            proc, strength=tex_clarity_v, sky_mask=m2, scope=("sky" if m2 is not None else "global"), fit_scale=tile_fit_scale
+        )
         proc = (t_clarified * m_b) + (proc * (1.0 - m_b)) if m_b is not None else t_clarified
 
     if abs(dehaze_v) > 1e-4:
@@ -530,6 +538,7 @@ def _process_starless_tile(
             strength=dehaze_v,
             ref_min_dim=ref_dim,
             global_airlight_p95=gstats.get("airlight_p95"),
+            sky_mask=m2,
         )
         proc = (dehazed * m_b) + (proc * (1.0 - m_b)) if m_b is not None else dehazed
 
@@ -658,9 +667,13 @@ def _try_render_tile_wgpu(
         gs = ctx.global_stats or {}
         m2 = np.ascontiguousarray(mask_3d[..., 0], dtype=np.float32) if mask_3d is not None else None
         edge_shift = int(getattr(st, "gnd_edge_shift_val", 0))
-        if edge_shift != 0 and m2 is not None:
-            from core.masking import shift_mask_edge
-            m2 = np.ascontiguousarray(shift_mask_edge(m2, edge_shift), dtype=np.float32)
+        feather_px = int(getattr(st, "gnd_feather_val", 0))
+        if (edge_shift != 0 or feather_px > 0) and m2 is not None:
+            from core.masking import prepare_horizon_mask
+            m2 = np.ascontiguousarray(
+                prepare_horizon_mask(m2, guide_rgb=target_img, edge_shift=edge_shift, feather_px=feather_px, scale=1.0),
+                dtype=np.float32,
+            )
         img_c = np.ascontiguousarray(target_img, dtype=np.float32)
 
         return np.asarray(

@@ -120,7 +120,10 @@ class HistoryPresetsMixin:
                 "gnd_ev_val": 0,
                 "gnd_sh_val": 0,
                 "gnd_bp_val": 0,
-                "gnd_dn_val": 0
+                "gnd_dn_val": 0,
+                "gnd_antihalo_val": 0,
+                "gnd_edge_shift_val": 0,
+                "gnd_feather_val": 0,
             })
 
         # Limpiar variables internas de Suelo y StarNet AI
@@ -129,6 +132,7 @@ class HistoryPresetsMixin:
         self.gnd_bp_val = 0.0
         self.gnd_antihalo_val = 0.0
         self.gnd_edge_shift_val = 0
+        self.gnd_feather_val = 0
         self.gnd_denoise_val = 0.0
         self.gnd_ai_denoise_enabled = False
         self._cache_ground_ai = None
@@ -890,6 +894,12 @@ class HistoryPresetsMixin:
                 self.gnd_denoise_val = self.panel_ground_sky.slider_gnd_dn.value() / 100.0
                 if hasattr(self, 'mask_layers_widget'):
                     self.mask_layers_widget.set_ground_denoise_value(self.panel_ground_sky.slider_gnd_dn.value())
+            if hasattr(self.panel_ground_sky, 'slider_gnd_antihalo'):
+                self.gnd_antihalo_val = self.panel_ground_sky.slider_gnd_antihalo.value() / 100.0
+            if hasattr(self.panel_ground_sky, 'slider_gnd_edge_shift'):
+                self.gnd_edge_shift_val = self.panel_ground_sky.slider_gnd_edge_shift.value()
+            if hasattr(self.panel_ground_sky, 'slider_gnd_feather'):
+                self.gnd_feather_val = self.panel_ground_sky.slider_gnd_feather.value()
 
         if hasattr(self, 'panel_dust') and self.panel_dust is not None:
             spots = state.get("dust_spots", [])
@@ -916,7 +926,11 @@ class HistoryPresetsMixin:
             self.mask_layers_widget.set_ground_tone_values(
                 self.slider_gnd_ev.value(),
                 self.slider_gnd_sh.value(),
-                self.slider_gnd_bp.value()
+                self.slider_gnd_bp.value(),
+                int(round(getattr(self, 'gnd_denoise_val', 0.0) * 100.0)),
+                int(round(getattr(self, 'gnd_antihalo_val', 0.0) * 100.0)),
+                int(getattr(self, 'gnd_edge_shift_val', 0)),
+                int(getattr(self, 'gnd_feather_val', 0)),
             )
             self.mask_layers_widget.set_stars_special_values(
                 presence=self.slider_stars.value(),

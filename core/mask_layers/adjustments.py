@@ -4,10 +4,21 @@ from typing import List, Optional, Tuple
 import cv2
 import numpy as np
 
+from core.masking import pad_outside_mask
 from core.stretch import adjust_contrast, apply_curve_lut, apply_white_balance
 from core.mask_layers.blending import apply_blend_mode
 from core.mask_layers.cache import _compute_mask_roi
-from core.mask_layers.constants import BLEND_MODE_NORMAL, astroloom_rs, _use_rust
+from core.mask_layers.constants import (
+    BLEND_MODE_NORMAL,
+    LIMIT_MASK_GROUND,
+    LIMIT_MASK_SKY,
+    MASK_TYPE_GROUND,
+    MASK_TYPE_IMAGE_GROUND,
+    MASK_TYPE_IMAGE_STARLESS,
+    MASK_TYPE_SKY,
+    astroloom_rs,
+    _use_rust,
+)
 from core.mask_layers.model import MaskLayer
 
 
@@ -299,20 +310,29 @@ def apply_local_adjustments_to_image(
         if roi is not None:
             rx1, ry1, rx2, ry2 = roi
             work_img = np.ascontiguousarray(res[ry1:ry2, rx1:rx2], dtype=np.float32)
-            work_w = 1.0 if has_bif else np.ascontiguousarray(eff_w[ry1:ry2, rx1:rx2], dtype=np.float32)
+            eff_w_roi = np.ascontiguousarray(eff_w[ry1:ry2, rx1:rx2], dtype=np.float32)
+            work_w = 1.0 if has_bif else eff_w_roi
         else:
             work_img = res
+            eff_w_roi = eff_w
             work_w = 1.0 if has_bif else eff_w
+
+        isolate_horizon = (
+            layer.mask_type in (MASK_TYPE_IMAGE_GROUND, MASK_TYPE_GROUND, MASK_TYPE_IMAGE_STARLESS, MASK_TYPE_SKY)
+            or getattr(layer, 'limit_mask', 'none') in (LIMIT_MASK_SKY, LIMIT_MASK_GROUND)
+        )
 
         if has_tex_clarity:
             from core.sharpening import apply_texture_clarity
-            c_res = apply_texture_clarity(work_img, strength=float(layer.texture_clarity))
+            src_tc = pad_outside_mask(work_img, eff_w_roi) if isolate_horizon else work_img
+            c_res = apply_texture_clarity(src_tc, strength=float(layer.texture_clarity))
             work_img = apply_blend_mode(work_img, c_res, BLEND_MODE_NORMAL, work_w)
 
         if has_log_ct:
             from core.sharpening import apply_guided_log_clarity_texture
+            src_lg = pad_outside_mask(work_img, eff_w_roi) if isolate_horizon else work_img
             lg_res = apply_guided_log_clarity_texture(
-                work_img,
+                src_lg,
                 clarity=float(getattr(layer, 'clarity_log', 0.0)),
                 texture=float(getattr(layer, 'texture_log', 0.0)),
                 scope="global",
@@ -321,9 +341,10 @@ def apply_local_adjustments_to_image(
 
         if has_sharp:
             from core.sharpening import compute_edge_mask, apply_unsharp_mask
-            edge_m = compute_edge_mask(work_img, masking=float(layer.sharp_masking), scope="global")
+            src_sh = pad_outside_mask(work_img, eff_w_roi) if isolate_horizon else work_img
+            edge_m = compute_edge_mask(src_sh, masking=float(layer.sharp_masking), scope="global")
             sharp_res = apply_unsharp_mask(
-                work_img,
+                src_sh,
                 amount=float(layer.sharp_amount),
                 radius=float(layer.sharp_radius),
                 detail=float(layer.sharp_detail),

@@ -216,6 +216,7 @@ class AIDenoiseWorker(QThread):
         auto_mtf: bool = True,
         detail_recovery: float = 0.0,
         sky_mask: Optional[np.ndarray] = None,
+        ground_floor_strength: float = 0.45,
         parent=None
     ):
         super().__init__(parent)
@@ -230,6 +231,7 @@ class AIDenoiseWorker(QThread):
         self.auto_mtf = auto_mtf
         self.detail_recovery = detail_recovery
         self.sky_mask = sky_mask
+        self.ground_floor_strength = ground_floor_strength
         self._is_cancelled = False
 
     def cancel(self):
@@ -250,6 +252,7 @@ class AIDenoiseWorker(QThread):
                 auto_mtf=self.auto_mtf,
                 detail_recovery=self.detail_recovery,
                 sky_mask=self.sky_mask,
+                ground_floor_strength=self.ground_floor_strength,
                 progress_callback=lambda curr, total: self.progress_changed.emit(curr, total),
                 cancel_check=lambda: self._is_cancelled
             )

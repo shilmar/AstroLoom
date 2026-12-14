@@ -656,6 +656,7 @@ def apply_dehaze(
     strength: float = 0.0,
     ref_min_dim: int | None = None,
     global_airlight_p95: float | None = None,
+    sky_mask: np.ndarray | None = None,
 ) -> np.ndarray:
     """
     Borrar Neblina (Dehaze) con compensación de velo atmosférico y saturación (Rust).
@@ -664,12 +665,27 @@ def apply_dehaze(
     if abs(strength) < 1e-4:
         return img_rgb
 
-    return astroloom_rs.apply_dehaze_rs(
-        np.ascontiguousarray(img_rgb, dtype=np.float32),
+    work_img = img_rgb
+    sm_2d = None
+    if sky_mask is not None:
+        from core.masking import pad_outside_mask
+        sm_2d = sky_mask[..., 0] if sky_mask.ndim == 3 else sky_mask
+        if sm_2d.shape[:2] != img_rgb.shape[:2]:
+            sm_2d = cv2.resize(sm_2d.astype(np.float32, copy=False), (img_rgb.shape[1], img_rgb.shape[0]), interpolation=cv2.INTER_LINEAR)
+        work_img = pad_outside_mask(img_rgb, sm_2d)
+
+    out = astroloom_rs.apply_dehaze_rs(
+        np.ascontiguousarray(work_img, dtype=np.float32),
         float(strength),
         int(ref_min_dim) if ref_min_dim is not None else None,
         float(global_airlight_p95) if global_airlight_p95 is not None else None,
     )
+    if sm_2d is not None:
+        inv = sm_2d <= 0.05
+        if np.any(inv):
+            out = np.array(out, dtype=np.float32, copy=True)
+            out[inv] = img_rgb[inv]
+    return out
     
 def descomponer_ondiculas(imagen: np.ndarray, niveles: int = 5, step_scale: int = 1) -> tuple[list[np.ndarray], np.ndarray]:
     """

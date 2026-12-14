@@ -263,7 +263,10 @@ class GroundSpecialPanel(QGroupBox):
     ground_denoise_changed = Signal(int)
     ground_antihalo_changed = Signal(int)
     ground_edge_shift_changed = Signal(int)
+    ground_feather_changed = Signal(int)
+    ground_inspect_horizon_requested = Signal()
     ground_ai_denoise_requested = Signal()
+    ground_ai_denoise_recalc_requested = Signal()
     ground_reset_requested = Signal()
     slider_released = Signal()
 
@@ -309,7 +312,10 @@ class GroundSpecialPanel(QGroupBox):
         self.btn_gnd_ai_denoise.setChecked(False)
         self.btn_gnd_ai_denoise.setCursor(Qt.PointingHandCursor)
         self.btn_gnd_ai_denoise.setFixedHeight(18)
-        self.btn_gnd_ai_denoise.setToolTip("Reducción de Ruido Profunda con IA (NAFNet) para la superficie terrestre")
+        self.btn_gnd_ai_denoise.setToolTip(
+            "Activa/conmuta Reducción de Ruido Profunda con IA (NAFNet) para el terreno.\n"
+            "Ctrl+Clic o el botón ↻ fuerza el recálculo."
+        )
         self.btn_gnd_ai_denoise.setStyleSheet(f"""
             QPushButton {{
                 background-color: rgba(139, 92, 246, 0.12); color: {DOMAIN_AI}; border: 1px solid {DOMAIN_AI};
@@ -317,10 +323,28 @@ class GroundSpecialPanel(QGroupBox):
             }}
             QPushButton:hover {{ background-color: rgba(139, 92, 246, 0.22); border-color: {DOMAIN_AI}; color: {ON_PRIMARY}; }}
         """)
-        self.btn_gnd_ai_denoise.clicked.connect(self.ground_ai_denoise_requested.emit)
+        self.btn_gnd_ai_denoise.clicked.connect(lambda _=False: self.ground_ai_denoise_requested.emit())
+
+        self.btn_gnd_ai_recalc = QPushButton()
+        self.btn_gnd_ai_recalc.setIcon(get_icon("refresh", color=DOMAIN_AI, size=11))
+        self.btn_gnd_ai_recalc.setCursor(Qt.PointingHandCursor)
+        self.btn_gnd_ai_recalc.setFixedSize(18, 18)
+        self.btn_gnd_ai_recalc.setToolTip("Recalcular NAFNet IA en Suelo (ignora el caché previo)")
+        self.btn_gnd_ai_recalc.setStyleSheet(f"""
+            QPushButton {{ border: 1px solid {BORDER_BASE}; background: {BG_INPUT}; padding: 0px; border-radius: 3px; }}
+            QPushButton:hover {{ background: {BG_HOVER}; border-color: {DOMAIN_AI}; }}
+        """)
+        self.btn_gnd_ai_recalc.clicked.connect(self.ground_ai_denoise_recalc_requested.emit)
+
+        w_gnd_dn_btns = QWidget()
+        h_gnd_dn_btns = QHBoxLayout(w_gnd_dn_btns)
+        h_gnd_dn_btns.setContentsMargins(0, 0, 0, 0)
+        h_gnd_dn_btns.setSpacing(4)
+        h_gnd_dn_btns.addWidget(self.btn_gnd_ai_denoise)
+        h_gnd_dn_btns.addWidget(self.btn_gnd_ai_recalc)
 
         self.row_gnd_special_dn = PrecisionSliderRow(
-            "Reducción Ruido:", 0, 100, 0, unit="%", label_width=120, action_button=self.btn_gnd_ai_denoise
+            "Reducción Ruido:", 0, 100, 0, unit="%", label_width=120, action_button=w_gnd_dn_btns
         )
         self.slider_gnd_special_dn = self.row_gnd_special_dn.slider
         self.lbl_gnd_special_dn = self.row_gnd_special_dn.lbl_value
@@ -328,8 +352,15 @@ class GroundSpecialPanel(QGroupBox):
         self.slider_gnd_special_dn.sliderReleased.connect(self.slider_released.emit)
         gnd_spec_layout.addWidget(self.row_gnd_special_dn)
 
+        lbl_horizon = QLabel("Fusión de Horizonte (Cielo / Suelo)")
+        lbl_horizon.setStyleSheet(f"color: {TEXT_PRIMARY}; font-size: 11px; font-weight: bold; margin-top: 4px;")
+        gnd_spec_layout.addWidget(lbl_horizon)
+
         self.row_gnd_special_antihalo = PrecisionSliderRow(
             "Anti-Halo Frontera:", 0, 100, 0, scale=1.0, decimals=0, unit="%", label_width=120
+        )
+        self.row_gnd_special_antihalo.setToolTip(
+            "Suprime halos luminosos/oscuros y suaviza saltos cromáticos en el borde cielo/suelo."
         )
         self.row_gnd_special_antihalo.set_track_gradient(f"qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #9B4B8E, stop:1.0 {BG_CARD_HEADER})")
         self.slider_gnd_special_antihalo = self.row_gnd_special_antihalo.slider
@@ -341,11 +372,34 @@ class GroundSpecialPanel(QGroupBox):
         self.row_gnd_special_edge_shift = PrecisionSliderRow(
             "Desplazar Borde:", -15, 15, 0, scale=1.0, decimals=0, unit=" px", force_sign=True, label_width=120
         )
+        self.row_gnd_special_edge_shift.setToolTip(
+            "Valores positivos (+2 a +5 px) expanden la máscara de cielo hacia dentro del borde para ocultar halos luminosos en vegetación; negativos expanden el suelo."
+        )
         self.slider_gnd_special_edge_shift = self.row_gnd_special_edge_shift.slider
         self.lbl_gnd_special_edge_shift = self.row_gnd_special_edge_shift.lbl_value
         self.slider_gnd_special_edge_shift.valueChanged.connect(self._on_gnd_special_edge_shift_changed)
         self.slider_gnd_special_edge_shift.sliderReleased.connect(self.slider_released.emit)
         gnd_spec_layout.addWidget(self.row_gnd_special_edge_shift)
+
+        self.row_gnd_special_feather = PrecisionSliderRow(
+            "Suavizado Frontera:", 0, 20, 0, scale=1.0, decimals=0, unit=" px", label_width=120
+        )
+        self.row_gnd_special_feather.setToolTip(
+            "Suavizado guiado por luminancia sobre la transición de la máscara maestra para integrar siluetas sin halo."
+        )
+        self.slider_gnd_special_feather = self.row_gnd_special_feather.slider
+        self.lbl_gnd_special_feather = self.row_gnd_special_feather.lbl_value
+        self.slider_gnd_special_feather.valueChanged.connect(self._on_gnd_special_feather_changed)
+        self.slider_gnd_special_feather.sliderReleased.connect(self.slider_released.emit)
+        gnd_spec_layout.addWidget(self.row_gnd_special_feather)
+
+        self.btn_inspect_horizon = QPushButton(" Inspeccionar Borde 1:1")
+        self.btn_inspect_horizon.setIcon(get_icon("zoom_in", color=ACCENT_COBALT, size=12))
+        self.btn_inspect_horizon.setCursor(Qt.PointingHandCursor)
+        self.btn_inspect_horizon.setToolTip("Centra la vista en zoom 1:1 sobre el horizonte para ajustar la fusión con precisión.")
+        self.btn_inspect_horizon.setStyleSheet(STYLE_SECONDARY_BTN)
+        self.btn_inspect_horizon.clicked.connect(self.ground_inspect_horizon_requested.emit)
+        gnd_spec_layout.addWidget(self.btn_inspect_horizon)
 
         self.btn_reset_gnd_special = attach_groupbox_reset_button(
             self, "Restablecer Tono Suelo", self.ground_reset_requested.emit
@@ -381,10 +435,15 @@ class GroundSpecialPanel(QGroupBox):
         self.lbl_gnd_special_edge_shift.setText(f"{val:+d} px" if val != 0 else "0 px")
         self.ground_edge_shift_changed.emit(val)
 
+    def _on_gnd_special_feather_changed(self, val: int) -> None:
+        if self._updating_ui: return
+        self.lbl_gnd_special_feather.setText(f"{val} px")
+        self.ground_feather_changed.emit(val)
+
     def set_ground_tone_values(
         self, ev_val: int = 0, sh_val: int = 0, bp_val: int = 0,
         dn_val: int = 0, antihalo_val: int = 0, edge_shift_val: int = 0,
-        **kwargs
+        feather_val: int = 0, **kwargs
     ) -> None:
         self._updating_ui = True
         ev = kwargs.get('ev', ev_val)
@@ -393,6 +452,7 @@ class GroundSpecialPanel(QGroupBox):
         dn = kwargs.get('dn', kwargs.get('denoise', dn_val))
         ah = kwargs.get('antihalo', antihalo_val)
         es = kwargs.get('edge_shift', edge_shift_val)
+        ft = kwargs.get('feather', feather_val)
 
         self.slider_gnd_special_ev.setValue(ev)
         self.lbl_gnd_special_ev.setText(f"{ev / 100.0:+.2f} EV")
@@ -406,6 +466,8 @@ class GroundSpecialPanel(QGroupBox):
         self.lbl_gnd_special_antihalo.setText(f"{ah}%")
         self.slider_gnd_special_edge_shift.setValue(es)
         self.lbl_gnd_special_edge_shift.setText(f"{es:+d} px" if es != 0 else "0 px")
+        self.slider_gnd_special_feather.setValue(ft)
+        self.lbl_gnd_special_feather.setText(f"{ft} px")
         self._updating_ui = False
 
     def set_ai_denoise_active(self, active: bool) -> None:
@@ -611,6 +673,7 @@ class StarlessSpecialPanel(QGroupBox):
     starless_denoise_color_changed = Signal(int)
     starless_denoise_mask_changed = Signal(int)
     starless_ai_denoise_requested = Signal()
+    starless_ai_denoise_recalc_requested = Signal()
     starless_orton_strength_changed = Signal(int)
     starless_orton_radius_changed = Signal(int)
     starless_orton_threshold_changed = Signal(int)
@@ -688,7 +751,10 @@ class StarlessSpecialPanel(QGroupBox):
         self.btn_sl_ai_denoise.setChecked(False)
         self.btn_sl_ai_denoise.setCursor(Qt.PointingHandCursor)
         self.btn_sl_ai_denoise.setFixedHeight(18)
-        self.btn_sl_ai_denoise.setToolTip("Ejecutar Reducción de Ruido Profunda con IA (NAFNet)")
+        self.btn_sl_ai_denoise.setToolTip(
+            "Activa/conmuta Reducción de Ruido Profunda con IA (NAFNet).\n"
+            "Ctrl+Clic o el botón ↻ recalcula sin necesidad de re-estirar."
+        )
         self.btn_sl_ai_denoise.setStyleSheet(f"""
             QPushButton {{
                 background-color: rgba(139, 92, 246, 0.12); color: {DOMAIN_AI}; border: 1px solid {DOMAIN_AI};
@@ -696,13 +762,25 @@ class StarlessSpecialPanel(QGroupBox):
             }}
             QPushButton:hover {{ background-color: rgba(139, 92, 246, 0.22); border-color: {DOMAIN_AI}; color: {ON_PRIMARY}; }}
         """)
-        self.btn_sl_ai_denoise.clicked.connect(self.starless_ai_denoise_requested.emit)
+        self.btn_sl_ai_denoise.clicked.connect(lambda _=False: self.starless_ai_denoise_requested.emit())
+
+        self.btn_sl_ai_recalc = QPushButton()
+        self.btn_sl_ai_recalc.setIcon(get_icon("refresh", color=DOMAIN_AI, size=11))
+        self.btn_sl_ai_recalc.setCursor(Qt.PointingHandCursor)
+        self.btn_sl_ai_recalc.setFixedSize(18, 18)
+        self.btn_sl_ai_recalc.setToolTip("Recalcular NAFNet IA en Fondo Starless (ignora el caché previo)")
+        self.btn_sl_ai_recalc.setStyleSheet(f"""
+            QPushButton {{ border: 1px solid {BORDER_BASE}; background: {BG_INPUT}; padding: 0px; border-radius: 3px; }}
+            QPushButton:hover {{ background: {BG_HOVER}; border-color: {DOMAIN_AI}; }}
+        """)
+        self.btn_sl_ai_recalc.clicked.connect(self.starless_ai_denoise_recalc_requested.emit)
 
         w_sl_dn_btns = QWidget()
         h_sl_dn_btns = QHBoxLayout(w_sl_dn_btns)
         h_sl_dn_btns.setContentsMargins(0, 0, 0, 0)
         h_sl_dn_btns.setSpacing(4)
         h_sl_dn_btns.addWidget(self.btn_sl_ai_denoise)
+        h_sl_dn_btns.addWidget(self.btn_sl_ai_recalc)
         h_sl_dn_btns.addWidget(self.btn_sl_denoise_expand)
 
         self.row_sl_denoise = PrecisionSliderRow(

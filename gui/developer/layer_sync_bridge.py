@@ -338,16 +338,20 @@ class LayerSyncMixin:
         self.gnd_bp_val = 0.0
         self.gnd_antihalo_val = 0.0
         self.gnd_edge_shift_val = 0
+        self.gnd_feather_val = 0
 
         if hasattr(self, 'panel_ground_sky') and self.panel_ground_sky is not None:
             self.panel_ground_sky.set_state({
                 "gnd_ev_val": 0,
                 "gnd_sh_val": 0,
-                "gnd_bp_val": 0
+                "gnd_bp_val": 0,
+                "gnd_antihalo_val": 0,
+                "gnd_edge_shift_val": 0,
+                "gnd_feather_val": 0,
             })
 
         if hasattr(self, 'mask_layers_widget'):
-            self.mask_layers_widget.set_ground_tone_values(0, 0, 0, 0, 0, 0)
+            self.mask_layers_widget.set_ground_tone_values(0, 0, 0, 0, 0, 0, 0)
         if hasattr(self, 'spin_mask_shift'):
             self.spin_mask_shift.setValue(0)
 

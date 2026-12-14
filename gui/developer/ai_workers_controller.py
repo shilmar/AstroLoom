@@ -287,14 +287,15 @@ class AIWorkersMixin:
             self.mask_layers_widget.set_ground_denoise_value(val)
         self.update_stretch_preview()
 
-    def on_run_ground_ai_denoise_requested(self):
+    def on_run_ground_ai_denoise_requested(self, _checked: bool = False, *, force_recalc: bool = False):
         """Inicia o conmuta la reducción de ruido por IA (NAFNet) en la capa de Suelo."""
         if self.image_32bit is None:
             self.log_message("[IA SUELO] No hay imagen cargada en el revelador.")
             return
 
-        # Si ya existe buffer en caché, conmutar directamente A/B
-        if self._cache_ground_ai is not None:
+        ctrl_held = bool(QApplication.keyboardModifiers() & Qt.ControlModifier)
+        # Si ya existe buffer en caché y no se fuerza recálculo, conmutar A/B
+        if self._cache_ground_ai is not None and not force_recalc and not ctrl_held:
             self.gnd_ai_denoise_enabled = not self.gnd_ai_denoise_enabled
             if hasattr(self, 'mask_layers_widget'):
                 self.mask_layers_widget.set_ground_ai_denoise_active(self.gnd_ai_denoise_enabled)
@@ -435,7 +436,7 @@ class AIWorkersMixin:
     # =========================================================================
     # REDUCCIÓN DE RUIDO CON INTELIGENCIA ARTIFICIAL (NAFNET ONNX)
     # =========================================================================
-    def on_run_ai_denoise_requested(self):
+    def on_run_ai_denoise_requested(self, _checked: bool = False, *, force_recalc: bool = False):
         """Inicia o conmuta la reducción de ruido neuronal profunda NAFNet sobre la capa Starless."""
         if self.image_starless is None:
             self.log_message("[IA DENOISE] No hay capa StarNet generada todavía. Separa las estrellas primero.")
@@ -443,8 +444,9 @@ class AIWorkersMixin:
                 self.show_canvas_notice("Desacopla primero las estrellas con StarNet.")
             return
 
-        # Si ya existe un buffer de IA calculado, conmutar inmediatamente entre modo Clásico e IA
-        if self._cache_starless_ai is not None:
+        ctrl_held = bool(QApplication.keyboardModifiers() & Qt.ControlModifier)
+        # Si ya existe un buffer de IA calculado y no se fuerza recálculo, conmutar Clásico/IA
+        if self._cache_starless_ai is not None and not force_recalc and not ctrl_held:
             self.starless_ai_denoise_enabled = not self.starless_ai_denoise_enabled
             if hasattr(self, 'panel_starnet'):
                 self.panel_starnet.set_ai_denoise_active(self.starless_ai_denoise_enabled)
@@ -551,6 +553,8 @@ class AIWorkersMixin:
             overlap=64,
             clean_chroma=True,
             chroma_strength=c_strength,
+            sky_mask=self.current_mask,
+            ground_floor_strength=0.0,
             parent=self
         )
 

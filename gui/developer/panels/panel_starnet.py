@@ -27,6 +27,7 @@ class StarNetPanel(QWidget):
     jump_to_masks_requested = Signal(str)
     auto_stretch_starless_requested = Signal()
     run_ai_denoise_requested = Signal()
+    recalc_ai_denoise_requested = Signal()
 
     def __init__(self, parent: Optional[QWidget] = None, resettable_label_factory: Optional[Callable] = None):
         super().__init__(parent)
@@ -264,8 +265,20 @@ class StarNetPanel(QWidget):
                 color: {ON_PRIMARY};
             }}
         """)
-        self.btn_ai_denoise.clicked.connect(self.run_ai_denoise_requested.emit)
+        self.btn_ai_denoise.clicked.connect(lambda _=False: self.run_ai_denoise_requested.emit())
         row_dn_lbl.addWidget(self.btn_ai_denoise)
+
+        self.btn_ai_denoise_recalc = QPushButton()
+        self.btn_ai_denoise_recalc.setIcon(get_icon("refresh", color=ACCENT_COBALT, size=11))
+        self.btn_ai_denoise_recalc.setCursor(Qt.PointingHandCursor)
+        self.btn_ai_denoise_recalc.setFixedSize(18, 18)
+        self.btn_ai_denoise_recalc.setToolTip("Recalcular NAFNet IA (ignora el caché previo sin re-estirar)")
+        self.btn_ai_denoise_recalc.setStyleSheet(f"""
+            QPushButton {{ border: 1px solid {BORDER_BASE}; background: {BG_INPUT}; padding: 0px; border-radius: 3px; }}
+            QPushButton:hover {{ background: {BORDER_HOVER}; border-color: {ACCENT_COBALT}; }}
+        """)
+        self.btn_ai_denoise_recalc.clicked.connect(self.recalc_ai_denoise_requested.emit)
+        row_dn_lbl.addWidget(self.btn_ai_denoise_recalc)
 
         self.btn_denoise_expand = QPushButton()
         self.btn_denoise_expand.setIcon(get_icon("settings", color=TEXT_SECONDARY, active_color=ACCENT_COBALT, size=11))

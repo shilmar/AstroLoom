@@ -779,6 +779,7 @@ class RenderMixin:
             dust_spots_key,
             getattr(self, "dust_mode", "heal"),
             int(getattr(self, "gnd_edge_shift_val", 0)),
+            int(getattr(self, "gnd_feather_val", 0)),
             col_st.get("dualband_mode", "none"),
             int(col_st.get("dualband_oiii_boost", 100)),
             int(col_st.get("unclip_stars_val", 0)),
@@ -813,6 +814,7 @@ class RenderMixin:
             bool(getattr(self, 'gnd_ai_denoise_enabled', False)),
             id(getattr(self, '_cache_ground_ai', None)),
             int(getattr(self, 'gnd_edge_shift_val', 0)),
+            int(getattr(self, 'gnd_feather_val', 0)),
             round(float(getattr(self, 'gnd_antihalo_val', 0.0)), 4),
             round(float(getattr(self, 'denoise_strength', 0.0)), 4),
             round(float(getattr(self, 'denoise_color_strength', 0.5)), 4),
@@ -1415,6 +1417,7 @@ class RenderMixin:
 
             m_c = None
             edge_shift = int(getattr(state, "gnd_edge_shift_val", 0))
+            feather_px = int(getattr(state, "gnd_feather_val", 0))
             if sky_mask_2d is not None:
                 m2 = sky_mask_2d[..., 0] if sky_mask_2d.ndim == 3 else sky_mask_2d
                 if m2.shape[:2] != img.shape[:2]:
@@ -1423,13 +1426,16 @@ class RenderMixin:
                     m2 = m2.astype(np.float32) * (1.0 / 255.0)
                 elif m2.max() > 1.05:
                     m2 = m2.astype(np.float32) * (1.0 / 255.0)
-                if edge_shift != 0:
-                    from core.masking import shift_mask_edge
-                    m2 = shift_mask_edge(m2, edge_shift)
+                if edge_shift != 0 or feather_px > 0:
+                    from core.masking import prepare_horizon_mask
+                    from gui.developer.pipeline_stages import compute_scale_vs_1_1
+                    full_sh = self.image_32bit.shape[:2] if self.image_32bit is not None else None
+                    m_scale = compute_scale_vs_1_1(img.shape[1], full_sh, None)
+                    m2 = prepare_horizon_mask(m2, guide_rgb=img, edge_shift=edge_shift, feather_px=feather_px, scale=m_scale)
                 m_c = np.ascontiguousarray(m2, dtype=np.float32)
 
             if not need_chunked:
-                res_key = (id(img), img.shape, id(sky_mask_2d), m_c.shape if m_c is not None else None, edge_shift)
+                res_key = (id(img), img.shape, id(sky_mask_2d), m_c.shape if m_c is not None else None, edge_shift, feather_px)
                 if getattr(self, "_wgpu_resident_key", None) != res_key or getattr(self, "_wgpu_resident_id", None) is None:
                     old_id = getattr(self, "_wgpu_resident_id", None)
                     if old_id is not None:
@@ -2025,6 +2031,7 @@ class RenderMixin:
             state.gnd_dn_val,
             bool(getattr(self, 'gnd_ai_denoise_enabled', False)),
             state.gnd_edge_shift_val,
+            state.gnd_feather_val,
             state.denoise_val,
             state.denoise_color_val,
             state.denoise_mask_val,
@@ -2407,9 +2414,16 @@ class RenderMixin:
                 self._pan_refine_timer.stop()
             if hasattr(self, 'tile_manager'):
                 self.tile_manager.cancel_all()
+            if getattr(self, 'async_pipeline', None) is not None:
+                self.async_pipeline.cancel_pending()
+            self._deferred_zoom_tile_request = False
             self.is_zoomed_100 = False
+            self._zoom_crop_rect = None
             self.canvas.is_zoomed = False
+            if hasattr(self.canvas, '_zoom_factor'):
+                self.canvas._zoom_factor = None
             self.canvas.zoom_center_img = None
+            self.canvas.is_panning = False
             if hasattr(self, 'btn_toggle_zoom'):
                 self.btn_toggle_zoom.blockSignals(True)
                 self.btn_toggle_zoom.setChecked(False)
@@ -2436,37 +2450,58 @@ class RenderMixin:
             self.canvas.setCursor(Qt.ArrowCursor)
             if hasattr(self.canvas, '_zoom_background_pixmap'):
                 self.canvas._zoom_background_pixmap = None
-            if hasattr(self.canvas, 'reset_pan_visual_offset'):
-                self.canvas.reset_pan_visual_offset()
+            if hasattr(self.canvas, '_pan_visual_offset'):
+                self.canvas._pan_visual_offset = QPoint(0, 0)
             self._fit_view_pixmap = None
             self._fit_view_orig_rgb = None
             self._fit_view_mask_overlay = None
             self._fit_view_display_u8 = None
+            self._is_scrubbing_lut_slider = False
+            self._is_scrubbing_heavy_slider = False
+            self._is_scrubbing_layer_slider = False
             self._generate_before_reference()
             self.update_stretch_preview(immediate=True)
             self._update_canvas_info_label()
             return
 
-        # Entrada en Zoom 1:1
+        # Entrada (o re-centrado) en Zoom 1:1
+        was_zoomed = bool(getattr(self, 'is_zoomed_100', False))
+        if hasattr(self, '_pan_refine_timer'):
+            self._pan_refine_timer.stop()
+        if hasattr(self, 'tile_manager'):
+            self.tile_manager.cancel_all()
         if getattr(self, 'async_pipeline', None) is not None:
             self.async_pipeline.cancel_pending()
-        if hasattr(self.canvas, '_ensure_base_pixmap'):
-            self.canvas._ensure_base_pixmap()
-        if self.canvas.base_pixmap and not self.canvas.base_pixmap.isNull():
-            self._fit_view_pixmap = self.canvas.base_pixmap.copy()
-            self._fit_view_orig_rgb = self.canvas.orig_rgb
-            self._fit_view_mask_overlay = self.canvas.refined_overlay.copy() if (self.canvas.refined_overlay and not self.canvas.refined_overlay.isNull()) else None
-            self._fit_view_display_u8 = (
-                self.canvas._cached_display_u8.copy()
-                if getattr(self.canvas, '_cached_display_u8', None) is not None
-                else None
-            )
-            self.canvas._zoom_background_pixmap = self.canvas.base_pixmap.copy()
-        self._slider_changed_during_zoom = False
+        self._deferred_zoom_tile_request = False
+
+        # Capturar mapa general solo al entrar desde Vista Fit para no machacarlo con un recorte 1:1 al re-centrar
+        if not was_zoomed:
+            if hasattr(self.canvas, '_ensure_base_pixmap'):
+                self.canvas._ensure_base_pixmap()
+            if self.canvas.base_pixmap and not self.canvas.base_pixmap.isNull():
+                self._fit_view_pixmap = self.canvas.base_pixmap.copy()
+                self._fit_view_orig_rgb = self.canvas.orig_rgb
+                self._fit_view_mask_overlay = self.canvas.refined_overlay.copy() if (self.canvas.refined_overlay and not self.canvas.refined_overlay.isNull()) else None
+                self._fit_view_display_u8 = (
+                    self.canvas._cached_display_u8.copy()
+                    if getattr(self.canvas, '_cached_display_u8', None) is not None
+                    else None
+                )
+                self.canvas._zoom_background_pixmap = self.canvas.base_pixmap.copy()
+            self._slider_changed_during_zoom = False
+
         self.is_zoomed_100 = True
         self.canvas.is_zoomed = True
-        w_i = float(self.canvas.base_pixmap.width()) if self.canvas.base_pixmap else 1.0
-        h_i = float(self.canvas.base_pixmap.height()) if self.canvas.base_pixmap else 1.0
+        if hasattr(self.canvas, '_zoom_factor'):
+            self.canvas._zoom_factor = None
+        self.canvas.is_panning = False
+        if hasattr(self.canvas, '_pan_visual_offset'):
+            self.canvas._pan_visual_offset = QPoint(0, 0)
+        ref_pm = getattr(self, '_fit_view_pixmap', None)
+        if ref_pm is None or ref_pm.isNull():
+            ref_pm = self.canvas.base_pixmap
+        w_i = float(ref_pm.width()) if (ref_pm and not ref_pm.isNull()) else 1.0
+        h_i = float(ref_pm.height()) if (ref_pm and not ref_pm.isNull()) else 1.0
         self.canvas.zoom_center_img = QPoint(int(rel_x * w_i), int(rel_y * h_i))
         self.zoom_rel_coords = (rel_x, rel_y)
         if hasattr(self, 'btn_toggle_zoom'):

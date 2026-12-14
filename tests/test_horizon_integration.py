@@ -1,0 +1,356 @@
+import numpy as np
+import pytest
+
+from core.ai_denoise import run_nafnet_tiled_inference
+from core.ai_horizon import _recover_fine_foliage
+from core.mask_layers import (
+    LAYER_KIND_IMAGE,
+    MASK_TYPE_IMAGE_GROUND,
+    MaskLayer,
+    apply_local_adjustments_to_image,
+)
+from core.masking import pad_outside_mask, prepare_horizon_mask, suppress_horizon_halos
+from core.orton import apply_astronomical_orton
+from core.stretch import apply_dehaze
+
+
+def test_pad_outside_mask_and_clarity_isolation():
+    h, w = 128, 128
+    img = np.empty((h, w, 3), dtype=np.float32)
+    img[:64, :] = [0.65, 0.70, 0.80]
+    img[64:, :] = [0.08, 0.08, 0.08]
+
+    sky_mask = np.zeros((h, w), dtype=np.float32)
+    sky_mask[:64, :] = 1.0
+    gnd_mask = 1.0 - sky_mask
+
+    padded_gnd = pad_outside_mask(img, gnd_mask)
+    assert np.allclose(padded_gnd[:64, :], 0.08, atol=1e-5)
+
+    gnd_layer = MaskLayer(
+        name="Paisaje (Suelo)",
+        layer_kind=LAYER_KIND_IMAGE,
+        mask_type=MASK_TYPE_IMAGE_GROUND,
+        clarity_log=1.0,
+    )
+    out = apply_local_adjustments_to_image(img, gnd_mask, gnd_layer, fast_draft=False)
+    # Sin aislamiento el filtro guiado multi-escala oscurecia ~0.02-0.06 el borde del suelo
+    assert np.max(np.abs(out[64:84, :] - 0.08)) < 1e-3
+
+    # Dehaze y Orton en cielo aislado no deben hundirse junto al suelo negro
+    img_dark_gnd = img.copy()
+    img_dark_gnd[64:, :] = 0.0
+    dehazed = apply_dehaze(img_dark_gnd, strength=0.6, sky_mask=sky_mask)
+    assert np.all(np.isfinite(dehazed))
+    assert np.max(np.abs(dehazed[62, :] - dehazed[10, :])) < 0.03
+    assert np.allclose(dehazed[64:, :], 0.0, atol=1e-5)
+
+    # Claridad guiada con scope='ground' no debe contaminar el cielo con el relleno de pad_outside_mask
+    from core.sharpening import apply_guided_log_clarity_texture
+    clar_gnd = apply_guided_log_clarity_texture(img_dark_gnd, clarity=0.45, texture=0.35, sky_mask=sky_mask, scope="ground")
+    assert np.allclose(clar_gnd[:60, :], img_dark_gnd[:60, :], atol=1e-5)
+
+    orton = apply_astronomical_orton(
+        img_dark_gnd, strength=0.5, radius=20.0, threshold=0.05, sky_mask=sky_mask, is_starless=True
+    )
+    assert np.allclose(orton[64:, :], 0.0, atol=1e-5)
+    assert np.max(np.abs(orton[62, :] - orton[10, :])) < 0.03
+
+
+def test_suppress_horizon_halos_bidirectional_and_chroma():
+    h, w = 64, 64
+    img = np.zeros((h, w, 3), dtype=np.float32)
+    img[:32, :] = [0.20, 0.30, 0.55]
+    img[32:, :] = [0.15, 0.10, 0.05]
+    # Halo brillante en lado suelo y halo oscuro en lado cielo
+    img[32, :] = [0.55, 0.55, 0.55]
+    img[31, :] = [0.02, 0.03, 0.05]
+
+    sky_mask = np.zeros((h, w), dtype=np.float32)
+    sky_mask[:32, :] = 1.0
+
+    out = suppress_horizon_halos(
+        img, sky_mask, radius=3, strength=0.9, suppress_dark_halos=True, chroma_blend=True
+    )
+    assert out[32, :, 0].mean() < img[32, :, 0].mean() - 0.15
+    assert out[31, :, 2].mean() > img[31, :, 2].mean() + 0.15
+
+    # Costura cromatica entre pixeles de igual luminancia a ambos lados de mask=0.5
+    same_y = np.zeros((h, w, 3), dtype=np.float32)
+    same_y[:32, :] = [0.30, 0.40, 0.55]
+    same_y[32:, :] = [0.50, 0.38, 0.25]
+    out_c = suppress_horizon_halos(
+        same_y, sky_mask, radius=3, strength=1.0, suppress_dark_halos=True, chroma_blend=True
+    )
+    diff_before = float(np.mean(np.abs(same_y[31] - same_y[32])))
+    diff_after = float(np.mean(np.abs(out_c[31] - out_c[32])))
+    assert diff_after < diff_before * 0.7
+
+    # Roca iluminada junto a grieta oscura no debe generar halo negro en el borde de la montana,
+    # ni una estrella cercana debe generar un cordon brillante en el borde del cielo.
+    rock = np.zeros((h, w, 3), dtype=np.float32)
+    rock[:32, :] = [0.18, 0.22, 0.30]
+    rock[29, 32] = [0.95, 0.95, 0.95]  # estrella cercana al horizonte
+    rock[32:, :] = [0.35, 0.25, 0.15]  # roca iluminada
+    rock[35, :] = [0.02, 0.02, 0.02]   # grieta oscura 3 px adentro
+    out_rock = suppress_horizon_halos(
+        rock, sky_mask, radius=3, strength=0.8, suppress_dark_halos=True, chroma_blend=False
+    )
+    assert out_rock[32, 32, 0] > 0.30
+    assert out_rock[31, 32, 0] < 0.25
+
+
+def test_recover_fine_foliage_local_ground_and_pockets():
+    h, w = 240, 320
+    # Gradiente horizontal fuerte de polucion en el cielo (0.12 -> 0.70)
+    x_grad = np.linspace(0.12, 0.70, w, dtype=np.float32)[None, :]
+    gray = np.repeat(x_grad, h, axis=0)
+    # Suelo oscuro abajo + roca iluminada en el centro (0.14)
+    gray[150:, :] = 0.02
+    gray[135:165, 110:180] = 0.14
+
+    # Espigas verticales finas a la derecha (x=240..280, y=125..150) con cielo brillante entre ellas
+    for x in (242, 252, 262, 272):
+        gray[125:152, x : x + 2] = 0.03
+
+    # Mascara inicial gruesa que marco demasiado alto en la zona de espigas (y >= 122)
+    mask = np.ones((h, w), dtype=np.float32)
+    mask[150:, :] = 0.0
+    mask[135:165, 110:180] = 0.0
+    mask[122:150, 238:282] = 0.25
+
+    refined = _recover_fine_foliage(mask, gray, max_reach=40)
+    # Las espigas conectadas deben seguir como suelo (< 0.45)
+    assert float(np.median(refined[130:148, 252:254])) < 0.45
+    # Los huecos de cielo brillante entre espigas deben recuperarse (> 0.65)
+    assert float(np.median(refined[130:148, 246:250])) > 0.65
+    # La roca iluminada central no debe perforarse
+    assert float(np.max(refined[142:160, 120:170])) < 0.25
+
+
+def test_nafnet_ground_floor_zero_preserves_ground_and_skips_tiles(monkeypatch, tmp_path):
+    fake_model = tmp_path / "nafnet_fake.onnx"
+    fake_model.write_bytes(b"fake")
+
+    calls = []
+
+    class _DummyIO:
+        def __init__(self, name, shape):
+            self.name = name
+            self.shape = shape
+
+    class _DummySession:
+        def get_inputs(self):
+            return [_DummyIO("input", [1, 3, 64, 64])]
+
+        def get_outputs(self):
+            return [_DummyIO("output", [1, 3, 64, 64])]
+
+        def get_providers(self):
+            return ["CPUExecutionProvider"]
+
+        def run(self, _out_names, feed):
+            arr = feed["input"]
+            calls.append(arr.shape)
+            # Devuelve valor verde brillante artificial para detectar cualquier fuga al suelo
+            out = np.zeros_like(arr)
+            out[:, 1, :, :] = 0.85
+            return [out]
+
+    import core.ai_denoise as ad
+
+    monkeypatch.setattr(ad, "HAS_ONNX", True)
+    monkeypatch.setattr(ad, "_create_inference_session", lambda *_a, **_kw: _DummySession())
+
+    img = np.full((128, 64, 3), 0.25, dtype=np.float32)
+    img[64:, :] = 0.01
+    sky_mask = np.zeros((128, 64), dtype=np.float32)
+    sky_mask[:48, :] = 1.0  # El tile inferior [64:128, 0:64] tiene sky_mask == 0 completo
+
+    out = run_nafnet_tiled_inference(
+        img,
+        model_path=str(fake_model),
+        tile_size=64,
+        overlap=16,
+        clean_chroma=False,
+        chroma_strength=0.0,
+        strength=1.0,
+        multiscale_chroma=False,
+        auto_mtf=False,
+        sky_mask=sky_mask,
+        ground_floor_strength=0.0,
+    )
+    # El suelo debe salir intacto al bit original
+    assert np.allclose(out[48:, :], img[48:, :], atol=1e-6)
+    # Con altura 128, tile 64 y overlap 16 (stride 48): y=0..64, 48..112, 64..128; los 2 tiles inferiores (y>=48) son 100% suelo y se omiten
+    assert len(calls) == 1
+
+
+def test_gnd_feather_ui_and_pipeline_wiring(qapp):
+    from tests.conftest import close_widget
+    from gui.tab_developer import DeveloperTab
+    from gui.developer.developer_state import DeveloperState
+    from gui.developer.pipeline import apply_developer_pipeline
+
+    tab = DeveloperTab()
+    try:
+        img = np.full((64, 64, 3), 0.3, dtype=np.float32)
+        img[32:, :] = 0.05
+        mask = np.zeros((64, 64), dtype=np.float32)
+        mask[:32, :] = 1.0
+
+        tab.image_32bit = img.copy()
+        tab.current_mask = mask.copy()
+        tab._generate_preview_proxy()
+        tab.update_stretch_preview(immediate=True, synchronous=True)
+
+        tab.mask_layers_widget.slider_gnd_special_feather.setValue(6)
+        assert tab.gnd_feather_val == 6
+        assert tab.panel_ground_sky.slider_gnd_feather.value() == 6
+
+        st = tab._capture_state()
+        assert st["gnd_feather_val"] == 6
+
+        tab.reset_gnd_tone()
+        assert tab.gnd_feather_val == 0
+        assert tab.mask_layers_widget.slider_gnd_special_feather.value() == 0
+
+        tab._restore_state(st, render_preview=False)
+        assert tab.gnd_feather_val == 6
+        assert tab.mask_layers_widget.slider_gnd_special_feather.value() == 6
+
+        tab._inspect_horizon_border_1_1()
+        assert tab.canvas.is_zoomed is True
+
+        dstate = DeveloperState.from_dict(st)
+        out = apply_developer_pipeline(
+            img, dstate, precomputed_mask=mask, is_preview=False, full_shape=(64, 64)
+        )
+        assert out.shape == img.shape
+        assert np.all(np.isfinite(out))
+
+        prep = prepare_horizon_mask(mask, guide_rgb=img, edge_shift=-1, feather_px=4, scale=1.0)
+        assert prep.shape == mask.shape
+
+        # Recalcular NAFNet sin re-estirar cuando ya hay cache
+        import core.ai_denoise as ad
+        recalc_calls = []
+        tab.image_starless = img.copy()
+        tab.image_stars = np.zeros_like(img)
+        tab.starless_is_stretched = True
+        tab._cache_starless_ai = img.copy()
+        tab.starless_ai_denoise_enabled = True
+        orig_avail = ad.is_nafnet_available
+        orig_run = tab._run_nafnet_inference
+        try:
+            ad.is_nafnet_available = lambda: True
+            tab._run_nafnet_inference = lambda: recalc_calls.append("ran")
+            # Clic normal conmuta cache sin recalcular
+            tab.on_run_ai_denoise_requested()
+            assert tab.starless_ai_denoise_enabled is False
+            assert len(recalc_calls) == 0
+            # Boton recalcular fuerza inferencia sin re-estirar
+            tab.mask_layers_widget.grp_starless_special.btn_sl_ai_recalc.click()
+            assert len(recalc_calls) == 1
+        finally:
+            ad.is_nafnet_available = orig_avail
+            tab._run_nafnet_inference = orig_run
+    finally:
+        close_widget(tab, qapp)
+
+
+def test_zoom_1_1_and_inspect_horizon_border_no_stale_state(qapp):
+    from tests.conftest import close_widget
+    from gui.tab_developer import DeveloperTab
+
+    tab = DeveloperTab()
+    try:
+        # Imagen mayor que el proxy Fit y horizonte desplazado abajo para probar re-centrado
+        h, w = 256, 320
+        img = np.full((h, w, 3), 0.25, dtype=np.float32)
+        img[192:, :] = 0.04
+        mask = np.zeros((h, w), dtype=np.float32)
+        mask[:192, :] = 1.0
+
+        tab.image_32bit = img.copy()
+        tab.current_mask = mask.copy()
+        tab._generate_preview_proxy()
+        tab.update_stretch_preview(immediate=True, synchronous=True)
+
+        fit_size = (tab.canvas.base_pixmap.width(), tab.canvas.base_pixmap.height())
+
+        # 1. Entrar en 1:1 desde barra superior (centro 0.5, 0.5)
+        tab.btn_toggle_zoom.setChecked(True)
+        qapp.processEvents()
+        assert tab.is_zoomed_100 is True
+        assert tab.canvas.is_zoomed is True
+        assert tab._fit_view_pixmap is not None
+        orig_fit_pm = tab._fit_view_pixmap
+
+        # Simular mosaico 1:1 recortado reemplazando base_pixmap antes de re-centrar
+        crop_u8 = np.zeros((100, 120, 3), dtype=np.uint8)
+        tab.canvas.set_external_crop((0, 0, 120, 100), (h, w), sensor_center=(60.0, 50.0))
+        tab.canvas.load_image(img[:100, :120], display_stretched=crop_u8)
+
+        # 2. Pulsar "Inspeccionar Borde 1:1" ya estando en Zoom 1:1 + simular cambio de slider
+        tab._slider_changed_during_zoom = True
+        tab._inspect_horizon_border_1_1()
+        qapp.processEvents()
+        assert tab.is_zoomed_100 is True
+        assert tab.canvas.is_zoomed is True
+        assert tab.btn_toggle_zoom.isChecked() is True
+        assert tab._fit_view_pixmap is orig_fit_pm
+        assert (tab._fit_view_pixmap.width(), tab._fit_view_pixmap.height()) == fit_size
+        assert tab._slider_changed_during_zoom is True
+        assert abs(tab.zoom_rel_coords[1] - 0.75) < 0.05
+
+        # 3. Salir a Fit (clic derecho o boton 1:1): no debe quedar recorte ni _zoom_crop_rect activo
+        tab.btn_toggle_zoom.setChecked(False)
+        qapp.processEvents()
+        assert tab.is_zoomed_100 is False
+        assert tab.canvas.is_zoomed is False
+        assert tab.canvas._zoom_factor is None
+        assert tab._zoom_crop_rect is None
+        assert tab.canvas.external_crop_rect is None
+        assert (tab.canvas.base_pixmap.width(), tab.canvas.base_pixmap.height()) == fit_size
+
+        # 4. Re-entrar con _inspect_horizon_border_1_1 y salir sin cambios (ruta restore_base_pixmap)
+        tab._inspect_horizon_border_1_1()
+        qapp.processEvents()
+        assert tab.is_zoomed_100 is True
+        tab.canvas._toggle_right_click_zoom(tab.canvas.rect().center())
+        qapp.processEvents()
+        assert tab.is_zoomed_100 is False
+        assert tab.canvas.is_zoomed is False
+        assert tab.btn_toggle_zoom.isChecked() is False
+        assert tab._zoom_crop_rect is None
+        assert (tab.canvas.base_pixmap.width(), tab.canvas.base_pixmap.height()) == fit_size
+    finally:
+        close_widget(tab, qapp)
+
+
+def test_chroma_blend_does_not_amplify_color_speckles_in_foliage():
+    rng = np.random.default_rng(7)
+    h, w = 64, 64
+    mask = np.zeros((h, w), dtype=np.float32)
+    mask[:32, :] = 1.0
+    for y in range(32, 56, 4):
+        for x in range(8, 56, 4):
+            mask[y : y + 2, x : x + 2] = 0.6
+
+    sky = np.array([0.32, 0.34, 0.38], dtype=np.float32)
+    gnd = np.array([0.04, 0.03, 0.02], dtype=np.float32)
+    img = mask[..., None] * sky + (1.0 - mask[..., None]) * gnd
+    img += rng.normal(0.0, 0.02, img.shape).astype(np.float32)
+    img = np.clip(img, 0.0, 1.0)
+
+    out_nocb = suppress_horizon_halos(
+        img, mask, radius=3, strength=0.7, suppress_dark_halos=True, chroma_blend=False
+    )
+    out_cb = suppress_horizon_halos(
+        img, mask, radius=3, strength=0.7, suppress_dark_halos=True, chroma_blend=True
+    )
+    spread_in = np.max(out_nocb, axis=-1) - np.min(out_nocb, axis=-1)
+    spread_cb = np.max(out_cb, axis=-1) - np.min(out_cb, axis=-1)
+    # chroma_blend no debe disparar picos cromáticos por pendiente lineal en follaje ruidoso
+    assert float(np.percentile(spread_cb - spread_in, 99.5)) < 0.02

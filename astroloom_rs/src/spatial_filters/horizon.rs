@@ -1,4 +1,4 @@
-use super::blur::{gaussian_blur_3x3, median_f32_slice};
+use super::blur::{box_blur_2d_scratch, gaussian_blur_3x3, median_f32_slice};
 use crate::scratch;
 use numpy::ndarray::{Array3, ArrayD, IxDyn};
 use numpy::{IntoPyArray, PyArray3, PyArrayDyn, PyReadonlyArray2, PyReadonlyArray3, PyReadonlyArrayDyn, PyReadwriteArray3};
@@ -589,11 +589,69 @@ pub fn compose_sky_ground_sdf_inplace_rs<'py>(
     Ok(())
 }
 
+fn guided_filter_pair_2d(
+    guide: &[f32],
+    src_a: &[f32],
+    src_b: &[f32],
+    h: usize,
+    w: usize,
+    r: usize,
+    eps: f32,
+) -> (Vec<f32>, Vec<f32>) {
+    let n = h * w;
+    let mean_i = box_blur_2d_scratch(guide, h, w, r);
+    let mut ii = scratch::take::<f32>(n);
+    let mut ip_a = scratch::take::<f32>(n);
+    let mut ip_b = scratch::take::<f32>(n);
+    for k in 0..n {
+        let g = guide[k];
+        ii[k] = g * g;
+        ip_a[k] = g * src_a[k];
+        ip_b[k] = g * src_b[k];
+    }
+    let mean_ii = box_blur_2d_scratch(&ii, h, w, r);
+    let mean_pa = box_blur_2d_scratch(src_a, h, w, r);
+    let mean_pb = box_blur_2d_scratch(src_b, h, w, r);
+    let mean_ipa = box_blur_2d_scratch(&ip_a, h, w, r);
+    let mean_ipb = box_blur_2d_scratch(&ip_b, h, w, r);
+
+    let mut aa = ii;
+    let mut ba = ip_a;
+    let mut ab = ip_b;
+    let mut bb = scratch::take::<f32>(n);
+    for k in 0..n {
+        let mi = mean_i[k];
+        let var_i = (mean_ii[k] - mi * mi).max(0.0);
+        let denom = var_i + eps;
+        let mpa = mean_pa[k];
+        let mpb = mean_pb[k];
+        let a_a = ((mean_ipa[k] - mi * mpa) / denom).clamp(-0.75, 0.75);
+        let a_b = ((mean_ipb[k] - mi * mpb) / denom).clamp(-0.75, 0.75);
+        aa[k] = a_a;
+        ba[k] = mpa - a_a * mi;
+        ab[k] = a_b;
+        bb[k] = mpb - a_b * mi;
+    }
+    let maa = box_blur_2d_scratch(&aa, h, w, r);
+    let mba = box_blur_2d_scratch(&ba, h, w, r);
+    let mab = box_blur_2d_scratch(&ab, h, w, r);
+    let mbb = box_blur_2d_scratch(&bb, h, w, r);
+
+    let mut out_a = vec![0.0f32; n];
+    let mut out_b = vec![0.0f32; n];
+    for k in 0..n {
+        let g = guide[k];
+        out_a[k] = maa[k] * g + mba[k];
+        out_b[k] = mab[k] * g + mbb[k];
+    }
+    (out_a, out_b)
+}
+
 // ----------------------------------------------------------------------------
 // Horizon Anti-Halo Suppression (core/masking.py)
 // ----------------------------------------------------------------------------
 #[pyfunction]
-#[pyo3(signature = (image_rgb, sky_mask, radius=3, strength=0.8, suppress_dark_halos=false))]
+#[pyo3(signature = (image_rgb, sky_mask, radius=3, strength=0.8, suppress_dark_halos=false, chroma_blend=true))]
 pub fn suppress_horizon_halos_rs<'py>(
     py: Python<'py>,
     image_rgb: PyReadonlyArray3<'py, f32>,
@@ -601,6 +659,7 @@ pub fn suppress_horizon_halos_rs<'py>(
     radius: i32,
     strength: f32,
     suppress_dark_halos: bool,
+    chroma_blend: bool,
 ) -> PyResult<Bound<'py, PyArray3<f32>>> {
     let img = image_rgb.as_array();
     let mask = sky_mask.as_array();
@@ -701,7 +760,17 @@ pub fn suppress_horizon_halos_rs<'py>(
         let sub_h = y2 - y1;
         let sub_w = x2 - x1;
 
-        // Compute inner ground in sub-region (ground eroded by r) in parallel
+        let r_erode = (r / 2).max(1);
+        let mut erode_offsets: Vec<(i32, i32)> = Vec::new();
+        for dy in -r_erode..=r_erode {
+            for dx in -r_erode..=r_erode {
+                if (dy != 0 || dx != 0) && (dy * dy + dx * dx) <= r_erode * r_erode {
+                    erode_offsets.push((dy, dx));
+                }
+            }
+        }
+
+        // Compute inner ground in sub-region (ground eroded by r_erode) in parallel
         let mut inner_gnd = vec![false; sub_h * sub_w];
         inner_gnd
             .par_chunks_mut(sub_w)
@@ -718,7 +787,7 @@ pub fn suppress_horizon_halos_rs<'py>(
                     }
                     let xi = x as i32;
                     let mut is_pure_gnd = true;
-                    for &(dy, dx) in &offsets {
+                    for &(dy, dx) in &erode_offsets {
                         let ny = (yi + dy).clamp(0, h_max) as usize;
                         let nx = (xi + dx).clamp(0, w_max) as usize;
                         if mask_slice[ny * w + nx] > 0.5 {
@@ -731,15 +800,57 @@ pub fn suppress_horizon_halos_rs<'py>(
             });
         let any_inner_gnd = inner_gnd.iter().any(|&v| v);
 
+        // Compute inner sky in sub-region (sky eroded by r_erode) when dark-halo suppression is enabled
+        let mut inner_sky = if suppress_dark_halos {
+            vec![false; sub_h * sub_w]
+        } else {
+            Vec::new()
+        };
+        let any_inner_sky = if suppress_dark_halos {
+            inner_sky
+                .par_chunks_mut(sub_w)
+                .enumerate()
+                .for_each(|(sy, row_is)| {
+                    let y = y1 + sy;
+                    let yi = y as i32;
+                    let h_max = (h - 1) as i32;
+                    let w_max = (w - 1) as i32;
+                    for sx in 0..sub_w {
+                        let x = x1 + sx;
+                        if mask_slice[y * w + x] <= 0.5 {
+                            continue;
+                        }
+                        let xi = x as i32;
+                        let mut is_pure_sky = true;
+                        for &(dy, dx) in &erode_offsets {
+                            let ny = (yi + dy).clamp(0, h_max) as usize;
+                            let nx = (xi + dx).clamp(0, w_max) as usize;
+                            if mask_slice[ny * w + nx] <= 0.5 {
+                                is_pure_sky = false;
+                                break;
+                            }
+                        }
+                        row_is[sx] = is_pure_sky;
+                    }
+                });
+            inner_sky.iter().any(|&v| v)
+        } else {
+            false
+        };
+
         // Parallel bounding-box clamping reading from immutable img_slice
         let h_max = (h - 1) as i32;
         let w_max = (w - 1) as i32;
+        let max_nbrs = offsets.len();
         buf[y1 * w * 3..y2 * w * 3]
             .par_chunks_mut(w * 3)
             .enumerate()
             .for_each(|(sy, row_out)| {
                 let y = y1 + sy;
                 let yi = y as i32;
+                let mut r_buf = Vec::with_capacity(max_nbrs);
+                let mut g_buf = Vec::with_capacity(max_nbrs);
+                let mut b_buf = Vec::with_capacity(max_nbrs);
                 for sx in 0..sub_w {
                     let x = x1 + sx;
                     let idx = y * w + x;
@@ -754,55 +865,143 @@ pub fn suppress_horizon_halos_rs<'py>(
                     let src_b = img_slice[idx * 3 + 2];
 
                     if m_val < 0.5 {
-                        let mut min_r = 1.0f32;
-                        let mut min_g = 1.0f32;
-                        let mut min_b = 1.0f32;
+                        r_buf.clear();
+                        g_buf.clear();
+                        b_buf.clear();
+                        let mut sky_lums = Vec::with_capacity(max_nbrs);
                         for &(dy, dx) in &offsets {
                             let ny = (yi + dy).clamp(0, h_max) as usize;
                             let nx = (xi + dx).clamp(0, w_max) as usize;
+                            let m_n = mask_slice[ny * w + nx];
                             let is_gnd_candidate = if any_inner_gnd {
                                 if ny >= y1 && ny < y2 && nx >= x1 && nx < x2 {
                                     inner_gnd[(ny - y1) * sub_w + (nx - x1)]
                                 } else {
-                                    mask_slice[ny * w + nx] <= 0.5
+                                    m_n <= 0.5
                                 }
                             } else {
-                                mask_slice[ny * w + nx] <= 0.5
+                                m_n <= 0.5
                             };
                             if is_gnd_candidate {
                                 let cidx = (ny * w + nx) * 3;
-                                min_r = min_r.min(img_slice[cidx]);
-                                min_g = min_g.min(img_slice[cidx + 1]);
-                                min_b = min_b.min(img_slice[cidx + 2]);
+                                r_buf.push(img_slice[cidx]);
+                                g_buf.push(img_slice[cidx + 1]);
+                                b_buf.push(img_slice[cidx + 2]);
+                            } else if m_n > 0.5 {
+                                let cidx = (ny * w + nx) * 3;
+                                sky_lums.push(
+                                    0.2126 * img_slice[cidx]
+                                        + 0.7152 * img_slice[cidx + 1]
+                                        + 0.0722 * img_slice[cidx + 2],
+                                );
                             }
                         }
-                        let w_blend = ((1.0 - m_val) * strength).clamp(0.0, 1.0);
-                        let inv_w = 1.0 - w_blend;
-                        row_out[c_row] = src_r * inv_w + min_r.min(src_r) * w_blend;
-                        row_out[c_row + 1] = src_g * inv_w + min_g.min(src_g) * w_blend;
-                        row_out[c_row + 2] = src_b * inv_w + min_b.min(src_b) * w_blend;
+                        if !r_buf.is_empty() {
+                            // 75th percentile protects genuine sunlit rock edges beside dark crevices
+                            let k = (((r_buf.len() as f32) * 0.75).floor() as usize).min(r_buf.len() - 1);
+                            r_buf.select_nth_unstable_by(k, |a, b| a.total_cmp(b));
+                            g_buf.select_nth_unstable_by(k, |a, b| a.total_cmp(b));
+                            b_buf.select_nth_unstable_by(k, |a, b| a.total_cmp(b));
+                            let ref_r = r_buf[k];
+                            let ref_g = g_buf[k];
+                            let ref_b = b_buf[k];
+                            let ref_lum = 0.2126 * ref_r + 0.7152 * ref_g + 0.0722 * ref_b;
+                            let sky_lum = if sky_lums.is_empty() {
+                                1.0f32
+                            } else {
+                                median_f32_slice(&mut sky_lums)
+                            };
+                            if sky_lums.is_empty() || sky_lum > ref_lum + 0.02 {
+                                let w_blend = ((1.0 - m_val) * strength).clamp(0.0, 1.0);
+                                let inv_w = 1.0 - w_blend;
+                                row_out[c_row] = src_r * inv_w + ref_r.min(src_r) * w_blend;
+                                row_out[c_row + 1] = src_g * inv_w + ref_g.min(src_g) * w_blend;
+                                row_out[c_row + 2] = src_b * inv_w + ref_b.min(src_b) * w_blend;
+                            }
+                        }
                     } else if suppress_dark_halos {
-                        let mut max_r = 0.0f32;
-                        let mut max_g = 0.0f32;
-                        let mut max_b = 0.0f32;
+                        r_buf.clear();
+                        g_buf.clear();
+                        b_buf.clear();
                         for &(dy, dx) in &offsets {
                             let ny = (yi + dy).clamp(0, h_max) as usize;
                             let nx = (xi + dx).clamp(0, w_max) as usize;
-                            if mask_slice[ny * w + nx] >= 0.5 {
+                            let is_sky_candidate = if any_inner_sky {
+                                if ny >= y1 && ny < y2 && nx >= x1 && nx < x2 {
+                                    inner_sky[(ny - y1) * sub_w + (nx - x1)]
+                                } else {
+                                    mask_slice[ny * w + nx] >= 0.5
+                                }
+                            } else {
+                                mask_slice[ny * w + nx] >= 0.5
+                            };
+                            if is_sky_candidate {
                                 let cidx = (ny * w + nx) * 3;
-                                max_r = max_r.max(img_slice[cidx]);
-                                max_g = max_g.max(img_slice[cidx + 1]);
-                                max_b = max_b.max(img_slice[cidx + 2]);
+                                r_buf.push(img_slice[cidx]);
+                                g_buf.push(img_slice[cidx + 1]);
+                                b_buf.push(img_slice[cidx + 2]);
                             }
                         }
-                        let w_blend = (m_val * strength).clamp(0.0, 1.0);
-                        let inv_w = 1.0 - w_blend;
-                        row_out[c_row] = src_r * inv_w + max_r.max(src_r) * w_blend;
-                        row_out[c_row + 1] = src_g * inv_w + max_g.max(src_g) * w_blend;
-                        row_out[c_row + 2] = src_b * inv_w + max_b.max(src_b) * w_blend;
+                        if !r_buf.is_empty() {
+                            // Median avoids pulling nearby bright stars into a sky-side rim
+                            let med_r = median_f32_slice(&mut r_buf);
+                            let med_g = median_f32_slice(&mut g_buf);
+                            let med_b = median_f32_slice(&mut b_buf);
+                            let w_blend = (m_val * strength).clamp(0.0, 1.0);
+                            let inv_w = 1.0 - w_blend;
+                            row_out[c_row] = src_r * inv_w + med_r.max(src_r) * w_blend;
+                            row_out[c_row + 1] = src_g * inv_w + med_g.max(src_g) * w_blend;
+                            row_out[c_row + 2] = src_b * inv_w + med_b.max(src_b) * w_blend;
+                        }
                     }
                 }
             });
+
+        if chroma_blend && sub_h >= 3 && sub_w >= 3 {
+            let sub_n = sub_h * sub_w;
+            let mut roi_y = vec![0.0f32; sub_n];
+            let mut roi_cr = vec![0.0f32; sub_n];
+            let mut roi_cb = vec![0.0f32; sub_n];
+            for sy in 0..sub_h {
+                let y = y1 + sy;
+                for sx in 0..sub_w {
+                    let x = x1 + sx;
+                    let cidx = (y * w + x) * 3;
+                    let r_v = buf[cidx];
+                    let g_v = buf[cidx + 1];
+                    let b_v = buf[cidx + 2];
+                    let luma = 0.2126 * r_v + 0.7152 * g_v + 0.0722 * b_v;
+                    let k = sy * sub_w + sx;
+                    roi_y[k] = luma;
+                    roi_cr[k] = r_v - luma;
+                    roi_cb[k] = b_v - luma;
+                }
+            }
+            let r_c = ((r as usize) * 2).max(3).min(sub_h.min(sub_w) / 2).max(1);
+            // Higher eps + clamped slope avoids amplifying luma noise into color speckles in porous foliage
+            let (cr_g, cb_g) = guided_filter_pair_2d(&roi_y, &roi_cr, &roi_cb, sub_h, sub_w, r_c, 0.01);
+            for sy in 0..sub_h {
+                let y = y1 + sy;
+                for sx in 0..sub_w {
+                    let x = x1 + sx;
+                    let idx = y * w + x;
+                    if boundary[idx] == 0 {
+                        continue;
+                    }
+                    let m_val = mask_slice[idx];
+                    let edge_proximity = (1.0 - (m_val - 0.5).abs() * 2.0).clamp(0.75, 1.0);
+                    let cw = (edge_proximity * strength).clamp(0.0, 1.0);
+                    let k = sy * sub_w + sx;
+                    let luma = roi_y[k];
+                    let cr_new = roi_cr[k] * (1.0 - cw) + cr_g[k] * cw;
+                    let cb_new = roi_cb[k] * (1.0 - cw) + cb_g[k] * cw;
+                    let cidx = idx * 3;
+                    buf[cidx] = (luma + cr_new).clamp(0.0, 1.0);
+                    buf[cidx + 1] = (luma - (0.2126 * cr_new + 0.0722 * cb_new) / 0.7152).clamp(0.0, 1.0);
+                    buf[cidx + 2] = (luma + cb_new).clamp(0.0, 1.0);
+                }
+            }
+        }
 
         buf
     });

@@ -64,12 +64,22 @@ def apply_astronomical_orton(
 
     h, w = img_rgb.shape[:2]
 
+    m_c = None
+    work_rgb = img_rgb
+    if sky_mask is not None:
+        from core.masking import pad_outside_mask
+        m = np.squeeze(sky_mask).astype(np.float32)
+        if m.shape != (h, w):
+            m = cv2.resize(m, (w, h), interpolation=cv2.INTER_LINEAR)
+        m_c = np.ascontiguousarray(m, dtype=np.float32)
+        work_rgb = pad_outside_mask(img_rgb, m_c)
+
     # 1. Luminancia perceptiva ponderada
-    luma = 0.2126 * img_rgb[..., 0] + 0.7152 * img_rgb[..., 1] + 0.0722 * img_rgb[..., 2]
+    luma = 0.2126 * work_rgb[..., 0] + 0.7152 * work_rgb[..., 1] + 0.0722 * work_rgb[..., 2]
 
     # 2. Conciencia estelar: si la imagen tiene estrellas, aislamos la emisión difusa
     if is_starless:
-        glow_base = img_rgb
+        glow_base = work_rgb
         diffuse_luma = luma
     else:
         # Supresión de picos puntuales estelares mediante filtro morfológico de apertura
@@ -93,7 +103,7 @@ def apply_astronomical_orton(
         # Atenuamos fuertemente las estrellas puntuales en la fuente del resplandor
         # para que no se hinchen ni formen halos grotescos
         star_attenuation = 1.0 - np.clip(star_peak * 2.0, 0.0, 0.95)
-        glow_base = img_rgb * star_attenuation[..., np.newaxis]
+        glow_base = work_rgb * star_attenuation[..., np.newaxis]
 
     # 3. Puerta de emisión por umbral en Rust
     thr = max(0.0, float(threshold))
@@ -158,13 +168,6 @@ def apply_astronomical_orton(
     c_eff = c_eff / max(1e-4, float(np.max(c_eff)))
 
     # Fusión acelerada en Rust sin reservas intermedias
-    m_c = None
-    if sky_mask is not None:
-        m = np.squeeze(sky_mask).astype(np.float32)
-        if m.shape != (h, w):
-            m = cv2.resize(m, (w, h), interpolation=cv2.INTER_LINEAR)
-        m_c = np.ascontiguousarray(m, dtype=np.float32)
-
     return astroloom_rs.blend_orton_and_diffusion_rs(
         np.ascontiguousarray(img_rgb, dtype=np.float32),
         np.ascontiguousarray(bloom, dtype=np.float32),

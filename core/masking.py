@@ -190,7 +190,8 @@ def suppress_horizon_halos(
     sky_mask: np.ndarray,
     radius: int = 3,
     strength: float = 0.8,
-    suppress_dark_halos: bool = False
+    suppress_dark_halos: bool = False,
+    chroma_blend: bool = True,
 ) -> np.ndarray:
     if strength <= 1e-4 or sky_mask is None or radius < 1:
         return image_rgb
@@ -205,7 +206,8 @@ def suppress_horizon_halos(
         np.ascontiguousarray(m_2d, dtype=np.float32),
         int(radius),
         float(strength),
-        bool(suppress_dark_halos)
+        bool(suppress_dark_halos),
+        bool(chroma_blend),
     )
 
 
@@ -366,4 +368,64 @@ def refine_mask_guided_cross(
     if is_3d:
         return alpha_final[..., np.newaxis]
     return alpha_final
+
+
+def pad_outside_mask(
+    image: np.ndarray,
+    active_mask: Optional[np.ndarray],
+    threshold: float = 0.05,
+) -> np.ndarray:
+    """
+    Rellena los píxeles fuera de la máscara activa (<= threshold) copiando el píxel
+    válido más cercano mediante Distance Transform, evitando que filtros espaciales
+    crucen saltos bruscos de luminancia en la frontera del horizonte.
+    """
+    if image is None or active_mask is None:
+        return image
+    h, w = image.shape[:2]
+    m2 = active_mask[..., 0] if active_mask.ndim == 3 else active_mask
+    if m2.shape[:2] != (h, w):
+        m2 = cv2.resize(m2.astype(np.float32, copy=False), (w, h), interpolation=cv2.INTER_LINEAR)
+    invalid = (m2 <= float(threshold)).astype(np.uint8)
+    if not np.any(invalid) or np.all(invalid):
+        return image
+    dist, labels = cv2.distanceTransformWithLabels(
+        invalid, cv2.DIST_L2, 3, labelType=cv2.DIST_LABEL_PIXEL
+    )
+    zy, zx = np.where(invalid == 0)
+    idx = labels[invalid > 0] - 1
+    out = image.copy()
+    out[invalid > 0] = image[zy[idx], zx[idx]]
+    # Suavizar gradualmente la zona rellenada para evitar celdas Voronoi duras en follaje poroso
+    blurred = cv2.GaussianBlur(out, (0, 0), sigmaX=2.5, sigmaY=2.5)
+    w_blur = np.clip(dist / 4.0, 0.0, 1.0).astype(np.float32)
+    inv_mask = invalid > 0
+    if out.ndim == 3:
+        wb = w_blur[inv_mask, np.newaxis]
+        out[inv_mask] = out[inv_mask] * (1.0 - wb) + blurred[inv_mask] * wb
+    else:
+        wb = w_blur[inv_mask]
+        out[inv_mask] = out[inv_mask] * (1.0 - wb) + blurred[inv_mask] * wb
+    return out
+
+
+def prepare_horizon_mask(
+    mask: Optional[np.ndarray],
+    guide_rgb: Optional[np.ndarray] = None,
+    edge_shift: int = 0,
+    feather_px: int = 0,
+    scale: float = 1.0,
+) -> Optional[np.ndarray]:
+    """Aplica desplazamiento de borde y suavizado guiado de frontera a la máscara de horizonte."""
+    if mask is None:
+        return None
+    out = mask
+    if edge_shift != 0:
+        out = shift_mask_edge(out, int(edge_shift))
+    if feather_px > 0 and guide_rgb is not None:
+        r_eff = max(1, int(round(float(feather_px) * max(0.25, float(scale)))))
+        out = refine_mask_guided_cross(out, guide_rgb, strength=1.0, radius=r_eff, eps=0.015)
+    return out
+
+
 

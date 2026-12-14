@@ -677,6 +677,11 @@ def run_composition_and_layers_stage(
             st_stretched = _apply_star_diffusion_to_stars(
                 st_stretched, state, star_diff_strength, sd_mode, precomputed_mask, is_scrubbing
             )
+            if precomputed_mask is not None:
+                m_st = precomputed_mask[..., 0] if precomputed_mask.ndim == 3 else precomputed_mask
+                if m_st.shape[:2] != st_stretched.shape[:2]:
+                    m_st = cv2.resize(m_st, (st_stretched.shape[1], st_stretched.shape[0]), interpolation=cv2.INTER_LINEAR)
+                st_stretched = st_stretched * m_st[..., np.newaxis]
 
     pre_layers_base = stretched
     pre_layers_stars = st_stretched
@@ -796,7 +801,14 @@ def run_composition_and_layers_stage(
             from core.masking import suppress_horizon_halos
             base_r = 2 if (is_scrubbing and is_dragging_antihalo) else 3
             radius = max(1, min(12, int(round(base_r * fit_scale))))
-            stretched = suppress_horizon_halos(stretched, precomputed_mask, radius=radius, strength=antihalo_strength)
+            stretched = suppress_horizon_halos(
+                stretched,
+                precomputed_mask,
+                radius=radius,
+                strength=antihalo_strength,
+                suppress_dark_halos=True,
+                chroma_blend=True,
+            )
 
     # 16. Diagnóstico de Visualización de Manchas (Visualize Spots Overlay)
     if getattr(state, "dust_visualize", False):
@@ -932,11 +944,17 @@ def process_starless_base_array(
 
         if abs(texture_clarity_starless_val) > 1e-4:
             from core.sharpening import apply_texture_clarity
-            t_clarified = apply_texture_clarity(proc_starless, strength=texture_clarity_starless_val, fit_scale=sl_fit_scale)
+            t_clarified = apply_texture_clarity(
+                proc_starless,
+                strength=texture_clarity_starless_val,
+                sky_mask=proc_mask_2d,
+                scope=("sky" if proc_mask_2d is not None else "global"),
+                fit_scale=sl_fit_scale,
+            )
             proc_starless = (t_clarified * m_b) + (proc_starless * (1.0 - m_b)) if m_b is not None else t_clarified
 
         if abs(dehaze_starless_val) > 1e-4:
-            dehazed = apply_dehaze(proc_starless, strength=dehaze_starless_val)
+            dehazed = apply_dehaze(proc_starless, strength=dehaze_starless_val, sky_mask=proc_mask_2d)
             proc_starless = (dehazed * m_b) + (proc_starless * (1.0 - m_b)) if m_b is not None else dehazed
 
         if abs(multiescala_estructura) > 1e-4 or multiescala_fondo > 1e-4:

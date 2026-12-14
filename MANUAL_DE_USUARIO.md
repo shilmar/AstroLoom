@@ -366,6 +366,7 @@ Esta sección permite separar la fotografía en dos realidades independientes: e
 * **Reducción de Ruido por IA (NAFNet / ONNX Runtime):**
   * Motor neuronal convolucional especializado (*Nonlinear Activation Free Network*) ejecutado localmente sin dependencias en la nube.
   * Diseñado para suprimir el grano profundo en fondos estelares y paisajes nocturnos de alta sensibilidad ISO, blindando el filo de las estrellas y el micro-contraste estructural de las nebulosas.
+  * En escenas con máscara de horizonte, protege el suelo terrestre (`sky_mask`) omitiendo teselas puramente de suelo para evitar lavado de texturas en el paisaje, e incluye un botón dedicado `↻` (o `Ctrl+Clic` sobre el botón de IA) para forzar el recálculo de la inferencia sin tener que volver a estirar la imagen.
 
 #### ✨ Efecto Orton y Glow Específico para Polvo Galáctico
 Crea un halo de luz celestial suave y etéreo alrededor de las partes más luminosas de la galaxia, emulando la técnica analógica inventada por Michael Orton.
@@ -473,8 +474,10 @@ Diseñado para fotógrafos que disparan con filtros de doble banda estrecha ($H\
 Cuando realizamos una fotografía de paisaje nocturno, el suelo terrestre suele quedar demasiado oscuro o con una temperatura de color incompatible con el cielo.
 * **Exposición Suelo (EV):** Sube o baja la luz del suelo de forma independiente respecto al cielo (rango de -3.0 EV a +3.0 EV).
 * **Tono / Temperatura Suelo:** Permite darle un matiz más frío o cálido al paisaje terrestre sin contaminar el cielo estrellado.
-* **Supresión de Halos en Horizonte (Anti-Halo):** Algoritmo de oscurecimiento selectivo guiado por caja delimitadora en la frontera tierra/cielo. Erradica rebordes claros y flecos artificiales en siluetas de montañas, edificios o árboles sin degradar texturas interiores.
-* **Desplazamiento Perimétrico de Borde (Edge Shift):** Permite desplazar subpíxelmente el límite de la máscara hacia el cielo o el suelo, ajustando con precisión microscópica la transición óptica en horizontes complejos.
+* **Supresión de Halos en Horizonte (Anti-Halo):** Algoritmo bidireccional de supresión de rebordes en la frontera tierra/cielo. Atenúa tanto halos claros sobre siluetas oscuras (percentil $P_{75}$ en suelo erosionado) como halos oscuros en el borde del cielo (mediana local anti-estrellas), e incluye suavizado cromático guiado para suavizar costuras de color sin degradar roca iluminada ni follaje fino.
+* **Desplazamiento de Borde (`Desplazar Borde`):** Permite contraer o expandir la máscara (`-8` a `+8 px`) para ajustar con precisión la transición entre cielo y suelo.
+* **Suavizado de Frontera (`Suavizado Frontera`) e `Inspeccionar Borde 1:1`:** Control de suavizado guiado de transición (`0` a `20 px`) sincronizado entre el panel de Suelo y su tarjeta de capa, acompañado del botón **Inspeccionar Borde 1:1** que centra automáticamente la vista `1:1` sobre la transición del horizonte para calibrar recorte y anti-halo sin perder la vista general al regresar a *Fit*.
+* **Aislamiento Espacial de Filtros entre Cielo y Suelo:** Los filtros de Claridad, Textura, Enfoque, Dehaze y Orton aíslan el otro lado de la frontera antes de filtrar para evitar halos brillantes u oscuros en la línea de horizonte, preservando intacta la zona externa a la máscara.
 * **Sincronización Pre-Estirado Lineal y Aislamiento de Capa:** Los ajustes de suelo operan en dos niveles rigurosamente desacoplados: ajustes físicos lineales en espacio float32 (EV lineal, sombras, reducción de ruido y supresión de halos) y ajustes tonales de capa post-estirado. Asimismo, la miniatura de la capa en el Gestor de Capas aísla estrictamente el suelo multiplicando por $(1 - \text{sky\_mask})$, eliminando sobreexposiciones parásitas provenientes del cielo.
 * **Memoria de Suelo:** Si capturaste una toma durante la hora azul o con larga exposición para el suelo, AstroLoom la recuerda y mantiene sus valores de exposición calibrados.
 

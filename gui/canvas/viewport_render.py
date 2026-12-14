@@ -451,13 +451,22 @@ class CanvasViewportRenderMixin:
         """Centra la vista en coordenadas de la imagen, con opción de activar zoom 1:1."""
         if not self.base_pixmap or self.base_pixmap.isNull():
             return
-        w_i = self.base_pixmap.width()
-        h_i = self.base_pixmap.height()
+        ref_pm = self.base_pixmap
+        if (
+            self.is_zoomed
+            and self.external_zoom_handler
+            and getattr(self, '_zoom_background_pixmap', None) is not None
+            and not self._zoom_background_pixmap.isNull()
+        ):
+            ref_pm = self._zoom_background_pixmap
+        w_i = ref_pm.width()
+        h_i = ref_pm.height()
         ix = int(round(max(0.0, min(float(w_i - 1), float(pt[0])))))
         iy = int(round(max(0.0, min(float(h_i - 1), float(pt[1])))))
 
         if zoom_in:
             self._zoom_factor = None
+            self.is_panning = False
             if not self.is_zoomed:
                 self._ensure_base_pixmap()
                 self._zoom_background_pixmap = self.base_pixmap.copy()
@@ -474,7 +483,7 @@ class CanvasViewportRenderMixin:
 
     def set_zoom_100(self, active: bool = True, center: Optional[QPoint] = None) -> None:
         """Activa o desactiva la visualización con aumento 1:1 (píxel nativo)."""
-        if self.is_zoomed == active:
+        if self.is_zoomed == active and self._zoom_factor is None:
             return
         if active:
             if not self.base_pixmap or self.base_pixmap.isNull():
@@ -525,7 +534,7 @@ class CanvasViewportRenderMixin:
 
         fit_scale = min(w_w / w_i, h_w / h_i)
 
-        if not self.is_zoomed and self._zoom_factor is None:
+        if not self.is_zoomed and (self._zoom_factor is None or self.external_zoom_handler):
             tw, th = w_i * fit_scale, h_i * fit_scale
             target_rect = QRectF((w_w - tw) / 2.0, (h_w - th) / 2.0, tw, th)
             source_rect = QRectF(0.0, 0.0, w_i, h_i)
@@ -543,7 +552,7 @@ class CanvasViewportRenderMixin:
             source_rect = QRectF(src_x, src_y, view_w_img, view_h_img)
             target_rect = QRectF((w_w - tw) / 2.0, (h_w - th) / 2.0, tw, th)
             return target_rect, source_rect, eff_scale
-        elif self.external_zoom_handler:
+        elif self.is_zoomed and self.external_zoom_handler:
             # Modo Zoom 1:1 con recorte extendido a escala 1:1 nativa y desplazamiento visual fluido (60 FPS)
             vox = float(self._pan_visual_offset.x()) if hasattr(self, '_pan_visual_offset') and self._pan_visual_offset else 0.0
             voy = float(self._pan_visual_offset.y()) if hasattr(self, '_pan_visual_offset') and self._pan_visual_offset else 0.0
@@ -1063,6 +1072,7 @@ class CanvasViewportRenderMixin:
         else:
             self._gpu_base_active = False
         self.is_zoomed = False
+        self._zoom_factor = None
         self.zoom_center_img = None
         self._zoom_background_pixmap = None
         self._pan_visual_offset = QPoint(0, 0)

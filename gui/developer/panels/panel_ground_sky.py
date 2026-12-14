@@ -33,6 +33,7 @@ class GroundSkyPanel(QWidget):
     denoise_changed = Signal(int)
     antihalo_changed = Signal(int)
     edge_shift_changed = Signal(int)
+    feather_changed = Signal(int)
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
@@ -253,6 +254,12 @@ class GroundSkyPanel(QWidget):
         self.slider_gnd_edge_shift.valueChanged.connect(self.edge_shift_changed.emit)
         hidden_gnd_layout.addWidget(self.slider_gnd_edge_shift)
 
+        self.slider_gnd_feather = QSlider(Qt.Horizontal)
+        self.slider_gnd_feather.setRange(0, 20)
+        self.slider_gnd_feather.setValue(0)
+        self.slider_gnd_feather.valueChanged.connect(self.feather_changed.emit)
+        hidden_gnd_layout.addWidget(self.slider_gnd_feather)
+
         self.btn_reset_gnd = QPushButton("Restablecer Tono Suelo")
         self.btn_reset_gnd.clicked.connect(self.reset_requested.emit)
         hidden_gnd_layout.addWidget(self.btn_reset_gnd)
@@ -296,6 +303,7 @@ class GroundSkyPanel(QWidget):
             "gnd_dn_val": self.slider_gnd_dn.value() if hasattr(self, 'slider_gnd_dn') else 0,
             "gnd_antihalo_val": self.slider_gnd_antihalo.value() if hasattr(self, 'slider_gnd_antihalo') else 0,
             "gnd_edge_shift_val": self.slider_gnd_edge_shift.value() if hasattr(self, 'slider_gnd_edge_shift') else 0,
+            "gnd_feather_val": self.slider_gnd_feather.value() if hasattr(self, 'slider_gnd_feather') else 0,
         }
 
     def set_state(self, state: Dict[str, Any]) -> None:
@@ -322,11 +330,13 @@ class GroundSkyPanel(QWidget):
                 self.slider_gnd_antihalo.setValue(state["gnd_antihalo_val"])
             if "gnd_edge_shift_val" in state and hasattr(self, 'slider_gnd_edge_shift'):
                 self.slider_gnd_edge_shift.setValue(state["gnd_edge_shift_val"])
+            if "gnd_feather_val" in state and hasattr(self, 'slider_gnd_feather'):
+                self.slider_gnd_feather.setValue(state["gnd_feather_val"])
         finally:
             self.block_signals(False)
 
     def block_signals(self, blocked: bool) -> None:
         """Bloquea las señales de los controles tonales de suelo."""
-        for w in (self.slider_gnd_ev, self.slider_gnd_sh, self.slider_gnd_bp, getattr(self, 'slider_gnd_dn', None), getattr(self, 'slider_gnd_antihalo', None), getattr(self, 'slider_gnd_edge_shift', None)):
+        for w in (self.slider_gnd_ev, self.slider_gnd_sh, self.slider_gnd_bp, getattr(self, 'slider_gnd_dn', None), getattr(self, 'slider_gnd_antihalo', None), getattr(self, 'slider_gnd_edge_shift', None), getattr(self, 'slider_gnd_feather', None)):
             if w is not None:
                 w.blockSignals(blocked)

@@ -486,7 +486,8 @@ class CanvasToolbarMixin:
 
     def on_toolbar_zoom_toggled(self, checked: bool) -> None:
         """Manejador al conmutar el botón de zoom en la barra superior."""
-        if self.is_zoomed_100 != checked:
+        canvas_zoomed = getattr(self.canvas, 'is_zoomed', False) if hasattr(self, 'canvas') else checked
+        if self.is_zoomed_100 != checked or canvas_zoomed != checked:
             self.on_canvas_zoom_toggled(checked, 0.5, 0.5)
 
     def _generate_before_reference(self) -> None:
