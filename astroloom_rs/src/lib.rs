@@ -77,6 +77,7 @@ fn astroloom_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(eclipse::compute_nrgf_profiles_and_detail_rs, m)?)?;
     m.add_function(wrap_pyfunction!(eclipse::apply_nrgf_continuous_rs, m)?)?;
     m.add_function(wrap_pyfunction!(eclipse::create_lunar_mask_rs, m)?)?;
+    m.add_function(wrap_pyfunction!(eclipse::local_fit_mean_order2_rs, m)?)?;
     m.add_function(wrap_pyfunction!(eclipse::compute_mgn_diff_sq_rs, m)?)?;
     m.add_function(wrap_pyfunction!(eclipse::combine_mgn_scales_rs, m)?)?;
     m.add_function(wrap_pyfunction!(eclipse::finalize_mgn_lum_rs, m)?)?;

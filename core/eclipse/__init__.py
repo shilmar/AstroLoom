@@ -10,19 +10,23 @@ from core.eclipse.disk_align import (
     _prestretch_limb_luminance,
     _radial_limb_scan,
     align_eclipse_bracketing,
+    compute_common_valid_mask,
     crop_frame_roi,
     detect_eclipse_disk,
     extract_exposure_info,
     fit_circular_arc_convex_hull,
+    limb_signal_status,
     optimize_center_circular_flux,
     refine_disk_subpixel,
     register_frame_to_center,
+    select_shared_lunar_radius,
 )
 from core.eclipse.hdr import (
     _smoothstep,
     apply_asinh_stretch,
     balance_coronal_thermal_dual,
     balance_coronal_white_balance,
+    compute_frame_gain_fields,
     fuse_hdr_bracketing,
     subtract_twilight_gradient,
 )
@@ -36,6 +40,7 @@ from core.eclipse.coronal_filters import (
     apply_steerable_g2,
     apply_swap_filter,
     apply_wow_edge_aware,
+    compute_inner_limit_map,
     compute_red_excess_mask,
     display_detail_rings,
 )

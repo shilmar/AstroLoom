@@ -16,7 +16,7 @@ pub use hdr::{
 pub use mgn::{
     blend_mgn_prominences_and_mask_rs, combine_mgn_scales_rs, compute_mgn_diff_sq_rs,
     compute_mgn_prominence_mask_rs, compute_mgn_scaled_and_chroma_rs, create_lunar_mask_rs,
-    finalize_mgn_lum_rs,
+    finalize_mgn_lum_rs, local_fit_mean_order2_rs,
 };
 pub use nafe::apply_nafe_rs;
 pub use nrgf::{apply_nrgf_continuous_rs, compute_nrgf_profiles_and_detail_rs};

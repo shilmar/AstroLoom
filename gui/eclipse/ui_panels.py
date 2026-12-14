@@ -401,6 +401,15 @@ class EclipseUiBuilderMixin(EclipseCoronalExportUiMixin):
         self.chk_gradual_handover.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
         hdr_layout.addWidget(self.chk_gradual_handover)
 
+        self.chk_match_frames = QCheckBox("Igualación fotométrica entre exposiciones (anti-costuras)")
+        self.chk_match_frames.setChecked(True)
+        self.chk_match_frames.setToolTip(
+            "Mide y normaliza discrepancias reales de obturador/transparencia en celdas de 16 px (AEL 1.6.0) "
+            "para evitar microescalones en los filtros coronales."
+        )
+        self.chk_match_frames.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
+        hdr_layout.addWidget(self.chk_match_frames)
+
         self.btn_fuse_hdr = QPushButton("FUSIONAR BRACKETING HDR")
         self.btn_fuse_hdr.setIcon(get_icon("zap", color=ON_PRIMARY))
         self.btn_fuse_hdr.setFixedHeight(40)

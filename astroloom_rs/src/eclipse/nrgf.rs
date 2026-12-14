@@ -10,7 +10,7 @@ use super::{gaussian_blur_1d, median_f32};
 /// estimación del ruido de fondo de cielo sky_noise, y cálculo continuo
 /// de raw_detail = (lum - mu) / sigma sin instanciar matrices 2D de coordenadas.
 #[pyfunction]
-#[pyo3(signature = (lum, center_x, center_y, radius_min=10.0, radius_max_factor=3.5, robust=true, partial_annuli="observed"))]
+#[pyo3(signature = (lum, center_x, center_y, radius_min=10.0, radius_max_factor=3.5, robust=true, partial_annuli="observed", valid_mask=None))]
 pub fn compute_nrgf_profiles_and_detail_rs<'py>(
     py: Python<'py>,
     lum: PyReadonlyArray2<'py, f32>,
@@ -20,6 +20,7 @@ pub fn compute_nrgf_profiles_and_detail_rs<'py>(
     radius_max_factor: f32,
     robust: bool,
     partial_annuli: &str,
+    valid_mask: Option<PyReadonlyArray2<'py, bool>>,
 ) -> PyResult<(Bound<'py, PyArray2<f32>>, Bound<'py, PyArray1<f32>>, f32)> {
     if partial_annuli != "observed" && partial_annuli != "chain" {
         return Err(pyo3::exceptions::PyValueError::new_err(
@@ -31,6 +32,15 @@ pub fn compute_nrgf_profiles_and_detail_rs<'py>(
     let lum_view = lum.as_array();
     let (h, w) = lum_view.dim();
     let lum_slice = lum.as_slice().map_err(|_| pyo3::exceptions::PyValueError::new_err("Array must be C-contiguous"))?;
+    let mask_slice = match valid_mask {
+        Some(ref vm) => {
+            if vm.as_array().dim() != (h, w) {
+                return Err(pyo3::exceptions::PyValueError::new_err("valid_mask no coincide con dimensiones de lum"));
+            }
+            Some(vm.as_slice().map_err(|_| pyo3::exceptions::PyValueError::new_err("valid_mask must be C-contiguous"))?)
+        }
+        None => None,
+    };
 
     let r_max = radius_min * (1.2f32).max(radius_max_factor);
 
@@ -61,7 +71,13 @@ pub fn compute_nrgf_profiles_and_detail_rs<'py>(
                     let dy = y as f32 - center_y;
                     let dy2 = dy * dy;
                     let row = &lum_slice[y * w..(y + 1) * w];
+                    let m_row = mask_slice.map(|m| &m[y * w..(y + 1) * w]);
                     for x in 0..w {
+                        if let Some(mr) = m_row {
+                            if !mr[x] {
+                                continue;
+                            }
+                        }
                         let dx = x as f32 - center_x;
                         let r = (dx * dx + dy2).sqrt();
                         let b = (r as usize).min(max_bin - 1);
@@ -102,7 +118,13 @@ pub fn compute_nrgf_profiles_and_detail_rs<'py>(
             let dy = y as f32 - center_y;
             let dy2 = dy * dy;
             let row = &lum_slice[y * w..(y + 1) * w];
+            let m_row = mask_slice.map(|m| &m[y * w..(y + 1) * w]);
             for x in 0..w {
+                if let Some(mr) = m_row {
+                    if !mr[x] {
+                        continue;
+                    }
+                }
                 let dx = x as f32 - center_x;
                 let r = (dx * dx + dy2).sqrt();
                 let b = (r as usize).min(max_bin - 1);
@@ -182,28 +204,52 @@ pub fn compute_nrgf_profiles_and_detail_rs<'py>(
                 }
             }
 
-            // Encadenamiento angular anti-halos (partial_annuli='chain')
+            // Encadenamiento angular anti-halos (partial_annuli='chain') anclado en el primer anillo >= 90% completo
             if use_chain {
                 let valid_bins: Vec<usize> = (0..max_bin)
                     .filter(|&b| counts[b] >= 30 && (b as f32) >= r_cutoff)
                     .collect();
-                for i in 1..valid_bins.len() {
-                    let b_prev = valid_bins[i - 1];
-                    let b_curr = valid_bins[i];
-                    if b_curr != b_prev + 1 {
-                        continue;
+                if valid_bins.len() >= 2 {
+                    let mut cov_all = Vec::with_capacity(valid_bins.len());
+                    let mut sec_counts = Vec::with_capacity(valid_bins.len());
+                    for &b in &valid_bins {
+                        let mut cov = [false; 360];
+                        let mut n_sec = 0usize;
+                        for &s in &sectors[starts[b]..starts[b] + counts[b]] {
+                            let idx = s as usize;
+                            if !cov[idx] {
+                                cov[idx] = true;
+                                n_sec += 1;
+                            }
+                        }
+                        cov_all.push(cov);
+                        sec_counts.push(n_sec);
                     }
-                    let sec_prev = &sectors[starts[b_prev]..starts[b_prev] + counts[b_prev]];
-                    let sec_curr = &sectors[starts[b_curr]..starts[b_curr] + counts[b_curr]];
-                    let mut cov_prev = [false; 360];
-                    let mut cov_curr = [false; 360];
-                    for &s in sec_prev {
-                        cov_prev[s as usize] = true;
-                    }
-                    for &s in sec_curr {
-                        cov_curr[s as usize] = true;
-                    }
-                    if cov_prev != cov_curr {
+
+                    // Primer anillo con >= 90% de sectores (>= 324 de 360); si ninguno alcanza 90%, el de mayor cobertura.
+                    let anchor_idx = sec_counts
+                        .iter()
+                        .position(|&c| c >= 324)
+                        .unwrap_or_else(|| {
+                            sec_counts
+                                .iter()
+                                .enumerate()
+                                .max_by_key(|&(_, &c)| c)
+                                .map(|(idx, _)| idx)
+                                .unwrap_or(0)
+                        });
+
+                    let chain_step = |idx_prev: usize, idx_curr: usize, mu_p: &mut [f32], sig_p: &mut [f32]| {
+                        let b_prev = valid_bins[idx_prev];
+                        let b_curr = valid_bins[idx_curr];
+                        if b_prev.abs_diff(b_curr) != 1 {
+                            return;
+                        }
+                        let cov_prev = &cov_all[idx_prev];
+                        let cov_curr = &cov_all[idx_curr];
+                        if cov_prev == cov_curr {
+                            return;
+                        }
                         let mut common = [false; 360];
                         let mut any_common = false;
                         for s in 0..360 {
@@ -212,34 +258,46 @@ pub fn compute_nrgf_profiles_and_detail_rs<'py>(
                                 any_common = true;
                             }
                         }
-                        if any_common {
-                            let lum_prev = &samples[starts[b_prev]..starts[b_prev] + counts[b_prev]];
-                            let lum_curr = &samples[starts[b_curr]..starts[b_curr] + counts[b_curr]];
-                            let mut vals_p: Vec<f32> = sec_prev
-                                .iter()
-                                .zip(lum_prev.iter())
-                                .filter_map(|(&s, &v)| if common[s as usize] { Some(v) } else { None })
-                                .collect();
-                            let mut vals_c: Vec<f32> = sec_curr
-                                .iter()
-                                .zip(lum_curr.iter())
-                                .filter_map(|(&s, &v)| if common[s as usize] { Some(v) } else { None })
-                                .collect();
-                            if vals_p.len() >= 10 && vals_c.len() >= 10 {
-                                let med_c = median_f32(&mut vals_c);
-                                let med_p = median_f32(&mut vals_p);
-                                mu_prof[b_curr] = mu_prof[b_prev] + (med_c - med_p);
-                                for v in vals_c.iter_mut() {
-                                    *v = (*v - med_c).abs();
-                                }
-                                let mad_c = 1.4826 * median_f32(&mut vals_c);
-                                for v in vals_p.iter_mut() {
-                                    *v = (*v - med_p).abs();
-                                }
-                                let mad_p = 1.4826 * median_f32(&mut vals_p);
-                                sigma_prof[b_curr] = (sigma_prof[b_prev] + (mad_c - mad_p)).max(1e-4);
-                            }
+                        if !any_common {
+                            return;
                         }
+                        let sec_prev = &sectors[starts[b_prev]..starts[b_prev] + counts[b_prev]];
+                        let sec_curr = &sectors[starts[b_curr]..starts[b_curr] + counts[b_curr]];
+                        let lum_prev = &samples[starts[b_prev]..starts[b_prev] + counts[b_prev]];
+                        let lum_curr = &samples[starts[b_curr]..starts[b_curr] + counts[b_curr]];
+                        let mut vals_p: Vec<f32> = sec_prev
+                            .iter()
+                            .zip(lum_prev.iter())
+                            .filter_map(|(&s, &v)| if common[s as usize] { Some(v) } else { None })
+                            .collect();
+                        let mut vals_c: Vec<f32> = sec_curr
+                            .iter()
+                            .zip(lum_curr.iter())
+                            .filter_map(|(&s, &v)| if common[s as usize] { Some(v) } else { None })
+                            .collect();
+                        if vals_p.len() >= 10 && vals_c.len() >= 10 {
+                            let med_c = median_f32(&mut vals_c);
+                            let med_p = median_f32(&mut vals_p);
+                            mu_p[b_curr] = mu_p[b_prev] + (med_c - med_p);
+                            for v in vals_c.iter_mut() {
+                                *v = (*v - med_c).abs();
+                            }
+                            let mad_c = 1.4826 * median_f32(&mut vals_c);
+                            for v in vals_p.iter_mut() {
+                                *v = (*v - med_p).abs();
+                            }
+                            let mad_p = 1.4826 * median_f32(&mut vals_p);
+                            sig_p[b_curr] = (sig_p[b_prev] + (mad_c - mad_p)).max(1e-4);
+                        }
+                    };
+
+                    // Encadenar hacia el interior desde el anillo ancla
+                    for i in (1..=anchor_idx).rev() {
+                        chain_step(i, i - 1, &mut mu_prof, &mut sigma_prof);
+                    }
+                    // Encadenar hacia el exterior desde el anillo ancla
+                    for i in anchor_idx..(valid_bins.len() - 1) {
+                        chain_step(i, i + 1, &mut mu_prof, &mut sigma_prof);
                     }
                 }
             }
@@ -283,7 +341,14 @@ pub fn compute_nrgf_profiles_and_detail_rs<'py>(
                 let dy = y as f32 - center_y;
                 let dy2 = dy * dy;
                 let row_lum = &lum_slice[y * w..(y + 1) * w];
+                let m_row = mask_slice.map(|m| &m[y * w..(y + 1) * w]);
                 for x in 0..w {
+                    if let Some(mr) = m_row {
+                        if !mr[x] {
+                            row_detail[x] = 0.0;
+                            continue;
+                        }
+                    }
                     let dx = x as f32 - center_x;
                     let r = (dx * dx + dy2).sqrt();
                     if r < radius_min {

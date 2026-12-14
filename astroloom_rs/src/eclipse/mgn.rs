@@ -35,22 +35,206 @@ pub fn create_lunar_mask_rs<'py>(
     Array2::from_shape_vec((h, w), out_vec).unwrap().into_pyarray(py)
 }
 
-/// 4. compute_mgn_diff_sq_rs:
-/// Calcula la diferencia cuadrática normalizada d^2 = (lum - num/den)^2
-/// en las regiones válidas del cielo en paralelo sin alocar arrays booleanos ni intermedios.
+fn solve_6x6(mut a: [[f64; 6]; 6], mut b: [f64; 6]) -> Option<[f64; 6]> {
+    for col in 0..6 {
+        let mut piv_row = col;
+        let mut max_val = a[col][col].abs();
+        for r in (col + 1)..6 {
+            let v = a[r][col].abs();
+            if v > max_val {
+                max_val = v;
+                piv_row = r;
+            }
+        }
+        if max_val < 1e-12 {
+            return None;
+        }
+        if piv_row != col {
+            a.swap(col, piv_row);
+            b.swap(col, piv_row);
+        }
+        let inv_piv = 1.0 / a[col][col];
+        for r in (col + 1)..6 {
+            let factor = a[r][col] * inv_piv;
+            if factor.abs() > 0.0 {
+                for c in col..6 {
+                    a[r][c] -= factor * a[col][c];
+                }
+                b[r] -= factor * b[col];
+            }
+        }
+    }
+    let mut x = [0.0f64; 6];
+    for i in (0..6).rev() {
+        let mut s = b[i];
+        for c in (i + 1)..6 {
+            s -= a[i][c] * x[c];
+        }
+        x[i] = s / a[i][i];
+    }
+    Some(x)
+}
+
+/// Ajuste polinómico local de orden 2 ponderado por kernel gaussiano (AEL 1.5.0 `local_fit`).
+/// Devuelve la media que vería un kernel completo evaluando el polinomio ajustado sobre los
+/// píxeles válidos en banda de borde (0.05 <= den < 0.995); donde den >= 0.995 devuelve num/den.
 #[pyfunction]
-pub fn compute_mgn_diff_sq_rs<'py>(
+pub fn local_fit_mean_order2_rs<'py>(
     py: Python<'py>,
     lum: PyReadonlyArray2<'py, f32>,
     m_bool: PyReadonlyArray2<'py, bool>,
     num: PyReadonlyArray2<'py, f32>,
     den: PyReadonlyArray2<'py, f32>,
+    sigma: f32,
 ) -> PyResult<Bound<'py, PyArray2<f32>>> {
     let (h, w) = lum.as_array().dim();
     let lum_slice = lum.as_slice().map_err(|_| pyo3::exceptions::PyValueError::new_err("Array must be C-contiguous"))?;
     let m_slice = m_bool.as_slice().map_err(|_| pyo3::exceptions::PyValueError::new_err("Array must be C-contiguous"))?;
     let num_slice = num.as_slice().map_err(|_| pyo3::exceptions::PyValueError::new_err("Array must be C-contiguous"))?;
     let den_slice = den.as_slice().map_err(|_| pyo3::exceptions::PyValueError::new_err("Array must be C-contiguous"))?;
+
+    let sig = sigma.max(0.5);
+    let step = (sig / 3.5).floor().max(1.0) as isize;
+    let rad = (3.0 * sig).ceil().max(2.0) as isize;
+    let mut offsets = Vec::new();
+    let mut t = -rad;
+    while t <= rad {
+        let u = (t as f64) / (sig as f64);
+        let gw = (-0.5 * u * u).exp();
+        offsets.push((t, u, gw));
+        t += step;
+    }
+
+    let mut w_sum_1d = 0.0f64;
+    let mut wu2_sum_1d = 0.0f64;
+    for &(_, u, gw) in &offsets {
+        w_sum_1d += gw;
+        wu2_sum_1d += gw * u * u;
+    }
+    let mu2_whole = if w_sum_1d > 1e-12 { wu2_sum_1d / w_sum_1d } else { 1.0 };
+
+    let out_vec = py.allow_threads(|| {
+        let mut buf = vec![0.0f32; h * w];
+        let h_isize = h as isize;
+        let w_isize = w as isize;
+
+        buf.par_chunks_exact_mut(w)
+            .enumerate()
+            .for_each(|(y, row_out)| {
+                let offset = y * w;
+                let m_row = &m_slice[offset..offset + w];
+                let n_row = &num_slice[offset..offset + w];
+                let d_row = &den_slice[offset..offset + w];
+                let yi = y as isize;
+
+                for x in 0..w {
+                    let d = d_row[x];
+                    if !m_row[x] || d < 0.05 {
+                        row_out[x] = 0.0;
+                        continue;
+                    }
+                    let plain = n_row[x] / d;
+                    if d >= 0.995 {
+                        row_out[x] = plain;
+                        continue;
+                    }
+
+                    let xi = x as isize;
+                    let mut a = [[0.0f64; 6]; 6];
+                    let mut b = [0.0f64; 6];
+                    let mut valid_taps = 0usize;
+                    let mut sum_w = 0.0f64;
+
+                    for &(dy, v, wy) in &offsets {
+                        let ny = yi + dy;
+                        if ny < 0 || ny >= h_isize {
+                            continue;
+                        }
+                        let row_off = (ny as usize) * w;
+                        for &(dx, u, wx) in &offsets {
+                            let nx = xi + dx;
+                            if nx < 0 || nx >= w_isize {
+                                continue;
+                            }
+                            let idx = row_off + (nx as usize);
+                            if !m_slice[idx] {
+                                continue;
+                            }
+                            let w_tot = wx * wy;
+                            let val = lum_slice[idx] as f64;
+                            let phi = [1.0, u, v, u * u, u * v, v * v];
+
+                            for r in 0..6 {
+                                let wp = w_tot * phi[r];
+                                b[r] += wp * val;
+                                for c in r..6 {
+                                    a[r][c] += wp * phi[c];
+                                }
+                            }
+                            sum_w += w_tot;
+                            valid_taps += 1;
+                        }
+                    }
+
+                    if valid_taps < 12 || sum_w <= 1e-12 {
+                        row_out[x] = plain;
+                        continue;
+                    }
+
+                    for r in 0..6 {
+                        for c in 0..r {
+                            a[r][c] = a[c][r];
+                        }
+                    }
+                    // Regularización mínima para evitar inestabilidad en esquinas muy cortadas
+                    a[0][0] += 1e-7 * sum_w;
+                    a[1][1] += 1e-5 * sum_w;
+                    a[2][2] += 1e-5 * sum_w;
+                    a[3][3] += 1e-4 * sum_w;
+                    a[4][4] += 1e-4 * sum_w;
+                    a[5][5] += 1e-4 * sum_w;
+
+                    if let Some(coeffs) = solve_6x6(a, b) {
+                        let mu_fit = coeffs[0] + mu2_whole * (coeffs[3] + coeffs[5]);
+                        if mu_fit.is_finite() {
+                            row_out[x] = (mu_fit as f32).max(0.0);
+                        } else {
+                            row_out[x] = plain;
+                        }
+                    } else {
+                        row_out[x] = plain;
+                    }
+                }
+            });
+
+        buf
+    });
+
+    Ok(Array2::from_shape_vec((h, w), out_vec).unwrap().into_pyarray(py))
+}
+
+/// 4. compute_mgn_diff_sq_rs:
+/// Calcula la diferencia cuadrática normalizada d^2 = (lum - mu)^2
+/// en las regiones válidas del cielo en paralelo sin alocar arrays booleanos ni intermedios.
+#[pyfunction]
+#[pyo3(signature = (lum, m_bool, num, den, mu_map=None))]
+pub fn compute_mgn_diff_sq_rs<'py>(
+    py: Python<'py>,
+    lum: PyReadonlyArray2<'py, f32>,
+    m_bool: PyReadonlyArray2<'py, bool>,
+    num: PyReadonlyArray2<'py, f32>,
+    den: PyReadonlyArray2<'py, f32>,
+    mu_map: Option<PyReadonlyArray2<'py, f32>>,
+) -> PyResult<Bound<'py, PyArray2<f32>>> {
+    let (h, w) = lum.as_array().dim();
+    let lum_slice = lum.as_slice().map_err(|_| pyo3::exceptions::PyValueError::new_err("Array must be C-contiguous"))?;
+    let m_slice = m_bool.as_slice().map_err(|_| pyo3::exceptions::PyValueError::new_err("Array must be C-contiguous"))?;
+    let num_slice = num.as_slice().map_err(|_| pyo3::exceptions::PyValueError::new_err("Array must be C-contiguous"))?;
+    let den_slice = den.as_slice().map_err(|_| pyo3::exceptions::PyValueError::new_err("Array must be C-contiguous"))?;
+    let mu_slice = match mu_map {
+        Some(ref mm) => Some(mm.as_slice().map_err(|_| pyo3::exceptions::PyValueError::new_err("mu_map must be C-contiguous"))?),
+        None => None,
+    };
 
     let out_vec = py.allow_threads(|| {
         let mut buf = vec![0.0f32; h * w];
@@ -63,10 +247,14 @@ pub fn compute_mgn_diff_sq_rs<'py>(
                 let m_row = &m_slice[offset..offset + w];
                 let n_row = &num_slice[offset..offset + w];
                 let d_row = &den_slice[offset..offset + w];
+                let mu_row = mu_slice.map(|s| &s[offset..offset + w]);
 
                 for x in 0..w {
                     if m_row[x] && d_row[x] >= 0.15 {
-                        let mu = n_row[x] / d_row[x];
+                        let mu = match mu_row {
+                            Some(mr) => mr[x],
+                            None => n_row[x] / d_row[x],
+                        };
                         let diff = l_row[x] - mu;
                         row_out[x] = diff * diff;
                     } else {
@@ -87,7 +275,7 @@ pub fn compute_mgn_diff_sq_rs<'py>(
 /// aplica la transformación arctan(k * c) y acumula en acc sin crear matrices temporales.
 /// Invariante de unidades: adapta nf_sq y min_sd proporcionalmente a data_scale.
 #[pyfunction]
-#[pyo3(signature = (acc, lum, num, den, num_v, m_bool, k=0.70, noise_floor=0.003, data_scale=None))]
+#[pyo3(signature = (acc, lum, num, den, num_v, m_bool, k=0.70, noise_floor=0.003, data_scale=None, mu_map=None))]
 pub fn combine_mgn_scales_rs<'py>(
     py: Python<'py>,
     acc: &Bound<'py, PyArray2<f32>>,
@@ -99,6 +287,7 @@ pub fn combine_mgn_scales_rs<'py>(
     k: f32,
     noise_floor: f32,
     data_scale: Option<f32>,
+    mu_map: Option<PyReadonlyArray2<'py, f32>>,
 ) -> PyResult<()> {
     let (_h, w) = lum.as_array().dim();
     let lum_slice = lum.as_slice().map_err(|_| pyo3::exceptions::PyValueError::new_err("Array must be C-contiguous"))?;
@@ -106,6 +295,10 @@ pub fn combine_mgn_scales_rs<'py>(
     let den_slice = den.as_slice().map_err(|_| pyo3::exceptions::PyValueError::new_err("Array must be C-contiguous"))?;
     let num_v_slice = num_v.as_slice().map_err(|_| pyo3::exceptions::PyValueError::new_err("Array must be C-contiguous"))?;
     let m_slice = m_bool.as_slice().map_err(|_| pyo3::exceptions::PyValueError::new_err("Array must be C-contiguous"))?;
+    let mu_slice = match mu_map {
+        Some(ref mm) => Some(mm.as_slice().map_err(|_| pyo3::exceptions::PyValueError::new_err("mu_map must be C-contiguous"))?),
+        None => None,
+    };
 
     let scale = match data_scale {
         Some(s) if s > 0.0 => s,
@@ -153,10 +346,14 @@ pub fn combine_mgn_scales_rs<'py>(
                 let n_row = &num_slice[offset..offset + w];
                 let d_row = &den_slice[offset..offset + w];
                 let nv_row = &num_v_slice[offset..offset + w];
+                let mu_row = mu_slice.map(|s| &s[offset..offset + w]);
 
                 for x in 0..w {
                     if m_row[x] && d_row[x] >= 0.15 {
-                        let mu = n_row[x] / d_row[x];
+                        let mu = match mu_row {
+                            Some(mr) => mr[x],
+                            None => n_row[x] / d_row[x],
+                        };
                         let var = (nv_row[x] / d_row[x]).max(0.0);
                         let sd = (var + nf_sq).sqrt();
                         if sd > min_sd {

@@ -19,14 +19,18 @@ from core.eclipse import (
     apply_steerable_g2,
     apply_swap_filter,
     apply_wow_edge_aware,
+    compute_inner_limit_map,
     compute_red_excess_mask,
     crop_frame_roi,
     detect_eclipse_disk,
     export_coronal_layers_psd,
     extract_exposure_info,
     fuse_hdr_bracketing,
+    limb_signal_status,
     refine_disk_subpixel,
+    select_shared_lunar_radius,
 )
+import cv2
 from core.icc_manager import save_tiff_with_icc
 from core.stacking import load_image_as_float32
 
@@ -72,15 +76,49 @@ def _dispatch_coronal_filter(
         progress_cb(pct, msg)
 
     use_detail_rings = params.get("use_detail_rings", True)
+    use_inner_limit = params.get("use_inner_limit", True) and mask_r > 5.0
     prefix = _CORONAL_FILTER_PREFIX.get(filter_id, filter_id)
     blend_key = f"{prefix}_blend" if per_filter_keys else "blend"
     reach_key = f"{prefix}_reach" if per_filter_keys else "reach"
     reach = params.get(reach_key, 3.5)
 
+    inner_info = None
+    eval_img = img
+    inner_valid = None
+    if use_inner_limit:
+        cached_inner = params.get("_inner_info")
+        if cached_inner is not None:
+            inner_info = cached_inner
+        else:
+            inner_info = compute_inner_limit_map(img, cx, cy, mask_r)
+        eval_img = inner_info["clean_image"]
+        inner_valid = inner_info["corona_support"]
+
+    def _finish_inner(filtered_out: Optional[np.ndarray]) -> Optional[np.ndarray]:
+        if filtered_out is None or inner_info is None or filter_id in ("swap", "dark_structure"):
+            return filtered_out
+        # Mantener intactos en el resultado final los píxeles de borde blanco, protuberancias y perlas
+        # fuera del disco lunar físico (r >= mask_r), sin halos ni artefactos de filtro.
+        core = inner_info["core_mask"]
+        h_i, w_i = filtered_out.shape[:2]
+        y_c, x_c = np.indices((h_i, w_i), dtype=np.float32)
+        outside_moon = np.hypot(x_c - float(cx), y_c - float(cy)) >= float(mask_r)
+        restore_mask = core & outside_moon
+        if not np.any(restore_mask):
+            return filtered_out
+        out = filtered_out.copy()
+        if out.ndim == 3 and img.ndim == 3:
+            out[restore_mask] = img[restore_mask]
+        elif out.ndim == 2 and img.ndim == 2:
+            out[restore_mask] = img[restore_mask]
+        elif out.ndim == 3 and img.ndim == 2:
+            out[restore_mask] = img[restore_mask, None]
+        return out
+
     if filter_id == "steerable_g2":
         sigmas = tuple(max(0.75, s * scale) for s in (1.5, 3.0, 6.0, 12.0))
-        return apply_steerable_g2(
-            img,
+        return _finish_inner(apply_steerable_g2(
+            eval_img,
             center_x=cx,
             center_y=cy,
             radius_min=mask_r,
@@ -88,11 +126,12 @@ def _dispatch_coronal_filter(
             blend_ratio=params.get(blend_key, 0.50),
             radius_max_factor=reach,
             use_detail_rings=use_detail_rings,
-        )
+            valid_mask=inner_valid,
+        ))
     if filter_id == "larson_sekanina":
         default_blend = 0.20 if per_filter_keys else 0.50
-        return apply_larson_sekanina(
-            img,
+        return _finish_inner(apply_larson_sekanina(
+            eval_img,
             center_x=cx,
             center_y=cy,
             delta_theta_deg=params.get("ls_delta_theta", 1.0),
@@ -101,10 +140,10 @@ def _dispatch_coronal_filter(
             radius_min=mask_r,
             radius_max_factor=reach,
             use_detail_rings=use_detail_rings,
-        )
+        ))
     if filter_id == "swap":
         return apply_swap_filter(
-            img,
+            eval_img,
             center_x=cx,
             center_y=cy,
             radius_min=mask_r,
@@ -116,8 +155,8 @@ def _dispatch_coronal_filter(
     if filter_id == "mgn":
         lunar_mask = (cx, cy, mask_r) if mask_r > 5 else None
         sigmas = tuple(max(0.75, s * scale) for s in (1.5, 3.0, 6.0, 12.0, 24.0, 48.0))
-        return apply_mgn(
-            img,
+        return _finish_inner(apply_mgn(
+            eval_img,
             sigmas=sigmas,
             k=params.get("mgn_k", 0.70),
             gamma=params.get("mgn_gamma", 2.8),
@@ -125,20 +164,22 @@ def _dispatch_coronal_filter(
             noise_floor=params.get("mgn_noise_floor", 0.003),
             chroma_denoise_sigma=params.get("mgn_chroma_denoise", 16.0) * scale,
             lunar_mask_params=lunar_mask,
-        )
+            edges=params.get("mgn_edges", "unbiased"),
+            valid_mask=inner_valid,
+        ))
     if filter_id == "nafe":
-        return apply_nafe(
-            img,
+        return _finish_inner(apply_nafe(
+            eval_img,
             center_x=cx,
             center_y=cy,
             radius_min=mask_r,
             sigma=params.get("nafe_sigma", 0.035),
             blend_ratio=params.get(blend_key, 0.79),
             use_overlay=params.get("nafe_use_overlay", True),
-        )
+        ))
     if filter_id == "wow":
-        return apply_wow_edge_aware(
-            img,
+        return _finish_inner(apply_wow_edge_aware(
+            eval_img,
             center_x=cx,
             center_y=cy,
             radius_min=mask_r,
@@ -146,11 +187,11 @@ def _dispatch_coronal_filter(
             guided=params.get("wow_guided", True),
             blend_ratio=params.get(blend_key, 0.50),
             use_detail_rings=use_detail_rings,
-        )
+        ))
     if filter_id == "fnrgf":
         default_bin = 1.0 if not per_filter_keys else 2.0
-        return apply_fnrgf(
-            img,
+        return _finish_inner(apply_fnrgf(
+            eval_img,
             center_x=cx,
             center_y=cy,
             fourier_order=params.get("fnrgf_order", 4),
@@ -159,7 +200,8 @@ def _dispatch_coronal_filter(
             radius_min=mask_r,
             radius_max_factor=reach,
             use_detail_rings=use_detail_rings,
-        )
+            valid_mask=inner_valid,
+        ))
     if filter_id == "dark_structure":
         prom_m = None
         if params.get("dark_protect_prominences", True) and img.ndim == 3:
@@ -175,8 +217,8 @@ def _dispatch_coronal_filter(
             prominence_mask=prom_m,
         )
     if filter_id == "nrgf":
-        return apply_nrgf(
-            img,
+        return _finish_inner(apply_nrgf(
+            eval_img,
             center_x=cx,
             center_y=cy,
             bin_px=max(0.5, params.get("bin_px", 2.0) * scale),
@@ -186,7 +228,8 @@ def _dispatch_coronal_filter(
             radius_max_factor=reach,
             use_detail_rings=use_detail_rings,
             partial_annuli=params.get("nrgf_partial_annuli", "observed"),
-        )
+            valid_mask=inner_valid,
+        ))
     return None
 
 
@@ -205,23 +248,58 @@ class EclipseWorker(QThread):
         try:
             if self.task_type == "batch_detect":
                 files = self.params["files"]
+                exposures = self.params.get("exposures") or [1.0] * len(files)
                 mode = self.params.get("mode", "solar")
                 ref_idx = self.params.get("ref_idx", 0)
-                ref_r_param = self.params.get("ref_r")
                 total = len(files)
                 detections = [None] * total
 
-                self.progress.emit(5, "Iniciando detección subpíxel de limbo (1:1 nativo)...")
+                self.progress.emit(5, "Iniciando detección subpíxel de limbo (ancla de referencia + radio corto)...")
 
-                # 1. Detectar primero la toma de referencia para anclar el radio y centro físicos esperados
+                # 1. Detectar ancla física segura (usando ref_idx salvo que esté subexpuesta sin corona cerrada)
+                order_by_exp = sorted(range(total), key=lambda i: exposures[i] if i < len(exposures) else 1.0)
                 ref_img = load_image_as_float32(files[ref_idx])
-                ref_cx, ref_cy, ref_r = detect_eclipse_disk(ref_img, mode=mode, expected_radius=None)
-                detections[ref_idx] = (ref_cx, ref_cy, ref_r)
-                expected_r = ref_r if ref_r > 10 else None
+                ref_too_dark, _ = limb_signal_status(ref_img) if mode == "solar" else (False, False)
+                if ref_too_dark and total > 1:
+                    anchor_idx = order_by_exp[len(order_by_exp) // 2]
+                    anchor_img = load_image_as_float32(files[anchor_idx])
+                    acx, acy, anchor_r = detect_eclipse_disk(anchor_img, mode=mode, expected_radius=None)
+                    detections[anchor_idx] = (acx, acy, anchor_r)
+                    shared_r = anchor_r if anchor_r > 10.0 else None
+                    ref_cx, ref_cy, ref_r = detect_eclipse_disk(
+                        ref_img, mode=mode, expected_radius=shared_r, expected_center=(acx, acy) if shared_r else None
+                    )
+                    detections[ref_idx] = (ref_cx, ref_cy, ref_r)
+                else:
+                    ref_cx, ref_cy, ref_r = detect_eclipse_disk(ref_img, mode=mode, expected_radius=None)
+                    detections[ref_idx] = (ref_cx, ref_cy, ref_r)
+                    shared_r = ref_r if ref_r > 10.0 else None
+
+                # Refinar el radio compartido con la exposición más corta que tenga limbo completo y no saturado
+                if mode == "solar" and total > 1 and shared_r is not None:
+                    for cand_idx in order_by_exp:
+                        if cand_idx == ref_idx and not ref_too_dark:
+                            break
+                        cand_img = load_image_as_float32(files[cand_idx])
+                        too_dark, is_sat = limb_signal_status(cand_img)
+                        if too_dark or is_sat:
+                            continue
+                        cx_c, cy_c, r_c = detect_eclipse_disk(cand_img, mode=mode, expected_radius=None)
+                        if 0.85 * shared_r <= r_c <= 1.15 * shared_r:
+                            shared_r = r_c
+                            detections[cand_idx] = (cx_c, cy_c, r_c)
+                            if abs(shared_r - ref_r) > 0.05:
+                                ref_cx, ref_cy, ref_r = detect_eclipse_disk(
+                                    ref_img, mode=mode, expected_radius=shared_r, expected_center=(ref_cx, ref_cy)
+                                )
+                                detections[ref_idx] = (ref_cx, ref_cy, ref_r)
+                            break
+
+                expected_r = shared_r
                 expected_c = (ref_cx, ref_cy) if expected_r is not None else None
 
                 # 2. Detectar el resto de tomas usando expected_r y expected_c en paralelo a resolución 1:1 nativa
-                items_to_detect = [(idx, path) for idx, path in enumerate(files) if idx != ref_idx]
+                items_to_detect = [(idx, path) for idx, path in enumerate(files) if detections[idx] is None]
 
                 if items_to_detect:
                     try:
@@ -238,7 +316,7 @@ class EclipseWorker(QThread):
                         )
                         return idx, (cx, cy, r), os.path.basename(path)
 
-                    completed = 1  # La referencia ya está procesada
+                    completed = sum(1 for d in detections if d is not None)
                     if eff_workers == 1 or len(items_to_detect) == 1:
                         for item in items_to_detect:
                             if self.isInterruptionRequested():
@@ -300,6 +378,7 @@ class EclipseWorker(QThread):
                     final_centers = self.params["cached_final_centers"]
                     raw_centers = self.params.get("cached_raw_centers", final_centers)
                     shifts = self.params["cached_shifts"]
+                    common_mask = self.params.get("cached_common_mask")
                     was_cached = True
                 else:
                     was_cached = False
@@ -312,9 +391,19 @@ class EclipseWorker(QThread):
                     expected_r = None
                     expected_c = None
                     if centers is not None:
-                        valid_rs = [c[2] for c in centers if c is not None and len(c) > 2 and c[2] > 10]
-                        if valid_rs:
-                            expected_r = float(np.median(valid_rs))
+                        det_pairs = [
+                            (
+                                exposures[i] if i < len(exposures) else 1.0,
+                                c[2] if (c is not None and len(c) > 2) else None,
+                                False,
+                            )
+                            for i, c in enumerate(centers)
+                        ]
+                        shared_r, disagree = select_shared_lunar_radius(det_pairs)
+                        if shared_r is not None:
+                            expected_r = shared_r
+                            if disagree:
+                                self.progress.emit(10, f"Aviso: radios lunares previos difieren >1 px; fijando radio de toma corta R={shared_r:.1f} px.")
                         if ref_idx < len(centers) and centers[ref_idx] is not None and len(centers[ref_idx]) > 2:
                             expected_c = (float(centers[ref_idx][0]), float(centers[ref_idx][1]))
 
@@ -397,29 +486,48 @@ class EclipseWorker(QThread):
                         return
 
                     if auto_align and len(final_centers) == len(loaded_images) and all(img is not None for img in loaded_images):
-                        self.progress.emit(50, "Alineando tomas por centro de limbo (interpolación Lanczos4)...")
+                        self.progress.emit(50, "Alineando tomas por centro de limbo (Lanczos4, campo común sin replicar bordes)...")
                         center_pts = [(c[0], c[1]) for c in final_centers]
-                        aligned_images, shifts = align_eclipse_bracketing(
+                        aligned_images, shifts, common_mask = align_eclipse_bracketing(
                             loaded_images,
                             center_pts,
                             ref_idx=ref_idx,
-                            consume_input=True
+                            consume_input=True,
+                            border_mode=cv2.BORDER_CONSTANT,
+                            return_common_mask=True,
+                            interp_margin=4,
                         )
                     else:
                         aligned_images = [img for img in loaded_images if img is not None]
                         shifts = [(0.0, 0.0)] * len(aligned_images)
+                        common_mask = None
 
                     # shortcut: liberamos tomas originales antes de fusionar para reducir el pico de memoria a la mitad
                     del loaded_images
 
                 ref_center_info = final_centers[ref_idx] if (ref_idx < len(final_centers) and final_centers[ref_idx] is not None) else None
-                lunar_mask = (ref_center_info[0], ref_center_info[1], ref_center_info[2]) if (ref_center_info is not None and len(ref_center_info) > 2 and ref_center_info[2] > 5) else None
+                det_final_pairs = [
+                    (
+                        exposures[i] if i < len(exposures) else 1.0,
+                        c[2] if (c is not None and len(c) > 2) else None,
+                        False,
+                    )
+                    for i, c in enumerate(final_centers)
+                ]
+                shared_r_final, _ = select_shared_lunar_radius(det_final_pairs)
+                if ref_center_info is not None and len(ref_center_info) > 2:
+                    r_use = shared_r_final if (shared_r_final is not None and shared_r_final > 5.0) else ref_center_info[2]
+                    lunar_mask = (ref_center_info[0], ref_center_info[1], r_use)
+                    ref_center_info = (ref_center_info[0], ref_center_info[1], r_use)
+                else:
+                    lunar_mask = None
                 subtract_sky = self.params.get("subtract_sky", True)
 
                 progress_msg = "Calculando ponderaciones y fusionando flujo fotométrico HDR..." if mode == "solar" else "Fusionando tomas con exposición multiescala (Mertens HDR)..."
                 self.progress.emit(75, progress_msg)
                 auto_wb = self.params.get("auto_wb_corona", True)
                 gradual_handover = self.params.get("gradual_handover", True)
+                match_frames = self.params.get("match_frames", True)
                 corona_warmth = self.params.get("corona_warmth", 0.0)
                 sky_temp = self.params.get("sky_temp", 0.0)
                 equalize_sky = self.params.get("equalize_sky_gradient", False)
@@ -436,7 +544,9 @@ class EclipseWorker(QThread):
                     corona_warmth=corona_warmth,
                     sky_temp=sky_temp,
                     equalize_sky_gradient=equalize_sky,
-                    clip_highlights=False
+                    clip_highlights=False,
+                    valid_mask=common_mask,
+                    match_frames=match_frames,
                 )
 
                 prom_protect = float(self.params.get("prom_protect", 0.45))
@@ -460,6 +570,7 @@ class EclipseWorker(QThread):
                     "ref_idx": ref_idx,
                     "aligned_images": aligned_images,
                     "fused_geom": ref_center_info,
+                    "common_mask": common_mask,
                     "was_cached": was_cached
                 }, "hdr_fusion")
 
@@ -476,6 +587,12 @@ class EclipseWorker(QThread):
 
                 scale = float(self.params.get("scale", 1.0))
                 use_detail_rings = self.params.get("use_detail_rings", True)
+                use_inner_limit = self.params.get("use_inner_limit", True) and mask_r > 5.0
+                inner_info = compute_inner_limit_map(base_img, cx, cy, mask_r) if use_inner_limit else None
+                dispatch_params = dict(self.params)
+                if inner_info is not None:
+                    dispatch_params["_inner_info"] = inner_info
+
                 dispatch_id = filter_type if filter_type in _CORONAL_FILTER_PROGRESS else "nrgf"
                 filtered = _dispatch_coronal_filter(
                     dispatch_id,
@@ -483,7 +600,7 @@ class EclipseWorker(QThread):
                     cx,
                     cy,
                     mask_r,
-                    self.params,
+                    dispatch_params,
                     per_filter_keys=False,
                     scale=scale,
                     progress_cb=self.progress.emit,
@@ -498,7 +615,8 @@ class EclipseWorker(QThread):
                         center_x=cx,
                         center_y=cy,
                         radius_max_factor=reach,
-                        use_detail_rings=use_detail_rings
+                        use_detail_rings=use_detail_rings,
+                        valid_mask=inner_info["corona_support"] if inner_info is not None else None,
                     )
 
                 use_dark = self.params.get("use_dark_structure", False)
@@ -566,6 +684,11 @@ class EclipseWorker(QThread):
                 if base_rgb.ndim == 2:
                     base_rgb = np.repeat(base_rgb[..., None], 3, axis=2)
 
+                mask_r = self.params.get("mask_radius", r)
+                fp = dict(self.params.get("filter_params", {}))
+                if fp.get("use_inner_limit", True) and mask_r > 5.0:
+                    fp["_inner_info"] = compute_inner_limit_map(base_rgb, cx, cy, mask_r)
+
                 computed_layers = []
                 total = len(selected_configs)
                 for i, cfg in enumerate(selected_configs):
@@ -574,8 +697,6 @@ class EclipseWorker(QThread):
                     pct = 15 + int(((i + 1) / max(1, total)) * 80)
                     self.progress.emit(pct, f"Calculando {name}...")
 
-                    mask_r = self.params.get("mask_radius", r)
-                    fp = self.params.get("filter_params", {})
                     filtered = _dispatch_coronal_filter(
                         flt_id,
                         base_rgb,

@@ -515,25 +515,31 @@ def detect_eclipse_disk(
         init_r = expected_radius if (expected_radius and expected_radius > 10) else min(w, h) * 0.18
 
     # Si expected_radius está disponible y es válido, optimizar centro anclando R
+    scan_gray = _prestretch_limb_luminance(gray, force=True) if mode == "solar" else gray
     if expected_radius is not None and expected_radius > 10:
         if mode == "solar" and best_hole is not None:
-            p_scan = _radial_limb_scan(
-                gray, init_cx, init_cy,
+            p1 = _radial_limb_scan(
+                scan_gray, init_cx, init_cy,
                 max(5.0, expected_radius - 25.0), expected_radius + 25.0,
                 num_rays=360, mode=mode
             )
-            if p_scan is not None:
-                scx, scy, sr = p_scan
+            if p1 is not None:
+                p2 = _radial_limb_scan(
+                    scan_gray, p1[0], p1[1],
+                    max(5.0, p1[2] - 15.0), p1[2] + 15.0,
+                    num_rays=360, mode=mode
+                )
+                scx, scy, sr = p2 if p2 is not None else p1
                 if 0.85 * expected_radius <= sr <= 1.15 * expected_radius and np.hypot(scx - init_cx, scy - init_cy) <= 35.0:
                     return float(scx), float(scy), float(expected_radius)
         max_search = min(35.0, max(12.0, expected_radius * 0.10))
-        opt_cx, opt_cy = optimize_center_circular_flux(gray, init_cx, init_cy, expected_radius, mode=mode, max_search_dist=max_search)
+        opt_cx, opt_cy = optimize_center_circular_flux(scan_gray, init_cx, init_cy, expected_radius, mode=mode, max_search_dist=max_search)
         return float(opt_cx), float(opt_cy), float(expected_radius)
 
     if mode == "solar" and best_hole is None:
         # En fase parcial o contacto solar sin radio fijado previo, optimizamos con el radio estimado del arco
         if init_r and init_r > 15:
-            opt_cx, opt_cy = optimize_center_circular_flux(gray, init_cx, init_cy, init_r, mode=mode)
+            opt_cx, opt_cy = optimize_center_circular_flux(scan_gray, init_cx, init_cy, init_r, mode=mode)
             return float(opt_cx), float(opt_cy), float(init_r)
         return float(init_cx), float(init_cy), float(init_r)
 
@@ -541,13 +547,16 @@ def detect_eclipse_disk(
     r_min = max(5.0, init_r - 35.0)
     r_max = init_r + 35.0
 
-    p1 = _radial_limb_scan(gray, init_cx, init_cy, r_min, r_max, num_rays=360, mode=mode)
+    p1 = _radial_limb_scan(scan_gray, init_cx, init_cy, r_min, r_max, num_rays=360, mode=mode)
     if p1 is not None:
         p1_cx, p1_cy, p1_r = p1
-        p2 = _radial_limb_scan(gray, p1_cx, p1_cy, p1_r - 15.0, p1_r + 15.0, num_rays=360, mode=mode)
+        p2 = _radial_limb_scan(scan_gray, p1_cx, p1_cy, p1_r - 15.0, p1_r + 15.0, num_rays=360, mode=mode)
         p_use = p2 if p2 is not None else p1
-        final_cx, final_cy = optimize_center_circular_flux(gray, p_use[0], p_use[1], p_use[2], mode=mode)
-        final_r = p_use[2]
+        if mode == "solar":
+            final_cx, final_cy, final_r = p_use[0], p_use[1], p_use[2]
+        else:
+            final_cx, final_cy = optimize_center_circular_flux(scan_gray, p_use[0], p_use[1], p_use[2], mode=mode)
+            final_r = p_use[2]
     else:
         final_cx, final_cy, final_r = init_cx, init_cy, init_r
 
@@ -578,16 +587,96 @@ def refine_disk_subpixel(
 
 
 
+def limb_signal_status(
+    image: np.ndarray,
+    min_p999: float = 0.012,
+    max_p995: float = 0.92,
+) -> Tuple[bool, bool]:
+    """
+    Evalúa si una toma tiene señal suficiente y no saturada para medir el radio del limbo solar.
+    Devuelve (is_too_dark, is_saturated).
+    """
+    if image.ndim == 3:
+        lum = 0.2126 * image[..., 0] + 0.7152 * image[..., 1] + 0.0722 * image[..., 2]
+    else:
+        lum = image
+    p995, p999 = np.percentile(lum, [99.5, 99.9])
+    return bool(float(p999) < float(min_p999)), bool(float(p995) >= float(max_p995))
+
+
+def select_shared_lunar_radius(
+    detections: List[Tuple[float, Optional[float], bool]],
+    tolerance_px: float = 1.0,
+) -> Tuple[Optional[float], bool]:
+    """
+    Selecciona un único radio lunar compartido (`one_moon_radius`, AEL 1.6.0)
+    a partir de la exposición más corta con limbo no saturado, filtrando outliers (>20% de la mediana).
+    Cada elemento de `detections` es (exposure_s, radius, is_limb_saturated).
+    Devuelve (shared_radius, radii_disagree).
+    """
+    valid = [
+        (float(exp), float(r), bool(sat))
+        for exp, r, sat in detections
+        if r is not None and r > 10.0
+    ]
+    if not valid:
+        return None, False
+
+    med_r = float(np.median([item[1] for item in valid]))
+    consistent = [item for item in valid if 0.80 * med_r <= item[1] <= 1.20 * med_r]
+    pool = consistent if consistent else valid
+
+    pool.sort(key=lambda item: item[0])
+    unsaturated = [item for item in pool if not item[2]]
+    chosen_r = unsaturated[0][1] if unsaturated else pool[0][1]
+
+    radii = [item[1] for item in pool]
+    disagree = (max(radii) - min(radii)) > float(tolerance_px)
+    return float(chosen_r), bool(disagree)
+
+
+def compute_common_valid_mask(
+    shape: Tuple[int, int],
+    shifts: List[Tuple[float, float]],
+    interp_margin: int = 4,
+) -> np.ndarray:
+    """
+    Calcula la máscara booleana del campo común observado por todas las tomas tras alinearlas
+    (AEL 1.6.0/1.6.1 `edges='common'`), excluyendo bordes extrapolados y margen de interpolación.
+    """
+    h, w = int(shape[0]), int(shape[1])
+    x0, y0, x1, y1 = 0, 0, w, h
+    margin = max(0, int(interp_margin))
+
+    for dx, dy in shifts:
+        if abs(dx) < 1e-4 and abs(dy) < 1e-4:
+            continue
+        fx0 = max(0, int(np.ceil(dx)) + margin)
+        fy0 = max(0, int(np.ceil(dy)) + margin)
+        fx1 = min(w, int(np.floor(w + dx)) - margin)
+        fy1 = min(h, int(np.floor(h + dy)) - margin)
+        x0 = max(x0, fx0)
+        y0 = max(y0, fy0)
+        x1 = min(x1, fx1)
+        y1 = min(y1, fy1)
+
+    mask = np.zeros((h, w), dtype=bool)
+    if x1 > x0 and y1 > y0:
+        mask[y0:y1, x0:x1] = True
+    return mask
+
+
 def register_frame_to_center(
     image: np.ndarray,
     current_center: Tuple[float, float],
     target_center: Tuple[float, float],
     interpolation: int = cv2.INTER_LANCZOS4,
-    border_mode: int = cv2.BORDER_REPLICATE
+    border_mode: int = cv2.BORDER_CONSTANT,
 ) -> np.ndarray:
     """
     Desplaza una toma mediante transformación afín subpíxel para que su centro
     del limbo (current_center) coincida exactamente con target_center.
+    Por defecto rellena los bordes desplazados con 0 (BORDER_CONSTANT) en lugar de replicar.
     """
     dx = float(target_center[0] - current_center[0])
     dy = float(target_center[1] - current_center[1])
@@ -603,7 +692,8 @@ def register_frame_to_center(
         matrix,
         (w, h),
         flags=interpolation,
-        borderMode=border_mode
+        borderMode=border_mode,
+        borderValue=0.0,
     )
 
 
@@ -649,15 +739,20 @@ def align_eclipse_bracketing(
     images: List[np.ndarray],
     centers: List[Tuple[float, float]],
     ref_idx: int = 0,
-    consume_input: bool = False
-) -> Tuple[List[np.ndarray], List[Tuple[float, float]]]:
+    consume_input: bool = False,
+    border_mode: int = cv2.BORDER_CONSTANT,
+    return_common_mask: bool = False,
+    interp_margin: int = 4,
+) -> Union[Tuple[List[np.ndarray], List[Tuple[float, float]]], Tuple[List[np.ndarray], List[Tuple[float, float]], np.ndarray]]:
     """
     Alinea una lista de imágenes de bracketing al centro del limbo de la toma de referencia.
     Si consume_input=True, libera cada toma original de `images` tras alinearla para evitar duplicar RAM.
+    Si return_common_mask=True, devuelve también la máscara booleana del campo común observado.
     """
     if not images or len(images) != len(centers):
         raise ValueError("El número de imágenes y centros debe coincidir.")
 
+    ref_shape = images[0].shape[:2]
     ref_center = centers[ref_idx]
     aligned_images = []
     shifts = []
@@ -674,7 +769,10 @@ def align_eclipse_bracketing(
         if abs(dx) < 1e-4 and abs(dy) < 1e-4:
             aligned_images.append(img if consume_input else img.copy())
         else:
-            aligned = register_frame_to_center(img, c, ref_center, border_mode=cv2.BORDER_REPLICATE)
+            aligned = register_frame_to_center(img, c, ref_center, border_mode=border_mode)
             aligned_images.append(aligned)
 
+    if return_common_mask:
+        common_mask = compute_common_valid_mask(ref_shape, shifts, interp_margin=interp_margin)
+        return aligned_images, shifts, common_mask
     return aligned_images, shifts

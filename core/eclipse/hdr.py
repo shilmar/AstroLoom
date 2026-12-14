@@ -228,6 +228,120 @@ def subtract_twilight_gradient(
     return result
 
 
+def compute_frame_gain_fields(
+    images: List[np.ndarray],
+    exposures_s: List[float],
+    bg_pedestals: Optional[List[List[float]]] = None,
+    saturation_threshold: float = 0.90,
+    noise_floor: float = 0.015,
+    lunar_mask_params: Optional[Tuple[float, float, float]] = None,
+    valid_mask: Optional[np.ndarray] = None,
+    cell_px: int = 16,
+    smooth_px: float = 48.0,
+) -> List[np.ndarray]:
+    """
+    Igualación fotométrica entre exposiciones en celdas de 16 px suavizadas a 48 px (AEL 1.6.0 `match_frames`).
+    Calcula la mediana de cada celda antes de comprobar el umbral de ruido para evitar el sesgo
+    positivo en tomas cortas, con fallback a factor escalar en tomas demasiado débiles.
+    """
+    n = len(images)
+    if n < 2:
+        return [np.ones((1, 1), dtype=np.float32) for _ in range(n)]
+
+    h, w = images[0].shape[:2]
+    c_px = max(2, min(int(cell_px), h // 2, w // 2)) if min(h, w) >= 8 else 1
+    gh, gw = max(1, h // c_px), max(1, w // c_px)
+    hc, wc = gh * c_px, gw * c_px
+
+    sat_lo = max(0.40, float(saturation_threshold) - 0.20)
+    sig_threshold = max(float(noise_floor) * 2.0, 1e-4)
+
+    base_cell_valid = np.ones((gh, gw), dtype=bool)
+    if valid_mask is not None:
+        vm = valid_mask[:hc, :wc].reshape(gh, c_px, gw, c_px)
+        base_cell_valid &= np.all(vm, axis=(1, 3))
+    if lunar_mask_params is not None:
+        mcx, mcy, mr = lunar_mask_params
+        cy_c = (np.arange(gh, dtype=np.float32) + 0.5) * c_px - float(mcy)
+        cx_c = (np.arange(gw, dtype=np.float32) + 0.5) * c_px - float(mcx)
+        r_cell = np.hypot(cx_c[None, :], cy_c[:, None])
+        base_cell_valid &= (r_cell >= float(mr) * 1.05)
+
+    cell_meds: List[np.ndarray] = []
+    cell_maxs: List[np.ndarray] = []
+    cell_fluxes: List[np.ndarray] = []
+    cell_weights: List[np.ndarray] = []
+    usable_list: List[np.ndarray] = []
+
+    for i, img in enumerate(images):
+        t = max(float(exposures_s[i]), 1e-6)
+        if img.ndim == 3:
+            bg = bg_pedestals[i] if (bg_pedestals and i < len(bg_pedestals)) else [0.0, 0.0, 0.0]
+            bg_lum = 0.2126 * bg[0] + 0.7152 * bg[1] + 0.0722 * bg[2]
+            lum = 0.2126 * img[:hc, :wc, 0] + 0.7152 * img[:hc, :wc, 1] + 0.0722 * img[:hc, :wc, 2]
+            max_ch = np.max(img[:hc, :wc, :], axis=2)
+        else:
+            bg_lum = bg_pedestals[i][0] if (bg_pedestals and i < len(bg_pedestals)) else 0.0
+            lum = img[:hc, :wc]
+            max_ch = lum
+
+        clean_lum = np.maximum(lum - float(bg_lum), 0.0).astype(np.float32)
+        c_med = np.median(clean_lum.reshape(gh, c_px, gw, c_px), axis=(1, 3)).astype(np.float32)
+        c_max = np.max(max_ch.reshape(gh, c_px, gw, c_px), axis=(1, 3)).astype(np.float32)
+
+        # El umbral de ruido se aplica DESPUÉS de la mediana de celda (fix AEL 1.6.0)
+        usable = base_cell_valid & (c_med > sig_threshold) & (c_max < sat_lo)
+        flux = c_med / t
+        w_snr = np.clip((c_med - sig_threshold) / max(sig_threshold * 2.0, 1e-4), 0.05, 1.0)
+        w_sat = 1.0 - _smoothstep(c_max, sat_lo * 0.85, sat_lo)
+        w = np.where(usable, w_snr * np.maximum(w_sat, 0.05), 0.0).astype(np.float64)
+
+        cell_meds.append(c_med)
+        cell_maxs.append(c_max)
+        cell_fluxes.append(flux)
+        cell_weights.append(w)
+        usable_list.append(usable)
+
+    sum_fw = np.zeros((gh, gw), dtype=np.float64)
+    sum_w = np.zeros((gh, gw), dtype=np.float64)
+    for flux, w in zip(cell_fluxes, cell_weights):
+        sum_fw += flux.astype(np.float64) * w
+        sum_w += w
+
+    ref_flux = np.where(sum_w > 1e-8, sum_fw / np.maximum(sum_w, 1e-8), 0.0)
+    sigma_cell = max(float(smooth_px) / float(c_px), 0.8)
+
+    fields: List[np.ndarray] = []
+    frame_medians: List[float] = []
+    for i in range(n):
+        usable = usable_list[i] & (ref_flux > 1e-8)
+        n_usable = int(np.sum(usable))
+        if n_usable < 3:
+            fields.append(np.ones((gh, gw), dtype=np.float32))
+            frame_medians.append(1.0)
+            continue
+
+        ratio = np.where(usable, cell_fluxes[i] / np.maximum(ref_flux, 1e-8), 1.0)
+        ratio = np.clip(ratio, 0.5, 2.0).astype(np.float32)
+        scalar_med = float(np.median(ratio[usable]))
+        frame_medians.append(scalar_med)
+
+        if n_usable >= 16 and min(gh, gw) >= 4:
+            num_g = cv2.GaussianBlur(np.where(usable, ratio, 0.0).astype(np.float32), (0, 0), sigma_cell)
+            den_g = cv2.GaussianBlur(usable.astype(np.float32), (0, 0), sigma_cell)
+            field = np.where(den_g > 0.05, num_g / np.maximum(den_g, 1e-4), scalar_med).astype(np.float32)
+        else:
+            field = np.full((gh, gw), scalar_med, dtype=np.float32)
+
+        fields.append(np.clip(field, 0.5, 2.0).astype(np.float32))
+
+    global_anchor = float(np.median(frame_medians)) if frame_medians else 1.0
+    if global_anchor > 1e-4:
+        fields = [np.clip(f / global_anchor, 0.5, 2.0).astype(np.float32) for f in fields]
+
+    return fields
+
+
 def fuse_hdr_bracketing(
     images: List[np.ndarray],
     exposures_s: List[float],
@@ -242,7 +356,9 @@ def fuse_hdr_bracketing(
     corona_warmth: float = 0.0,
     sky_temp: float = 0.0,
     equalize_sky_gradient: bool = False,
-    clip_highlights: bool = True
+    clip_highlights: bool = True,
+    valid_mask: Optional[np.ndarray] = None,
+    match_frames: bool = True,
 ) -> np.ndarray:
     """
     Fusión de alto rango dinámico (HDR) para tomas de bracketing de eclipses.
@@ -289,10 +405,30 @@ def fuse_hdr_bracketing(
     bg_pedestals = []
     if subtract_sky:
         for img in sorted_images:
-            if img.ndim == 3:
-                bg_pedestals.append(np.percentile(img, 0.5, axis=(0, 1)).astype(np.float32).tolist())
+            if valid_mask is not None and valid_mask.shape == img.shape[:2] and np.any(valid_mask):
+                sample = img[valid_mask]
+                if img.ndim == 3:
+                    bg_pedestals.append(np.percentile(sample, 0.5, axis=0).astype(np.float32).tolist())
+                else:
+                    bg_pedestals.append([float(np.percentile(sample, 0.5))])
             else:
-                bg_pedestals.append([float(np.percentile(img, 0.5))])
+                if img.ndim == 3:
+                    bg_pedestals.append(np.percentile(img, 0.5, axis=(0, 1)).astype(np.float32).tolist())
+                else:
+                    bg_pedestals.append([float(np.percentile(img, 0.5))])
+
+    valid_mask_c = np.ascontiguousarray(valid_mask, dtype=bool) if valid_mask is not None else None
+    gain_fields = None
+    if match_frames and len(sorted_images) >= 2:
+        gain_fields = compute_frame_gain_fields(
+            sorted_images,
+            sorted_exp,
+            bg_pedestals=bg_pedestals if subtract_sky else None,
+            saturation_threshold=float(saturation_threshold),
+            noise_floor=float(noise_floor),
+            lunar_mask_params=lunar_mask_params,
+            valid_mask=valid_mask_c,
+        )
 
     hdr_norm = astroloom_rs.fuse_hdr_bracketing_solar_rs(
         sorted_images,
@@ -302,7 +438,9 @@ def fuse_hdr_bracketing(
         lunar_mask_params,
         bool(gradual_handover),
         bg_pedestals if subtract_sky else None,
-        bool(clip_highlights)
+        bool(clip_highlights),
+        valid_mask_c,
+        gain_fields,
     )
     # Balance de blancos coronal automático (anillo 1.2 - 1.8 R) para eliminar dominantes de cielo
     if auto_wb_corona and lunar_mask_params is not None and hdr_norm.ndim == 3:

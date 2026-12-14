@@ -618,6 +618,32 @@ pub(super) fn percentile_exact_f32(data: &mut [f32], q: f32) -> f32 {
     (1.0 - frac) * v0 + frac * v1
 }
 
+#[inline(always)]
+fn sample_gain_field(field: &[f32], gh: usize, gw: usize, x: usize, y: usize, w: usize, h: usize) -> f64 {
+    if gh == 0 || gw == 0 || field.is_empty() {
+        return 1.0;
+    }
+    if gh == h && gw == w {
+        let g = field[y * w + x];
+        return if g.is_finite() && g > 0.1 { (g as f64).clamp(0.4, 2.5) } else { 1.0 };
+    }
+    let fx = ((x as f32 + 0.5) * (gw as f32 / (w.max(1) as f32)) - 0.5).clamp(0.0, (gw - 1) as f32);
+    let fy = ((y as f32 + 0.5) * (gh as f32 / (h.max(1) as f32)) - 0.5).clamp(0.0, (gh - 1) as f32);
+    let x0 = fx.floor() as usize;
+    let y0 = fy.floor() as usize;
+    let x1 = (x0 + 1).min(gw - 1);
+    let y1 = (y0 + 1).min(gh - 1);
+    let tx = (fx - x0 as f32) as f64;
+    let ty = (fy - y0 as f32) as f64;
+
+    let v00 = field[y0 * gw + x0] as f64;
+    let v10 = field[y0 * gw + x1] as f64;
+    let v01 = field[y1 * gw + x0] as f64;
+    let v11 = field[y1 * gw + x1] as f64;
+    let g = (v00 * (1.0 - tx) + v10 * tx) * (1.0 - ty) + (v01 * (1.0 - tx) + v11 * tx) * ty;
+    if g.is_finite() && g > 0.1 { g.clamp(0.4, 2.5) } else { 1.0 }
+}
+
 #[pyfunction]
 #[pyo3(signature = (
     images,
@@ -627,7 +653,9 @@ pub(super) fn percentile_exact_f32(data: &mut [f32], q: f32) -> f32 {
     lunar_mask_params=None,
     gradual_handover=true,
     bg_pedestals=None,
-    clip_highlights=true
+    clip_highlights=true,
+    valid_mask=None,
+    gain_fields=None
 ))]
 pub fn fuse_hdr_bracketing_solar_rs<'py>(
     py: Python<'py>,
@@ -639,6 +667,8 @@ pub fn fuse_hdr_bracketing_solar_rs<'py>(
     gradual_handover: bool,
     bg_pedestals: Option<Vec<Vec<f32>>>,
     clip_highlights: bool,
+    valid_mask: Option<PyReadonlyArray2<'py, bool>>,
+    gain_fields: Option<&Bound<'py, PyAny>>,
 ) -> PyResult<Bound<'py, PyAny>> {
     let py_list = images.downcast::<pyo3::types::PyList>()
         .map_err(|_| pyo3::exceptions::PyTypeError::new_err("images debe ser una lista de ndarrays"))?;
@@ -652,6 +682,31 @@ pub fn fuse_hdr_bracketing_solar_rs<'py>(
     let is_3d = py_list.get_item(0)?.extract::<PyReadonlyArray3<f32>>().is_ok();
     let sat_lo = (0.40f32).max(saturation_threshold - 0.20);
     let sat_hi = saturation_threshold;
+
+    let valid_slice_opt: Option<&[bool]> = match valid_mask {
+        Some(ref vm) => Some(vm.as_slice().map_err(|_| pyo3::exceptions::PyValueError::new_err("valid_mask must be C-contiguous"))?),
+        None => None,
+    };
+
+    let mut gain_arrs: Vec<PyReadonlyArray2<f32>> = Vec::new();
+    if let Some(gf_any) = gain_fields {
+        let gf_list = gf_any.downcast::<pyo3::types::PyList>()
+            .map_err(|_| pyo3::exceptions::PyTypeError::new_err("gain_fields debe ser una lista de ndarrays 2D"))?;
+        if gf_list.len() != n {
+            return Err(pyo3::exceptions::PyValueError::new_err("gain_fields debe tener longitud n"));
+        }
+        for i in 0..n {
+            gain_arrs.push(gf_list.get_item(i)?.extract::<PyReadonlyArray2<f32>>()?);
+        }
+    }
+    let gain_slices: Vec<(&[f32], usize, usize)> = gain_arrs
+        .iter()
+        .map(|a| {
+            let (gh, gw) = a.as_array().dim();
+            let s = a.as_slice().map_err(|_| pyo3::exceptions::PyValueError::new_err("gain_field must be C-contiguous"))?;
+            Ok((s, gh, gw))
+        })
+        .collect::<PyResult<Vec<_>>>()?;
 
     if is_3d {
         let mut arrs = Vec::with_capacity(n);
@@ -681,6 +736,12 @@ pub fn fuse_hdr_bracketing_solar_rs<'py>(
             .map(|a| a.as_slice().map_err(|_| pyo3::exceptions::PyValueError::new_err("Array must be C-contiguous")))
             .collect::<Result<Vec<_>, _>>()?;
 
+        if let Some(vs) = valid_slice_opt {
+            if vs.len() != h * w {
+                return Err(pyo3::exceptions::PyValueError::new_err("valid_mask no coincide con las dimensiones de la imagen"));
+            }
+        }
+
         let bg: Vec<[f32; 3]> = match bg_pedestals {
             Some(ref peds) if peds.len() == n => peds
                 .iter()
@@ -706,10 +767,18 @@ pub fn fuse_hdr_bracketing_solar_rs<'py>(
                 .for_each(|(y, row)| {
                     let y_f = y as f32;
                     for x in 0..w {
+                        if let Some(vs) = valid_slice_opt {
+                            if !vs[y * w + x] {
+                                row[x * 3] = 0.0;
+                                row[x * 3 + 1] = 0.0;
+                                row[x * 3 + 2] = 0.0;
+                                continue;
+                            }
+                        }
                         let x_f = x as f32;
                         let moon_w = if let Some((mcx, mcy, mr)) = lunar_mask_params {
                             let dist = (x_f - mcx).hypot(y_f - mcy);
-                            smoothstep_f32(dist, mr - 2.0, mr) as f64
+                            smoothstep_f32(dist, mr - 1.0, mr) as f64
                         } else {
                             1.0f64
                         };
@@ -737,9 +806,17 @@ pub fn fuse_hdr_bracketing_solar_rs<'py>(
                             let clean_g = ((in_g - bg[i][1]).max(0.0)) as f64;
                             let clean_b = ((in_b - bg[i][2]).max(0.0)) as f64;
 
-                            let flux_r = clean_r / t;
-                            let flux_g = clean_g / t;
-                            let flux_b = clean_b / t;
+                            let g_match = if !gain_slices.is_empty() {
+                                let (gs, gh, gw) = gain_slices[i];
+                                sample_gain_field(gs, gh, gw, x, y, w, h)
+                            } else {
+                                1.0
+                            };
+                            let eff_t = t * g_match;
+
+                            let flux_r = clean_r / eff_t;
+                            let flux_g = clean_g / eff_t;
+                            let flux_b = clean_b / eff_t;
 
                             let lum = 0.2126 * (in_r as f64) + 0.7152 * (in_g as f64) + 0.0722 * (in_b as f64);
                             let max_c = (in_r.max(in_g).max(in_b)) as f64;
@@ -809,14 +886,23 @@ pub fn fuse_hdr_bracketing_solar_rs<'py>(
                     }
                 });
 
-            let mut valid_vals = if let Some((mcx, mcy, mr)) = lunar_mask_params {
+            let mut valid_vals = if lunar_mask_params.is_some() || valid_slice_opt.is_some() {
                 let mut v = Vec::with_capacity(h * w * 3);
                 for y in 0..h {
                     let y_f = y as f32;
                     for x in 0..w {
-                        let x_f = x as f32;
-                        let dist = (x_f - mcx).hypot(y_f - mcy);
-                        let mw = smoothstep_f32(dist, mr - 2.0, mr);
+                        if let Some(vs) = valid_slice_opt {
+                            if !vs[y * w + x] {
+                                continue;
+                            }
+                        }
+                        let mw = if let Some((mcx, mcy, mr)) = lunar_mask_params {
+                            let x_f = x as f32;
+                            let dist = (x_f - mcx).hypot(y_f - mcy);
+                            smoothstep_f32(dist, mr - 1.0, mr)
+                        } else {
+                            1.0
+                        };
                         if mw > 0.5 {
                             let idx = (y * w + x) * 3;
                             v.push(out_vec[idx]);
@@ -835,9 +921,21 @@ pub fn fuse_hdr_bracketing_solar_rs<'py>(
             let p_low = percentile_exact_f32(&mut valid_vals, 0.05);
             let denom = (p_high - p_low).max(1e-8);
 
-            out_vec.par_iter_mut().for_each(|v| {
-                let norm = (*v - p_low) / denom;
-                *v = if clip_highlights { norm.clamp(0.0, 1.0) } else { norm.max(0.0) };
+            out_vec.par_chunks_exact_mut(w * 3).enumerate().for_each(|(y, row)| {
+                for x in 0..w {
+                    if let Some(vs) = valid_slice_opt {
+                        if !vs[y * w + x] {
+                            row[x * 3] = 0.0;
+                            row[x * 3 + 1] = 0.0;
+                            row[x * 3 + 2] = 0.0;
+                            continue;
+                        }
+                    }
+                    for c in 0..3 {
+                        let norm = (row[x * 3 + c] - p_low) / denom;
+                        row[x * 3 + c] = if clip_highlights { norm.clamp(0.0, 1.0) } else { norm.max(0.0) };
+                    }
+                }
             });
         });
 
@@ -868,6 +966,12 @@ pub fn fuse_hdr_bracketing_solar_rs<'py>(
             .map(|a| a.as_slice().map_err(|_| pyo3::exceptions::PyValueError::new_err("Array must be C-contiguous")))
             .collect::<Result<Vec<_>, _>>()?;
 
+        if let Some(vs) = valid_slice_opt {
+            if vs.len() != h * w {
+                return Err(pyo3::exceptions::PyValueError::new_err("valid_mask no coincide con las dimensiones de la imagen"));
+            }
+        }
+
         let bg: Vec<f32> = match bg_pedestals {
             Some(ref peds) if peds.len() == n => peds
                 .iter()
@@ -885,10 +989,16 @@ pub fn fuse_hdr_bracketing_solar_rs<'py>(
                 .for_each(|(y, row)| {
                     let y_f = y as f32;
                     for x in 0..w {
+                        if let Some(vs) = valid_slice_opt {
+                            if !vs[y * w + x] {
+                                row[x] = 0.0;
+                                continue;
+                            }
+                        }
                         let x_f = x as f32;
                         let moon_w = if let Some((mcx, mcy, mr)) = lunar_mask_params {
                             let dist = (x_f - mcx).hypot(y_f - mcy);
-                            smoothstep_f32(dist, mr - 2.0, mr) as f64
+                            smoothstep_f32(dist, mr - 1.0, mr) as f64
                         } else {
                             1.0f64
                         };
@@ -907,7 +1017,13 @@ pub fn fuse_hdr_bracketing_solar_rs<'py>(
 
                             let in_v = img_slices[i][pix_idx];
                             let clean_v = ((in_v - bg[i]).max(0.0)) as f64;
-                            let flux = clean_v / t;
+                            let g_match = if !gain_slices.is_empty() {
+                                let (gs, gh, gw) = gain_slices[i];
+                                sample_gain_field(gs, gh, gw, x, y, w, h)
+                            } else {
+                                1.0
+                            };
+                            let flux = clean_v / (t * g_match);
 
                             let w_low = smoothstep_f32(in_v, 0.0, noise_floor * 2.0) as f64;
                             let w_high = 1.0 - (smoothstep_f32(in_v, sat_lo, sat_hi) as f64);
@@ -953,14 +1069,23 @@ pub fn fuse_hdr_bracketing_solar_rs<'py>(
                     }
                 });
 
-            let mut valid_vals = if let Some((mcx, mcy, mr)) = lunar_mask_params {
+            let mut valid_vals = if lunar_mask_params.is_some() || valid_slice_opt.is_some() {
                 let mut v = Vec::with_capacity(h * w);
                 for y in 0..h {
                     let y_f = y as f32;
                     for x in 0..w {
-                        let x_f = x as f32;
-                        let dist = (x_f - mcx).hypot(y_f - mcy);
-                        let mw = smoothstep_f32(dist, mr - 2.0, mr);
+                        if let Some(vs) = valid_slice_opt {
+                            if !vs[y * w + x] {
+                                continue;
+                            }
+                        }
+                        let mw = if let Some((mcx, mcy, mr)) = lunar_mask_params {
+                            let x_f = x as f32;
+                            let dist = (x_f - mcx).hypot(y_f - mcy);
+                            smoothstep_f32(dist, mr - 1.0, mr)
+                        } else {
+                            1.0
+                        };
                         if mw > 0.5 {
                             v.push(out_vec[y * w + x]);
                         }
@@ -976,9 +1101,17 @@ pub fn fuse_hdr_bracketing_solar_rs<'py>(
             let p_low = percentile_exact_f32(&mut valid_vals, 0.05);
             let denom = (p_high - p_low).max(1e-8);
 
-            out_vec.par_iter_mut().for_each(|v| {
-                let norm = (*v - p_low) / denom;
-                *v = if clip_highlights { norm.clamp(0.0, 1.0) } else { norm.max(0.0) };
+            out_vec.par_chunks_exact_mut(w).enumerate().for_each(|(y, row)| {
+                for x in 0..w {
+                    if let Some(vs) = valid_slice_opt {
+                        if !vs[y * w + x] {
+                            row[x] = 0.0;
+                            continue;
+                        }
+                    }
+                    let norm = (row[x] - p_low) / denom;
+                    row[x] = if clip_highlights { norm.clamp(0.0, 1.0) } else { norm.max(0.0) };
+                }
             });
         });
 

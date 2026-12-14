@@ -115,6 +115,15 @@ class EclipseCoronalExportUiMixin:
         self.chk_detail_rings.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
         nrgf_layout.addWidget(self.chk_detail_rings)
 
+        self.chk_inner_limit = QCheckBox("Límite interno automático (proteger limbo, protuberancias y perlas)")
+        self.chk_inner_limit.setChecked(True)
+        self.chk_inner_limit.setToolTip(
+            "Detecta desde los datos el borde blanco del limbo, protuberancias y perlas de Baily (AEL 1.5.0), "
+            "limpia la neblina H-alfa del soporte de los filtros y preserva la base original sin halos."
+        )
+        self.chk_inner_limit.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
+        nrgf_layout.addWidget(self.chk_inner_limit)
+
         # 1. Contenedor Steerable G2
         self.container_steerable = QWidget()
         g2_box_layout = QVBoxLayout(self.container_steerable)
@@ -212,6 +221,16 @@ class EclipseCoronalExportUiMixin:
         )
         self.slider_mgn_chroma_denoise.setToolTip("Suavizado espacial de crominancia. Elimina el grano de ruido coloreado del fondo sin afectar la nitidez de los filamentos.")
         mgn_box_layout.addWidget(self.slider_mgn_chroma_denoise)
+
+        self.chk_mgn_unbiased = QCheckBox("Ajuste polinómico local orden 2 en bordes (anti-halos MGN)")
+        self.chk_mgn_unbiased.setChecked(True)
+        self.chk_mgn_unbiased.setToolTip(
+            "Usa ajuste local cuadrático (AEL 1.5.0) en las escalas gaussianas junto a la máscara lunar/protuberancias "
+            "para eliminar halos oscuros junto al limbo."
+        )
+        self.chk_mgn_unbiased.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
+        mgn_box_layout.addWidget(self.chk_mgn_unbiased)
+
         nrgf_layout.addWidget(self.container_mgn)
         self.container_mgn.setVisible(False)
 

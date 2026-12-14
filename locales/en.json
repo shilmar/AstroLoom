@@ -1775,7 +1775,13 @@
     "u_1617": "4. Meteor & Trail Detector",
     "u_1618": "5. Celestial Radiant & Classification",
     "u_1619": "6. Photometric Blending & Finishing",
-    "u_1620": "7. Export & Finishing"
+    "u_1620": "7. Export & Finishing",
+    "u_1621": "Photometric frame matching across exposures (anti-seams)",
+    "u_1622": "Measures and normalizes real shutter/transparency discrepancies in 16 px cells (AEL 1.6.0) to prevent micro-steps in coronal filters.",
+    "u_1623": "Automatic inner limit (protect limb, prominences & beads)",
+    "u_1624": "Detects the white limb rim, prominences and Baily's beads from the data (AEL 1.5.0), cleans H-alpha haze from filter support and preserves the original base without halos.",
+    "u_1625": "Order-2 local polynomial fit at borders (anti-halo MGN)",
+    "u_1626": "Uses quadratic local polynomial fitting (AEL 1.5.0) on Gaussian scales near the lunar/prominence mask to eliminate dark halos along the limb."
   },
   "ui_patterns": {
     "p_0001": "Special thanks to <b>Mikita Misiura</b> for developing, designing and training the <a href='https://www.starnetastro.com/' style='color: {0}; text-decoration: none;'>StarNet v2</a> neural network, an essential tool in modern astrophotography.",

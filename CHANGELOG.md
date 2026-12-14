@@ -28,6 +28,13 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/
   - Cobertura de aislamiento cielo/suelo (`pad_outside_mask`), anti-halo bidireccional y croma acotada, recuperación de follaje fino bajo gradientes, omisión de teselas 100 % suelo en NAFNet, `gnd_feather_val`, recálculo NAFNet sin re-estirar y transiciones entre Zoom 1:1 / **Inspeccionar Borde 1:1** / Fit.
   - Cobertura de rutas portables, migración de ajustes/presets, cambio de idioma ES ↔ EN en vivo, proxy/StarNet, comprobador/píldora de actualizaciones, `opencv-python-headless`, filtro de plugins/traducciones Qt6 y roundtrips LZ4/TIFF con `imagecodecs` recortado.
   - Pruebas de recuperación conectada de follaje fino bajo gradientes de polución lumínica, rechazo Kappa-Sigma iterativo frente a oclusiones oscuras y supresión de motas aisladas en la fusión anti-ghosting.
+* **Mejoras Eclipse HDR (`core/eclipse/`, `astroloom_rs/src/eclipse/`, `gui/eclipse/`, `gui/eclipse_worker.py`, `tests/test_eclipse_ael_1_6.py`):**
+  - **Igualación fotométrica entre exposiciones (`compute_frame_gain_fields`, `chk_match_frames`):** Normaliza discrepancias reales de obturador/transparencia en celdas de 16 px suavizadas a 48 px (aplicando el umbral de ruido tras la mediana de celda para evitar sesgo en tomas cortas).
+  - **Radio lunar único desde la toma más corta no saturada (`select_shared_lunar_radius`):** Evita que la corona desbordada de tomas largas encoga el radio lunar compartido en lote y HDR.
+  - **Campo común sin `BORDER_REPLICATE` (`compute_common_valid_mask`):** Rellena con 0 al alinear (`BORDER_CONSTANT`) y excluye bordes fuera de cobertura común en la fusión HDR.
+  - **Anclaje de cadena NRGF hacia dentro (`nrgf.rs`):** Ancla `partial_annuli='chain'` en el primer anillo $\ge 90\%$ completo y encadena hacia el interior y exterior.
+  - **Límite interno automático (`compute_inner_limit_map`, `chk_inner_limit`):** Excluye borde blanco del limbo, protuberancias H-alfa y perlas de Baily del soporte de los filtros coronales, limpia la neblina H-alfa para el cálculo de detalle y preserva la base original sin halos.
+  - **Ajuste polinómico local de orden 2 en MGN (`local_fit_mean_order2_rs`, `chk_mgn_unbiased`):** Reduce halos en los bordes de la máscara lunar manteniendo invarianza de escala.
 
 ### Modificado
 * **Reducción y Compresión del Portable (`requirements.txt`, `Astroloom.spec`, `.github/workflows/release.yml`):**

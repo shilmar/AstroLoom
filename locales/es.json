@@ -1775,7 +1775,13 @@
     "u_1617": "4. Detector de Meteoros y Trazas",
     "u_1618": "5. Radiante Celeste y Clasificación",
     "u_1619": "6. Fusión Fotométrica y Acabado",
-    "u_1620": "7. Exportación y Acabado"
+    "u_1620": "7. Exportación y Acabado",
+    "u_1621": "Igualación fotométrica entre exposiciones (anti-costuras)",
+    "u_1622": "Mide y normaliza discrepancias reales de obturador/transparencia en celdas de 16 px (AEL 1.6.0) para evitar microescalones en los filtros coronales.",
+    "u_1623": "Límite interno automático (proteger limbo, protuberancias y perlas)",
+    "u_1624": "Detecta desde los datos el borde blanco del limbo, protuberancias y perlas de Baily (AEL 1.5.0), limpia la neblina H-alfa del soporte de los filtros y preserva la base original sin halos.",
+    "u_1625": "Ajuste polinómico local orden 2 en bordes (anti-halos MGN)",
+    "u_1626": "Usa ajuste local cuadrático (AEL 1.5.0) en las escalas gaussianas junto a la máscara lunar/protuberancias para eliminar halos oscuros junto al limbo."
   },
   "ui_patterns": {
     "p_0001": "Agradecimiento especial a <b>Mikita Misiura</b> por el desarrollo, diseño y entrenamiento de la red neuronal <a href='https://www.starnetastro.com/' style='color: {0}; text-decoration: none;'>StarNet v2</a>, herramienta esencial en la astrofotografía moderna.",

@@ -324,6 +324,7 @@ class EclipseProcessingMixin:
             "equalize_sky_gradient": self.chk_twilight_gradient.isChecked() if hasattr(self, 'chk_twilight_gradient') else False,
             "auto_wb_corona": self.chk_auto_wb.isChecked(),
             "gradual_handover": self.chk_gradual_handover.isChecked(),
+            "match_frames": self.chk_match_frames.isChecked() if hasattr(self, 'chk_match_frames') else True,
             "corona_warmth": float(self.slider_corona_warmth.value() / 100.0) if hasattr(self, 'slider_corona_warmth') else 0.0,
             "sky_temp": float(self.slider_sky_temp.value() / 100.0) if hasattr(self, 'slider_sky_temp') else 0.0,
             "sat_thresh": sat_thresh,
@@ -338,6 +339,7 @@ class EclipseProcessingMixin:
             params["cached_final_centers"] = self.cached_aligned_data["final_centers"]
             params["cached_raw_centers"] = self.cached_aligned_data.get("raw_centers", self.cached_aligned_data["final_centers"])
             params["cached_shifts"] = self.cached_aligned_data["shifts"]
+            params["cached_common_mask"] = self.cached_aligned_data.get("common_mask")
         elif self.cached_aligned_data is not None:
             self.cached_aligned_data = None
             import gc
@@ -504,6 +506,8 @@ class EclipseProcessingMixin:
             "dark_amount": dark_amount,
             "dark_protect_prominences": dark_protect_prom,
             "use_detail_rings": self.chk_detail_rings.isChecked(),
+            "use_inner_limit": self.chk_inner_limit.isChecked() if hasattr(self, 'chk_inner_limit') else True,
+            "mgn_edges": "unbiased" if (not hasattr(self, 'chk_mgn_unbiased') or self.chk_mgn_unbiased.isChecked()) else "classic",
             "ls_delta_theta": self.spin_ls_dtheta.value(),
             "ls_protect_prominences": self.chk_ls_prominences.isChecked(),
             "swap_window_deg": self.spin_swap_window.value(),
@@ -706,7 +710,8 @@ class EclipseProcessingMixin:
                         "final_centers": final_centers,
                         "raw_centers": raw_centers,
                         "fused_geom": self.fused_hdr_geom,
-                        "shifts": shifts
+                        "shifts": shifts,
+                        "common_mask": result.get("common_mask"),
                     }
                     self._current_hdr_cache_key = saved_cache_key
                 else:
@@ -949,6 +954,8 @@ class EclipseProcessingMixin:
 
         filter_params = {
             "use_detail_rings": self.chk_detail_rings.isChecked(),
+            "use_inner_limit": self.chk_inner_limit.isChecked() if hasattr(self, 'chk_inner_limit') else True,
+            "mgn_edges": "unbiased" if (not hasattr(self, 'chk_mgn_unbiased') or self.chk_mgn_unbiased.isChecked()) else "classic",
             "bin_px": self.spin_bin_px.value(),
             "robust": self.rb_robust.isChecked(),
             "mgn_k": self.slider_mgn_k.value() / 100.0,

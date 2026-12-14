@@ -12,6 +12,314 @@ HAS_RUST = True
 from core.eclipse.hdr import _smoothstep
 
 
+def _filter_min_blob_size(mask: np.ndarray, min_pixels: int = 6) -> np.ndarray:
+    """Conserva únicamente componentes conexas con al menos `min_pixels` píxeles."""
+    if min_pixels <= 1 or not np.any(mask):
+        return mask
+    num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8), connectivity=8)
+    if num_labels <= 1:
+        return np.zeros_like(mask, dtype=bool)
+    keep = np.zeros(num_labels, dtype=bool)
+    keep[1:] = stats[1:, cv2.CC_STAT_AREA] >= int(min_pixels)
+    return keep[labels]
+
+
+def compute_inner_limit_map(
+    image: np.ndarray,
+    center_x: float,
+    center_y: float,
+    radius_min: float,
+    valid_mask: Optional[np.ndarray] = None,
+    rim_share: float = 0.10,
+    emission_share: float = 0.05,
+) -> Dict[str, Any]:
+    """
+    Mapa de límite interno para filtros coronales (AEL 1.5.0 `inner_zones`):
+    Clasifica desde los datos el borde blanco del limbo (white rim >= 10% sobre parábola de ln L),
+    cromosfera y protuberancias (>= 5% de exceso no coronal en blobs >= 6 px) y perlas de Baily,
+    devolviendo `core_mask`, `corona_support` y `clean_image` (con neblina H-alfa suavizada).
+    Opera sobre una ROI acotada en torno al limbo para mantener latencia < 0.1s incluso en 24 MP.
+    """
+    img = np.asarray(image, dtype=np.float32)
+    h, w = img.shape[:2]
+    is_rgb = img.ndim == 3 and img.shape[2] >= 3
+
+    r_min = float(radius_min)
+    r_scale = max(r_min / 440.0, 0.10)
+    d_fit_lo = max(3.0, 16.0 * r_scale)
+    d_fit_hi = max(14.0, 60.0 * r_scale)
+    d_noise_lo = max(14.0, 60.0 * r_scale)
+    d_noise_hi = max(32.0, 140.0 * r_scale)
+    d_prom_max = max(35.0, 160.0 * r_scale)
+    d_beads_max = max(10.0, 40.0 * r_scale)
+    d_roi_max = max(d_fit_hi, d_noise_hi, d_prom_max, d_beads_max) + 2.0
+
+    # 0. Recortar ROI estricta alrededor del limbo solar (evita calcular sobre 24 MP de cielo vacío)
+    roi_rad = r_min + d_roi_max
+    x0 = max(0, int(np.floor(float(center_x) - roi_rad)))
+    x1 = min(w, int(np.ceil(float(center_x) + roi_rad)) + 1)
+    y0 = max(0, int(np.floor(float(center_y) - roi_rad)))
+    y1 = min(h, int(np.ceil(float(center_y) + roi_rad)) + 1)
+
+    white_rim = np.zeros((h, w), dtype=bool)
+    prominence_core = np.zeros((h, w), dtype=bool)
+    beads = np.zeros((h, w), dtype=bool)
+    cleaned_haze = np.zeros((h, w), dtype=bool)
+    clean_image = np.ascontiguousarray(img.copy(), dtype=np.float32)
+
+    if x1 <= x0 or y1 <= y0:
+        domain_full = np.ones((h, w), dtype=bool)
+        if valid_mask is not None:
+            domain_full &= np.asarray(valid_mask, dtype=bool)
+        return {
+            "core_mask": ~domain_full,
+            "corona_support": domain_full,
+            "clean_image": clean_image,
+            "white_rim": white_rim,
+            "prominence_core": prominence_core,
+            "beads": beads,
+            "cleaned_haze": cleaned_haze,
+        }
+
+    rh, rw = y1 - y0, x1 - x0
+    rcx = float(center_x) - x0
+    rcy = float(center_y) - y0
+    img_roi = img[y0:y1, x0:x1]
+    lum_roi = (
+        0.2126 * img_roi[..., 0] + 0.7152 * img_roi[..., 1] + 0.0722 * img_roi[..., 2]
+        if is_rgb
+        else img_roi
+    ).astype(np.float32)
+
+    yy, xx = np.indices((rh, rw), dtype=np.float32)
+    dx_roi = xx - rcx
+    dy_roi = yy - rcy
+    r_roi = np.hypot(dx_roi, dy_roi)
+    d_roi = r_roi - r_min
+
+    domain_roi = d_roi >= 0.0
+    if valid_mask is not None:
+        domain_roi &= np.asarray(valid_mask[y0:y1, x0:x1], dtype=bool)
+
+    theta_deg = (np.degrees(np.arctan2(dy_roi, dx_roi)) + 360.0) % 360.0
+
+    # 1. Borde blanco del limbo (white rim): parábola de ln L en sectores de 2 grados
+    white_rim_roi = np.zeros((rh, rw), dtype=bool)
+    sec2 = np.clip((theta_deg * 0.5).astype(np.int32), 0, 179)
+    rim_thresh = float(np.log(1.0 + max(rim_share, 0.01)))
+    fit_band = domain_roi & (d_roi >= d_fit_lo) & (d_roi <= d_fit_hi) & (lum_roi > 1e-6)
+    inner_band = domain_roi & (d_roi >= 0.0) & (d_roi < d_fit_lo) & (lum_roi > 1e-6)
+    ln_lum = np.log(np.maximum(lum_roi, 1e-7))
+
+    ys_in, xs_in = np.where(inner_band)
+    ys_fit, xs_fit = np.where(fit_band)
+    if ys_in.size > 0 and ys_fit.size > 0:
+        s_fit = sec2[ys_fit, xs_fit]
+        ord_f = np.argsort(s_fit, kind="mergesort")
+        s_f_sorted = s_fit[ord_f]
+        d_f_sorted = d_roi[ys_fit[ord_f], xs_fit[ord_f]]
+        l_f_sorted = ln_lum[ys_fit[ord_f], xs_fit[ord_f]]
+        f_bounds = np.searchsorted(s_f_sorted, np.arange(181))
+
+        s_in = sec2[ys_in, xs_in]
+        ord_i = np.argsort(s_in, kind="mergesort")
+        s_i_sorted = s_in[ord_i]
+        y_i_sorted = ys_in[ord_i]
+        x_i_sorted = xs_in[ord_i]
+        d_i_sorted = d_roi[y_i_sorted, x_i_sorted]
+        l_i_sorted = ln_lum[y_i_sorted, x_i_sorted]
+        i_bounds = np.searchsorted(s_i_sorted, np.arange(181))
+
+        d_start_max = max(2.5, d_fit_lo * 0.25)
+        for s in range(180):
+            fa, fb = int(f_bounds[s]), int(f_bounds[s + 1])
+            ia, ib = int(i_bounds[s]), int(i_bounds[s + 1])
+            n_f = fb - fa
+            if n_f < 4 or ib <= ia:
+                continue
+            df_s = d_f_sorted[fa:fb]
+            lf_s = l_f_sorted[fa:fb]
+            coeffs = np.polyfit(df_s, lf_s, 2 if n_f >= 8 else 1)
+
+            di_s = d_i_sorted[ia:ib]
+            pred = np.polyval(coeffs, di_s)
+            excess = l_i_sorted[ia:ib] - pred
+
+            order = np.argsort(di_s)
+            if di_s[order[0]] > d_start_max:
+                continue
+            y_sub = y_i_sorted[ia:ib]
+            x_sub = x_i_sorted[ia:ib]
+            for k_idx in order:
+                if excess[k_idx] >= rim_thresh:
+                    white_rim_roi[y_sub[k_idx], x_sub[k_idx]] = True
+                elif di_s[k_idx] > 1.5:
+                    break
+
+    # 2. Color de la corona, núcleo de protuberancias/cromosfera y limpieza de neblina H-alfa
+    prom_core_roi = np.zeros((rh, rw), dtype=bool)
+    cleaned_haze_roi = np.zeros((rh, rw), dtype=bool)
+    ex_bg = None
+    sigma_bg = 0.05
+
+    if is_rgb:
+        r_ch = img_roi[..., 0]
+        g_ch = img_roi[..., 1]
+        b_ch = img_roi[..., 2]
+        pos_rgb = domain_roi & (r_ch > 1e-6) & (g_ch > 1e-6) & (b_ch > 1e-6)
+        sec10 = np.clip((theta_deg * 0.1).astype(np.int32), 0, 35)
+
+        ln_rg = np.where(pos_rgb, np.log(np.maximum(r_ch, 1e-6) / np.maximum(g_ch, 1e-6)), 0.0)
+        ln_bg = np.where(pos_rgb, np.log(np.maximum(b_ch, 1e-6) / np.maximum(g_ch, 1e-6)), 0.0)
+
+        color_band = pos_rgb & (d_roi >= d_fit_lo) & (d_roi <= d_fit_hi)
+        ys_cb, xs_cb = np.where(color_band)
+        if ys_cb.size > 0:
+            rg_cb = ln_rg[ys_cb, xs_cb]
+            bg_cb = ln_bg[ys_cb, xs_cb]
+            s_cb = sec10[ys_cb, xs_cb]
+            global_rg = float(np.percentile(rg_cb, 25))
+            global_bg = float(np.median(bg_cb))
+            rg_ref = np.full(36, global_rg, dtype=np.float32)
+            bg_ref = np.full(36, global_bg, dtype=np.float32)
+            ord_cb = np.argsort(s_cb, kind="mergesort")
+            cb_bounds = np.searchsorted(s_cb[ord_cb], np.arange(37))
+            rg_cb_s = rg_cb[ord_cb]
+            bg_cb_s = bg_cb[ord_cb]
+            for s in range(36):
+                ca, cb = int(cb_bounds[s]), int(cb_bounds[s + 1])
+                if cb - ca >= 10:
+                    rg_ref[s] = float(np.percentile(rg_cb_s[ca:cb], 25))
+                    bg_ref[s] = float(np.median(bg_cb_s[ca:cb]))
+        else:
+            rg_ref = np.zeros(36, dtype=np.float32)
+            bg_ref = np.zeros(36, dtype=np.float32)
+
+        rg_ref_map = rg_ref[sec10]
+        bg_ref_map = bg_ref[sec10]
+
+        noise_band = pos_rgb & (d_roi >= d_noise_lo) & (d_roi <= d_noise_hi)
+        if np.sum(noise_band) < 30:
+            noise_band = pos_rgb & (d_roi >= d_fit_lo) & (d_roi <= d_prom_max)
+        if np.sum(noise_band) >= 10:
+            dep_rg = ln_rg[noise_band] - rg_ref_map[noise_band]
+            dep_bg = ln_bg[noise_band] - bg_ref_map[noise_band]
+            sigma_rg = max(float(1.4826 * np.median(np.abs(dep_rg - np.median(dep_rg)))), 0.02)
+            sigma_bg = max(float(1.4826 * np.median(np.abs(dep_bg - np.median(dep_bg)))), 0.02)
+        else:
+            sigma_rg = 0.05
+            sigma_bg = 0.05
+
+        prom_zone = pos_rgb & (d_roi <= d_prom_max)
+        ex_rg = ln_rg - rg_ref_map
+        ex_bg = ln_bg - bg_ref_map
+
+        detected_em = _filter_min_blob_size(prom_zone & (ex_rg > 5.0 * sigma_rg), min_pixels=6)
+
+        r_cor = g_ch * np.exp(rg_ref_map)
+        b_cor = g_ch * np.exp(bg_ref_map)
+        total_light = np.maximum(r_ch + g_ch + b_ch, 1e-7)
+        non_cor_share = (np.maximum(0.0, r_ch - r_cor) + np.maximum(0.0, b_ch - b_cor)) / total_light
+
+        prom_core_roi = _filter_min_blob_size(
+            detected_em & (non_cor_share >= float(emission_share)),
+            min_pixels=6,
+        )
+        cleaned_haze_roi = detected_em & (~prom_core_roi)
+        if np.any(cleaned_haze_roi):
+            clean_image[y0:y1, x0:x1, 0] = np.where(cleaned_haze_roi, np.minimum(r_ch, r_cor), r_ch)
+            clean_image[y0:y1, x0:x1, 2] = np.where(cleaned_haze_roi, np.minimum(b_ch, b_cor), b_ch)
+
+    # 3. Perlas de Baily: medianas por anillo x sector en 1D (O(N_beads) en lugar de 3600 mascaras 2D)
+    beads_roi = np.zeros((rh, rw), dtype=bool)
+    beads_zone = domain_roi & (d_roi <= d_beads_max)
+    ys_b, xs_b = np.where(beads_zone)
+    if ys_b.size > 0:
+        ring_w = 2.0
+        max_rb = int(np.ceil(d_beads_max / ring_w)) + 1
+        rb_b = np.clip((d_roi[ys_b, xs_b] / ring_w).astype(np.int32), 0, max_rb - 1)
+        ab_b = np.clip((theta_deg[ys_b, xs_b] * 0.5).astype(np.int32), 0, 179)
+        lum_b = lum_roi[ys_b, xs_b]
+
+        # Agrupar por anillo y sector de 2 grados
+        key_b = rb_b * 180 + ab_b
+        ord_b = np.argsort(key_b, kind="mergesort")
+        key_s = key_b[ord_b]
+        lum_s = lum_b[ord_b]
+        cell_bounds = np.searchsorted(key_s, np.arange(max_rb * 180 + 1))
+
+        arc_med_b = np.empty_like(lum_b)
+        for rb in range(max_rb):
+            r_start = int(cell_bounds[rb * 180])
+            r_end = int(cell_bounds[(rb + 1) * 180])
+            if r_end <= r_start:
+                continue
+            ring_med = float(np.median(lum_s[r_start:r_end]))
+            sec_meds = np.full(180, ring_med, dtype=np.float32)
+            for ab in range(180):
+                # Ventana +-8 grados = +-4 sectores de 2 grados con wrap circular
+                parts = []
+                for off in range(-4, 5):
+                    s_idx = rb * 180 + ((ab + off) % 180)
+                    ca, cb = int(cell_bounds[s_idx]), int(cell_bounds[s_idx + 1])
+                    if cb > ca:
+                        parts.append(lum_s[ca:cb])
+                if parts:
+                    cat = np.concatenate(parts) if len(parts) > 1 else parts[0]
+                    if cat.size >= 5:
+                        sec_meds[ab] = float(np.median(cat))
+            # Asignar mediana de arco a cada pixel del anillo
+            for ab in range(180):
+                s_idx = rb * 180 + ab
+                ca, cb = int(cell_bounds[s_idx]), int(cell_bounds[s_idx + 1])
+                if cb > ca:
+                    arc_med_b[ca:cb] = sec_meds[ab]
+
+        # Deshacer ordenación para escribir en coordenadas (ys_b, xs_b)
+        arc_med_unsorted = np.empty_like(arc_med_b)
+        arc_med_unsorted[ord_b] = arc_med_b
+        bead_bright = (lum_b >= 3.0 * np.maximum(arc_med_unsorted, 1e-6)) & (lum_b > 1e-4)
+        if is_rgb and ex_bg is not None:
+            bead_blue = ex_bg[ys_b, xs_b] > 5.0 * sigma_bg
+            bead_hit = bead_bright | bead_blue
+        else:
+            bead_hit = bead_bright
+        beads_roi[ys_b[bead_hit], xs_b[bead_hit]] = True
+
+    white_rim[y0:y1, x0:x1] = white_rim_roi
+    prominence_core[y0:y1, x0:x1] = prom_core_roi
+    beads[y0:y1, x0:x1] = beads_roi
+    cleaned_haze[y0:y1, x0:x1] = cleaned_haze_roi
+
+    core_mask = np.ones((h, w), dtype=bool)
+    core_mask[y0:y1, x0:x1] = (~domain_roi) | white_rim_roi | prom_core_roi | beads_roi
+    # Fuera de la ROI (cielo exterior), solo es core lo que sea inválido en valid_mask
+    if valid_mask is not None:
+        vm_full = np.asarray(valid_mask, dtype=bool)
+        outside_core = ~vm_full
+    else:
+        outside_core = np.zeros((h, w), dtype=bool)
+    # Distancias fuera de la ROI tienen d > d_roi_max > 0 -> no son parte del limbo interior
+    core_mask[:y0, :] = outside_core[:y0, :]
+    core_mask[y1:, :] = outside_core[y1:, :]
+    core_mask[y0:y1, :x0] = outside_core[y0:y1, :x0]
+    core_mask[y0:y1, x1:] = outside_core[y0:y1, x1:]
+
+    corona_support = ~core_mask
+    if valid_mask is not None:
+        corona_support &= np.asarray(valid_mask, dtype=bool)
+
+    return {
+        "core_mask": core_mask,
+        "corona_support": corona_support,
+        "clean_image": clean_image,
+        "white_rim": white_rim,
+        "prominence_core": prominence_core,
+        "beads": beads,
+        "cleaned_haze": cleaned_haze,
+    }
+
+
 def display_detail_rings(
     detail: np.ndarray,
     valid_mask: Optional[np.ndarray] = None,
@@ -80,7 +388,8 @@ def apply_nrgf(
     radius_min: float = 10.0,
     radius_max_factor: float = 3.5,
     use_detail_rings: bool = False,
-    partial_annuli: str = "observed"
+    partial_annuli: str = "observed",
+    valid_mask: Optional[np.ndarray] = None,
 ) -> np.ndarray:
     """
     Normalized Radial Gradient Filter (NRGF) con compuerta radial (Radial Gate),
@@ -108,6 +417,7 @@ def apply_nrgf(
     else:
         lum = img_c
     lum_c = np.ascontiguousarray(lum, dtype=np.float32)
+    vm_c = np.ascontiguousarray(valid_mask, dtype=bool) if valid_mask is not None else None
     raw_detail, sigma_prof, sky_noise = astroloom_rs.compute_nrgf_profiles_and_detail_rs(
         lum_c,
         float(center_x),
@@ -116,12 +426,15 @@ def apply_nrgf(
         float(radius_max_factor),
         bool(robust),
         partial_annuli=partial_annuli,
+        valid_mask=vm_c,
     )
     clean_detail = cv2.bilateralFilter(raw_detail, d=7, sigmaColor=0.35, sigmaSpace=4.0)
     if use_detail_rings:
         h_im, w_im = lum.shape[:2]
         y_coords, x_coords = np.indices((h_im, w_im), dtype=np.float32)
         disk_mask = np.hypot(x_coords - float(center_x), y_coords - float(center_y)) >= float(radius_min)
+        if vm_c is not None:
+            disk_mask &= vm_c
         rings_norm = display_detail_rings(
             clean_detail,
             valid_mask=disk_mask,
@@ -146,7 +459,8 @@ def apply_fnrgf(
     blend_ratio: float = 0.55,
     radius_min: float = 10.0,
     radius_max_factor: float = 3.5,
-    use_detail_rings: bool = False
+    use_detail_rings: bool = False,
+    valid_mask: Optional[np.ndarray] = None,
 ) -> np.ndarray:
     """
     Fourier Normalizing Radial Graded Filter (FNRGF) (Druckmüllerová, Morgan & Habbal 2011).
@@ -182,6 +496,8 @@ def apply_fnrgf(
     r_min = max(float(radius_min), 1.0)
     r_max = r_min * max(1.2, float(radius_max_factor))
     disk_mask = r_map >= r_min
+    if valid_mask is not None:
+        disk_mask = disk_mask & np.asarray(valid_mask, dtype=bool)
 
     # 2. Estimación de ruido de cielo exterior
     sky_mask = (r_map >= r_max)
@@ -206,10 +522,11 @@ def apply_fnrgf(
     cell_idx = r_bins * M + th_bins
     flat_cells = cell_idx.ravel()
     flat_lum = lum.ravel()
+    flat_valid = disk_mask.ravel()
     total_cells = max_bin * M
 
-    cell_counts = np.bincount(flat_cells, minlength=total_cells)
-    cell_sums = np.bincount(flat_cells, weights=flat_lum, minlength=total_cells)
+    cell_counts = np.bincount(flat_cells[flat_valid], minlength=total_cells)
+    cell_sums = np.bincount(flat_cells[flat_valid], weights=flat_lum[flat_valid], minlength=total_cells)
 
     sec_grid = np.where(cell_counts >= 1, cell_sums / np.maximum(cell_counts, 1), 0.0).reshape(max_bin, M)
 
@@ -314,15 +631,18 @@ def apply_mgn(
     blend_ratio: float = 0.50,
     noise_floor: float = 0.003,
     chroma_denoise_sigma: float = 16.0,
-    lunar_mask_params: Optional[Tuple[float, float, float]] = None
+    lunar_mask_params: Optional[Tuple[float, float, float]] = None,
+    edges: str = "unbiased",
+    valid_mask: Optional[np.ndarray] = None,
 ) -> np.ndarray:
     """
     Multi-scale Gaussian Normalization (MGN - Morgan & Druckmüller 2014) con preservación
     de la corona exterior, denoise cromático local y protección de protuberancias en el limbo.
-    Normaliza el contraste de la corona solar simultáneamente en múltiples escalas espaciales,
-    haciendo visibles filamentos radiales finos, bucles magnéticos cerrados y la corona exterior tenue,
-    eliminando el grano de ruido coloreado del fondo sin deslavar detalles de emisión H-alfa.
+    Con edges='unbiased' (AEL 1.5.0) sustituye la media simple por ajuste polinómico local de orden 2
+    junto a los bordes de la máscara para reducir halos junto al limbo lunar.
     """
+    if edges not in ("unbiased", "classic"):
+        raise ValueError("edges debe ser 'unbiased' o 'classic'")
     img = np.asarray(image, dtype=np.float32)
     img_c = np.ascontiguousarray(img, dtype=np.float32)
     if img.ndim == 3:
@@ -337,6 +657,8 @@ def apply_mgn(
         m_bool = astroloom_rs.create_lunar_mask_rs(h, w, float(mcx), float(mcy), float(mr - 2.5))
     else:
         m_bool = np.ones((h, w), dtype=bool)
+    if valid_mask is not None:
+        m_bool = np.ascontiguousarray(m_bool & np.asarray(valid_mask, dtype=bool))
 
     m_f32 = m_bool.astype(np.float32)
     masked_lum = np.where(m_bool, lum_c, 0.0).astype(np.float32)
@@ -355,14 +677,20 @@ def apply_mgn(
 
     norm_lum = np.clip((lum_c - min_v) / data_scale, 0.0, 1.0).astype(np.float32)
 
+    use_local_fit = edges == "unbiased"
     for s in sigmas:
         s_val = float(s)
         num = cv2.GaussianBlur(masked_lum, (0, 0), s_val)
         den = cv2.GaussianBlur(m_f32, (0, 0), s_val)
-        d_sq = astroloom_rs.compute_mgn_diff_sq_rs(lum_c, m_bool, num, den)
+        mu_map = (
+            np.asarray(astroloom_rs.local_fit_mean_order2_rs(lum_c, m_bool, num, den, s_val), dtype=np.float32)
+            if use_local_fit
+            else None
+        )
+        d_sq = astroloom_rs.compute_mgn_diff_sq_rs(lum_c, m_bool, num, den, mu_map=mu_map)
         num_v = cv2.GaussianBlur(d_sq, (0, 0), s_val)
         astroloom_rs.combine_mgn_scales_rs(
-            acc, lum_c, num, den, num_v, m_bool, float(k), float(noise_floor), float(data_scale)
+            acc, lum_c, num, den, num_v, m_bool, float(k), float(noise_floor), float(data_scale), mu_map=mu_map
         )
         total_w += 1.0
 
@@ -407,7 +735,8 @@ def apply_coronal_highpass(
     center_x: float = 0.0,
     center_y: float = 0.0,
     radius_max_factor: float = 2.6,
-    use_detail_rings: bool = False
+    use_detail_rings: bool = False,
+    valid_mask: Optional[np.ndarray] = None,
 ) -> np.ndarray:
     """
     Realza los filamentos finos mediante filtro de detalle bilateral enmascarado
@@ -428,12 +757,17 @@ def apply_coronal_highpass(
 
     r_max = radius_min * max(1.2, float(radius_max_factor))
     gate = (1.0 - _smoothstep(r_map, r_max * 0.8, r_max)) * _smoothstep(r_map, radius_min * 0.95, radius_min * 1.05)
+    vm_b = np.asarray(valid_mask, dtype=bool) if valid_mask is not None else None
+    if vm_b is not None:
+        gate = np.where(vm_b, gate, 0.0)
 
     if img.ndim == 3:
         gate = gate[..., None]
 
     if use_detail_rings:
         disk_valid = (r_map >= radius_min * 0.95) & (r_map <= r_max)
+        if vm_b is not None:
+            disk_valid &= vm_b
         rings_norm = display_detail_rings(detail, valid_mask=disk_valid, center_x=center_x, center_y=center_y)
         norm_detail = (rings_norm - 0.5) * 2.0
         enhanced = img + (norm_detail * float(strength) * gate)
@@ -489,7 +823,8 @@ def apply_steerable_g2(
     sigmas: Tuple[float, ...] = (1.5, 3.0, 6.0, 12.0),
     blend_ratio: float = 0.50,
     radius_max_factor: float = 3.5,
-    use_detail_rings: bool = True
+    use_detail_rings: bool = True,
+    valid_mask: Optional[np.ndarray] = None,
 ) -> np.ndarray:
     """
     Filtro de segunda derivada orientable analítica (Freeman & Adelson 1991)
@@ -509,7 +844,11 @@ def apply_steerable_g2(
 
     r_max = radius_min * max(1.2, float(radius_max_factor))
     radial_gate = (1.0 - _smoothstep(r_map, r_max * 0.8, r_max)) * _smoothstep(r_map, radius_min * 0.95, radius_min * 1.05)
-    valid_mask = (r_map >= radius_min * 0.95) & (r_map <= r_max)
+    valid_mask_local = (r_map >= radius_min * 0.95) & (r_map <= r_max)
+    if valid_mask is not None:
+        vm_b = np.asarray(valid_mask, dtype=bool)
+        valid_mask_local &= vm_b
+        radial_gate = np.where(vm_b, radial_gate, 0.0)
 
     acc = np.zeros((h, w), dtype=np.float32)
     lum_c = np.ascontiguousarray(lum, dtype=np.float32)
@@ -549,13 +888,13 @@ def apply_steerable_g2(
     if use_detail_rings:
         rings_norm = display_detail_rings(
             acc,
-            valid_mask=valid_mask,
+            valid_mask=valid_mask_local,
             center_x=center_x,
             center_y=center_y
         )
         clipped_detail = (rings_norm - 0.5) * 2.0
     else:
-        s0 = float(np.std(acc[valid_mask])) if np.any(valid_mask) else 1.0
+        s0 = float(np.std(acc[valid_mask_local])) if np.any(valid_mask_local) else 1.0
         clipped_detail = np.tanh(acc / max(s0 * 2.0, 1e-5))
 
     streamer_mod = clipped_detail * radial_gate * float(np.clip(blend_ratio, 0.0, 1.0))

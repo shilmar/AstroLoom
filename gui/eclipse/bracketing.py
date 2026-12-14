@@ -215,12 +215,31 @@ class EclipseBracketingMixin:
             for i, f in enumerate(self.bracketing_files):
                 f["is_ref"] = (i == self.ref_file_idx)
 
-        # Auto-detectar de inmediato con escáner subpíxel en la toma de referencia
+        # Auto-detectar en toma de referencia (exposición media) como ancla física segura y luego
+        # refinar el radio único con la toma más corta que tenga señal de corona válida y no saturada.
         ref_f = self.bracketing_files[self.ref_file_idx]
         try:
-            ref_img = load_image_as_float32(ref_f["filepath"])
+            from core.eclipse import limb_signal_status
             mode = "solar" if self.rb_solar.isChecked() else "lunar"
-            cx, cy, r = detect_eclipse_disk(ref_img, mode=mode)
+            ref_img = load_image_as_float32(ref_f["filepath"])
+            cx, cy, r = detect_eclipse_disk(ref_img, mode=mode, expected_radius=None)
+
+            if mode == "solar" and len(self.bracketing_files) > 1 and r > 10.0:
+                for cand in self.bracketing_files:
+                    if cand is ref_f:
+                        break
+                    cand_img = load_image_as_float32(cand["filepath"])
+                    too_dark, is_sat = limb_signal_status(cand_img)
+                    if too_dark or is_sat:
+                        continue
+                    _, _, sr = detect_eclipse_disk(cand_img, mode=mode, expected_radius=None)
+                    if 0.85 * r <= sr <= 1.15 * r:
+                        if abs(sr - r) > 0.05:
+                            cx, cy, r = detect_eclipse_disk(
+                                ref_img, mode=mode, expected_radius=sr, expected_center=(cx, cy)
+                            )
+                        break
+
             ref_f["cx"] = cx
             ref_f["cy"] = cy
             ref_f["radius"] = r
@@ -247,6 +266,8 @@ class EclipseBracketingMixin:
 
     def _on_clear_bracketing_clicked(self):
         self.bracketing_files.clear()
+        if hasattr(self, "_blink_metadata_cache"):
+            self._blink_metadata_cache.clear()
         self.ref_file_idx = 0
         self.cached_aligned_data = None
         self._current_hdr_cache_key = None
@@ -365,11 +386,27 @@ class EclipseBracketingMixin:
                             float(f["radius"]) / full_h,
                         )
 
+        if not hasattr(self, "_blink_metadata_cache"):
+            self._blink_metadata_cache = {}
+        for f in self.bracketing_files:
+            fp = f["filepath"]
+            if fp not in self._blink_metadata_cache:
+                iso_v = f.get("iso")
+                self._blink_metadata_cache[fp] = {
+                    "exp": f.get("exposure_s"),
+                    "exp_str": f.get("shutter_str", "—"),
+                    "iso": iso_v,
+                    "iso_str": str(iso_v) if iso_v else "—",
+                    "timestamp": f.get("timestamp"),
+                    "time_str": f.get("time_str", "—"),
+                }
+
         dlg = BlinkDialog(
             file_list=file_list,
             excluded_files=excluded,
             current_index=curr_idx,
             limb_guides=limb_guides or None,
+            metadata_cache=self._blink_metadata_cache,
             parent=self
         )
         dlg.exclusion_changed.connect(self._on_blink_exclusion_changed)
@@ -488,13 +525,18 @@ class EclipseBracketingMixin:
         mode = "solar" if self.rb_solar.isChecked() else "lunar"
         self.log(f"Detectando limbo en toma activa ({mode})...")
 
-        # Si la toma activa es la de referencia, calculamos el radio de forma independiente.
-        # En tomas secundarias, aprovechamos el radio validado de la referencia si existe (> 10 px).
-        if idx == self.ref_file_idx:
+        # Si la toma activa es la más corta o no hay otra referencia, calculamos el radio;
+        # si existe un radio válido de una toma más corta/referencia, lo reutilizamos (one_moon_radius).
+        ref_r = self.bracketing_files[self.ref_file_idx].get("radius")
+        if idx == self.ref_file_idx and (ref_r is None or ref_r <= 10):
             expected_r = None
         else:
-            ref_r = self.bracketing_files[self.ref_file_idx].get("radius")
-            expected_r = ref_r if (ref_r is not None and ref_r > 10) else None
+            short_rs = [
+                f.get("radius")
+                for f in sorted(self.bracketing_files, key=lambda x: x["exposure_s"])
+                if f.get("radius") is not None and f.get("radius") > 10
+            ]
+            expected_r = short_rs[0] if short_rs else (ref_r if (ref_r is not None and ref_r > 10) else None)
 
         cx, cy, r = detect_eclipse_disk(self.current_preview_img, mode=mode, expected_radius=expected_r)
 
@@ -558,6 +600,7 @@ class EclipseBracketingMixin:
         ref_r = self.bracketing_files[self.ref_file_idx].get("radius") if self.bracketing_files else None
         params = {
             "files": files,
+            "exposures": [f["exposure_s"] for f in self.bracketing_files],
             "mode": mode,
             "ref_idx": self.ref_file_idx,
             "ref_r": ref_r
