@@ -26,9 +26,20 @@ from core.mask_layers import (
     MASK_TYPE_GRADIENT_LINEAR,
     MASK_TYPE_GRADIENT_RADIAL,
     MASK_TYPE_IMAGE_RASTER,
+    MASK_TYPE_IMAGE_STARS,
     LIMIT_MASK_NONE,
     LIMIT_MASK_SKY,
     LIMIT_MASK_GROUND,
+)
+
+_LIMITABLE_MASK_TYPES = (
+    MASK_TYPE_BRUSH,
+    MASK_TYPE_LUMA,
+    MASK_TYPE_COLOR,
+    MASK_TYPE_GRADIENT_LINEAR,
+    MASK_TYPE_GRADIENT_RADIAL,
+    MASK_TYPE_IMAGE_RASTER,
+    MASK_TYPE_IMAGE_STARS,
 )
 from gui.icons import get_icon
 from gui.theme import (
@@ -116,6 +127,23 @@ class MaskDefinitionWidget(QGroupBox):
 
         # 5. Sub-panel Gradiente Lineal y Radial
         self._setup_gradient_panel()
+
+        # 5b. Restricción espacial compartida (Sin límite / Solo Cielo / Solo Suelo)
+        self.container_limit_mask = QWidget()
+        row_limit = QHBoxLayout(self.container_limit_mask)
+        row_limit.setContentsMargins(0, 0, 0, 0)
+        row_limit.setSpacing(6)
+        row_limit.addWidget(QLabel("Limitar a:"))
+        self.combo_grad_limit = QComboBox()
+        self.combo_grad_limit.addItem("Sin límite (Toda la escena)", LIMIT_MASK_NONE)
+        self.combo_grad_limit.addItem("Imantar / Solo Cielo", LIMIT_MASK_SKY)
+        self.combo_grad_limit.addItem("Imantar / Solo Suelo", LIMIT_MASK_GROUND)
+        self.combo_grad_limit.setToolTip(
+            "Restringe el efecto de esta máscara al cielo o al suelo usando la máscara de horizonte"
+        )
+        self.combo_grad_limit.currentIndexChanged.connect(self._on_grad_limit_changed)
+        row_limit.addWidget(self.combo_grad_limit, stretch=1)
+        self.layout_mask_def.addWidget(self.container_limit_mask)
 
         # 6. Fila Refinar Bordes (Guided Cross)
         row_refine = QHBoxLayout()
@@ -511,16 +539,6 @@ class MaskDefinitionWidget(QGroupBox):
         grad_layout.setContentsMargins(0, 0, 0, 0)
         grad_layout.setSpacing(6)
 
-        row_limit = QHBoxLayout()
-        row_limit.addWidget(QLabel("Limitar a:"))
-        self.combo_grad_limit = QComboBox()
-        self.combo_grad_limit.addItem("Sin límite (Toda la escena)", LIMIT_MASK_NONE)
-        self.combo_grad_limit.addItem("Imantar / Solo Cielo", LIMIT_MASK_SKY)
-        self.combo_grad_limit.addItem("Imantar / Solo Suelo", LIMIT_MASK_GROUND)
-        self.combo_grad_limit.currentIndexChanged.connect(self._on_grad_limit_changed)
-        row_limit.addWidget(self.combo_grad_limit, stretch=1)
-        grad_layout.addLayout(row_limit)
-
         # Gradiente Lineal
         self.container_linear_props = QWidget()
         linear_vbox = QVBoxLayout(self.container_linear_props)
@@ -640,8 +658,15 @@ class MaskDefinitionWidget(QGroupBox):
         self.panel_gradient.setVisible(is_grad)
         self.btn_reset_grad_geom.setVisible(is_grad)
 
-        # Acciones de máscara de capa opcional (Ráster / Estrellas)
-        self.container_raster_mask_actions.setVisible(is_opt_mask)
+        can_limit = mtype in _LIMITABLE_MASK_TYPES
+        self.container_limit_mask.setVisible(can_limit)
+        if can_limit:
+            idx = self.combo_grad_limit.findData(getattr(layer, 'limit_mask', LIMIT_MASK_NONE))
+            if idx >= 0:
+                self.combo_grad_limit.setCurrentIndex(idx)
+
+        # Acciones de máscara de capa (Ráster / Estrellas / Pincel)
+        self.container_raster_mask_actions.setVisible(is_opt_mask or is_brush)
         if is_opt_mask:
             has_mask = getattr(layer, "has_brush_mask", layer.brush_mask is not None)
             self.btn_raster_del_mask.setVisible(has_mask)
@@ -650,7 +675,15 @@ class MaskDefinitionWidget(QGroupBox):
             self.btn_b_invert.setVisible(has_mask)
             self.btn_b_clear.setVisible(has_mask)
             self.row_rma_basic.setVisible(not has_mask)
-            self.row_rma_horizon.setVisible(not has_mask)
+            self.row_rma_horizon.setVisible(True)
+        elif is_brush:
+            self.btn_raster_del_mask.setVisible(False)
+            self.row_rma_basic.setVisible(False)
+            self.row_rma_horizon.setVisible(True)
+            self.btn_b_paint.setVisible(True)
+            self.btn_b_erase.setVisible(True)
+            self.btn_b_invert.setVisible(True)
+            self.btn_b_clear.setVisible(True)
         else:
             self.btn_b_paint.setVisible(True)
             self.btn_b_erase.setVisible(True)
@@ -923,7 +956,7 @@ class MaskDefinitionWidget(QGroupBox):
 
     def _apply_raster_horizon_mask(self, is_ground: bool = True, source_choice: Optional[str] = None) -> None:
         layer = self.get_selected_layer()
-        if not layer or not getattr(layer, 'supports_layer_mask', False):
+        if not layer or not getattr(layer, 'supports_brush', False):
             return
 
         existing_master = self._master_mask_getter() if self._master_mask_getter else None
@@ -1005,7 +1038,8 @@ class MaskDefinitionWidget(QGroupBox):
         final_mask = np.ascontiguousarray(np.clip(final_mask, 0.0, 1.0), dtype=np.float32)
 
         layer.set_brush_mask(final_mask)
-        layer.active_target = "mask"
+        if getattr(layer, 'supports_layer_mask', False):
+            layer.active_target = "mask"
         layer.brush_mode = "erase"
         self._last_brush_mode = "erase"
         self._update_brush_buttons_state("erase")
@@ -1018,6 +1052,8 @@ class MaskDefinitionWidget(QGroupBox):
         self.mask_param_changed.emit()
         self.mask_structure_changed.emit()
         self.action_committed.emit()
+        if self.btn_preview_mask.isChecked():
+            self._emit_mask_preview()
 
     def _add_raster_layer_mask_ground(self, source_choice: Optional[str] = None) -> None:
         self._apply_raster_horizon_mask(is_ground=True, source_choice=source_choice)
@@ -1116,16 +1152,18 @@ class MaskDefinitionWidget(QGroupBox):
         if self.btn_preview_mask.isChecked():
             self._emit_mask_preview()
 
-    # --- Gradientes ---
+    # --- Restricción Cielo / Suelo y Gradientes ---
     def _on_grad_limit_changed(self) -> None:
         if self._updating_ui: return
         layer = self.get_selected_layer()
-        if not layer or not getattr(layer, 'is_gradient', False):
+        if not layer or layer.mask_type not in _LIMITABLE_MASK_TYPES:
             return
         layer.limit_mask = self.combo_grad_limit.currentData()
         self.mask_param_changed.emit()
         self.mask_structure_changed.emit()
         self.action_committed.emit()
+        if self.btn_preview_mask.isChecked():
+            self._emit_mask_preview()
 
     def _on_linear_profile_changed(self) -> None:
         if self._updating_ui: return

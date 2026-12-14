@@ -72,3 +72,37 @@ def test_starless_restretch_resets_and_undo_restores(qapp):
         assert tab.panel_starnet.btn_ai_denoise.isChecked() is False
     finally:
         close_widget(tab, qapp)
+
+
+def test_starless_restretch_respects_updated_autostretch_params(qapp):
+    tab = DeveloperTab()
+    try:
+        rng = np.random.default_rng(7)
+        raw = rng.uniform(0.01, 0.04, size=(64, 64, 3)).astype(np.float32)
+        raw[16:48, 16:48, 0] += 0.05
+        tab.image_32bit = raw.copy()
+        tab.image_starless = raw.copy()
+        tab.image_stars = np.zeros((64, 64, 3), dtype=np.float32)
+        tab.raw_linear_starless = None
+
+        spec = tab.mask_layers_widget.grp_starless_special
+        spec.row_sl_as_target_bg.slider.setValue(12)
+        spec.row_sl_as_sigma.slider.setValue(15)
+        spec.row_sl_as_sat.slider.setValue(15)
+        tab.on_auto_stretch_starless_requested()
+        first_stretch = tab.image_starless.copy()
+
+        spec.row_sl_as_target_bg.slider.setValue(28)
+        spec.row_sl_as_sigma.slider.setValue(35)
+        spec.row_sl_as_sat.slider.setValue(35)
+        params = tab.mask_layers_widget.get_autostretch_params()
+        assert params["target_bg"] == 0.28
+        assert params["shadow_clip_sigma"] == 3.5
+        assert params["saturation_boost"] == 3.5
+
+        tab.on_auto_stretch_starless_requested()
+        second_stretch = tab.image_starless.copy()
+        assert not np.allclose(first_stretch, second_stretch, atol=1e-4)
+        assert float(np.median(second_stretch)) > float(np.median(first_stretch))
+    finally:
+        close_widget(tab, qapp)

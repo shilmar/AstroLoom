@@ -343,13 +343,13 @@ Esta sección permite separar la fotografía en dos realidades independientes: e
 #### 🚀 Estirado Adaptativo RGB (Starless)
 * **Botón "Estirado Adaptativo RGB":** Ubicado directamente bajo la selección de vista del panel StarNet y accesible también desde los controles de la tarjeta de capa *Fondo Nebular (Starless)*.
 * **Propósito:** Aplica un estirado no lineal analítico MTF calibrado específicamente para el fondo galáctico sin estrellas. Aísla de forma matemática el cielo mediante la máscara de horizonte, evitando que las sombras oscuras del terreno o el horizonte alteren la mediana y el rango dinámico de las nebulosas.
-* **Parámetros configurables en la tarjeta de capa:**
-  * **Fondo Objetivo (Target BG):** Nivel de brillo medio asignado al fondo cósmico tras el estirado (por defecto 18%).
-  * **Recorte Sombras (σ):** Nivel de corte de punto negro en unidades de dispersión estadística MAD (por defecto 3.0σ), maximizando el contraste sin empastar estructuras débiles.
-  * **Realce Saturación:** Multiplicador del canal de saturación HSV (por defecto +50% / 1.5x) para exaltar la crominancia del polvo interestelar y nebulosas de emisión.
-  * **Difuminado Horizonte:** Radio gaussiano en píxeles para una transición imperceptible entre el cielo estirado y el suelo base.
-  * **Desvincular Canales (Unlinked):** Calcula de forma independiente las curvas de los canales R, G y B, eliminando dominantes frías o verdes del sensor y destacando la calidez dorada del núcleo galáctico.
-* **Totalmente No Destructivo:** Compatible con `Ctrl+Z` / `Ctrl+Y`, preservando la base lineal intacta en memoria para reajustes ilimitados.
+* **Parámetros configurables en la tarjeta de capa (icono ⚙️):**
+  * **Fondo Objetivo:** Nivel de brillo medio asignado al fondo cósmico tras el estirado (por defecto 15%).
+  * **Corte Sombras (σ):** Nivel de corte de punto negro en unidades de dispersión estadística MAD (por defecto 2.0σ), maximizando el contraste sin empastar estructuras débiles.
+  * **Saturación:** Multiplicador del canal de saturación HSV (por defecto 2.5x) para exaltar la crominancia del polvo interestelar y nebulosas de emisión.
+  * **Suavizado Borde:** Radio gaussiano en píxeles (por defecto 2 px) para una transición imperceptible entre el cielo estirado y el suelo base.
+  * **Canales RGB independientes:** Calcula de forma independiente las curvas de los canales R, G y B, eliminando dominantes frías o verdes del sensor y destacando la calidez dorada del núcleo galáctico.
+* **Totalmente No Destructivo y Reajustable:** Compatible con `Ctrl+Z` / `Ctrl+Y`, preservando la base lineal intacta en memoria para modificar los parámetros y volver a pulsar **Estirado Adaptativo RGB** tantas veces como sea necesario.
 
 #### Controles de Textura de Polvo Galáctico
 * **Claridad Textura (Novedad v0.17.0 / unificada en v0.21.0):** Realce avanzado de textura y micro-estructuras finas mediante filtro bilateral con preservación de bordes, modulado por una máscara analítica en campana de medios tonos $4L(1-L)$ para no levantar grano en fondos oscuros ni crear halos en altas luces.
@@ -524,6 +524,7 @@ El compositor multicapa de AstroLoom ofrece un flujo de composición por capas n
   - **Actualización Selectiva por Rectángulos Sucios (*Dirty-Rects*):** El lienzo solo repinta el área modificada por la punta del pincel sobre un búfer RGBA persistente, eliminando la creación de imágenes completas en memoria y permitiendo trazos fluidos en imágenes 4K u 8K.
   - **Caché Multinivel de Mipmaps:** Las máscaras de pincel generan representaciones de resolución intermedia (`preview` ≤1600 px y `draft` ≤800 px) de forma perezosa con control de versiones para evitar recalculaciones durante el arrastre de deslizadores.
   - **Atajos Ergonómicos:** Ajusta el radio con `[` y `]`, varía el tamaño con la rueda del ratón manteniendo pulsado, o conmuta temporalmente a modo goma de borrar manteniendo pulsado `Shift`.
+  - **Inicialización desde Cielo / Suelo (`+ Máscara Suelo` / `+ Máscara Cielo`):** También puedes generar la máscara inicial de una capa de pincel a partir del horizonte de la escena (o detectándolo con IA) y refinarla después pintando o borrando manualmente.
 * **Máscaras Vectoriales Analíticas en el Lienzo (Novedad v0.15.0):**
   - **Filtro Graduado Lineal (Lineal):** Diseñado para corregir o matizar gradientes de contaminación lumínica, viñeteo asimétrico o brillo crepuscular.
     - Se evalúa de manera continua y analítica mediante kernels Rust Rayon (`compute_linear_gradient_rs`).
@@ -532,11 +533,11 @@ El compositor multicapa de AstroLoom ofrece un flujo de composición por capas n
   - **Filtro Graduado Radial / Elíptico (Radial):** Diseñado para centrarse en objetos celestes específicos (núcleo de la Vía Láctea, Galaxia de Andrómeda, nebulosas de emisión o cúmulos estelares).
     - Permite definir de forma interactiva el centro, radio horizontal ($R_x$), radio vertical ($R_y$), ángulo de rotación libre y suavizado periférico (*feather*).
     - Evaluado analíticamente en Rust Rayon (`compute_radial_gradient_rs`) con previsualización fluida a 60 FPS sin asignaciones de memoria intermedias.
-  - **Restricción Espacial Automática (Edge-Snapping al Suelo/Cielo):**
-    - En el panel de propiedades de cualquier máscara vectorial lineal o radial, puedes elegir la restricción espacial:
-      - `Sin restricción (Todo)`: Afecta a toda la escena de borde a borde.
-      - `Solo Cielo`: La máscara vectorial se intersecta automáticamente con la segmentación de horizonte de IA, afectando exclusivamente a la bóveda celeste sin tocar el terreno.
-      - `Solo Suelo`: La máscara vectorial se restringe exclusivamente al paisaje terrestre, evitando desbordarse hacia las estrellas.
+  - **Restricción Espacial Automática (`Limitar a:` — Edge-Snapping al Suelo/Cielo):**
+    - En el panel de definición de máscara de capas de **Pincel**, **Luminancia**, **Color HSV**, **Gradiente Lineal**, **Gradiente Radial**, **Ráster** y **Estrellas**, puedes elegir la restricción espacial en el selector **«Limitar a:»**:
+      - `Sin límite (Toda la escena)`: Afecta a toda la escena de borde a borde.
+      - `Imantar / Solo Cielo`: La máscara se intersecta automáticamente con la segmentación de horizonte de IA, afectando exclusivamente a la bóveda celeste sin tocar el terreno.
+      - `Imantar / Solo Suelo`: La máscara se restringe exclusivamente al paisaje terrestre, evitando desbordarse hacia las estrellas.
 
 * **Transformación Espacial 2D y Capas Ráster Externas (Novedad v0.15.0):**
   - **Importación de Capas Ráster:** Pulsa el botón **«+ Ráster»** para cargar cualquier imagen externa astronómica o procesada (TIFF, FITS, PNG o JPG) directamente como una nueva capa independiente en la pila.
@@ -548,7 +549,7 @@ El compositor multicapa de AstroLoom ofrece un flujo de composición por capas n
   - **Miniatura Dual Interactiva:**
     - Las capas ráster presentan dos miniaturas diferenciadas: la miniatura de la **Imagen** (izquierda) y la miniatura de la **Máscara de Capa** (derecha).
     - Haz clic en la miniatura de la imagen para ajustar parámetros tonales, curvas, traslación y escala.
-    - Haz clic en la miniatura de la máscara para pintar con el pincel espacial, invertirla o asociarle un degradado vectorial.
+    - Haz clic en la miniatura de la máscara para pintar con el pincel espacial, invertirla o aplicar/sustituir rápidamente una máscara **`+ Máscara Suelo`** o **`+ Máscara Cielo`** (disponibles incluso cuando la capa ya tiene una máscara creada).
   - **Fluidez y Modo Borrador (Draft Mipmaps):**
     - Durante la manipulación y arrastre en el lienzo, AstroLoom conmuta de forma automática a pirámides de mipmaps de alta velocidad (≤1000 px) y activa una caché incremental de subcomposición $O(1)$, garantizando una tasa de refresco constante de 60 a 144 FPS sin congelamientos de la interfaz.
 

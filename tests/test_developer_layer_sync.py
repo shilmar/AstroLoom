@@ -219,3 +219,80 @@ def test_stars_layer_mask_composition_and_ui(qapp):
     assert toggled_events[-1][0] is False
 
 
+def test_limit_mask_and_horizon_options_across_mask_types(qapp):
+    import numpy as np
+    from core.mask_layers import (
+        MaskLayer, compute_effective_layer_mask,
+        LAYER_KIND_IMAGE, MASK_TYPE_BRUSH, MASK_TYPE_LUMA, MASK_TYPE_COLOR,
+        MASK_TYPE_GROUND, MASK_TYPE_IMAGE_RASTER,
+        LIMIT_MASK_NONE, LIMIT_MASK_SKY, LIMIT_MASK_GROUND,
+    )
+    from gui.widgets.mask_layers_widget import MaskLayersWidget
+
+    h, w_px = 40, 40
+    img = np.full((h, w_px, 3), 0.5, dtype=np.float32)
+    img[:, :, 0] = 0.8
+    img[:, :, 1] = 0.2
+    img[:, :, 2] = 0.2
+    master_sky = np.zeros((h, w_px), dtype=np.float32)
+    master_sky[:20, :] = 1.0
+
+    w = MaskLayersWidget()
+    try:
+        w.set_getters(img_getter=lambda: img, mask_getter=lambda: master_sky)
+        md = w.grp_mask_def
+
+        # Brush, Luma, and Color all expose Limitar a (Sky/Ground) and respect it
+        for mtype in (MASK_TYPE_BRUSH, MASK_TYPE_LUMA, MASK_TYPE_COLOR):
+            lyr = w.add_new_layer(mtype)
+            if mtype == MASK_TYPE_BRUSH:
+                lyr.set_brush_mask(np.ones((h, w_px), dtype=np.float32))
+            elif mtype == MASK_TYPE_COLOR:
+                lyr.color_hue = 0.0
+                lyr.color_tolerance = 40.0
+                lyr.color_min_sat = 0.1
+            md.update_for_layer(lyr)
+            assert not md.container_limit_mask.isHidden()
+
+            idx_sky = md.combo_grad_limit.findData(LIMIT_MASK_SKY)
+            md.combo_grad_limit.setCurrentIndex(idx_sky)
+            assert lyr.limit_mask == LIMIT_MASK_SKY
+            eff_sky = compute_effective_layer_mask(lyr, img, master_sky_mask=master_sky)
+            assert np.all(eff_sky[:20, :] > 0.5)
+            assert np.all(eff_sky[20:, :] < 1e-4)
+
+            idx_gnd = md.combo_grad_limit.findData(LIMIT_MASK_GROUND)
+            md.combo_grad_limit.setCurrentIndex(idx_gnd)
+            assert lyr.limit_mask == LIMIT_MASK_GROUND
+            eff_gnd = compute_effective_layer_mask(lyr, img, master_sky_mask=master_sky)
+            assert np.all(eff_gnd[:20, :] < 1e-4)
+            assert np.all(eff_gnd[20:, :] > 0.5)
+
+        # Ground/Sky dedicated layers hide the redundant Limitar a combo
+        gnd_lyr = w.add_new_layer(MASK_TYPE_GROUND)
+        assert md.container_limit_mask.isHidden()
+        assert gnd_lyr.limit_mask == LIMIT_MASK_NONE
+
+        # Brush layer can initialize its mask from Sky/Ground horizon actions
+        brush_lyr = w.add_new_layer(MASK_TYPE_BRUSH)
+        assert not md.container_raster_mask_actions.isHidden()
+        assert not md.row_rma_horizon.isHidden()
+        md._add_raster_layer_mask_sky(source_choice="master")
+        assert brush_lyr.brush_mask is not None
+        assert np.all(brush_lyr.brush_mask[:18, :] > 0.9)
+        assert np.all(brush_lyr.brush_mask[22:, :] < 0.1)
+
+        # Raster layer keeps + Máscara Suelo / + Máscara Cielo visible even when a mask already exists
+        raster_lyr = w.add_raster_layer(name="Raster Test", image_data=img.copy())
+        md._add_raster_layer_mask_white()
+        assert raster_lyr.has_brush_mask
+        assert not md.row_rma_horizon.isHidden()
+        assert not md.container_limit_mask.isHidden()
+        md._add_raster_layer_mask_ground(source_choice="master")
+        assert np.all(raster_lyr.brush_mask[:18, :] < 0.1)
+        assert np.all(raster_lyr.brush_mask[22:, :] > 0.9)
+    finally:
+        w.close()
+        w.deleteLater()
+
+

@@ -1026,11 +1026,11 @@ class StarlessSpecialPanel(QGroupBox):
 
     def get_autostretch_params(self) -> Dict[str, Any]:
         return {
-            "target_b": float(self.row_sl_as_target_bg.slider.value()) / 100.0,
-            "shadows_clip_sigma": float(self.row_sl_as_sigma.slider.value()) / 10.0,
-            "sat_boost": float(self.row_sl_as_sat.slider.value()) / 10.0,
-            "feather_px": int(self.row_sl_as_feather.slider.value()),
-            "unlinked": self.chk_sl_as_unlinked.isChecked()
+            "target_bg": float(self.row_sl_as_target_bg.slider.value()) / 100.0,
+            "shadow_clip_sigma": float(self.row_sl_as_sigma.slider.value()) / 10.0,
+            "saturation_boost": float(self.row_sl_as_sat.slider.value()) / 10.0,
+            "feather_radius": int(self.row_sl_as_feather.slider.value()),
+            "unlinked": self.chk_sl_as_unlinked.isChecked(),
         }
 
     def apply_theme(self, border_col: str, title_col: str, bg_col: str, title: str) -> None:
