@@ -194,3 +194,30 @@ def test_debug_mode_and_writable_logs_dir(tmp_path, monkeypatch, qapp):
         set_debug_enabled(prev)
 
 
+def test_get_logs_dir_prefers_app_dir_and_falls_back_when_readonly(tmp_path, monkeypatch):
+    """Usa `<app_root>/logs` por defecto y cae a la carpeta de usuario si no es escribible."""
+    import tempfile
+    import core.log_hub as lh
+
+    app_root = tmp_path / "AppRoot"
+    app_root.mkdir()
+    user_fallback = tmp_path / "UserFallbackLogs"
+
+    monkeypatch.delenv("ASTROLOOM_LOGS_DIR", raising=False)
+    monkeypatch.setattr(lh, "_get_app_root", lambda: str(app_root))
+    monkeypatch.setattr(lh, "_user_logs_dir", lambda: str(user_fallback))
+
+    assert os.path.normpath(lh.get_logs_dir()) == os.path.normpath(str(app_root / "logs"))
+
+    real_tmp = tempfile.TemporaryFile
+
+    def _deny_app_logs(*args, **kwargs):
+        if os.path.normpath(kwargs.get("dir", "")) == os.path.normpath(str(app_root / "logs")):
+            raise PermissionError("read-only")
+        return real_tmp(*args, **kwargs)
+
+    monkeypatch.setattr(lh.tempfile, "TemporaryFile", _deny_app_logs)
+    assert os.path.normpath(lh.get_logs_dir()) == os.path.normpath(str(user_fallback))
+
+
+

@@ -655,7 +655,8 @@ fn sample_gain_field(field: &[f32], gh: usize, gw: usize, x: usize, y: usize, w:
     bg_pedestals=None,
     clip_highlights=true,
     valid_mask=None,
-    gain_fields=None
+    gain_fields=None,
+    reject_hot_pixels=true
 ))]
 pub fn fuse_hdr_bracketing_solar_rs<'py>(
     py: Python<'py>,
@@ -669,6 +670,7 @@ pub fn fuse_hdr_bracketing_solar_rs<'py>(
     clip_highlights: bool,
     valid_mask: Option<PyReadonlyArray2<'py, bool>>,
     gain_fields: Option<&Bound<'py, PyAny>>,
+    reject_hot_pixels: bool,
 ) -> PyResult<Bound<'py, PyAny>> {
     let py_list = images.downcast::<pyo3::types::PyList>()
         .map_err(|_| pyo3::exceptions::PyTypeError::new_err("images debe ser una lista de ndarrays"))?;
@@ -766,6 +768,8 @@ pub fn fuse_hdr_bracketing_solar_rs<'py>(
                 .enumerate()
                 .for_each(|(y, row)| {
                     let y_f = y as f32;
+                    let mut unsat_fluxes = Vec::<f32>::with_capacity(n);
+                    let mut rejected = vec![false; n];
                     for x in 0..w {
                         if let Some(vs) = valid_slice_opt {
                             if !vs[y * w + x] {
@@ -789,6 +793,36 @@ pub fn fuse_hdr_bracketing_solar_rs<'py>(
                         let mut sw = 0.0f64;
 
                         let pix_idx = (y * w + x) * 3;
+                        let mut ref_flux_opt: Option<f64> = None;
+                        if reject_hot_pixels && n >= 3 {
+                            unsat_fluxes.clear();
+                            rejected.fill(false);
+                            for i in 0..n {
+                                let in_r = img_slices[i][pix_idx];
+                                let in_g = img_slices[i][pix_idx + 1];
+                                let in_b = img_slices[i][pix_idx + 2];
+                                let max_c = in_r.max(in_g).max(in_b);
+                                if max_c < sat_lo {
+                                    let t = (exposures_s[i] as f64).max(1e-6);
+                                    let g_match = if !gain_slices.is_empty() {
+                                        let (gs, gh, gw) = gain_slices[i];
+                                        sample_gain_field(gs, gh, gw, x, y, w, h)
+                                    } else {
+                                        1.0
+                                    };
+                                    let clean_max = ((in_r - bg[i][0]).max(0.0))
+                                        .max((in_g - bg[i][1]).max(0.0))
+                                        .max((in_b - bg[i][2]).max(0.0)) as f64;
+                                    unsat_fluxes.push((clean_max / (t * g_match)) as f32);
+                                }
+                            }
+                            let nu = unsat_fluxes.len();
+                            if nu >= 3 {
+                                let q_idx = if nu >= 6 { (nu * 2) / 3 } else { nu / 2 };
+                                unsat_fluxes.select_nth_unstable_by(q_idx, |a, b| a.total_cmp(b));
+                                ref_flux_opt = Some(unsat_fluxes[q_idx] as f64);
+                            }
+                        }
 
                         for i in 0..n {
                             let t = (exposures_s[i] as f64).max(1e-6);
@@ -814,12 +848,23 @@ pub fn fuse_hdr_bracketing_solar_rs<'py>(
                             };
                             let eff_t = t * g_match;
 
+                            let max_c = (in_r.max(in_g).max(in_b)) as f64;
+                            if let Some(ref_flux) = ref_flux_opt {
+                                if max_c < (sat_lo as f64) {
+                                    let clean_max = clean_r.max(clean_g).max(clean_b);
+                                    let expected_raw = ref_flux * eff_t;
+                                    if clean_max > (2.5 * expected_raw).max(expected_raw + 0.012) {
+                                        rejected[i] = true;
+                                        continue;
+                                    }
+                                }
+                            }
+
                             let flux_r = clean_r / eff_t;
                             let flux_g = clean_g / eff_t;
                             let flux_b = clean_b / eff_t;
 
                             let lum = 0.2126 * (in_r as f64) + 0.7152 * (in_g as f64) + 0.0722 * (in_b as f64);
-                            let max_c = (in_r.max(in_g).max(in_b)) as f64;
 
                             let w_low = smoothstep_f32(lum as f32, 0.0, noise_floor * 2.0) as f64;
                             let w_high = 1.0 - (smoothstep_f32(max_c as f32, sat_lo, sat_hi) as f64);
@@ -852,7 +897,6 @@ pub fn fuse_hdr_bracketing_solar_rs<'py>(
                             let shortest_max = in_r0.max(in_g0).max(in_b0);
 
                             let shortest_t = (exposures_s[0] as f64).max(1e-6);
-                            let longest_t = (exposures_s[n - 1] as f64).max(1e-6);
 
                             if shortest_max >= sat_lo {
                                 (
@@ -861,14 +905,12 @@ pub fn fuse_hdr_bracketing_solar_rs<'py>(
                                     (in_b0 as f64) / shortest_t,
                                 )
                             } else {
-                                let in_rn = img_slices[n - 1][pix_idx];
-                                let in_gn = img_slices[n - 1][pix_idx + 1];
-                                let in_bn = img_slices[n - 1][pix_idx + 2];
-                                (
-                                    (in_rn as f64) / longest_t,
-                                    (in_gn as f64) / longest_t,
-                                    (in_bn as f64) / longest_t,
-                                )
+                                let fb_i = (0..n).rev().find(|&idx| !rejected[idx]).unwrap_or(n - 1);
+                                let fb_t = (exposures_s[fb_i] as f64).max(1e-6);
+                                let in_rn = ((img_slices[fb_i][pix_idx] - bg[fb_i][0]).max(0.0)) as f64;
+                                let in_gn = ((img_slices[fb_i][pix_idx + 1] - bg[fb_i][1]).max(0.0)) as f64;
+                                let in_bn = ((img_slices[fb_i][pix_idx + 2] - bg[fb_i][2]).max(0.0)) as f64;
+                                (in_rn / fb_t, in_gn / fb_t, in_bn / fb_t)
                             }
                         } else {
                             (wf_r / sw, wf_g / sw, wf_b / sw)
@@ -988,6 +1030,8 @@ pub fn fuse_hdr_bracketing_solar_rs<'py>(
                 .enumerate()
                 .for_each(|(y, row)| {
                     let y_f = y as f32;
+                    let mut unsat_fluxes = Vec::<f32>::with_capacity(n);
+                    let mut rejected = vec![false; n];
                     for x in 0..w {
                         if let Some(vs) = valid_slice_opt {
                             if !vs[y * w + x] {
@@ -1006,6 +1050,31 @@ pub fn fuse_hdr_bracketing_solar_rs<'py>(
                         let mut wf = 0.0f64;
                         let mut sw = 0.0f64;
                         let pix_idx = y * w + x;
+                        let mut ref_flux_opt: Option<f64> = None;
+                        if reject_hot_pixels && n >= 3 {
+                            unsat_fluxes.clear();
+                            rejected.fill(false);
+                            for i in 0..n {
+                                let in_v = img_slices[i][pix_idx];
+                                if in_v < sat_lo {
+                                    let t = (exposures_s[i] as f64).max(1e-6);
+                                    let g_match = if !gain_slices.is_empty() {
+                                        let (gs, gh, gw) = gain_slices[i];
+                                        sample_gain_field(gs, gh, gw, x, y, w, h)
+                                    } else {
+                                        1.0
+                                    };
+                                    let clean_v = ((in_v - bg[i]).max(0.0)) as f64;
+                                    unsat_fluxes.push((clean_v / (t * g_match)) as f32);
+                                }
+                            }
+                            let nu = unsat_fluxes.len();
+                            if nu >= 3 {
+                                let q_idx = if nu >= 6 { (nu * 2) / 3 } else { nu / 2 };
+                                unsat_fluxes.select_nth_unstable_by(q_idx, |a, b| a.total_cmp(b));
+                                ref_flux_opt = Some(unsat_fluxes[q_idx] as f64);
+                            }
+                        }
 
                         for i in 0..n {
                             let t = (exposures_s[i] as f64).max(1e-6);
@@ -1023,7 +1092,17 @@ pub fn fuse_hdr_bracketing_solar_rs<'py>(
                             } else {
                                 1.0
                             };
-                            let flux = clean_v / (t * g_match);
+                            let eff_t = t * g_match;
+                            if let Some(ref_flux) = ref_flux_opt {
+                                if in_v < sat_lo {
+                                    let expected_raw = ref_flux * eff_t;
+                                    if clean_v > (2.5 * expected_raw).max(expected_raw + 0.012) {
+                                        rejected[i] = true;
+                                        continue;
+                                    }
+                                }
+                            }
+                            let flux = clean_v / eff_t;
 
                             let w_low = smoothstep_f32(in_v, 0.0, noise_floor * 2.0) as f64;
                             let w_high = 1.0 - (smoothstep_f32(in_v, sat_lo, sat_hi) as f64);
@@ -1050,12 +1129,13 @@ pub fn fuse_hdr_bracketing_solar_rs<'py>(
                         let mut merged = if sw < 1e-6 {
                             let in_v0 = img_slices[0][pix_idx];
                             let shortest_t = (exposures_s[0] as f64).max(1e-6);
-                            let longest_t = (exposures_s[n - 1] as f64).max(1e-6);
 
                             if in_v0 >= sat_lo {
                                 (in_v0 as f64) / shortest_t
                             } else {
-                                (img_slices[n - 1][pix_idx] as f64) / longest_t
+                                let fb_i = (0..n).rev().find(|&idx| !rejected[idx]).unwrap_or(n - 1);
+                                let fb_t = (exposures_s[fb_i] as f64).max(1e-6);
+                                (((img_slices[fb_i][pix_idx] - bg[fb_i]).max(0.0)) as f64) / fb_t
                             }
                         } else {
                             wf / sw

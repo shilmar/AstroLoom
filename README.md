@@ -57,7 +57,7 @@ Su arquitectura híbrida combina una interfaz reactiva en **Python (`PySide6`)**
 ## Novedades de la versión v0.22.1
 
 - **Star Tracker y máscara dinámica en Lluvias de Meteoros**: Selector de montura (`Trípode Fijo` / `Star Tracker`) que omite la compensación de rotación terrestre cuando la cámara realiza seguimiento, junto con cálculo dinámico de máscara IA de horizonte (`Fija`, `Cada 4 frames` o `Cada frame`) y caché automática entre escaneos.
-- **Sesiones `.meteorloom` con ZIP único de máscaras**: Guarda y restaura en la Sección 1 la serie de tomas, referencia, parámetros, trazas detectadas, homografías y todas las máscaras PNG de 8 bits empaquetadas en un único archivo `<sesión>_masks.zip`.
+- **Sesiones `.meteorloom` y `.stackloom` autocontenidas**: Guarda y restaura en un único archivo contenedor ZIP (sin máscaras ni `_masks.zip` sueltos) la serie de tomas, referencia, parámetros, detecciones, homografías y máscaras integradas, manteniendo compatibilidad de lectura con sesiones previas.
 
 ## Novedades de la versión v0.22.0
 
@@ -76,7 +76,7 @@ Para ver el historial completo de cambios, consulta [CHANGELOG.md](CHANGELOG.md)
 
 En la página de [Releases](https://github.com/shilmar/AstroLoom/releases) tienes paquetes listos para usar sin instalar Python ni Rust:
 
-- **Windows (Instalador)**: `AstroLoom-Setup-x64.exe` (instalación por usuario, sin permisos de administrador).
+- **Windows (Instalador)**: `AstroLoom-Setup-x64.exe` (instalación por usuario, sin permisos de administrador; guarda `logs/` en la carpeta de la aplicación con respaldo en `%LOCALAPPDATA%\AstroLoom\logs` si es de solo lectura).
 - **Windows (Portable)**: `AstroLoom-windows-x64-portable.zip` (descomprimir y ejecutar `AstroLoom.exe`; incluye `portable.flag` para conservar `config.json`, `logs/`, `models/`, `presets/` y sesiones dentro de su propia carpeta, admite apertura directa vía línea de comandos / *«Abrir con...»* y migración de ajustes/presets desde `9. Configuración`).
 - **Linux (`x86_64`)**: `AstroLoom-linux-x86_64.tar.gz` (extraer y ejecutar `./AstroLoom`).
 

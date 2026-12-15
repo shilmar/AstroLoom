@@ -208,6 +208,18 @@ class CanvasMaskToolsMixin:
         self.show_scribbles = visible
         self.update()
 
+    def _gradient_ref_dims(self) -> Tuple[float, float]:
+        """Dimensiones de referencia para radios y aspecto de gradientes (sensor completo en Zoom 1:1)."""
+        if (
+            self.is_zoomed
+            and self.external_zoom_handler
+            and self.external_crop_rect is not None
+            and self.external_full_shape is not None
+        ):
+            fh, fw = self.external_full_shape
+            return float(fw), float(fh)
+        return float(self.base_pixmap.width()), float(self.base_pixmap.height())
+
     def _hit_test_gradient_gizmo(self, screen_pt: QPointF, tolerance_px: float = 12.0) -> Optional[str]:
         """Detecta si una posición de pantalla colisiona con algún tirador o eje del gradiente activo."""
         layer = self.active_gradient_layer
@@ -287,8 +299,7 @@ class CanvasMaskToolsMixin:
             if scale <= 0:
                 return None
 
-            iw = float(self.base_pixmap.width())
-            ih = float(self.base_pixmap.height())
+            iw, ih = self._gradient_ref_dims()
             rx_px = max(6.0, float(getattr(layer, "radial_radius_x", 0.25)) * iw * scale)
             ry_px = max(6.0, float(getattr(layer, "radial_radius_y", 0.35)) * ih * scale)
             angle_deg = float(getattr(layer, "radial_angle", 0.0))
@@ -696,8 +707,7 @@ class CanvasMaskToolsMixin:
             sc = self._norm_img_to_widget(center[0], center[1])
             if sc is not None:
                 target_rect, source_rect, scale = self.get_render_geometry()
-                iw = float(self.base_pixmap.width())
-                ih = float(self.base_pixmap.height())
+                iw, ih = self._gradient_ref_dims()
                 rx_px = max(6.0, float(getattr(layer, "radial_radius_x", 0.25)) * iw * scale)
                 ry_px = max(6.0, float(getattr(layer, "radial_radius_y", 0.35)) * ih * scale)
                 angle_deg = float(getattr(layer, "radial_angle", 0.0))

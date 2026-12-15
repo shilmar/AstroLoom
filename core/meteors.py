@@ -17,6 +17,7 @@ import gc
 import json
 import time
 import zipfile
+import tempfile
 import threading
 from typing import Optional, List, Tuple, Dict, Any, Callable
 from dataclasses import dataclass, field, asdict
@@ -1746,6 +1747,27 @@ def _resolve_mask_path(raw_path: str, project_dir: str) -> Optional[str]:
     return next((p for p in candidates if p and os.path.exists(p)), None)
 
 
+def _read_meteor_masks_from_zip(
+    zf: zipfile.ZipFile, data: Dict[str, Any]
+) -> Tuple[Optional[np.ndarray], Dict[int, np.ndarray]]:
+    """Extrae la máscara de referencia y las máscaras por fotograma desde un ZIP abierto."""
+    names = set(zf.namelist())
+    ref_mask: Optional[np.ndarray] = None
+    ref_entry = data.get("mask_path", "")
+    if ref_entry and ref_entry in names:
+        ref_mask = _load_bw_mask_png_bytes(zf.read(ref_entry))
+
+    frame_masks: Dict[int, np.ndarray] = {}
+    loaded_cache: Dict[str, Optional[np.ndarray]] = {}
+    for k, entry in (data.get("frame_masks") or {}).items():
+        if entry in names:
+            if entry not in loaded_cache:
+                loaded_cache[entry] = _load_bw_mask_png_bytes(zf.read(entry))
+            if loaded_cache[entry] is not None:
+                frame_masks[int(k)] = loaded_cache[entry]
+    return ref_mask, frame_masks
+
+
 def save_meteor_session(
     filepath: str,
     session_data: Dict[str, Any],
@@ -1753,15 +1775,16 @@ def save_meteor_session(
     frame_masks: Optional[Dict[int, np.ndarray]] = None,
 ) -> bool:
     """
-    Guarda una sesión de lluvia de meteoros en formato .meteorloom (JSON + ZIP único de máscaras PNG 8-bit).
+    Guarda una sesión de lluvia de meteoros en formato .meteorloom
+    (contenedor ZIP único con session.json y máscaras PNG 8-bit deduplicadas).
     """
     abs_path = os.path.abspath(filepath)
     project_dir = os.path.dirname(abs_path)
-    base_name = os.path.splitext(os.path.basename(abs_path))[0]
+    os.makedirs(project_dir, exist_ok=True)
 
     payload: Dict[str, Any] = {
         "session_type": "meteors",
-        "version": "1.1",
+        "version": "1.2",
         "files": list(session_data.get("files", [])),
         "excluded_files": list(session_data.get("excluded_files", [])),
         "ref_idx": int(session_data.get("ref_idx", 0)),
@@ -1786,32 +1809,43 @@ def save_meteor_session(
         "frame_masks": {},
     }
 
-    has_masks = (ref_mask is not None) or bool(frame_masks)
-    if has_masks:
-        zip_name = f"{base_name}_masks.zip"
-        zip_path = os.path.join(project_dir, zip_name)
-        payload["masks_zip"] = zip_name
+    png_entries: List[Tuple[str, bytes]] = []
+    if ref_mask is not None:
+        png_entries.append(("mask_ref.png", _encode_bw_mask_png(ref_mask)))
+        payload["mask_path"] = "mask_ref.png"
 
-        # Los PNG ya están comprimidos: ZIP_STORED evita recomprimir sin aportar ganancia
-        with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_STORED) as zf:
-            if ref_mask is not None:
-                zf.writestr("mask_ref.png", _encode_bw_mask_png(ref_mask))
-                payload["mask_path"] = "mask_ref.png"
+    if frame_masks:
+        saved_by_id: Dict[int, str] = {}
+        for idx, m in sorted(frame_masks.items()):
+            if m is None:
+                continue
+            arr_id = id(m)
+            if arr_id not in saved_by_id:
+                entry = f"mask_f{int(idx):04d}.png"
+                png_entries.append((entry, _encode_bw_mask_png(m)))
+                saved_by_id[arr_id] = entry
+            payload["frame_masks"][str(idx)] = saved_by_id[arr_id]
 
-            if frame_masks:
-                saved_by_id: Dict[int, str] = {}
-                for idx, m in sorted(frame_masks.items()):
-                    if m is None:
-                        continue
-                    arr_id = id(m)
-                    if arr_id not in saved_by_id:
-                        entry = f"mask_f{int(idx):04d}.png"
-                        zf.writestr(entry, _encode_bw_mask_png(m))
-                        saved_by_id[arr_id] = entry
-                    payload["frame_masks"][str(idx)] = saved_by_id[arr_id]
-
-    with open(abs_path, "w", encoding="utf-8") as f:
-        json.dump(payload, f, indent=2, ensure_ascii=False)
+    fd, tmp_path = tempfile.mkstemp(dir=project_dir, prefix=".meteorloom_", suffix=".tmp")
+    os.close(fd)
+    try:
+        with zipfile.ZipFile(tmp_path, "w") as zf:
+            zf.writestr(
+                "session.json",
+                json.dumps(payload, indent=2, ensure_ascii=False).encode("utf-8"),
+                compress_type=zipfile.ZIP_DEFLATED,
+            )
+            # Los PNG ya están comprimidos: ZIP_STORED evita recomprimir sin aportar ganancia
+            for entry, png_bytes in png_entries:
+                zf.writestr(entry, png_bytes, compress_type=zipfile.ZIP_STORED)
+        os.replace(tmp_path, abs_path)
+    except Exception:
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+        raise
     return True
 
 
@@ -1819,17 +1853,44 @@ def load_meteor_session(
     filepath: str,
 ) -> Tuple[Dict[str, Any], Optional[np.ndarray], Dict[int, np.ndarray]]:
     """
-    Carga una sesión de lluvia de meteoros (.meteorloom) y restaura candidatos,
-    homografías y máscaras PNG asociadas (desde ZIP único o PNGs sueltos).
+    Carga una sesión de lluvia de meteoros (.meteorloom ZIP único o JSON legacy)
+    y restaura candidatos, homografías y máscaras PNG asociadas.
     """
     abs_path = os.path.abspath(filepath)
     project_dir = os.path.dirname(abs_path)
 
-    with open(abs_path, "r", encoding="utf-8") as f:
-        data = json.load(f)
+    ref_mask: Optional[np.ndarray] = None
+    frame_masks: Dict[int, np.ndarray] = {}
 
-    if data.get("session_type") != "meteors":
-        raise ValueError("El archivo seleccionado no corresponde a una sesión de Lluvia de Meteoros.")
+    if zipfile.is_zipfile(abs_path):
+        with zipfile.ZipFile(abs_path, "r") as zf:
+            if "session.json" not in zf.namelist():
+                raise ValueError("El archivo .meteorloom no contiene un manifiesto session.json válido.")
+            data = json.loads(zf.read("session.json").decode("utf-8"))
+            if data.get("session_type") != "meteors":
+                raise ValueError("El archivo seleccionado no corresponde a una sesión de Lluvia de Meteoros.")
+            ref_mask, frame_masks = _read_meteor_masks_from_zip(zf, data)
+    else:
+        with open(abs_path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if data.get("session_type") != "meteors":
+            raise ValueError("El archivo seleccionado no corresponde a una sesión de Lluvia de Meteoros.")
+
+        masks_zip = data.get("masks_zip", "")
+        zip_path = _resolve_mask_path(masks_zip, project_dir) if masks_zip else None
+        if zip_path and zipfile.is_zipfile(zip_path):
+            with zipfile.ZipFile(zip_path, "r") as zf:
+                ref_mask, frame_masks = _read_meteor_masks_from_zip(zf, data)
+        else:
+            ref_mask = _load_bw_mask_png(_resolve_mask_path(data.get("mask_path", ""), project_dir) or "")
+            loaded_cache: Dict[str, Optional[np.ndarray]] = {}
+            for k, rel_p in (data.get("frame_masks") or {}).items():
+                resolved = _resolve_mask_path(rel_p, project_dir)
+                if resolved:
+                    if resolved not in loaded_cache:
+                        loaded_cache[resolved] = _load_bw_mask_png(resolved)
+                    if loaded_cache[resolved] is not None:
+                        frame_masks[int(k)] = loaded_cache[resolved]
 
     candidates: List[MeteorCandidate] = []
     for raw_c in data.get("candidates", []):
@@ -1850,36 +1911,6 @@ def load_meteor_session(
     if data.get("radiant_point") is not None:
         rp = data["radiant_point"]
         data["radiant_point"] = (float(rp[0]), float(rp[1]))
-
-    ref_mask: Optional[np.ndarray] = None
-    frame_masks: Dict[int, np.ndarray] = {}
-    masks_zip = data.get("masks_zip", "")
-    zip_path = _resolve_mask_path(masks_zip, project_dir) if masks_zip else None
-
-    if zip_path and zipfile.is_zipfile(zip_path):
-        with zipfile.ZipFile(zip_path, "r") as zf:
-            names = set(zf.namelist())
-            ref_entry = data.get("mask_path", "")
-            if ref_entry and ref_entry in names:
-                ref_mask = _load_bw_mask_png_bytes(zf.read(ref_entry))
-
-            loaded_cache: Dict[str, Optional[np.ndarray]] = {}
-            for k, entry in (data.get("frame_masks") or {}).items():
-                if entry in names:
-                    if entry not in loaded_cache:
-                        loaded_cache[entry] = _load_bw_mask_png_bytes(zf.read(entry))
-                    if loaded_cache[entry] is not None:
-                        frame_masks[int(k)] = loaded_cache[entry]
-    else:
-        ref_mask = _load_bw_mask_png(_resolve_mask_path(data.get("mask_path", ""), project_dir) or "")
-        loaded_cache = {}
-        for k, rel_p in (data.get("frame_masks") or {}).items():
-            resolved = _resolve_mask_path(rel_p, project_dir)
-            if resolved:
-                if resolved not in loaded_cache:
-                    loaded_cache[resolved] = _load_bw_mask_png(resolved)
-                if loaded_cache[resolved] is not None:
-                    frame_masks[int(k)] = loaded_cache[resolved]
 
     return data, ref_mask, frame_masks
 

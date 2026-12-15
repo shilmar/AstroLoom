@@ -1190,6 +1190,8 @@ class MaskDefinitionWidget(QGroupBox):
         self.row_lin_span_b.setVisible(is_refl and not getattr(layer, 'linear_symmetric', True))
         self.mask_param_changed.emit()
         self.action_committed.emit()
+        if self.btn_preview_mask.isChecked():
+            self._emit_mask_preview()
 
     def _on_linear_symmetric_toggled(self, checked: bool) -> None:
         if self._updating_ui: return
@@ -1200,6 +1202,8 @@ class MaskDefinitionWidget(QGroupBox):
         self.row_lin_span_b.setVisible(not checked)
         self.mask_param_changed.emit()
         self.action_committed.emit()
+        if self.btn_preview_mask.isChecked():
+            self._emit_mask_preview()
 
     def _on_linear_span_b_changed(self) -> None:
         if self._updating_ui: return
@@ -1208,6 +1212,8 @@ class MaskDefinitionWidget(QGroupBox):
             return
         layer.linear_span_b = float(self.slider_lin_span_b.value()) / 100.0
         self.mask_param_changed.emit()
+        if self.btn_preview_mask.isChecked():
+            self._emit_mask_preview()
 
     def _on_linear_midpoint_changed(self) -> None:
         if self._updating_ui: return
@@ -1216,6 +1222,8 @@ class MaskDefinitionWidget(QGroupBox):
             return
         layer.linear_midpoint = float(self.slider_lin_midpoint.value()) / 100.0
         self.mask_param_changed.emit()
+        if self.btn_preview_mask.isChecked():
+            self._emit_mask_preview()
 
     def _on_radial_feather_changed(self) -> None:
         if self._updating_ui: return
@@ -1224,6 +1232,8 @@ class MaskDefinitionWidget(QGroupBox):
             return
         layer.radial_feather = float(self.slider_rad_feather.value()) / 100.0
         self.mask_param_changed.emit()
+        if self.btn_preview_mask.isChecked():
+            self._emit_mask_preview()
 
     def _on_radial_angle_changed(self) -> None:
         if self._updating_ui: return
@@ -1232,22 +1242,28 @@ class MaskDefinitionWidget(QGroupBox):
             return
         layer.radial_angle = float(self.slider_rad_angle.value())
         self.mask_param_changed.emit()
+        if self.btn_preview_mask.isChecked():
+            self._emit_mask_preview()
 
     def _on_radial_rx_changed(self) -> None:
         if self._updating_ui: return
         layer = self.get_selected_layer()
         if not layer or layer.mask_type != MASK_TYPE_GRADIENT_RADIAL:
             return
-        layer.radial_rx = float(self.slider_rad_rx.value()) / 100.0
+        layer.radial_radius_x = float(self.slider_rad_rx.value()) / 100.0
         self.mask_param_changed.emit()
+        if self.btn_preview_mask.isChecked():
+            self._emit_mask_preview()
 
     def _on_radial_ry_changed(self) -> None:
         if self._updating_ui: return
         layer = self.get_selected_layer()
         if not layer or layer.mask_type != MASK_TYPE_GRADIENT_RADIAL:
             return
-        layer.radial_ry = float(self.slider_rad_ry.value()) / 100.0
+        layer.radial_radius_y = float(self.slider_rad_ry.value()) / 100.0
         self.mask_param_changed.emit()
+        if self.btn_preview_mask.isChecked():
+            self._emit_mask_preview()
 
     def _reset_gradient_geometry(self) -> None:
         layer = self.get_selected_layer()
@@ -1262,43 +1278,50 @@ class MaskDefinitionWidget(QGroupBox):
             layer.linear_span_b = 1.0
         elif layer.mask_type == MASK_TYPE_GRADIENT_RADIAL:
             layer.radial_center = (0.5, 0.5)
-            layer.radial_rx = 0.25
-            layer.radial_ry = 0.35
+            layer.radial_radius_x = 0.25
+            layer.radial_radius_y = 0.35
             layer.radial_angle = 0.0
             layer.radial_feather = 0.5
         self.update_gradient_ui_from_layer(layer)
         self.mask_param_changed.emit()
         self.action_committed.emit()
         self.gradient_tool_toggled.emit(True, layer)
+        if self.btn_preview_mask.isChecked():
+            self._emit_mask_preview()
 
     def update_gradient_ui_from_layer(self, layer: MaskLayer) -> None:
         is_lin = layer.mask_type == MASK_TYPE_GRADIENT_LINEAR
         is_rad = layer.mask_type == MASK_TYPE_GRADIENT_RADIAL
-        self.container_linear_props.setVisible(is_lin)
-        self.container_radial_props.setVisible(is_rad)
+        prev_updating = self._updating_ui
+        self._updating_ui = True
+        try:
+            self.container_linear_props.setVisible(is_lin)
+            self.container_radial_props.setVisible(is_rad)
 
-        idx = self.combo_grad_limit.findData(getattr(layer, 'limit_mask', LIMIT_MASK_NONE))
-        if idx >= 0:
-            self.combo_grad_limit.setCurrentIndex(idx)
+            idx = self.combo_grad_limit.findData(getattr(layer, 'limit_mask', LIMIT_MASK_NONE))
+            if idx >= 0:
+                self.combo_grad_limit.setCurrentIndex(idx)
 
-        if is_lin:
-            prof = getattr(layer, 'linear_profile', "smoothstep")
-            idx_p = self.combo_lin_profile.findData(prof)
-            if idx_p >= 0:
-                self.combo_lin_profile.setCurrentIndex(idx_p)
-            is_refl = prof == "reflected"
-            self.row_lin_midpoint.setVisible(not is_refl)
-            self.container_reflected_props.setVisible(is_refl)
-            symm = getattr(layer, 'linear_symmetric', True)
-            self.chk_lin_symmetric.setChecked(symm)
-            self.row_lin_span_b.setVisible(is_refl and not symm)
-            self.slider_lin_midpoint.setValue(int(round(getattr(layer, 'linear_midpoint', 0.5) * 100)))
-            self.slider_lin_span_b.setValue(int(round(getattr(layer, 'linear_span_b', 1.0) * 100)))
-        elif is_rad:
-            self.slider_rad_feather.setValue(int(round(getattr(layer, 'radial_feather', 0.5) * 100)))
-            self.slider_rad_angle.setValue(int(round(getattr(layer, 'radial_angle', 0.0))))
-            self.slider_rad_rx.setValue(int(round(getattr(layer, 'radial_rx', 0.25) * 100)))
-            self.slider_rad_ry.setValue(int(round(getattr(layer, 'radial_ry', 0.35) * 100)))
+            if is_lin:
+                prof = getattr(layer, 'linear_profile', "smoothstep")
+                idx_p = self.combo_lin_profile.findData(prof)
+                if idx_p >= 0:
+                    self.combo_lin_profile.setCurrentIndex(idx_p)
+                is_refl = prof == "reflected"
+                self.row_lin_midpoint.setVisible(not is_refl)
+                self.container_reflected_props.setVisible(is_refl)
+                symm = getattr(layer, 'linear_symmetric', True)
+                self.chk_lin_symmetric.setChecked(symm)
+                self.row_lin_span_b.setVisible(is_refl and not symm)
+                self.slider_lin_midpoint.setValue(int(round(getattr(layer, 'linear_midpoint', 0.5) * 100)))
+                self.slider_lin_span_b.setValue(int(round(getattr(layer, 'linear_span_b', 1.0) * 100)))
+            elif is_rad:
+                self.slider_rad_feather.setValue(int(round(getattr(layer, 'radial_feather', 0.5) * 100)))
+                self.slider_rad_angle.setValue(int(round(getattr(layer, 'radial_angle', 0.0))))
+                self.slider_rad_rx.setValue(int(round(getattr(layer, 'radial_radius_x', 0.25) * 100)))
+                self.slider_rad_ry.setValue(int(round(getattr(layer, 'radial_radius_y', 0.35) * 100)))
+        finally:
+            self._updating_ui = prev_updating
 
     # --- Refinar y Previsualización ---
     def _on_layer_refine_toggled(self, checked: bool) -> None:

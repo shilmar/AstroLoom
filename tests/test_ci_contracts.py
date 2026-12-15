@@ -320,7 +320,8 @@ def test_work_gate_budget_oversized_and_cancel():
 
 
 def test_project_manager_stackloom_roundtrip(tmp_path):
-    """Cubre core/project_manager.py: guardado/carga .stackloom y máscara PNG 16-bit."""
+    """Cubre core/project_manager.py: guardado/carga .stackloom ZIP único y máscara PNG 16-bit."""
+    import zipfile
     from core.project_manager import ProjectManager
 
     pm = ProjectManager()
@@ -334,14 +335,43 @@ def test_project_manager_stackloom_roundtrip(tmp_path):
 
     with patch("core.project_manager.load_config", return_value=fake_cfg):
         assert pm.save(proj_file, mask_array=mask) is True
+        assert zipfile.is_zipfile(proj_file)
+        assert not (tmp_path / "mascaras").exists()
+        with zipfile.ZipFile(proj_file, "r") as zf:
+            assert sorted(zf.namelist()) == ["mask.png", "session.json"]
         pm2 = ProjectManager()
         loaded_data, loaded_mask = pm2.load(proj_file)
 
     assert loaded_data["mode"] == "tracked_equatorial"
     assert loaded_data["parameters"]["kappa"] == 2.75
-    assert loaded_data["mask_path"].endswith("sesion_mask.png")
+    assert loaded_data["mask_path"] == "mask.png"
     assert loaded_mask is not None and loaded_mask.shape == (32, 40)
     assert np.allclose(loaded_mask, mask, atol=1e-4)
+
+
+def test_project_manager_stackloom_legacy_json_fallback(tmp_path):
+    """Compatibilidad con sesiones .stackloom JSON legacy + PNG externo en masks_dir."""
+    import cv2
+    import json
+    from core.project_manager import ProjectManager
+
+    masks_dir = tmp_path / "mascaras"
+    masks_dir.mkdir()
+    mask = np.linspace(0.0, 1.0, 16 * 20, dtype=np.float32).reshape(16, 20)
+    cv2.imwrite(str(masks_dir / "old_mask.png"), (mask * 65535.0).round().astype(np.uint16))
+
+    legacy_file = tmp_path / "old.stackloom"
+    legacy_file.write_text(
+        json.dumps({"version": "1.2", "mode": "fixed_tripod", "mask_path": "mascaras/old_mask.png"}),
+        encoding="utf-8",
+    )
+
+    pm = ProjectManager()
+    with patch("core.project_manager.load_config", return_value={"masks_dir": str(masks_dir)}):
+        loaded_data, loaded_mask = pm.load(str(legacy_file))
+
+    assert loaded_data["mode"] == "fixed_tripod"
+    assert loaded_mask is not None and np.allclose(loaded_mask, mask, atol=1e-4)
 
 
 def test_modal_worker_cancellation_and_no_dialog_leak(qapp, tmp_path):

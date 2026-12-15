@@ -98,6 +98,14 @@ def normalize_to_uint8_rgb(raw_buf: np.ndarray, source_colorspace: str = "srgb")
         return np.ascontiguousarray(raw_buf, dtype=np.uint8)
 
 
+def _bin_downsample(buf: np.ndarray, factor: int, target_w: int, target_h: int) -> np.ndarray:
+    """Reduce resolución por promediado exacto de bloques factor×factor sin interpolación cruzada."""
+    area = factor * factor
+    cropped = buf[: target_h * factor, : target_w * factor]
+    blocks = cropped.reshape(target_h, factor, target_w, factor, 3)
+    return ((blocks.astype(np.uint16).sum(axis=(1, 3)) + (area // 2)) // area).astype(np.uint8)
+
+
 class WebExportWorker(QThread):
     """Hilo en segundo plano para renderizar la composición a máxima resolución sin bloquear la UI."""
     finished_render = Signal(object)
@@ -204,21 +212,25 @@ class WebExportDialog(QDialog):
         form_size.setSpacing(8)
 
         self.combo_preset = QComboBox()
-        self.combo_preset.addItem(f"Original (100% — {self._orig_w} × {self._orig_h} px)", "orig")
+        self.combo_preset.addItem("", "orig")
+        self.combo_preset.addItem("", "bin_2")
+        self.combo_preset.addItem("", "bin_4")
         self.combo_preset.addItem("4K UHD (3840 px lado largo)", 3840)
         self.combo_preset.addItem("Web / Portfolio (2048 px lado largo)", 2048)
         self.combo_preset.addItem("Full HD (1920 px lado largo)", 1920)
         self.combo_preset.addItem("Instagram / Vertical (1350 px lado largo)", 1350)
         self.combo_preset.addItem("Personalizado...", "custom")
-        self.combo_preset.setCurrentIndex(2)  # 2048px por defecto
+        self._refresh_preset_labels()
+        default_idx = self.combo_preset.findData(2048)
+        self.combo_preset.setCurrentIndex(default_idx if default_idx >= 0 else 0)
 
         dim_layout = QHBoxLayout()
         self.spin_width = QSpinBox()
-        self.spin_width.setRange(64, max(self._orig_w, 16384))
+        self.spin_width.setRange(1, max(self._orig_w, 16384))
         self.spin_width.setSuffix(" px")
 
         self.spin_height = QSpinBox()
-        self.spin_height.setRange(64, max(self._orig_h, 16384))
+        self.spin_height.setRange(1, max(self._orig_h, 16384))
         self.spin_height.setSuffix(" px")
 
         dim_layout.addWidget(QLabel("Ancho:"))
@@ -337,6 +349,18 @@ class WebExportDialog(QDialog):
         self.btn_cancel.clicked.connect(self.reject)
         self.btn_export.clicked.connect(self._on_export_clicked)
 
+    def _refresh_preset_labels(self) -> None:
+        """Actualiza los textos de presets dependientes de la resolución original."""
+        labels = {
+            "orig": f"Original (100% — {self._orig_w} × {self._orig_h} px)",
+            "bin_2": f"50% sin interpolación (2×2 — {max(1, self._orig_w // 2)} × {max(1, self._orig_h // 2)} px)",
+            "bin_4": f"25% sin interpolación (4×4 — {max(1, self._orig_w // 4)} × {max(1, self._orig_h // 4)} px)",
+        }
+        for key, text in labels.items():
+            idx = self.combo_preset.findData(key)
+            if idx >= 0:
+                self.combo_preset.setItemText(idx, text)
+
     def _on_render_finished(self, result_image: Optional[np.ndarray]) -> None:
         """Slot llamado cuando el worker asíncrono completa la composición de la imagen."""
         self.progress_bar.setVisible(False)
@@ -350,9 +374,9 @@ class WebExportDialog(QDialog):
         if (new_w, new_h) != (self._orig_w, self._orig_h):
             self._orig_w, self._orig_h = new_w, new_h
             self._aspect_ratio = self._orig_w / max(1, self._orig_h)
-            self.combo_preset.setItemText(0, f"Original (100% — {self._orig_w} × {self._orig_h} px)")
-            self.spin_width.setRange(64, max(self._orig_w, 16384))
-            self.spin_height.setRange(64, max(self._orig_h, 16384))
+            self._refresh_preset_labels()
+            self.spin_width.setRange(1, max(self._orig_w, 16384))
+            self.spin_height.setRange(1, max(self._orig_h, 16384))
             self._on_preset_changed(self.combo_preset.currentIndex())
 
         self.lbl_estimate.setStyleSheet(f"font-weight: bold; color: {STATUS_INFO}; font-size: 12px;")
@@ -376,6 +400,10 @@ class WebExportDialog(QDialog):
         if data == "orig":
             self.spin_width.setValue(self._orig_w)
             self.spin_height.setValue(self._orig_h)
+        elif data in ("bin_2", "bin_4"):
+            factor = 2 if data == "bin_2" else 4
+            self.spin_width.setValue(max(1, self._orig_w // factor))
+            self.spin_height.setValue(max(1, self._orig_h // factor))
         elif isinstance(data, int):
             long_edge = min(data, max(self._orig_w, self._orig_h))
             if self._orig_w >= self._orig_h:
@@ -428,10 +456,24 @@ class WebExportDialog(QDialog):
         target_w = self.spin_width.value()
         target_h = self.spin_height.value()
 
-        pil_img = Image.fromarray(self._base_8bit, mode="RGB")
+        if (target_w, target_h) == (self._orig_w, self._orig_h):
+            pil_img = Image.fromarray(self._base_8bit, mode="RGB")
+        else:
+            preset_data = self.combo_preset.currentData()
+            bin_factor = 2 if preset_data == "bin_2" else (4 if preset_data == "bin_4" else None)
+            if bin_factor is None:
+                for k in (2, 4):
+                    if target_w * k == self._orig_w and target_h * k == self._orig_h:
+                        bin_factor = k
+                        break
 
-        if (target_w, target_h) != (self._orig_w, self._orig_h):
-            pil_img = pil_img.resize((target_w, target_h), resample=Image.Resampling.LANCZOS)
+            if bin_factor and target_w * bin_factor <= self._orig_w and target_h * bin_factor <= self._orig_h:
+                # Recorta a múltiplo exacto (solo en bordes si hubo crop impar) para promediado puro sin interpolación
+                pil_img = Image.fromarray(_bin_downsample(self._base_8bit, bin_factor, target_w, target_h), mode="RGB")
+            else:
+                pil_img = Image.fromarray(self._base_8bit, mode="RGB").resize(
+                    (target_w, target_h), resample=Image.Resampling.LANCZOS
+                )
 
         sharpen_level = self.combo_sharpen.currentData()
         if sharpen_level == 1:

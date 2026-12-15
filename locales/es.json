@@ -1781,7 +1781,9 @@
     "u_1623": "Límite interno automático (proteger limbo, protuberancias y perlas)",
     "u_1624": "Detecta desde los datos el borde blanco del limbo, protuberancias y perlas de Baily (AEL 1.5.0), limpia la neblina H-alfa del soporte de los filtros y preserva la base original sin halos.",
     "u_1625": "Ajuste polinómico local orden 2 en bordes (anti-halos MGN)",
-    "u_1626": "Usa ajuste local cuadrático (AEL 1.5.0) en las escalas gaussianas junto a la máscara lunar/protuberancias para eliminar halos oscuros junto al limbo."
+    "u_1626": "Usa ajuste local cuadrático (AEL 1.5.0) en las escalas gaussianas junto a la máscara lunar/protuberancias para eliminar halos oscuros junto al limbo.",
+    "u_1627": "Rechazar píxeles calientes y rayos cósmicos (anti-puntos)",
+    "u_1628": "Descarta en la fusión HDR picos aislados presentes en una sola toma (píxeles calientes por calor del sensor) para evitar constelaciones de puntos tras alinear la deriva, preservando estrellas reales y protuberancias."
   },
   "ui_patterns": {
     "p_0001": "Agradecimiento especial a <b>Mikita Misiura</b> por el desarrollo, diseño y entrenamiento de la red neuronal <a href='https://www.starnetastro.com/' style='color: {0}; text-decoration: none;'>StarNet v2</a>, herramienta esencial en la astrofotografía moderna.",

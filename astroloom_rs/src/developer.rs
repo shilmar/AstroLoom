@@ -970,11 +970,13 @@ pub fn compute_linear_gradient_rs<'py>(
     crop_rect: Option<(usize, usize, usize, usize)>,
     full_shape: Option<(usize, usize)>,
 ) -> Bound<'py, PyArray2<f32>> {
-    let (x_offset, y_offset, fw, fh) = match (crop_rect, full_shape) {
-        (Some((cx1, cy1, _, _)), Some((fh_val, fw_val))) if fw_val > 0 && fh_val > 0 => {
-            (cx1 as f32, cy1 as f32, fw_val as f32, fh_val as f32)
+    let (x_offset, y_offset, step_x, step_y, fw, fh) = match (crop_rect, full_shape) {
+        (Some((cx1, cy1, cx2, cy2)), Some((fh_val, fw_val))) if fw_val > 0 && fh_val > 0 => {
+            let cw = cx2.saturating_sub(cx1).max(1) as f32;
+            let ch = cy2.saturating_sub(cy1).max(1) as f32;
+            (cx1 as f32, cy1 as f32, cw / (w.max(1) as f32), ch / (h.max(1) as f32), fw_val as f32, fh_val as f32)
         }
-        _ => (0.0, 0.0, w as f32, h as f32),
+        _ => (0.0, 0.0, 1.0, 1.0, w as f32, h as f32),
     };
 
     let aspect = if fh > 0.0 { fw / fh } else { 1.0 };
@@ -1002,12 +1004,12 @@ pub fn compute_linear_gradient_rs<'py>(
         buf.par_chunks_mut(w)
             .enumerate()
             .for_each(|(y_idx, row_slice)| {
-                let py_coord = (y_idx as f32 + y_offset) / fh.max(1.0);
+                let py_coord = (y_idx as f32 * step_y + y_offset) / fh.max(1.0);
                 let dy = py_coord - y0;
                 let dy_vy = dy * vy;
 
                 for x_idx in 0..w {
-                    let px_coord = (x_idx as f32 + x_offset) / fw.max(1.0);
+                    let px_coord = (x_idx as f32 * step_x + x_offset) / fw.max(1.0);
                     let dx = (px_coord - x0) * aspect;
                     let proj = dx * vx + dy_vy;
 
@@ -1075,11 +1077,13 @@ pub fn compute_radial_gradient_rs<'py>(
     crop_rect: Option<(usize, usize, usize, usize)>,
     full_shape: Option<(usize, usize)>,
 ) -> Bound<'py, PyArray2<f32>> {
-    let (x_offset, y_offset, fw, fh) = match (crop_rect, full_shape) {
-        (Some((cx1, cy1, _, _)), Some((fh_val, fw_val))) if fw_val > 0 && fh_val > 0 => {
-            (cx1 as f32, cy1 as f32, fw_val as f32, fh_val as f32)
+    let (x_offset, y_offset, step_x, step_y, fw, fh) = match (crop_rect, full_shape) {
+        (Some((cx1, cy1, cx2, cy2)), Some((fh_val, fw_val))) if fw_val > 0 && fh_val > 0 => {
+            let cw = cx2.saturating_sub(cx1).max(1) as f32;
+            let ch = cy2.saturating_sub(cy1).max(1) as f32;
+            (cx1 as f32, cy1 as f32, cw / (w.max(1) as f32), ch / (h.max(1) as f32), fw_val as f32, fh_val as f32)
         }
-        _ => (0.0, 0.0, w as f32, h as f32),
+        _ => (0.0, 0.0, 1.0, 1.0, w as f32, h as f32),
     };
 
     let aspect = if fh > 0.0 { fw / fh } else { 1.0 };
@@ -1100,11 +1104,11 @@ pub fn compute_radial_gradient_rs<'py>(
         buf.par_chunks_mut(w)
             .enumerate()
             .for_each(|(y_idx, row_slice)| {
-                let py_coord = (y_idx as f32 + y_offset) / fh.max(1.0);
+                let py_coord = (y_idx as f32 * step_y + y_offset) / fh.max(1.0);
                 let dy = py_coord - cy;
 
                 for x_idx in 0..w {
-                    let px_coord = (x_idx as f32 + x_offset) / fw.max(1.0);
+                    let px_coord = (x_idx as f32 * step_x + x_offset) / fw.max(1.0);
                     let dx = px_coord - cx;
 
                     // Rotación métrica en el plano de píxeles (aspect-ratio aware)

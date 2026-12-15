@@ -493,8 +493,7 @@ class MaskCanvas(
                     elif h_type == "p2":
                         p0 = layer.linear_p0
                         p1 = layer.linear_p1
-                        iw = float(self.base_pixmap.width())
-                        ih = float(self.base_pixmap.height())
+                        iw, ih = self._gradient_ref_dims()
                         aspect = (iw / ih) if ih > 0 else 1.0
                         vx = (p1[0] - p0[0]) * aspect
                         vy = p1[1] - p0[1]
@@ -514,8 +513,7 @@ class MaskCanvas(
                     elif h_type == "midpoint":
                         p0 = layer.linear_p0
                         p1 = layer.linear_p1
-                        iw = float(self.base_pixmap.width())
-                        ih = float(self.base_pixmap.height())
+                        iw, ih = self._gradient_ref_dims()
                         aspect = (iw / ih) if ih > 0 else 1.0
                         vx = (p1[0] - p0[0]) * aspect
                         vy = p1[1] - p0[1]
@@ -546,8 +544,7 @@ class MaskCanvas(
                         )
                     elif h_type in ("rx", "ry", "rotate"):
                         cx, cy = layer.radial_center
-                        iw = float(self.base_pixmap.width())
-                        ih = float(self.base_pixmap.height())
+                        iw, ih = self._gradient_ref_dims()
                         aspect = (iw / ih) if ih > 0 else 1.0
                         inv_aspect = 1.0 / max(1e-5, aspect)
                         dx = norm_pt.x() - cx

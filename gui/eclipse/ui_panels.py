@@ -410,6 +410,15 @@ class EclipseUiBuilderMixin(EclipseCoronalExportUiMixin):
         self.chk_match_frames.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
         hdr_layout.addWidget(self.chk_match_frames)
 
+        self.chk_reject_hot_pixels = QCheckBox("Rechazar píxeles calientes y rayos cósmicos (anti-puntos)")
+        self.chk_reject_hot_pixels.setChecked(True)
+        self.chk_reject_hot_pixels.setToolTip(
+            "Descarta en la fusión HDR picos aislados presentes en una sola toma (píxeles calientes por calor del sensor) "
+            "para evitar constelaciones de puntos tras alinear la deriva, preservando estrellas reales y protuberancias."
+        )
+        self.chk_reject_hot_pixels.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
+        hdr_layout.addWidget(self.chk_reject_hot_pixels)
+
         self.btn_fuse_hdr = QPushButton("FUSIONAR BRACKETING HDR")
         self.btn_fuse_hdr.setIcon(get_icon("zap", color=ON_PRIMARY))
         self.btn_fuse_hdr.setFixedHeight(40)

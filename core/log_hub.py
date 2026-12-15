@@ -10,6 +10,7 @@ from logging.handlers import RotatingFileHandler
 import os
 import platform
 import sys
+import tempfile
 import threading
 from collections import deque
 from datetime import datetime
@@ -26,37 +27,30 @@ def _get_app_root() -> str:
     return os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 
 
-def _is_portable_mode(app_root: str) -> bool:
-    env_flag = os.environ.get("ASTROLOOM_PORTABLE", "").strip().lower()
-    if env_flag in ("1", "true", "yes", "on"):
-        return True
-    if env_flag in ("0", "false", "no", "off"):
-        return False
-    return os.path.isfile(os.path.join(app_root, "portable.flag"))
+def _user_logs_dir() -> str:
+    if sys.platform == "win32":
+        base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+        return os.path.join(base, "AstroLoom", "logs")
+    if sys.platform == "darwin":
+        return os.path.join(os.path.expanduser("~"), "Library", "Logs", "AstroLoom")
+    base = os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state")
+    return os.path.join(base, "AstroLoom", "logs")
 
 
 def get_logs_dir() -> str:
-    """Devuelve una ruta escribible por el usuario para los logs (o junto al ejecutable en modo portable)."""
-    app_root = _get_app_root()
+    """Devuelve `logs/` junto a la aplicación si es escribible, o la ruta de usuario como respaldo."""
+    app_logs = os.path.join(_get_app_root(), "logs")
     override = os.environ.get("ASTROLOOM_LOGS_DIR", "").strip()
-    if override:
-        candidates = [os.path.abspath(override)]
-    elif _is_portable_mode(app_root):
-        candidates = [os.path.join(app_root, "logs")]
-    elif sys.platform == "win32":
-        base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
-        candidates = [os.path.join(base, "AstroLoom", "logs")]
-    elif sys.platform == "darwin":
-        candidates = [os.path.join(os.path.expanduser("~"), "Library", "Logs", "AstroLoom")]
-    else:
-        base = os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state")
-        candidates = [os.path.join(base, "AstroLoom", "logs")]
+    candidates = [os.path.abspath(override)] if override else []
+    candidates.extend([app_logs, _user_logs_dir()])
 
-    candidates.append(os.path.join(app_root, "logs"))
     for path in candidates:
         try:
             os.makedirs(path, exist_ok=True)
             if os.path.isdir(path):
+                # Verifica escritura real por si logs/ ya existe en una ruta de solo lectura
+                with tempfile.TemporaryFile(dir=path):
+                    pass
                 return path
         except OSError:
             continue

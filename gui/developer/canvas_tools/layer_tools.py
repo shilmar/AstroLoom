@@ -125,9 +125,13 @@ class LayerCanvasToolsMixin:
                 self.mask_layers_widget.invalidate_layer_thumbnail(layer.id)
             # Si el botón de previsualización NO está activado expresamente, retirar el overlay temporal
             # del trazo para que el usuario pueda apreciar de inmediato los cambios tonales en la imagen
-            if hasattr(self, 'mask_layers_widget') and not self.mask_layers_widget.is_mask_preview_active():
-                self.canvas.set_refined_mask(None)
-                self.canvas.set_mask_visible(False)
+            if hasattr(self, 'mask_layers_widget'):
+                if self.mask_layers_widget.is_mask_preview_active():
+                    if getattr(layer, 'inverted', False) or getattr(layer, 'limit_mask', 'none') != 'none' or getattr(layer, 'refine_edges', False):
+                        self.mask_layers_widget.grp_mask_def._emit_mask_preview()
+                else:
+                    self.canvas.set_refined_mask(None)
+                    self.canvas.set_mask_visible(False)
             self._commit_action()
             self.update_stretch_preview()
 
@@ -408,6 +412,8 @@ class LayerCanvasToolsMixin:
         if layer is not None and hasattr(self, 'mask_layers_widget'):
             self.mask_layers_widget.update_gradient_ui_from_layer(layer)
             self.mask_layers_widget.invalidate_layer_thumbnail(layer.id, rebuild_now=True)
+            if self.mask_layers_widget.is_mask_preview_active():
+                self.mask_layers_widget.grp_mask_def._emit_mask_preview()
         self.update_stretch_preview(immediate=True, synchronous=False)
         self._commit_action()
 
@@ -416,4 +422,6 @@ class LayerCanvasToolsMixin:
         layer = getattr(self.canvas, 'active_gradient_layer', None)
         if layer is not None and hasattr(self, 'mask_layers_widget'):
             self.mask_layers_widget.update_gradient_ui_from_layer(layer)
+            if self.mask_layers_widget.is_mask_preview_active() and not getattr(layer, 'refine_edges', False):
+                self.mask_layers_widget.grp_mask_def._emit_mask_preview()
         self.update_stretch_preview()

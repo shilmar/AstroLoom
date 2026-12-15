@@ -244,6 +244,38 @@ class EclipseWorker(QThread):
         self.task_type = task_type
         self.params = params
 
+    def _run_interruptible_pool(self, task_fn, items, max_workers: int, on_result) -> bool:
+        """Ejecuta tareas en ThreadPoolExecutor sin bloquear al cancelar."""
+        executor = ThreadPoolExecutor(max_workers=max_workers)
+        cancelled = False
+        try:
+            pending = {executor.submit(task_fn, item) for item in items}
+            while pending:
+                if self.isInterruptionRequested():
+                    cancelled = True
+                    break
+                done, pending = wait(pending, timeout=0.05, return_when=FIRST_COMPLETED)
+                if self.isInterruptionRequested():
+                    cancelled = True
+                    break
+                for future in done:
+                    on_result(future.result())
+        finally:
+            if cancelled:
+                try:
+                    executor.shutdown(wait=False, cancel_futures=True)
+                except Exception:
+                    executor.shutdown(wait=False)
+            else:
+                executor.shutdown(wait=True)
+        return not cancelled
+
+    def _call_interruptible(self, fn, *args, **kwargs):
+        """Ejecuta una llamada bloqueante en segundo plano respetando requestInterruption()."""
+        holder = []
+        ok = self._run_interruptible_pool(lambda _: fn(*args, **kwargs), (None,), 1, holder.append)
+        return (True, holder[0]) if ok and holder else (False, None)
+
     def run(self):
         try:
             if self.task_type == "batch_detect":
@@ -258,40 +290,79 @@ class EclipseWorker(QThread):
 
                 # 1. Detectar ancla física segura (usando ref_idx salvo que esté subexpuesta sin corona cerrada)
                 order_by_exp = sorted(range(total), key=lambda i: exposures[i] if i < len(exposures) else 1.0)
-                ref_img = load_image_as_float32(files[ref_idx])
+                ok, ref_img = self._call_interruptible(load_image_as_float32, files[ref_idx])
+                if not ok:
+                    return
                 ref_too_dark, _ = limb_signal_status(ref_img) if mode == "solar" else (False, False)
                 if ref_too_dark and total > 1:
                     anchor_idx = order_by_exp[len(order_by_exp) // 2]
-                    anchor_img = load_image_as_float32(files[anchor_idx])
-                    acx, acy, anchor_r = detect_eclipse_disk(anchor_img, mode=mode, expected_radius=None)
+
+                    def _detect_anchor(path):
+                        img_a = load_image_as_float32(path)
+                        return detect_eclipse_disk(img_a, mode=mode, expected_radius=None)
+
+                    ok, anchor_det = self._call_interruptible(_detect_anchor, files[anchor_idx])
+                    if not ok:
+                        return
+                    acx, acy, anchor_r = anchor_det
                     detections[anchor_idx] = (acx, acy, anchor_r)
                     shared_r = anchor_r if anchor_r > 10.0 else None
-                    ref_cx, ref_cy, ref_r = detect_eclipse_disk(
-                        ref_img, mode=mode, expected_radius=shared_r, expected_center=(acx, acy) if shared_r else None
+                    ok, ref_det = self._call_interruptible(
+                        detect_eclipse_disk,
+                        ref_img,
+                        mode=mode,
+                        expected_radius=shared_r,
+                        expected_center=(acx, acy) if shared_r else None,
                     )
+                    if not ok:
+                        return
+                    ref_cx, ref_cy, ref_r = ref_det
                     detections[ref_idx] = (ref_cx, ref_cy, ref_r)
                 else:
-                    ref_cx, ref_cy, ref_r = detect_eclipse_disk(ref_img, mode=mode, expected_radius=None)
+                    ok, ref_det = self._call_interruptible(
+                        detect_eclipse_disk, ref_img, mode=mode, expected_radius=None
+                    )
+                    if not ok:
+                        return
+                    ref_cx, ref_cy, ref_r = ref_det
                     detections[ref_idx] = (ref_cx, ref_cy, ref_r)
                     shared_r = ref_r if ref_r > 10.0 else None
 
                 # Refinar el radio compartido con la exposición más corta que tenga limbo completo y no saturado
                 if mode == "solar" and total > 1 and shared_r is not None:
+                    def _load_and_check_cand(path):
+                        img_c = load_image_as_float32(path)
+                        too_dark, is_sat = limb_signal_status(img_c)
+                        if too_dark or is_sat:
+                            return too_dark, is_sat, None
+                        return too_dark, is_sat, detect_eclipse_disk(img_c, mode=mode, expected_radius=None)
+
                     for cand_idx in order_by_exp:
+                        if self.isInterruptionRequested():
+                            return
                         if cand_idx == ref_idx and not ref_too_dark:
                             break
-                        cand_img = load_image_as_float32(files[cand_idx])
-                        too_dark, is_sat = limb_signal_status(cand_img)
+                        ok, cand_res = self._call_interruptible(_load_and_check_cand, files[cand_idx])
+                        if not ok:
+                            return
+                        too_dark, is_sat, cand_det = cand_res
                         if too_dark or is_sat:
                             continue
-                        cx_c, cy_c, r_c = detect_eclipse_disk(cand_img, mode=mode, expected_radius=None)
+                        cx_c, cy_c, r_c = cand_det
                         if 0.85 * shared_r <= r_c <= 1.15 * shared_r:
                             shared_r = r_c
                             detections[cand_idx] = (cx_c, cy_c, r_c)
                             if abs(shared_r - ref_r) > 0.05:
-                                ref_cx, ref_cy, ref_r = detect_eclipse_disk(
-                                    ref_img, mode=mode, expected_radius=shared_r, expected_center=(ref_cx, ref_cy)
+                                ok, ref_det = self._call_interruptible(
+                                    detect_eclipse_disk,
+                                    ref_img,
+                                    mode=mode,
+                                    expected_radius=shared_r,
+                                    expected_center=(ref_cx, ref_cy),
                                 )
+                                if not ok:
+                                    return
+                                ref_cx, ref_cy, ref_r = ref_det
                                 detections[ref_idx] = (ref_cx, ref_cy, ref_r)
                             break
 
@@ -317,43 +388,17 @@ class EclipseWorker(QThread):
                         return idx, (cx, cy, r), os.path.basename(path)
 
                     completed = sum(1 for d in detections if d is not None)
-                    if eff_workers == 1 or len(items_to_detect) == 1:
-                        for item in items_to_detect:
-                            if self.isInterruptionRequested():
-                                break
-                            idx, det, bname = _detect_task(item)
-                            detections[idx] = det
-                            completed += 1
-                            pct = int(10 + (completed / total) * 85)
-                            self.progress.emit(pct, f"Escaneando limbo ({completed}/{total}): {bname}")
-                    else:
-                        executor = ThreadPoolExecutor(max_workers=eff_workers)
-                        cancelled = False
-                        try:
-                            future_to_item = {executor.submit(_detect_task, item): item for item in items_to_detect}
-                            pending = set(future_to_item.keys())
-                            while pending:
-                                if self.isInterruptionRequested():
-                                    cancelled = True
-                                    break
-                                done, pending = wait(pending, timeout=0.05, return_when=FIRST_COMPLETED)
-                                if self.isInterruptionRequested():
-                                    cancelled = True
-                                    break
-                                for future in done:
-                                    idx, det, bname = future.result()
-                                    detections[idx] = det
-                                    completed += 1
-                                    pct = int(10 + (completed / total) * 85)
-                                    self.progress.emit(pct, f"Escaneando limbo ({completed}/{total}): {bname}")
-                        finally:
-                            if cancelled:
-                                try:
-                                    executor.shutdown(wait=False, cancel_futures=True)
-                                except Exception:
-                                    executor.shutdown(wait=False)
-                            else:
-                                executor.shutdown(wait=True)
+
+                    def _on_detect_done(res):
+                        nonlocal completed
+                        idx, det, bname = res
+                        detections[idx] = det
+                        completed += 1
+                        pct = int(10 + (completed / total) * 85)
+                        self.progress.emit(pct, f"Escaneando limbo ({completed}/{total}): {bname}")
+
+                    if not self._run_interruptible_pool(_detect_task, items_to_detect, eff_workers, _on_detect_done):
+                        return
 
                 if self.isInterruptionRequested():
                     return
@@ -436,53 +481,20 @@ class EclipseWorker(QThread):
 
                     completed = 0
                     items = list(enumerate(files))
-                    if eff_workers == 1 or total == 1:
-                        for item in items:
-                            if self.isInterruptionRequested():
-                                break
-                            idx, img, raw_c, cropped_c, bname = _load_and_detect_one(item)
-                            loaded_images[idx] = img
-                            raw_centers[idx] = raw_c
-                            final_centers[idx] = cropped_c
-                            completed += 1
-                            self.progress.emit(
-                                int(5 + (completed / total) * 40),
-                                f"Cargando ({completed}/{total}): {bname}"
-                            )
-                    else:
-                        executor = ThreadPoolExecutor(max_workers=eff_workers)
-                        cancelled = False
-                        try:
-                            future_to_item = {executor.submit(_load_and_detect_one, item): item for item in items}
-                            pending = set(future_to_item.keys())
-                            while pending:
-                                if self.isInterruptionRequested():
-                                    cancelled = True
-                                    break
-                                done, pending = wait(pending, timeout=0.05, return_when=FIRST_COMPLETED)
-                                if self.isInterruptionRequested():
-                                    cancelled = True
-                                    break
-                                for future in done:
-                                    idx, img, raw_c, cropped_c, bname = future.result()
-                                    loaded_images[idx] = img
-                                    raw_centers[idx] = raw_c
-                                    final_centers[idx] = cropped_c
-                                    completed += 1
-                                    self.progress.emit(
-                                        int(5 + (completed / total) * 40),
-                                        f"Cargando ({completed}/{total}): {bname}"
-                                    )
-                        finally:
-                            if cancelled:
-                                try:
-                                    executor.shutdown(wait=False, cancel_futures=True)
-                                except Exception:
-                                    executor.shutdown(wait=False)
-                            else:
-                                executor.shutdown(wait=True)
 
-                    if self.isInterruptionRequested():
+                    def _on_hdr_load_done(res):
+                        nonlocal completed
+                        idx, img, raw_c, cropped_c, bname = res
+                        loaded_images[idx] = img
+                        raw_centers[idx] = raw_c
+                        final_centers[idx] = cropped_c
+                        completed += 1
+                        self.progress.emit(
+                            int(5 + (completed / total) * 40),
+                            f"Cargando ({completed}/{total}): {bname}"
+                        )
+
+                    if not self._run_interruptible_pool(_load_and_detect_one, items, eff_workers, _on_hdr_load_done):
                         return
 
                     if auto_align and len(final_centers) == len(loaded_images) and all(img is not None for img in loaded_images):
@@ -528,6 +540,7 @@ class EclipseWorker(QThread):
                 auto_wb = self.params.get("auto_wb_corona", True)
                 gradual_handover = self.params.get("gradual_handover", True)
                 match_frames = self.params.get("match_frames", True)
+                reject_hot_pixels = self.params.get("reject_hot_pixels", True)
                 corona_warmth = self.params.get("corona_warmth", 0.0)
                 sky_temp = self.params.get("sky_temp", 0.0)
                 equalize_sky = self.params.get("equalize_sky_gradient", False)
@@ -547,6 +560,7 @@ class EclipseWorker(QThread):
                     clip_highlights=False,
                     valid_mask=common_mask,
                     match_frames=match_frames,
+                    reject_hot_pixels=reject_hot_pixels,
                 )
 
                 prom_protect = float(self.params.get("prom_protect", 0.45))

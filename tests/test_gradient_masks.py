@@ -314,3 +314,19 @@ def test_aspect_ratio_perpendicularity():
 
     assert abs(val_center - 1.0) < 1e-2, f"P0 debe tener valor 1.0, obtuvo {val_center}"
     assert abs(val_perp - val_center) < 0.02, f"Puntos a lo largo de la línea perpendicular deben tener el mismo valor. Centro: {val_center}, Perp: {val_perp}"
+
+
+def test_radial_gradient_zoom_draft_crop_consistency():
+    """Verifica que un borrador 0.5x de un crop_rect 1:1 coincida con el recorte submuestreado."""
+    fh, fw = 400, 600
+    crop = (100, 80, 300, 240)  # 200x160 full-res
+    dh, dw = 80, 100            # 0.5x draft
+
+    full_m = astroloom_rs.compute_radial_gradient_rs(fh, fw, 0.35, 0.4, 0.2, 0.25, 25.0, 0.5, None, None)
+    expected_draft = full_m[crop[1]:crop[3]:2, crop[0]:crop[2]:2]
+
+    draft_rs = astroloom_rs.compute_radial_gradient_rs(dh, dw, 0.35, 0.4, 0.2, 0.25, 25.0, 0.5, crop, (fh, fw))
+    draft_py = compute_radial_gradient_py(dh, dw, 0.35, 0.4, 0.2, 0.25, 25.0, 0.5, crop, (fh, fw))
+
+    np.testing.assert_allclose(draft_rs, expected_draft, atol=1e-3)
+    np.testing.assert_allclose(draft_py, expected_draft, atol=1e-3)

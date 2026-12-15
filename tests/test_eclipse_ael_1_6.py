@@ -318,3 +318,53 @@ def test_session_timeline_tooltip_general_mode_no_nameerror(qapp):
     finally:
         w.close()
         w.deleteLater()
+
+
+def test_hdr_reject_hot_pixels_removes_single_frame_spikes_and_keeps_stars():
+    """Verifica que reject_hot_pixels elimina hot pixels aislados en 3D/2D sin borrar estrellas reales ni protuberancias."""
+    h, w = 80, 80
+    cx, cy, r_moon = 40.0, 40.0, 14.0
+    rgb, r_map = _make_corona_rgb(h, w, cx, cy, r_moon, scale=0.4)
+    exps = [0.001, 0.01, 0.05, 0.2]
+
+    imgs = []
+    for idx, t in enumerate(exps):
+        im = np.clip(rgb * (t / 0.05), 0.0, 1.0).astype(np.float32)
+        # Estrella real presente en TODAS las tomas en (12, 12)
+        im[11:14, 11:14, :] = np.clip(im[11:14, 11:14, :] + 0.15 * (t / 0.05), 0.0, 1.0)
+        # Protuberancia muy brillante cerca del limbo en (40, 56) (satura en tomas largas)
+        im[39:42, 55:58, 0] = np.clip(im[39:42, 55:58, 0] + 0.4 * (t / 0.01), 0.0, 1.0)
+        imgs.append(im)
+
+    # Hot pixel azul aislado en la toma corta (0.001 s) y hot pixel rojo en la toma larga (0.2 s)
+    imgs[0][10, 65, 2] = 0.25
+    imgs[3][65, 15, 0] = 0.35
+
+    hdr_off = fuse_hdr_bracketing(
+        imgs, exps, lunar_mask_params=(cx, cy, r_moon), subtract_sky=False,
+        auto_wb_corona=False, match_frames=False, reject_hot_pixels=False, clip_highlights=False,
+    )
+    hdr_on = fuse_hdr_bracketing(
+        imgs, exps, lunar_mask_params=(cx, cy, r_moon), subtract_sky=False,
+        auto_wb_corona=False, match_frames=False, reject_hot_pixels=True, clip_highlights=False,
+    )
+
+    # Ambos hot pixels deben desaparecer con reject_hot_pixels=True (igualando al vecino coronal limpio)
+    assert float(hdr_on[10, 65, 2]) < float(hdr_off[10, 65, 2]) * 0.05
+    assert float(hdr_on[65, 15, 0]) == pytest.approx(float(hdr_on[65, 14, 0]), rel=0.15)
+    # La estrella real y la protuberancia deben conservarse intactas
+    assert float(hdr_on[12, 12, 1]) > float(hdr_on[12, 20, 1]) * 3.0
+    assert float(hdr_on[40, 56, 0]) > float(hdr_off[40, 56, 0]) * 0.85
+
+    # Rama 2D monocroma
+    imgs_2d = [im[..., 0].copy() for im in imgs]
+    hdr2d_off = fuse_hdr_bracketing(
+        imgs_2d, exps, lunar_mask_params=(cx, cy, r_moon), subtract_sky=False,
+        auto_wb_corona=False, match_frames=False, reject_hot_pixels=False, clip_highlights=False,
+    )
+    hdr2d_on = fuse_hdr_bracketing(
+        imgs_2d, exps, lunar_mask_params=(cx, cy, r_moon), subtract_sky=False,
+        auto_wb_corona=False, match_frames=False, reject_hot_pixels=True, clip_highlights=False,
+    )
+    assert float(hdr2d_on[65, 15]) == pytest.approx(float(hdr2d_on[65, 14]), rel=0.15)
+    assert float(hdr2d_on[12, 12]) > float(hdr2d_on[12, 20]) * 3.0

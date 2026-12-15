@@ -54,12 +54,14 @@ def compute_linear_gradient_py(
 ) -> np.ndarray:
     """Calcula analíticamente una máscara de gradiente lineal continua en Python/NumPy."""
     if crop_rect is not None and full_shape is not None:
-        cx1, cy1, _, _ = crop_rect
+        cx1, cy1, cx2, cy2 = crop_rect
         fh, fw = full_shape
         fh_f = max(1.0, float(fh))
         fw_f = max(1.0, float(fw))
-        x_coords = (np.arange(w, dtype=np.float32) + cx1) / fw_f
-        y_coords = (np.arange(h, dtype=np.float32) + cy1) / fh_f
+        sx = float(max(1, cx2 - cx1)) / float(max(1, w))
+        sy = float(max(1, cy2 - cy1)) / float(max(1, h))
+        x_coords = (np.arange(w, dtype=np.float32) * sx + cx1) / fw_f
+        y_coords = (np.arange(h, dtype=np.float32) * sy + cy1) / fh_f
         aspect = fw_f / fh_f
     else:
         fh_f = max(1.0, float(h))
@@ -117,12 +119,14 @@ def compute_radial_gradient_py(
 ) -> np.ndarray:
     """Calcula analíticamente una máscara de gradiente radial elíptico en Python/NumPy."""
     if crop_rect is not None and full_shape is not None:
-        cx1, cy1, _, _ = crop_rect
+        cx1, cy1, cx2, cy2 = crop_rect
         fh, fw = full_shape
         fh_f = max(1.0, float(fh))
         fw_f = max(1.0, float(fw))
-        x_coords = (np.arange(w, dtype=np.float32) + cx1) / fw_f
-        y_coords = (np.arange(h, dtype=np.float32) + cy1) / fh_f
+        sx = float(max(1, cx2 - cx1)) / float(max(1, w))
+        sy = float(max(1, cy2 - cy1)) / float(max(1, h))
+        x_coords = (np.arange(w, dtype=np.float32) * sx + cx1) / fw_f
+        y_coords = (np.arange(h, dtype=np.float32) * sy + cy1) / fh_f
         aspect = fw_f / fh_f
     else:
         fh_f = max(1.0, float(h))
@@ -459,8 +463,8 @@ def compute_effective_layer_mask(
         full_image_shape=full_image_shape
     )
 
-    # Compatibilidad con proyectos legados que tengan un target_scope explícito distinto de 'all'
-    if layer.target_scope == SCOPE_TARGET_ALL or not layer.target_scope:
+    # La máscara espacial de la Capa de Estrellas se aplica sobre stars_image ya aislado, sin star_gate
+    if layer.mask_type == MASK_TYPE_IMAGE_STARS or layer.target_scope == SCOPE_TARGET_ALL or not layer.target_scope:
         return m_base
 
     img_h, img_w = composite_image.shape[:2]

@@ -359,6 +359,7 @@ def fuse_hdr_bracketing(
     clip_highlights: bool = True,
     valid_mask: Optional[np.ndarray] = None,
     match_frames: bool = True,
+    reject_hot_pixels: bool = True,
 ) -> np.ndarray:
     """
     Fusión de alto rango dinámico (HDR) para tomas de bracketing de eclipses.
@@ -441,6 +442,7 @@ def fuse_hdr_bracketing(
         bool(clip_highlights),
         valid_mask_c,
         gain_fields,
+        bool(reject_hot_pixels),
     )
     # Balance de blancos coronal automático (anillo 1.2 - 1.8 R) para eliminar dominantes de cielo
     if auto_wb_corona and lunar_mask_params is not None and hdr_norm.ndim == 3:

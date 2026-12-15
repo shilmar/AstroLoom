@@ -325,6 +325,7 @@ class EclipseProcessingMixin:
             "auto_wb_corona": self.chk_auto_wb.isChecked(),
             "gradual_handover": self.chk_gradual_handover.isChecked(),
             "match_frames": self.chk_match_frames.isChecked() if hasattr(self, 'chk_match_frames') else True,
+            "reject_hot_pixels": self.chk_reject_hot_pixels.isChecked() if hasattr(self, 'chk_reject_hot_pixels') else True,
             "corona_warmth": float(self.slider_corona_warmth.value() / 100.0) if hasattr(self, 'slider_corona_warmth') else 0.0,
             "sky_temp": float(self.slider_sky_temp.value() / 100.0) if hasattr(self, 'slider_sky_temp') else 0.0,
             "sat_thresh": sat_thresh,

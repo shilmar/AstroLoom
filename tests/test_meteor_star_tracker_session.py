@@ -63,12 +63,12 @@ def test_meteor_session_save_and_load_roundtrip(tmp_path):
     assert ok
     assert session_file.exists()
 
-    # Verificar ZIP único y deduplicación de PNGs cuando varios frames comparten máscara (0..3)
-    zip_path = tmp_path / "perseids_masks.zip"
-    assert zip_path.exists()
+    # Verificar contenedor ZIP único (.meteorloom) y deduplicación de PNGs (0..3 comparten máscara)
+    assert zipfile.is_zipfile(session_file)
+    assert not (tmp_path / "perseids_masks.zip").exists()
     assert not (tmp_path / "mascaras").exists()
-    with zipfile.ZipFile(zip_path, "r") as zf:
-        assert sorted(zf.namelist()) == ["mask_f0000.png", "mask_f0004.png", "mask_ref.png"]
+    with zipfile.ZipFile(session_file, "r") as zf:
+        assert sorted(zf.namelist()) == ["mask_f0000.png", "mask_f0004.png", "mask_ref.png", "session.json"]
 
     loaded, loaded_ref_mask, loaded_frame_masks = load_meteor_session(str(session_file))
     assert loaded["parameters"]["mount_mode"] == "star_tracker"
@@ -83,6 +83,40 @@ def test_meteor_session_save_and_load_roundtrip(tmp_path):
     assert set(loaded_frame_masks.keys()) == {0, 1, 2, 3, 4}
     assert np.allclose(loaded_frame_masks[2], shared_mask_0, atol=1.0 / 255.0)
     assert np.allclose(loaded_frame_masks[4], mask_4, atol=1.0 / 255.0)
+
+
+def test_load_meteor_session_legacy_json_plus_external_zip(tmp_path):
+    """Compatibilidad con sesiones legacy: .meteorloom JSON plano + _masks.zip externo."""
+    import cv2
+
+    mask = np.ones((16, 20), dtype=np.float32)
+    mask[10:, :] = 0.0
+    ok, buf = cv2.imencode(".png", (mask * 255.0).astype(np.uint8))
+    assert ok
+
+    ext_zip = tmp_path / "legacy_masks.zip"
+    with zipfile.ZipFile(ext_zip, "w") as zf:
+        zf.writestr("mask_ref.png", buf.tobytes())
+
+    legacy_file = tmp_path / "legacy.meteorloom"
+    legacy_file.write_text(
+        json.dumps(
+            {
+                "session_type": "meteors",
+                "version": "1.1",
+                "files": ["a.nef"],
+                "masks_zip": "legacy_masks.zip",
+                "mask_path": "mask_ref.png",
+                "frame_masks": {"0": "mask_ref.png"},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    loaded, ref_mask, frame_masks = load_meteor_session(str(legacy_file))
+    assert loaded["files"] == ["a.nef"]
+    assert ref_mask is not None and np.allclose(ref_mask, mask, atol=1.0 / 255.0)
+    assert 0 in frame_masks and np.allclose(frame_masks[0], mask, atol=1.0 / 255.0)
 
 
 def test_load_meteor_session_rejects_stacker_project(tmp_path):

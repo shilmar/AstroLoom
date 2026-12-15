@@ -215,32 +215,34 @@ def test_p2_15_caches_bounded_gpu_lock_and_worker_cancel(tmp_path):
     assert not errs
 
     # 4. EclipseWorker no bloquea shutdown(wait=True) al cancelar si una tarea tarda
-    block_ev = threading.Event()
-    w = EclipseWorker(
-        "batch_detect",
-        {"files": ["a.tif", "b.tif", "c.tif"], "ref_idx": 0, "mode": "solar", "max_workers": 2},
-    )
+    #    (tanto en fase 2 multi-worker como en fase 1 cuando ref_idx es oscura y busca ancla)
+    for fill_val in (0.2, 0.0):
+        block_ev = threading.Event()
+        w = EclipseWorker(
+            "batch_detect",
+            {"files": ["a.tif", "b.tif", "c.tif"], "ref_idx": 0, "mode": "solar", "max_workers": 2},
+        )
 
-    def _slow_load(path):
-        if path != "a.tif":
-            block_ev.wait(timeout=3.0)
-        return np.zeros((64, 64, 3), dtype=np.float32)
+        def _slow_load(path, _ev=block_ev, _val=fill_val):
+            if path != "a.tif":
+                _ev.wait(timeout=3.0)
+            return np.full((64, 64, 3), _val, dtype=np.float32)
 
-    try:
-        with (
-            patch("gui.eclipse_worker.load_image_as_float32", side_effect=_slow_load),
-            patch("gui.eclipse_worker.detect_eclipse_disk", return_value=(32.0, 32.0, 15.0)),
-        ):
-            t0 = time.perf_counter()
-            w.start()
-            time.sleep(0.08)
-            w.requestInterruption()
-            w.wait(1500)
-            elapsed = time.perf_counter() - t0
-            assert elapsed < 1.2, f"EclipseWorker bloqueó al cancelar: {elapsed:.2f}s"
-    finally:
-        block_ev.set()
-        w.wait(2000)
+        try:
+            with (
+                patch("gui.eclipse_worker.load_image_as_float32", side_effect=_slow_load),
+                patch("gui.eclipse_worker.detect_eclipse_disk", return_value=(32.0, 32.0, 15.0)),
+            ):
+                t0 = time.perf_counter()
+                w.start()
+                time.sleep(0.08)
+                w.requestInterruption()
+                w.wait(1500)
+                elapsed = time.perf_counter() - t0
+                assert elapsed < 1.2, f"EclipseWorker bloqueó al cancelar (fill={fill_val}): {elapsed:.2f}s"
+        finally:
+            block_ev.set()
+            w.wait(2000)
 
     # 5. StarNetWorker recibe parent=tab y on_cancel es one-shot
     app = QApplication.instance() or QApplication([])

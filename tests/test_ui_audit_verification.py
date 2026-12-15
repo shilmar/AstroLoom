@@ -418,6 +418,49 @@ def test_ui_web_export_dialog_real_interaction_and_cancel(qapp, tmp_path):
         qapp.processEvents()
 
 
+def test_ui_web_export_dialog_binning_presets(qapp):
+    """Presets 50% y 25% usan binning exacto 2x2 y 4x4 sin interpolación cruzada."""
+    from gui.dialog_web_export import WebExportDialog
+
+    # Imagen uint8 impar (17x13) con bloques 4x4 distinguibles y borde derecho/inferior distinto
+    buf = np.zeros((13, 17, 3), dtype=np.uint8)
+    buf[0:4, 0:4] = [40, 80, 120]
+    buf[0:2, 4:6] = [200, 100, 50]
+    buf[12, :] = 255
+    buf[:, 16] = 255
+
+    dlg = WebExportDialog(image_buffer=buf, default_filename="bin_test")
+    try:
+        assert dlg.combo_preset.currentData() == 2048
+        assert dlg.combo_preset.itemData(0) == "orig"
+        dlg.combo_sharpen.setCurrentIndex(0)  # Sin enfoque para verificar píxeles exactos
+
+        idx_50 = dlg.combo_preset.findData("bin_2")
+        assert idx_50 >= 0
+        dlg.combo_preset.setCurrentIndex(idx_50)
+        assert (dlg.spin_width.value(), dlg.spin_height.value()) == (8, 6)
+        out_50 = np.asarray(dlg._prepare_pil_image())
+        assert out_50.shape == (6, 8, 3)
+        assert tuple(out_50[0, 0]) == (40, 80, 120)
+        assert tuple(out_50[0, 2]) == (200, 100, 50)
+        assert tuple(out_50[5, 7]) == (0, 0, 0)
+
+        idx_25 = dlg.combo_preset.findData("bin_4")
+        assert idx_25 >= 0
+        dlg.combo_preset.setCurrentIndex(idx_25)
+        assert (dlg.spin_width.value(), dlg.spin_height.value()) == (4, 3)
+        out_25 = np.asarray(dlg._prepare_pil_image())
+        assert out_25.shape == (3, 4, 3)
+        assert tuple(out_25[0, 0]) == (40, 80, 120)
+        # El bloque [0:4, 4:8] solo tiene [200,100,50] en los 4 píxeles superiores-izquierdos (1/4 del bloque -> 12.5 redondeado a 13)
+        assert tuple(out_25[0, 1]) == (50, 25, 13)
+        assert tuple(out_25[2, 3]) == (0, 0, 0)
+    finally:
+        dlg.close()
+        dlg.deleteLater()
+        qapp.processEvents()
+
+
 def test_ui_load_project_cancel_dialog_leaves_state_intact(qapp, tmp_path):
     """Cancelar QProgressDialog durante load_project aborta limpio sin pisar la imagen actual."""
     import threading
