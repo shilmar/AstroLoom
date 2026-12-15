@@ -113,7 +113,8 @@ class MaskCanvas(
 
         self.show_mask_overlay: bool = True
         self.show_scribbles: bool = True
-        self.brush_mode: int = 2            # 2: Cielo (Verde), 1: Suelo (Rojo)
+        self.brush_mode: int = 2            # 2: Cielo/Agua, 1: Suelo/Excluir
+        self.scribble_palette: str = "horizon"  # "horizon" (Verde/Rojo) | "reflection" (Cian/Magenta)
         self.screen_brush_radius: int = 20
         self.last_img_pt: Optional[QPoint] = None
         self.drawing: bool = False

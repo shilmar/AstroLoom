@@ -58,6 +58,8 @@ class StackerFilesCullingMixin:
             self.row_ground_algo_widget.setEnabled(is_fixed)
         if hasattr(self, 'box_anti_ghosting'):
             self.box_anti_ghosting.setEnabled(is_fixed)
+        if hasattr(self, 'box_reflection_controls'):
+            self.box_reflection_controls.setEnabled(is_fixed and not self.rb_out_video.isChecked())
         if not is_fixed:
             self.log_message("[MODO] Star Tracker activado: apilado restringido al cielo en movimiento.")
 
@@ -90,6 +92,8 @@ class StackerFilesCullingMixin:
             self.row_ground_algo_widget.setVisible(not is_video and self.combo_ground.currentIndex() == 0)
         if hasattr(self, 'row_mode_widget'):
             self.row_mode_widget.setVisible(not is_video)
+        if hasattr(self, 'box_reflection_controls'):
+            self.box_reflection_controls.setEnabled((not is_video) and (self.combo_mode.currentIndex() == 0))
 
         if is_video:
             self.btn_run.setText("GENERAR VÍDEO TIME-LAPSE (SUB-STACKING)")

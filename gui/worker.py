@@ -21,7 +21,8 @@ from core.work_gate import get_global_work_gate, estimate_frame_work_bytes
 from core.stacking import (
     load_image_as_float32, 
     get_image_dimensions,
-    detect_sky_stars, 
+    detect_sky_stars,
+    detect_reflection_stars,
     refine_star_centroids,
     stream_stack_auto,
     create_master_bias,
@@ -35,6 +36,7 @@ from core.stacking import (
     evaluate_storage_mode,
     StorageModeDecision,
     compose_sky_ground_with_anti_ghosting,
+    compose_three_region_with_anti_ghosting,
     build_sky_exclusion_mask,
     estimate_smooth_sky_background,
     apply_sky_gradient_offset,
@@ -80,6 +82,7 @@ class StackingWorker(QThread):
         t_global_start = time.perf_counter()
         sky_frames_collection = []
         ground_frames_collection = []
+        refl_frames_collection = []
 
         try:
             # 1. Extracción de configuración y resolución de rutas de trabajo
@@ -88,6 +91,8 @@ class StackingWorker(QThread):
             flats = self.config.get("flats", [])
             bias = self.config.get("bias", [])
             sky_mask = self.config.get("mask", None)
+            refl_mask = self.config.get("reflection_mask", None)
+            enable_reflection = bool(self.config.get("enable_reflection", refl_mask is not None))
             mode = self.config.get("mode", "fixed_tripod")
             ground_mode = self.config.get("ground_mode", "dual")
             external_ground_path = self.config.get("external_ground_path", None)
@@ -110,7 +115,8 @@ class StackingWorker(QThread):
             cpu_workers = min(4, max(1, int(self.config.get("cpu_workers", 4))))
             storage_strategy = self.config.get("storage_strategy", "auto")
 
-            need_stack_ground = (sky_mask is not None and mode == "fixed_tripod" and ground_mode == "dual")
+            has_reflection = (enable_reflection and refl_mask is not None and mode == "fixed_tripod")
+            need_stack_ground = (mode == "fixed_tripod" and ground_mode == "dual" and (sky_mask is not None or has_reflection))
 
             if len(lights) < 2:
                 self.error_occurred.emit("Se necesitan al menos 2 tomas de luz para apilar.")
@@ -251,7 +257,7 @@ class StackingWorker(QThread):
             h, w, c = ref_raw.shape
 
             use_ram_buffer, storage_msg = evaluate_storage_mode(
-                storage_strategy, len(lights), h, w, c, need_stack_ground
+                storage_strategy, len(lights), h, w, c, need_stack_ground, has_reflection=has_reflection
             )
             self.status_changed.emit(f"[Fase 2/4] Estrategia de almacenamiento: {storage_msg}")
 
@@ -269,6 +275,13 @@ class StackingWorker(QThread):
             if sky_mask is not None and sky_mask.shape != (h, w):
                 sky_mask = cv2.resize(sky_mask, (w, h), interpolation=cv2.INTER_LINEAR)
 
+            if has_reflection and refl_mask is not None:
+                if refl_mask.ndim == 3:
+                    refl_mask = refl_mask[..., 0]
+                if refl_mask.shape != (h, w):
+                    refl_mask = cv2.resize(refl_mask, (w, h), interpolation=cv2.INTER_LINEAR)
+                refl_mask = np.clip(refl_mask.astype(np.float32, copy=False), 0.0, 1.0)
+
             mask_already_corrected = bool(self.config.get("mask_already_lens_corrected", False))
             if lens_config is not None and sky_mask is not None:
                 if mask_already_corrected:
@@ -278,6 +291,16 @@ class StackingWorker(QThread):
                 else:
                     from core.lens_profiles import apply_lens_correction_to_mask
                     sky_mask = apply_lens_correction_to_mask(sky_mask, lens_config)
+
+            if has_reflection and refl_mask is not None:
+                if lens_config is not None and not mask_already_corrected:
+                    from core.lens_profiles import apply_lens_correction_to_mask
+                    refl_mask = apply_lens_correction_to_mask(refl_mask, lens_config)
+                if sky_mask is not None:
+                    refl_mask = np.minimum(refl_mask, 1.0 - np.clip(sky_mask, 0.0, 1.0))
+                if float(np.max(refl_mask)) <= 0.01:
+                    has_reflection = False
+                    refl_mask = None
 
             # Persistencia temporal de maestros en .bin (Cero sobrecarga IPC)
             p_mb = os.path.join(temp_dir, "master_bias.bin") if master_bias is not None else None
@@ -331,6 +354,53 @@ class StackingWorker(QThread):
             ref_gray.tofile(p_ref_gray)
             del ref_gray
 
+            # Preparar 3.ª región (Reflejo en agua) antes de que LP modifique ref_sky
+            refl_ctx = None
+            linear_fit_enabled = bool(self.config.get("linear_fit", True))
+            if has_reflection and refl_mask is not None:
+                ref_refl_pts, _ = detect_reflection_stars(ref_sky, refl_mask)
+                self.status_changed.emit(f"-> [REFLEJO] Estrellas detectadas en agua (ref): {len(ref_refl_pts)}")
+                if len(ref_refl_pts) >= 8:
+                    p_refl_mask = os.path.join(temp_dir, "refl_mask.bin")
+                    refl_mask.astype(np.float32).tofile(p_refl_mask)
+
+                    # Erosión simple de 2-3 px desde la envolvente >0.05 para evitar sangrado de orilla
+                    # sin dejar píxeles sin datos (0.0) dentro del borde suavizado de refl_mask.
+                    safe_refl_env = cv2.erode(
+                        (refl_mask > 0.05).astype(np.uint8),
+                        cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)),
+                    )
+                    if not np.any(safe_refl_env):
+                        safe_refl_env = (refl_mask > 0.05).astype(np.uint8)
+                    p_safe_refl = os.path.join(temp_dir, "safe_refl.bin")
+                    safe_refl_env.astype(np.uint8).tofile(p_safe_refl)
+                    del safe_refl_env
+
+                    refl_stats = compute_sky_background_stats(ref_sky, refl_mask)
+                    refl_stats["linear_fit"] = linear_fit_enabled
+
+                    ref_refl_frame = ref_sky.copy()
+                    ref_refl_frame[refl_mask <= 0.02] = -1.0
+                    if use_ram_buffer:
+                        refl_frames_collection.append(ref_refl_frame)
+                    else:
+                        p_refl_0 = os.path.join(temp_dir, "refl_0000.bin")
+                        save_frame_float32(p_refl_0, ref_refl_frame)
+                        refl_frames_collection.append(p_refl_0)
+                        del ref_refl_frame
+
+                    refl_ctx = {
+                        "p_refl_mask": p_refl_mask,
+                        "p_safe_refl": p_safe_refl,
+                        "ref_refl_pts": ref_refl_pts,
+                        "refl_stats": refl_stats,
+                    }
+                else:
+                    has_reflection = False
+                    self.status_changed.emit(
+                        "[REFLEJO] Estrellas insuficientes en la zona de reflejo (<8); se omitirá la 3.ª región."
+                    )
+
             # Preservar el suelo de referencia limpio ANTES de cualquier sustracción de cielo
             # para no alterar su rango dinámico, no empastar sombras y retener el 100% de textura
             ref_raw_ground = ref_sky.copy() if (need_stack_ground or ground_mode == "reference") else None
@@ -345,7 +415,6 @@ class StackingWorker(QThread):
             )
 
             # Estadísticas robustas (Mediana + MAD) para Normalización Lineal Fotométrica
-            linear_fit_enabled = bool(self.config.get("linear_fit", True))
             ref_stats = compute_sky_background_stats(ref_sky_processed, sky_mask)
             ref_stats["linear_fit"] = linear_fit_enabled
             if linear_fit_enabled:
@@ -430,7 +499,8 @@ class StackingWorker(QThread):
                     p_md, p_mf, p_mb, p_mask, p_ref_gray,
                     ref_kps_pts, ref_desc, norm_type,
                     w, h, lp_method, lp_strength, ref_stats,
-                    use_ram_buffer, lens_config, p_safe_sky, ref_bg_anchor
+                    use_ram_buffer, lens_config, p_safe_sky, ref_bg_anchor,
+                    refl_ctx,
                 )
                 tasks.append(task_args)
 
@@ -474,9 +544,10 @@ class StackingWorker(QThread):
                         fit_msg = ""
                         if res.get("fit_scale") is not None and res.get("fit_offset") is not None:
                             fit_msg = f" | Fit: a={res['fit_scale'][1]:.2f}, b={res['fit_offset'][1]:+.3f}"
+                        refl_msg = f" | Reflejo: {res['refl_inliers']} inl" if res.get("refl_data") is not None else ""
                         self.status_changed.emit(
                             f"[Fase 2/4] [{res['idx']}/{total_lights}] {res['filename']} -> OK "
-                            f"({res['inliers']} inliers | Subpíxel | dx: {res['dx']:.1f}px, dy: {res['dy']:.1f}px{fit_msg})"
+                            f"({res['inliers']} inliers | Subpíxel | dx: {res['dx']:.1f}px, dy: {res['dy']:.1f}px{fit_msg}{refl_msg})"
                         )
                     else:
                         discarded_count += 1
@@ -497,12 +568,16 @@ class StackingWorker(QThread):
 
             aligned_results.sort(key=lambda r: r["idx"])
             integrated_light_paths = [ref_path]
+            integrated_refl_paths = [ref_path] if refl_frames_collection else []
             for res in aligned_results:
                 if res["success"]:
                     sky_frames_collection.append(res["sky_data"])
                     integrated_light_paths.append(lights[res["idx"] - 1])
                     if res["gnd_data"] is not None:
                         ground_frames_collection.append(res["gnd_data"])
+                    if res.get("refl_data") is not None and refl_ctx is not None:
+                        refl_frames_collection.append(res["refl_data"])
+                        integrated_refl_paths.append(lights[res["idx"] - 1])
 
             del aligned_results
             gc.collect()
@@ -527,8 +602,8 @@ class StackingWorker(QThread):
                 self.cancelled.emit()
                 return
 
-            has_ground = (sky_mask is not None and mode == "fixed_tripod")
-            sky_target_pct = 78 if has_ground else 95
+            has_ground = (mode == "fixed_tripod" and (sky_mask is not None or has_reflection))
+            sky_target_pct = 75 if has_ground else 95
 
             self.status_changed.emit(
                 f"[Fase 3/4] Apilando Cielo ({len(sky_frames_collection)} tomas) con CPU Multi-Core (Kappa={kappa:.1f}, LP={lp_method})..."
@@ -596,11 +671,46 @@ class StackingWorker(QThread):
             self.progress_changed.emit(sky_target_pct)
 
             # ============================================================
+            # OBTENCIÓN DE LA CAPA DE REFLEJO EN AGUA (3.ª REGIÓN)
+            # ============================================================
+            refl_stacked = None
+            if has_reflection and refl_mask is not None and len(refl_frames_collection) >= 2:
+                self.status_changed.emit(
+                    f"[Fase 3/4] Apilando Reflejo en Agua ({len(refl_frames_collection)} tomas, Kappa={kappa:.1f})..."
+                )
+                refl_weights = None
+                if sky_weights is not None and len(integrated_refl_paths) == len(refl_frames_collection):
+                    path_to_w = dict(zip(integrated_light_paths, sky_weights))
+                    refl_weights = np.array([path_to_w.get(p, 1.0) for p in integrated_refl_paths], dtype=np.float32)
+
+                t0_stack_refl = time.perf_counter()
+                refl_stacked = stream_stack_auto(
+                    refl_frames_collection,
+                    (h, w, c),
+                    chunk_rows=200,
+                    kappa=kappa,
+                    weights=refl_weights,
+                )
+                refl_frames_collection.clear()
+                gc.collect()
+                if self._is_cancelled:
+                    del sky_stacked, refl_stacked
+                    self.cancelled.emit()
+                    return
+                dt_stack_refl = time.perf_counter() - t0_stack_refl
+                self.status_changed.emit(f"-> Apilado de reflejo completado en {dt_stack_refl:.1f}s.")
+            elif has_reflection:
+                refl_frames_collection.clear()
+                self.status_changed.emit(
+                    "[REFLEJO] Menos de 2 tomas alineadas en agua; se conservará el agua del suelo estándar."
+                )
+
+            # ============================================================
             # OBTENCIÓN DE LA CAPA DE SUELO
             # ============================================================
             ground_layer = None
 
-            if has_ground and sky_mask is not None:
+            if has_ground and (sky_mask is not None or has_reflection):
                 if self._is_cancelled:
                     del sky_stacked
                     self.cancelled.emit()
@@ -667,26 +777,31 @@ class StackingWorker(QThread):
                 self.cancelled.emit()
                 return
 
-            if has_ground and sky_mask is not None and ground_layer is not None:
+            if has_ground and (sky_mask is not None or (refl_stacked is not None and refl_mask is not None)) and ground_layer is not None:
                 t0_comp = time.perf_counter()
                 use_ag = self.config.get("anti_ghosting", True)
                 ag_rad = self.config.get("anti_ghosting_radius", 25)
                 ag_sens = self.config.get("anti_ghosting_sensitivity", 0.5)
 
                 msg_ag = f"con Min-Horizon Anti-Ghosting (R={ag_rad}px)" if use_ag else "estándar"
-                self.status_changed.emit(f"[Fase 4/4] Componiendo imagen final de 32 bits ({msg_ag})...")
+                regions_tag = "3 regiones (Cielo + Suelo + Reflejo)" if refl_stacked is not None else "Cielo + Suelo"
+                self.status_changed.emit(f"[Fase 4/4] Componiendo {regions_tag} de 32 bits ({msg_ag})...")
                 self.progress_changed.emit(96)
 
-                final_composite = compose_sky_ground_with_anti_ghosting(
+                final_composite = compose_three_region_with_anti_ghosting(
                     sky_stacked=sky_stacked,
                     ground_layer=ground_layer,
                     sky_mask=sky_mask,
+                    refl_stacked=refl_stacked,
+                    refl_mask=refl_mask,
                     enable_anti_ghosting=use_ag,
                     boundary_radius=ag_rad,
-                    tree_sensitivity=ag_sens
+                    tree_sensitivity=ag_sens,
                 )
 
                 del ground_layer, sky_stacked
+                if refl_stacked is not None:
+                    del refl_stacked
                 dt_comp = time.perf_counter() - t0_comp
                 self.status_changed.emit(f"-> Composición completada en {dt_comp:.2f}s.")
             else:
@@ -737,6 +852,7 @@ class StackingWorker(QThread):
         finally:
             sky_frames_collection.clear()
             ground_frames_collection.clear()
+            refl_frames_collection.clear()
             gc.collect()
             if temp_dir and os.path.exists(temp_dir):
                 shutil.rmtree(temp_dir, ignore_errors=True)

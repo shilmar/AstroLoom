@@ -105,6 +105,8 @@ class StackerTab(
         self.culling_results = {}          # Diccionario filepath -> FrameQualityResult
         self.culling_worker = None         # Hilo secundario para análisis en lote
         self.computed_mask = None
+        self.reflection_mask = None
+        self._mask_edit_target = "horizon"
         self.last_stacked_output_path = None
         self.current_ref_path = None
         self.worker = None

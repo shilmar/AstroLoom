@@ -31,11 +31,13 @@ class ProjectManager:
     def reset(self) -> None:
         """Restablece el estado interno a los valores iniciales de sesión."""
         self.project_path: Optional[str] = None
+        self.loaded_reflection_mask: Optional[np.ndarray] = None
         self.data: Dict[str, Any] = {
             "version": "1.2",
             "mode": "fixed_tripod",
             "ground_mode_idx": 0,
             "mask_path": "",
+            "reflection_mask_path": "",
             "light_frames": [],
             "dark_frames": [],
             "ground_frames": [],
@@ -48,26 +50,37 @@ class ProjectManager:
             }
         }
 
-    def save(self, filepath: str, mask_array: Optional[np.ndarray] = None) -> bool:
+    @staticmethod
+    def _encode_mask_png(mask_array: np.ndarray) -> bytes:
+        m = mask_array[..., 0] if mask_array.ndim == 3 else mask_array
+        u16_mask = (np.clip(m, 0.0, 1.0) * 65535.0).round().astype(np.uint16)
+        ok, buf = cv2.imencode(".png", u16_mask)
+        if not ok:
+            raise ValueError("No se pudo codificar la máscara de 16 bits a PNG.")
+        return buf.tobytes()
+
+    def save(
+        self,
+        filepath: str,
+        mask_array: Optional[np.ndarray] = None,
+        reflection_mask_array: Optional[np.ndarray] = None,
+    ) -> bool:
         """
         Guarda la sesión en un contenedor ZIP único (.stackloom) con session.json
-        y, si se suministra mask_array, la máscara PNG de 16 bits integrada dentro.
+        y las máscaras PNG de 16 bits integradas dentro.
         """
         self.project_path = os.path.abspath(filepath)
         project_dir = os.path.dirname(self.project_path)
         os.makedirs(project_dir, exist_ok=True)
 
-        mask_png_bytes: Optional[bytes] = None
-        if mask_array is not None:
-            m = mask_array[..., 0] if mask_array.ndim == 3 else mask_array
-            u16_mask = (np.clip(m, 0.0, 1.0) * 65535.0).round().astype(np.uint16)
-            ok, buf = cv2.imencode(".png", u16_mask)
-            if not ok:
-                raise ValueError("No se pudo codificar la máscara de 16 bits a PNG.")
-            mask_png_bytes = buf.tobytes()
-            self.data["mask_path"] = "mask.png"
-        else:
-            self.data["mask_path"] = ""
+        mask_png_bytes = self._encode_mask_png(mask_array) if mask_array is not None else None
+        self.data["mask_path"] = "mask.png" if mask_png_bytes is not None else ""
+
+        refl_png_bytes = (
+            self._encode_mask_png(reflection_mask_array)
+            if reflection_mask_array is not None else None
+        )
+        self.data["reflection_mask_path"] = "reflection_mask.png" if refl_png_bytes is not None else ""
 
         fd, tmp_path = tempfile.mkstemp(dir=project_dir, prefix=".stackloom_", suffix=".tmp")
         os.close(fd)
@@ -80,6 +93,8 @@ class ProjectManager:
                 )
                 if mask_png_bytes is not None:
                     zf.writestr("mask.png", mask_png_bytes, compress_type=zipfile.ZIP_STORED)
+                if refl_png_bytes is not None:
+                    zf.writestr("reflection_mask.png", refl_png_bytes, compress_type=zipfile.ZIP_STORED)
             os.replace(tmp_path, self.project_path)
         except Exception:
             if os.path.exists(tmp_path):
@@ -102,6 +117,7 @@ class ProjectManager:
         project_dir = os.path.dirname(self.project_path)
 
         mask_data = None
+        self.loaded_reflection_mask = None
         if zipfile.is_zipfile(self.project_path):
             with zipfile.ZipFile(self.project_path, "r") as zf:
                 names = set(zf.namelist())
@@ -112,6 +128,10 @@ class ProjectManager:
                 if raw_mask_path and raw_mask_path in names:
                     arr = np.frombuffer(zf.read(raw_mask_path), dtype=np.uint8)
                     mask_data = _decode_mask_array(cv2.imdecode(arr, cv2.IMREAD_UNCHANGED))
+                raw_refl_path = self.data.get("reflection_mask_path", "")
+                if raw_refl_path and raw_refl_path in names:
+                    arr_r = np.frombuffer(zf.read(raw_refl_path), dtype=np.uint8)
+                    self.loaded_reflection_mask = _decode_mask_array(cv2.imdecode(arr_r, cv2.IMREAD_UNCHANGED))
             return self.data, mask_data
 
         with open(self.project_path, 'r', encoding='utf-8') as f:

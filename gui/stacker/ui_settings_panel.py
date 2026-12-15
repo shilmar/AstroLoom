@@ -366,6 +366,86 @@ class StackerSettingsUiMixin:
         row_mask_toggles.addWidget(self.chk_show_strokes)
         mask_layout.addLayout(row_mask_toggles)
 
+        # Sub-bloque 3.ª región: Reflejos de estrellas en agua (solo Trípode Fijo)
+        self.box_reflection_controls = QWidget()
+        refl_vbox = QVBoxLayout(self.box_reflection_controls)
+        refl_vbox.setContentsMargins(0, 2, 0, 2)
+        refl_vbox.setSpacing(4)
+
+        self.chk_enable_reflection = QCheckBox("Alinear reflejos en agua (3.ª región)")
+        self.chk_enable_reflection.setChecked(False)
+        self.chk_enable_reflection.setToolTip(
+            "Alinea y apila por separado los reflejos de estrellas sobre lagos/mar usando homografía + TPS local,\n"
+            "evitando que el agua salga movida y protegiendo rocas u orillas estáticas."
+        )
+        self.chk_enable_reflection.toggled.connect(self._on_reflection_toggled)
+        refl_vbox.addWidget(self.chk_enable_reflection)
+
+        self.box_reflection_target = QWidget()
+        refl_t_layout = QVBoxLayout(self.box_reflection_target)
+        refl_t_layout.setContentsMargins(0, 0, 0, 0)
+        refl_t_layout.setSpacing(4)
+
+        row_target_seg = QHBoxLayout()
+        row_target_seg.setContentsMargins(0, 0, 0, 0)
+        row_target_seg.setSpacing(0)
+
+        self.bg_mask_edit_target = QButtonGroup(self)
+        self.bg_mask_edit_target.setExclusive(True)
+
+        self.rb_target_horizon = QPushButton("Editar Horizonte")
+        self.rb_target_horizon.setCheckable(True)
+        self.rb_target_horizon.setChecked(True)
+        self.rb_target_horizon.setFixedHeight(24)
+        self.rb_target_horizon.setCursor(Qt.PointingHandCursor)
+        self.rb_target_horizon.setStyleSheet(f"""
+            QPushButton {{
+                background-color: {BG_PANEL}; color: {TEXT_SECONDARY};
+                border: 1px solid {BORDER_BASE}; border-right: none;
+                border-top-left-radius: 4px; border-bottom-left-radius: 4px;
+                font-size: 11px; font-weight: 600; padding: 2px 8px;
+            }}
+            QPushButton:hover {{ background-color: {BG_CARD_ALT}; color: {TEXT_PRIMARY}; }}
+            QPushButton:checked {{
+                background-color: {BG_CARD}; color: {TEXT_PRIMARY}; border: 1px solid {ACCENT_COBALT};
+            }}
+        """)
+
+        self.rb_target_reflection = QPushButton("Editar Reflejo Agua (Cian)")
+        self.rb_target_reflection.setCheckable(True)
+        self.rb_target_reflection.setFixedHeight(24)
+        self.rb_target_reflection.setCursor(Qt.PointingHandCursor)
+        self.rb_target_reflection.setStyleSheet(f"""
+            QPushButton {{
+                background-color: {BG_PANEL}; color: {TEXT_SECONDARY};
+                border: 1px solid {BORDER_BASE};
+                border-top-right-radius: 4px; border-bottom-right-radius: 4px;
+                font-size: 11px; font-weight: 600; padding: 2px 8px;
+            }}
+            QPushButton:hover {{ background-color: {BG_CARD_ALT}; color: {TEXT_PRIMARY}; }}
+            QPushButton:checked {{
+                background-color: #123642; color: #67E8F9; border: 1px solid #22D3EE;
+            }}
+        """)
+
+        self.bg_mask_edit_target.addButton(self.rb_target_horizon)
+        self.bg_mask_edit_target.addButton(self.rb_target_reflection)
+        self.rb_target_horizon.toggled.connect(self._on_mask_edit_target_changed)
+
+        row_target_seg.addWidget(self.rb_target_horizon, 1)
+        row_target_seg.addWidget(self.rb_target_reflection, 1)
+        refl_t_layout.addLayout(row_target_seg)
+
+        self.lbl_refl_hint = QLabel("En modo Reflejo: Cian = Agua con estrellas | Magenta = Orilla / Rocas (excluir).")
+        self.lbl_refl_hint.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px;")
+        self.lbl_refl_hint.setWordWrap(True)
+        self.lbl_refl_hint.setVisible(False)
+        refl_t_layout.addWidget(self.lbl_refl_hint)
+
+        self.box_reflection_target.setVisible(False)
+        refl_vbox.addWidget(self.box_reflection_target)
+        mask_layout.addWidget(self.box_reflection_controls)
+
         row_brush_seg = QHBoxLayout()
         row_brush_seg.setContentsMargins(0, 0, 0, 0)
         row_brush_seg.setSpacing(0)

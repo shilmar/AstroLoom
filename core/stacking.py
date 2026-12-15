@@ -756,6 +756,262 @@ def refine_star_centroids(gray_img: np.ndarray, keypoints: list) -> np.ndarray:
     return refined_pts
 
 
+def detect_reflection_stars(
+    image_rgb: np.ndarray,
+    refl_mask: np.ndarray,
+    max_stars: int = 800,
+    sigma_k: float = 4.2,
+) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Detecta estrellas reflejadas en agua (tenues, suaves y levemente elongadas) mediante
+    filtrado gaussiano, resta de fondo local, umbral MAD con piso mínimo y centroides subpíxel.
+    """
+    if refl_mask is None:
+        return np.empty((0, 2), dtype=np.float32), np.empty((0,), dtype=np.float32)
+
+    gray = cv2.cvtColor(image_rgb, cv2.COLOR_RGB2GRAY) if image_rgb.ndim == 3 else image_rgb.astype(np.float32, copy=False)
+    h, w = gray.shape[:2]
+    m_f = np.squeeze(refl_mask).astype(np.float32, copy=False)
+    if m_f.shape[:2] != (h, w):
+        m_f = cv2.resize(m_f, (w, h), interpolation=cv2.INTER_NEAREST)
+
+    mask_u8 = ((m_f > 0.5) * 255).astype(np.uint8)
+    mask_clean = cv2.erode(mask_u8, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (11, 11)))
+    if np.count_nonzero(mask_clean) < 100:
+        mask_clean = mask_u8
+
+    smooth = cv2.GaussianBlur(gray, (0, 0), sigmaX=1.1, sigmaY=1.3)
+    bg = cv2.GaussianBlur(smooth, (0, 0), sigmaX=14.0, sigmaY=16.0)
+    resid = smooth - bg
+
+    valid_vals = resid[mask_clean > 0]
+    if valid_vals.size < 50:
+        return np.empty((0, 2), dtype=np.float32), np.empty((0,), dtype=np.float32)
+
+    med = float(np.median(valid_vals))
+    mad = float(np.median(np.abs(valid_vals - med)))
+    sigma_noise = max(1.4826 * mad, 1e-5)
+    thresh = med + max(float(sigma_k) * sigma_noise, 0.004)
+
+    dil = cv2.dilate(resid, np.ones((9, 11), dtype=np.uint8))
+    peaks = (resid == dil) & (resid > thresh) & (mask_clean > 0)
+    ys, xs = np.where(peaks)
+    if ys.size == 0:
+        return np.empty((0, 2), dtype=np.float32), np.empty((0,), dtype=np.float32)
+
+    fluxes = resid[ys, xs]
+    order = np.argsort(-fluxes)[:max_stars]
+    ys, xs, fluxes = ys[order], xs[order], fluxes[order]
+
+    pts = []
+    kept_flux = []
+    for x, y, fl in zip(xs, ys, fluxes):
+        if x < 3 or x >= w - 3 or y < 3 or y >= h - 3:
+            continue
+        patch = np.maximum(0.0, resid[y - 2:y + 3, x - 2:x + 3] - med)
+        s = float(np.sum(patch))
+        if s <= 1e-6:
+            pts.append((float(x), float(y)))
+        else:
+            py_idx, px_idx = np.mgrid[y - 2:y + 3, x - 2:x + 3]
+            pts.append((float(np.sum(px_idx * patch) / s), float(np.sum(py_idx * patch) / s)))
+        kept_flux.append(float(fl))
+
+    if not pts:
+        return np.empty((0, 2), dtype=np.float32), np.empty((0,), dtype=np.float32)
+    return np.array(pts, dtype=np.float32), np.array(kept_flux, dtype=np.float32)
+
+
+def estimate_mirror_homography_prior(
+    H_sky: Optional[np.ndarray],
+    refl_mask: Optional[np.ndarray],
+    sky_mask: Optional[np.ndarray] = None,
+) -> Optional[np.ndarray]:
+    """Estima el prior especular M * H_sky * M respecto al plano medio del agua."""
+    if H_sky is None or refl_mask is None:
+        return None
+    ys_r, _ = np.where(refl_mask > 0.5)
+    if ys_r.size < 20:
+        return None
+    y_refl_top = float(np.percentile(ys_r, 2))
+    if sky_mask is not None:
+        ys_s, _ = np.where(sky_mask > 0.5)
+        if ys_s.size >= 20:
+            y_sky_bot = float(np.percentile(ys_s, 98))
+            y_water = 0.5 * (y_sky_bot + y_refl_top)
+        else:
+            y_water = y_refl_top
+    else:
+        y_water = y_refl_top
+    M = np.array([
+        [1.0, 0.0, 0.0],
+        [0.0, -1.0, 2.0 * y_water],
+        [0.0, 0.0, 1.0],
+    ], dtype=np.float64)
+    H_prior = M @ np.asarray(H_sky, dtype=np.float64) @ M
+    if not np.all(np.isfinite(H_prior)) or abs(H_prior[2, 2]) < 1e-6:
+        return None
+    return (H_prior / H_prior[2, 2]).astype(np.float32)
+
+
+def _is_sane_homography(H: Optional[np.ndarray]) -> bool:
+    """Valida que una homografía no tenga escala anómala ni colapso proyectivo."""
+    if H is None or not np.all(np.isfinite(H)) or abs(H[2, 2]) < 1e-6:
+        return False
+    Hn = H / H[2, 2]
+    det = float(np.linalg.det(Hn[:2, :2]))
+    if not (0.82 <= det <= 1.22):
+        return False
+    return abs(Hn[2, 0]) <= 8e-4 and abs(Hn[2, 1]) <= 8e-4
+
+
+def _match_reflection_stars(
+    ref_pts: np.ndarray,
+    curr_pts: np.ndarray,
+    H_sky: Optional[np.ndarray],
+    refl_mask: np.ndarray,
+    sky_mask: Optional[np.ndarray] = None,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Empareja estrellas reflejadas usando el prior especular de H_sky y asterismos Rust como respaldo."""
+    if len(ref_pts) < 6 or len(curr_pts) < 6:
+        return np.empty((0, 2), dtype=np.float32), np.empty((0, 2), dtype=np.float32)
+
+    H_prior = estimate_mirror_homography_prior(H_sky, refl_mask, sky_mask=sky_mask)
+    if H_prior is not None:
+        try:
+            H_inv = np.linalg.inv(H_prior.astype(np.float64))
+            pred_curr = cv2.perspectiveTransform(ref_pts.reshape(-1, 1, 2), H_inv).reshape(-1, 2)
+            dmat = np.hypot(
+                pred_curr[:, 0:1] - curr_pts[None, :, 0],
+                pred_curr[:, 1:2] - curr_pts[None, :, 1],
+            )
+            best_c = np.argmin(dmat, axis=1)
+            best_r = np.argmin(dmat, axis=0)
+            pairs_src, pairs_dst = [], []
+            for r_i, c_j in enumerate(best_c):
+                if best_r[c_j] == r_i and dmat[r_i, c_j] < 45.0:
+                    pairs_dst.append(ref_pts[r_i])
+                    pairs_src.append(curr_pts[c_j])
+            if len(pairs_src) >= 10:
+                return np.array(pairs_src, dtype=np.float32), np.array(pairs_dst, dtype=np.float32)
+        except Exception:
+            pass
+
+    from core.panorama import build_star_asterisms, match_star_asterisms
+    r_sub = np.ascontiguousarray(ref_pts[:200], dtype=np.float32)
+    c_sub = np.ascontiguousarray(curr_pts[:200], dtype=np.float32)
+    r_feats, r_quads = build_star_asterisms(r_sub, k_neighbors=6)
+    c_feats, c_quads = build_star_asterisms(c_sub, k_neighbors=6)
+    if len(r_feats) == 0 or len(c_feats) == 0:
+        return np.empty((0, 2), dtype=np.float32), np.empty((0, 2), dtype=np.float32)
+
+    dst_pts, src_pts, _ = match_star_asterisms(
+        r_feats, r_quads, r_sub,
+        c_feats, c_quads, c_sub,
+        tolerance=0.035,
+        min_votes=2,
+    )
+    return src_pts, dst_pts
+
+
+def _align_reflection_region(
+    frame_rgb: np.ndarray,
+    refl_mask: np.ndarray,
+    safe_refl: Optional[np.ndarray],
+    ref_refl_pts: np.ndarray,
+    H_sky: Optional[np.ndarray],
+    refl_stats: Optional[dict],
+    w: int,
+    h: int,
+    sky_mask: Optional[np.ndarray] = None,
+) -> tuple[Optional[np.ndarray], int]:
+    """Alinea la región de reflejo en agua de un fotograma con RANSAC + TPS local acotado."""
+    if ref_refl_pts is None or len(ref_refl_pts) < 8:
+        return None, 0
+
+    curr_pts, _ = detect_reflection_stars(frame_rgb, refl_mask)
+    if len(curr_pts) < 8:
+        return None, 0
+
+    src_pts, dst_pts = _match_reflection_stars(ref_refl_pts, curr_pts, H_sky, refl_mask, sky_mask=sky_mask)
+    if len(src_pts) < 8:
+        return None, 0
+
+    H_refl, inliers = cv2.findHomography(
+        src_pts.reshape(-1, 1, 2),
+        dst_pts.reshape(-1, 1, 2),
+        method=cv2.RANSAC,
+        ransacReprojThreshold=3.5,
+        maxIters=5000,
+        confidence=0.995,
+    )
+    n_inl = int(np.sum(inliers)) if inliers is not None else 0
+    if not _is_sane_homography(H_refl) or n_inl < 10:
+        return None, 0
+
+    work = frame_rgb.copy()
+    if refl_stats is not None and refl_stats.get("linear_fit", True) and "mad" in refl_stats:
+        work, _ = apply_linear_fit_normalization(work, refl_stats, sky_mask=refl_mask, in_place=True)
+
+    tps_maps = None
+    if inliers is not None and n_inl >= 18:
+        inl_mask = inliers.ravel() > 0
+        tps_maps = compute_tps_remap_grid(
+            src_pts[inl_mask],
+            dst_pts[inl_mask],
+            H_refl,
+            w, h,
+            grid_size=24,
+            min_inliers=18,
+        )
+
+    if safe_refl is not None and np.any(safe_refl == 0):
+        sub_f = work[::8, ::8]
+        sub_r = safe_refl[::8, ::8] > 0
+        refl_fill = (
+            np.median(sub_f[sub_r], axis=0).astype(np.float32)
+            if np.any(sub_r)
+            else np.median(sub_f, axis=(0, 1)).astype(np.float32)
+        )
+        work[safe_refl == 0] = refl_fill
+
+    if tps_maps is not None:
+        warped = cv2.remap(
+            work, tps_maps[0], tps_maps[1],
+            interpolation=cv2.INTER_LANCZOS4,
+            borderMode=cv2.BORDER_CONSTANT,
+            borderValue=-1.0,
+        )
+    else:
+        warped = cv2.warpPerspective(
+            work, H_refl, (w, h),
+            flags=cv2.INTER_CUBIC,
+            borderMode=cv2.BORDER_CONSTANT,
+            borderValue=-1.0,
+        )
+    del work
+
+    if safe_refl is not None:
+        if tps_maps is not None:
+            warped_mask = cv2.remap(
+                safe_refl, tps_maps[0], tps_maps[1],
+                interpolation=cv2.INTER_NEAREST,
+                borderMode=cv2.BORDER_CONSTANT,
+                borderValue=0,
+            )
+        else:
+            warped_mask = cv2.warpPerspective(
+                safe_refl, H_refl, (w, h),
+                flags=cv2.INTER_NEAREST,
+                borderMode=cv2.BORDER_CONSTANT,
+                borderValue=0,
+            )
+        warped[warped_mask == 0] = -1.0
+        del warped_mask
+
+    return np.ascontiguousarray(warped, dtype=np.float32), n_inl
+
+
 def save_frame_float32(filepath: str, img_float32: np.ndarray):
     raw_data = np.ascontiguousarray(img_float32, dtype=np.float32)
     with open(filepath, "wb") as f:
@@ -784,13 +1040,21 @@ class StorageModeDecision(tuple):
         return self[0]
 
 
-def evaluate_storage_mode(strategy: str, num_frames: int, h: int, w: int, c: int, has_ground: bool) -> StorageModeDecision:
+def evaluate_storage_mode(
+    strategy: str,
+    num_frames: int,
+    h: int,
+    w: int,
+    c: int,
+    has_ground: bool,
+    has_reflection: bool = False,
+) -> StorageModeDecision:
     """
     Determina de forma dinámica y segura si usar memoria RAM (True) o Caché en Disco .bin (False).
-    Calcula la huella de memoria en base a las dimensiones, número de fotogramas y modo de suelo.
+    Calcula la huella de memoria en base a las dimensiones, número de fotogramas y regiones activas.
     """
     bytes_per_frame = h * w * c * 4  # float32 = 4 bytes por elemento
-    multiplier = 2 if has_ground else 1
+    multiplier = 1 + int(bool(has_ground)) + int(bool(has_reflection))
     estimated_total_bytes = num_frames * bytes_per_frame * multiplier
     est_gb = estimated_total_bytes / (1024 ** 3)
 
@@ -1018,6 +1282,7 @@ def align_single_light_task(args: tuple) -> dict:
     lens_config = args[19] if len(args) > 19 else None
     p_safe_sky = args[20] if len(args) > 20 else None
     ref_bg_anchor = args[21] if len(args) > 21 else None
+    refl_ctx = args[22] if len(args) > 22 else None
 
     filename = os.path.basename(path)
     res = {
@@ -1027,7 +1292,9 @@ def align_single_light_task(args: tuple) -> dict:
         "error": None,
         "sky_data": None,
         "gnd_data": None,
+        "refl_data": None,
         "inliers": 0,
+        "refl_inliers": 0,
         "dx": 0.0,
         "dy": 0.0,
         "fit_scale": None,
@@ -1116,6 +1383,42 @@ def align_single_light_task(args: tuple) -> dict:
                 p_gnd = os.path.join(temp_dir, f"gnd_{idx-1:04d}.bin")
                 save_frame_float32(p_gnd, calibrated_frame)
                 res["gnd_data"] = p_gnd
+
+        # 1b. Segundo pase opcional para reflejo de estrellas en agua (antes de que LP mutile el frame)
+        if refl_ctx is not None and mode == "fixed_tripod":
+            p_refl_mask = refl_ctx.get("p_refl_mask")
+            p_safe_refl = refl_ctx.get("p_safe_refl")
+            ref_refl_pts = refl_ctx.get("ref_refl_pts")
+            refl_stats = refl_ctx.get("refl_stats")
+            refl_mask_arr = (
+                np.memmap(p_refl_mask, dtype=np.float32, mode='r', shape=(h, w))
+                if (p_refl_mask and os.path.exists(p_refl_mask)) else None
+            )
+            safe_refl_arr = (
+                np.fromfile(p_safe_refl, dtype=np.uint8).reshape((h, w))
+                if (p_safe_refl and os.path.exists(p_safe_refl)) else None
+            )
+            if refl_mask_arr is not None:
+                warped_refl, r_inl = _align_reflection_region(
+                    calibrated_frame,
+                    refl_mask_arr,
+                    safe_refl_arr,
+                    ref_refl_pts,
+                    H_matrix,
+                    refl_stats,
+                    w, h,
+                    sky_mask=sky_mask,
+                )
+                if warped_refl is not None:
+                    res["refl_inliers"] = r_inl
+                    if use_ram_buffer:
+                        res["refl_data"] = warped_refl
+                    else:
+                        p_refl = os.path.join(temp_dir, f"refl_{idx-1:04d}.bin")
+                        save_frame_float32(p_refl, warped_refl)
+                        res["refl_data"] = p_refl
+                    del warped_refl
+            del refl_mask_arr, safe_refl_arr
 
         # 2. Preprocesar contaminación lumínica en el fotograma para el CIELO
         calibrated_processed = preprocess_subframe_lp(
@@ -1544,3 +1847,54 @@ def compose_sky_ground_with_anti_ghosting(
     mask_3d = np.clip(w_smooth, 0.0, 1.0)[..., np.newaxis]
     composite = (sky_stacked * mask_3d) + (ground_layer * (1.0 - mask_3d))
     return composite
+
+
+def compose_three_region_with_anti_ghosting(
+    sky_stacked: np.ndarray,
+    ground_layer: np.ndarray,
+    sky_mask: Optional[np.ndarray],
+    refl_stacked: Optional[np.ndarray] = None,
+    refl_mask: Optional[np.ndarray] = None,
+    enable_anti_ghosting: bool = True,
+    boundary_radius: int = 25,
+    tree_sensitivity: float = 0.5,
+) -> np.ndarray:
+    """
+    Composición de hasta 3 regiones (cielo, suelo estático y reflejo en agua) reutilizando
+    `compose_sky_ground_with_anti_ghosting` para proteger siluetas y rocas emergentes.
+    """
+    if sky_mask is not None:
+        base_comp = compose_sky_ground_with_anti_ghosting(
+            sky_stacked=sky_stacked,
+            ground_layer=ground_layer,
+            sky_mask=sky_mask,
+            enable_anti_ghosting=enable_anti_ghosting,
+            boundary_radius=boundary_radius,
+            tree_sensitivity=tree_sensitivity,
+        )
+    else:
+        base_comp = sky_stacked
+
+    if refl_stacked is None or refl_mask is None:
+        return base_comp
+
+    h, w = base_comp.shape[:2]
+    rm = np.squeeze(refl_mask).astype(np.float32, copy=False)
+    if rm.shape[:2] != (h, w):
+        rm = cv2.resize(rm, (w, h), interpolation=cv2.INTER_LINEAR)
+    rm = np.clip(rm, 0.0, 1.0)
+
+    if sky_mask is not None:
+        sm = np.squeeze(sky_mask).astype(np.float32, copy=False)
+        if sm.shape[:2] != (h, w):
+            sm = cv2.resize(sm, (w, h), interpolation=cv2.INTER_LINEAR)
+        rm = np.minimum(rm, 1.0 - np.clip(sm, 0.0, 1.0))
+
+    if float(np.max(rm)) <= 0.01:
+        return base_comp
+
+    # Recortar levemente hacia el interior antes del feather para que smooth_rm sea 0.0
+    # donde `refl_stacked` tuvo `cnt_val == 0`, evitando halos oscuros en el perímetro.
+    rm_inner = cv2.erode(np.clip((rm - 0.15) / 0.85, 0.0, 1.0), np.ones((3, 3), dtype=np.uint8))
+    smooth_rm = cv2.GaussianBlur(rm_inner, (9, 9), sigmaX=1.8)[..., np.newaxis]
+    return (refl_stacked * smooth_rm) + (base_comp * (1.0 - smooth_rm))

@@ -115,6 +115,14 @@ class StackerExecutionMixin:
             "darks": self.darks_list,
             "flats": self.flats_list,
             "mask": self.computed_mask,
+            "reflection_mask": (
+                self.reflection_mask
+                if (hasattr(self, "chk_enable_reflection") and self.chk_enable_reflection.isChecked())
+                else None
+            ),
+            "enable_reflection": bool(
+                hasattr(self, "chk_enable_reflection") and self.chk_enable_reflection.isChecked()
+            ),
             "bias": self.bias_list,
             "mode": "fixed_tripod" if self.combo_mode.currentIndex() == 0 else "star_tracker",
             "ground_mode": selected_ground_mode,

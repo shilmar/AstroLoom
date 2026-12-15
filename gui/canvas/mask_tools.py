@@ -58,8 +58,12 @@ class CanvasMaskToolsMixin:
             self.update_brush_cursor()
 
     def set_brush_mode(self, mode: int) -> None:
-        """Establece la clase del pincel: 2 para Cielo (Verde), 1 para Suelo (Rojo)."""
+        """Establece la clase del pincel: 2 para Cielo/Agua, 1 para Suelo/Excluir."""
         self.brush_mode = 2 if mode == 2 else 1
+
+    def set_scribble_palette(self, palette: str) -> None:
+        """Selecciona la paleta cromática de trazos: 'horizon' (Verde/Rojo) o 'reflection' (Cian/Magenta)."""
+        self.scribble_palette = "reflection" if palette == "reflection" else "horizon"
 
     def set_layer_brush_enabled(self, enabled: bool) -> None:
         """Activa o desactiva el pincel interactivo de máscaras de capa."""
@@ -450,7 +454,11 @@ class CanvasMaskToolsMixin:
         painter = QPainter(self.scribble_pixmap)
         painter.setRenderHint(QPainter.Antialiasing)
 
-        color = QColor(40, 240, 60, 70) if self.brush_mode == 2 else QColor(240, 40, 40, 70)
+        if getattr(self, "scribble_palette", "horizon") == "reflection":
+            # Cian (G > R -> clase 2: Agua) y Magenta (R > G -> clase 1: Orilla/Excluir)
+            color = QColor(25, 215, 245, 85) if self.brush_mode == 2 else QColor(235, 45, 200, 85)
+        else:
+            color = QColor(40, 240, 60, 70) if self.brush_mode == 2 else QColor(240, 40, 40, 70)
         painter.setPen(QPen(color, native_d, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
 
         if sp1 == sp2:
@@ -782,7 +790,8 @@ class CanvasMaskToolsMixin:
         self,
         mask_float: Optional[Union[np.ndarray, TiledMask256]],
         mode: str = "bicolor",
-        dirty_rect: Optional[Tuple[int, int, int, int]] = None
+        dirty_rect: Optional[Tuple[int, int, int, int]] = None,
+        secondary_mask: Optional[np.ndarray] = None,
     ) -> None:
         """
         Genera el overlay semitransparente coloreado para la máscara calculada.
@@ -955,6 +964,11 @@ class CanvasMaskToolsMixin:
             self._mask_overlay_buf[..., 1] = 40
             self._mask_overlay_buf[..., 2] = 40
             self._mask_overlay_buf[..., 3] = (mask_f * 135).astype(np.uint8)
+        elif mode == "cyan":
+            self._mask_overlay_buf[..., 0] = 25
+            self._mask_overlay_buf[..., 1] = 205
+            self._mask_overlay_buf[..., 2] = 235
+            self._mask_overlay_buf[..., 3] = (mask_f * 145).astype(np.uint8)
         elif mode == "bw":
             val_u8 = (np.clip(mask_f, 0.0, 1.0) * 255.0).astype(np.uint8)
             self._mask_overlay_buf[..., 0] = val_u8
@@ -966,6 +980,27 @@ class CanvasMaskToolsMixin:
             self._mask_overlay_buf[..., 1] = (mask_f * 220).astype(np.uint8)
             self._mask_overlay_buf[..., 2] = 30
             self._mask_overlay_buf[..., 3] = 50
+            if secondary_mask is not None:
+                sec = secondary_mask[..., 0] if secondary_mask.ndim == 3 else secondary_mask
+                sec_f = np.clip(sec.astype(np.float32, copy=False), 0.0, 1.0)
+                if sec_f.shape != (h, w):
+                    sec_f = cv2.resize(sec_f, (w, h), interpolation=cv2.INTER_LINEAR)
+                cyan_hit = sec_f > 0.05
+                if np.any(cyan_hit):
+                    cw = sec_f[cyan_hit]
+                    self._mask_overlay_buf[cyan_hit, 0] = (
+                        (1.0 - cw) * self._mask_overlay_buf[cyan_hit, 0] + cw * 25.0
+                    ).astype(np.uint8)
+                    self._mask_overlay_buf[cyan_hit, 1] = (
+                        (1.0 - cw) * self._mask_overlay_buf[cyan_hit, 1] + cw * 205.0
+                    ).astype(np.uint8)
+                    self._mask_overlay_buf[cyan_hit, 2] = (
+                        (1.0 - cw) * self._mask_overlay_buf[cyan_hit, 2] + cw * 235.0
+                    ).astype(np.uint8)
+                    self._mask_overlay_buf[cyan_hit, 3] = np.maximum(
+                        self._mask_overlay_buf[cyan_hit, 3],
+                        (cw * 140.0).astype(np.uint8),
+                    )
 
         # Renovar cabecera QImage (zero-copy) para invalidar caché de textura en QOpenGLWidget
         self._mask_overlay_qimage = QImage(

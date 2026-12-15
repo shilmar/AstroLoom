@@ -43,7 +43,7 @@ Su arquitectura híbrida combina una interfaz reactiva en **Python (`PySide6`)**
 
 | Módulo | Capacidades principales |
 | :--- | :--- |
-| **Apilador** | Apilado dual cielo/suelo con alineación estelar subpíxel, corrección elástica TPS para gran angular, máscara de horizonte por IA y rechazo Kappa-Sigma con relleno reflectivo. |
+| **Apilador** | Apilado dual cielo/suelo y 3.ª región opcional para reflejos en agua con alineación estelar subpíxel, corrección elástica TPS, máscara de horizonte por IA y rechazo Kappa-Sigma con relleno reflectivo. |
 | **Revelador** | Edición no destructiva de 32 bits: Estirado Hiperbólico (GHS), capas y máscaras algorítmicas, supresión de contaminación lumínica (RBF 2D / elíptica), balance fotométrico Gaia (PCC), paletas Dual-Band OSC y presets adaptativos. |
 | **Eclipses HDR** | Fusión HDR de series de bracketing solar y lunar con transición gradual anti-anillos, filtros coronales (Steerable G2, Larson-Sekanina, SWAP, WOW Bilateral, NAFE, NRGF, MGN) y exportación PSD multicapa de 16 bits. |
 | **Eclipses Collage** | Composición cronológica automatizada de fases sobre paisajes con trayectorias geométricas (diagonal, arco, romboide), espaciado regular y fusión transparente. |
@@ -56,6 +56,7 @@ Su arquitectura híbrida combina una interfaz reactiva en **Python (`PySide6`)**
 
 ## Novedades de la versión v0.22.1
 
+- **Alineación de reflejos en agua (3.ª región en el Apilador)**: Soporte opcional en `Trípode Fijo` para registrar y apilar reflejos estelares en lagos/mar mediante prior especular, asterismos en Rust y deformación TPS local, con máscara independiente cian/magenta integrada en `.stackloom`.
 - **Star Tracker y máscara dinámica en Lluvias de Meteoros**: Selector de montura (`Trípode Fijo` / `Star Tracker`) que omite la compensación de rotación terrestre cuando la cámara realiza seguimiento, junto con cálculo dinámico de máscara IA de horizonte (`Fija`, `Cada 4 frames` o `Cada frame`) y caché automática entre escaneos.
 - **Sesiones `.meteorloom` y `.stackloom` autocontenidas**: Guarda y restaura en un único archivo contenedor ZIP (sin máscaras ni `_masks.zip` sueltos) la serie de tomas, referencia, parámetros, detecciones, homografías y máscaras integradas, manteniendo compatibilidad de lectura con sesiones previas.
 

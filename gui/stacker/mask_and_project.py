@@ -43,6 +43,151 @@ from gui.widgets.precision_slider import PrecisionSliderRow
 class StackerMaskProjectMixin:
     """Segmentación de horizonte, edición de máscara y sesiones .stackloom."""
 
+    def _is_editing_reflection(self) -> bool:
+        return (
+            hasattr(self, "chk_enable_reflection")
+            and self.chk_enable_reflection.isChecked()
+            and getattr(self, "_mask_edit_target", "horizon") == "reflection"
+        )
+
+    def _sanitize_reflection_mask(self, mask: Optional[np.ndarray]) -> Optional[np.ndarray]:
+        if mask is None:
+            return None
+        rm = np.clip(mask.astype(np.float32, copy=False), 0.0, 1.0)
+        if self.computed_mask is not None:
+            sm = self.computed_mask
+            if sm.shape[:2] != rm.shape[:2]:
+                sm = cv2.resize(sm.astype(np.float32, copy=False), (rm.shape[1], rm.shape[0]), interpolation=cv2.INTER_LINEAR)
+            rm = np.minimum(rm, 1.0 - np.clip(sm, 0.0, 1.0))
+        return rm
+
+    def _refresh_mask_overlay(self) -> None:
+        if self._is_editing_reflection():
+            self.canvas.set_refined_mask(self.reflection_mask, mode="cyan")
+        else:
+            sec = (
+                self.reflection_mask
+                if (hasattr(self, "chk_enable_reflection") and self.chk_enable_reflection.isChecked())
+                else None
+            )
+            self.canvas.set_refined_mask(self.computed_mask, mode="bicolor", secondary_mask=sec)
+
+    def _on_reflection_toggled(self, checked: bool) -> None:
+        if hasattr(self, "box_reflection_target"):
+            self.box_reflection_target.setVisible(checked)
+        if not checked and hasattr(self, "rb_target_horizon"):
+            self.rb_target_horizon.setChecked(True)
+        self._on_mask_edit_target_changed()
+
+    def _apply_brush_target_styles(self, is_refl: bool) -> None:
+        """Actualiza textos, tooltips y colores de los botones de pincel y máscara según la región activa."""
+        from gui.theme import ACCENT_RED, BG_CARD_ALT, BG_PANEL, BORDER_BASE, ON_PRIMARY, STATUS_ERROR, STATUS_SUCCESS, TEXT_PRIMARY, TEXT_SECONDARY
+
+        if is_refl:
+            fg_txt, bg_txt = "Agua (Cian)", "Excluir / Orilla (Magenta)"
+            fg_chk = "background-color: #123642; color: #67E8F9; border: 1px solid #22D3EE;"
+            bg_chk = "background-color: #3B1432; color: #F472B6; border: 1px solid #EC4899;"
+            tb_fg_txt, tb_bg_txt = "● Agua", "● Orilla"
+            tb_fg_qss = (
+                f"QPushButton {{ background-color: #102a33; color: #67E8F9; border: 1px solid #22D3EE; border-radius: 4px; padding: 3px 8px; font-weight: bold; }}"
+                f"QPushButton:checked {{ background-color: #0891B2; color: {ON_PRIMARY}; border-color: #67E8F9; }}"
+            )
+            tb_bg_qss = (
+                f"QPushButton {{ background-color: #33102b; color: #F472B6; border: 1px solid #EC4899; border-radius: 4px; padding: 3px 8px; font-weight: bold; }}"
+                f"QPushButton:checked {{ background-color: #DB2777; color: {ON_PRIMARY}; border-color: #F472B6; }}"
+            )
+            tb_fg_tip = "Pinta semillas de AGUA reflejada (trazo cian)"
+            tb_bg_tip = "Pinta zonas a EXCLUIR del reflejo: orilla/rocas (trazo magenta)"
+        else:
+            fg_txt, bg_txt = "Cielo (Verde)", "Suelo (Rojo)"
+            fg_chk = f"background-color: #1B3B28; color: {STATUS_SUCCESS}; border: 1px solid #4CAF50;"
+            bg_chk = "background-color: #3D1E22; color: #ef9a9a; border: 1px solid #E57373;"
+            tb_fg_txt, tb_bg_txt = "● Cielo", "● Suelo"
+            tb_fg_qss = (
+                f"QPushButton {{ background-color: #1a2e22; color: {STATUS_SUCCESS}; border: 1px solid #2e7d32; border-radius: 4px; padding: 3px 8px; font-weight: bold; }}"
+                f"QPushButton:checked {{ background-color: #2e7d32; color: {ON_PRIMARY}; border-color: {STATUS_SUCCESS}; }}"
+            )
+            tb_bg_qss = (
+                f"QPushButton {{ background-color: #2e1a1a; color: #ef9a9a; border: 1px solid {ACCENT_RED}; border-radius: 4px; padding: 3px 8px; font-weight: bold; }}"
+                f"QPushButton:checked {{ background-color: {ACCENT_RED}; color: {ON_PRIMARY}; border-color: {STATUS_ERROR}; }}"
+            )
+            tb_fg_tip = "Pinta semillas de CIELO (trazo verde)"
+            tb_bg_tip = "Pinta semillas de SUELO (trazo rojo)"
+
+        if hasattr(self, "rb_sky"):
+            self.rb_sky.setText(fg_txt)
+            self.rb_sky.setStyleSheet(f"""
+                QPushButton {{
+                    background-color: {BG_PANEL}; color: {TEXT_SECONDARY};
+                    border: 1px solid {BORDER_BASE}; border-right: none;
+                    border-top-left-radius: 4px; border-bottom-left-radius: 4px;
+                    font-size: 12px; font-weight: 600; padding: 2px 8px;
+                }}
+                QPushButton:hover {{ background-color: {BG_CARD_ALT}; color: {TEXT_PRIMARY}; }}
+                QPushButton:checked {{ {fg_chk} }}
+            """)
+        if hasattr(self, "rb_ground"):
+            self.rb_ground.setText(bg_txt)
+            self.rb_ground.setStyleSheet(f"""
+                QPushButton {{
+                    background-color: {BG_PANEL}; color: {TEXT_SECONDARY};
+                    border: 1px solid {BORDER_BASE};
+                    border-top-right-radius: 4px; border-bottom-right-radius: 4px;
+                    font-size: 12px; font-weight: 600; padding: 2px 8px;
+                }}
+                QPushButton:hover {{ background-color: {BG_CARD_ALT}; color: {TEXT_PRIMARY}; }}
+                QPushButton:checked {{ {bg_chk} }}
+            """)
+
+        if hasattr(self, "btn_tb_brush_sky"):
+            self.btn_tb_brush_sky.setText(tb_fg_txt)
+            self.btn_tb_brush_sky.setStyleSheet(tb_fg_qss)
+            self.btn_tb_brush_sky.setToolTip(tb_fg_tip)
+        if hasattr(self, "btn_tb_brush_gnd"):
+            self.btn_tb_brush_gnd.setText(tb_bg_txt)
+            self.btn_tb_brush_gnd.setStyleSheet(tb_bg_qss)
+            self.btn_tb_brush_gnd.setToolTip(tb_bg_tip)
+
+        if hasattr(self, "btn_refine"):
+            self.btn_refine.setText("Refinar Reflejo" if is_refl else "Refinar con GrabCut")
+            self.btn_refine.setToolTip(
+                "Refina la máscara de agua con GrabCut usando trazos cian (agua) y magenta (orilla/rocas)."
+                if is_refl else
+                "Refina la máscara usando GrabCut y los trazos verde (cielo) y rojo (suelo) sobre la foto base."
+            )
+        if hasattr(self, "btn_direct_brush"):
+            self.btn_direct_brush.setText("Aplicar al Reflejo" if is_refl else "Pintar en Máscara")
+            self.btn_direct_brush.setToolTip(
+                "Aplica los trazos cian/magenta directamente sobre la máscara de reflejo."
+                if is_refl else
+                "Aplica los trazos dibujados directamente sobre la máscara actual (aditivo/sustractivo) al instante sin esperar."
+            )
+        if hasattr(self, "btn_clear_m"):
+            self.btn_clear_m.setText("Limpiar Reflejo" if is_refl else "Limpiar")
+        if hasattr(self, "btn_expand_gnd"):
+            self.btn_expand_gnd.setText("Contraer Agua (-2px)" if is_refl else "Expandir Suelo (+2px)")
+        if hasattr(self, "btn_shrink_gnd"):
+            self.btn_shrink_gnd.setText("Expandir Agua (+2px)" if is_refl else "Contraer (-2px)")
+
+    def _on_mask_edit_target_changed(self) -> None:
+        is_refl = (
+            hasattr(self, "chk_enable_reflection")
+            and self.chk_enable_reflection.isChecked()
+            and hasattr(self, "rb_target_reflection")
+            and self.rb_target_reflection.isChecked()
+        )
+        prev_target = getattr(self, "_mask_edit_target", "horizon")
+        new_target = "reflection" if is_refl else "horizon"
+        self._mask_edit_target = new_target
+        if prev_target != new_target and hasattr(self.canvas, "clear_scribbles"):
+            self.canvas.clear_scribbles()
+        if hasattr(self.canvas, "set_scribble_palette"):
+            self.canvas.set_scribble_palette(new_target)
+        if hasattr(self, "lbl_refl_hint"):
+            self.lbl_refl_hint.setVisible(is_refl)
+        self._apply_brush_target_styles(is_refl)
+        self._refresh_mask_overlay()
+
     def update_brush_mode(self):
         self.canvas.brush_mode = 2 if self.rb_sky.isChecked() else 1
 
@@ -192,7 +337,9 @@ class StackerMaskProjectMixin:
 
         self.computed_mask = mask
         self._mask_lens_signature = getattr(self, "_pending_ai_lens_sig", None)
-        self.canvas.set_refined_mask(self.computed_mask)
+        if self.reflection_mask is not None:
+            self.reflection_mask = self._sanitize_reflection_mask(self.reflection_mask)
+        self._refresh_mask_overlay()
         self.log_message(f"✓ [IA HORIZONTE] Suelo y cielo detectados con éxito usando {method_name}.")
 
     def _on_ai_mask_error(self, err_msg: str):
@@ -211,16 +358,28 @@ class StackerMaskProjectMixin:
                 self.canvas_footer.show_notice("Abre primero una toma base.")
             return
         
+        is_refl = self._is_editing_reflection()
         scribbles = self.canvas.get_scribbles_matrix()
         has_any_stroke = scribbles is not None and (np.any(scribbles == 1) or np.any(scribbles == 2))
         if not has_any_stroke:
             if hasattr(self, "canvas_footer"):
-                self.canvas_footer.show_notice("Pinta primero al menos un trazo en el visor (Verde = Cielo, Rojo = Suelo).")
+                msg = (
+                    "Pinta primero trazos en el visor (Cian = Agua reflejada, Magenta = Orilla/Rocas)."
+                    if is_refl else
+                    "Pinta primero al menos un trazo en el visor (Verde = Cielo, Rojo = Suelo)."
+                )
+                self.canvas_footer.show_notice(msg)
             return
 
-        if self.computed_mask is None and not (np.any(scribbles == 1) and np.any(scribbles == 2)):
+        current_target = self.reflection_mask if is_refl else self.computed_mask
+        if current_target is None and not (np.any(scribbles == 1) and np.any(scribbles == 2)):
             if hasattr(self, "canvas_footer"):
-                self.canvas_footer.show_notice("Pinta al menos un trazo verde (cielo) y uno rojo (suelo).")
+                msg = (
+                    "Pinta al menos un trazo cian (agua reflejada) y uno magenta (orilla/excluir)."
+                    if is_refl else
+                    "Pinta al menos un trazo verde (cielo) y uno rojo (suelo)."
+                )
+                self.canvas_footer.show_notice(msg)
             return
 
         self.log_message("[MÁSCARA] Iniciando refinamiento con GrabCut asistido...")
@@ -232,16 +391,26 @@ class StackerMaskProjectMixin:
         t_start = time.perf_counter()
 
         try:
-            self.computed_mask = refine_mask_guided(
-                self.canvas.orig_rgb, 
+            refined = refine_mask_guided(
+                self.canvas.orig_rgb,
                 scribbles,
                 feather_radius=feather,
                 iterations=iters,
-                base_mask=self.computed_mask
+                base_mask=current_target,
             )
-            self.canvas.set_refined_mask(self.computed_mask)
+            if is_refl:
+                self.reflection_mask = self._sanitize_reflection_mask(refined)
+            else:
+                self.computed_mask = refined
+                if self.reflection_mask is not None:
+                    self.reflection_mask = self._sanitize_reflection_mask(self.reflection_mask)
+            self._refresh_mask_overlay()
             elapsed = time.perf_counter() - t_start
-            self.log_message(f"✓ [MÁSCARA FINALIZADA] Refinamiento completado con éxito en {elapsed:.2f} s (Borde: {feather}px, Pasos: {iters}).")
+            target_lbl = "reflejo en agua" if is_refl else "horizonte"
+            self.log_message(
+                f"✓ [MÁSCARA FINALIZADA] Refinamiento de {target_lbl} completado en {elapsed:.2f} s "
+                f"(Borde: {feather}px, Pasos: {iters})."
+            )
         except Exception as e:
             self.log_message(f"[ERROR MÁSCARA] Falló el refinado: {e}")
             QMessageBox.critical(self, "Error", f"Fallo al refinar la máscara:\n{e}")
@@ -250,18 +419,33 @@ class StackerMaskProjectMixin:
 
     def apply_direct_brush(self):
         """Aplica los trazos dibujados directamente sobre la máscara actual (aditivo/sustractivo)."""
-        if self.canvas.orig_rgb is None or self.computed_mask is None:
+        is_refl = self._is_editing_reflection()
+        if self.canvas.orig_rgb is None or (not is_refl and self.computed_mask is None):
             if hasattr(self, "canvas_footer"):
                 self.canvas_footer.show_notice("Genera o carga primero una máscara (ej. con IA 1-Click).")
             return
         scribbles = self.canvas.get_scribbles_matrix()
         if scribbles is None or not (np.any(scribbles == 1) or np.any(scribbles == 2)):
             if hasattr(self, "canvas_footer"):
-                self.canvas_footer.show_notice("Pinta primero trazos en el visor (Verde = Cielo, Rojo = Suelo).")
+                msg = (
+                    "Pinta primero trazos en el visor (Cian = Agua reflejada, Magenta = Orilla/Rocas)."
+                    if is_refl else
+                    "Pinta primero trazos en el visor (Verde = Cielo, Rojo = Suelo)."
+                )
+                self.canvas_footer.show_notice(msg)
             return
         feather = self.spin_feather.value()
-        self.computed_mask = apply_direct_brush_to_mask(self.computed_mask, scribbles, feather_radius=max(1, feather // 2))
-        self.canvas.set_refined_mask(self.computed_mask)
+        base_m = self.reflection_mask if is_refl else self.computed_mask
+        if is_refl and base_m is None:
+            base_m = np.zeros(scribbles.shape[:2], dtype=np.float32)
+        updated = apply_direct_brush_to_mask(base_m, scribbles, feather_radius=max(1, feather // 2))
+        if is_refl:
+            self.reflection_mask = self._sanitize_reflection_mask(updated)
+        else:
+            self.computed_mask = updated
+            if self.reflection_mask is not None:
+                self.reflection_mask = self._sanitize_reflection_mask(self.reflection_mask)
+        self._refresh_mask_overlay()
         # Limpiar trazos tras aplicar para dejar el visor limpio
         if hasattr(self.canvas, 'scribble_pixmap') and self.canvas.scribble_pixmap:
             self.canvas.scribble_pixmap.fill(Qt.transparent)
@@ -269,25 +453,39 @@ class StackerMaskProjectMixin:
         self.log_message("✓ Trazos de pincel integrados directamente en la máscara.")
 
     def expand_ground(self, pixels: int = 2):
-        """Expande o contrae la silueta del suelo para asegurar cobertura en follaje fino."""
-        if self.computed_mask is None:
+        """Expande o contrae la silueta del suelo (o contrae/expande el área de reflejo)."""
+        is_refl = self._is_editing_reflection()
+        target = self.reflection_mask if is_refl else self.computed_mask
+        if target is None:
             if hasattr(self, "canvas_footer"):
-                self.canvas_footer.show_notice("Genera o carga primero una máscara de horizonte.")
+                self.canvas_footer.show_notice("Genera o carga primero la máscara activa.")
             return
         k_size = 2 * abs(pixels) + 1
         kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k_size, k_size))
         if pixels > 0:
-            # Expandir suelo = erosionar cielo (1.0 = cielo, 0.0 = suelo)
-            self.computed_mask = cv2.erode(self.computed_mask, kernel)
-            self.log_message(f"✓ Silueta de suelo expandida +{pixels}px sobre las ramas.")
+            updated = cv2.erode(target, kernel)
+            self.log_message(f"✓ Contorno no-cielo/orilla expandido +{pixels}px.")
         else:
-            # Contraer suelo = dilatar cielo
-            self.computed_mask = cv2.dilate(self.computed_mask, kernel)
-            self.log_message(f"✓ Silueta de suelo contraída {abs(pixels)}px.")
-        self.canvas.set_refined_mask(self.computed_mask)
+            updated = cv2.dilate(target, kernel)
+            self.log_message(f"✓ Contorno no-cielo/orilla contraído {abs(pixels)}px.")
+        if is_refl:
+            self.reflection_mask = self._sanitize_reflection_mask(updated)
+        else:
+            self.computed_mask = updated
+            if self.reflection_mask is not None:
+                self.reflection_mask = self._sanitize_reflection_mask(self.reflection_mask)
+        self._refresh_mask_overlay()
 
     def clear_mask(self):
-        """Elimina todos los trazos y la máscara calculada para empezar de cero."""
+        """Elimina los trazos y la máscara activa (horizonte o reflejo)."""
+        if self._is_editing_reflection():
+            self.reflection_mask = None
+            if hasattr(self.canvas, 'clear_scribbles'):
+                self.canvas.clear_scribbles()
+            self._refresh_mask_overlay()
+            self.log_message("Máscara de reflejo en agua eliminada.")
+            return
+
         self.computed_mask = None
         self._mask_lens_signature = None
         if hasattr(self.canvas, 'clear_all_masking'):
@@ -300,23 +498,27 @@ class StackerMaskProjectMixin:
         self.log_message("Máscara y trazos eliminados por completo.")
 
     def save_mask(self):
-        if self.computed_mask is None:
+        is_refl = self._is_editing_reflection()
+        target = self.reflection_mask if is_refl else self.computed_mask
+        if target is None:
             return
         cfg = load_config()
         default_dir = cfg.get("masks_dir", os.getcwd())
-        default_path = os.path.join(default_dir, "mascara_cielo.png")
-        
+        fname = "mascara_reflejo.png" if is_refl else "mascara_cielo.png"
+        default_path = os.path.join(default_dir, fname)
+
         p, _ = QFileDialog.getSaveFileName(self, "Exportar Máscara PNG", default_path, "PNG (*.png)")
         if p:
-            cv2.imwrite(p, (self.computed_mask * 65535.0).astype(np.uint16))
+            cv2.imwrite(p, (target * 65535.0).astype(np.uint16))
             self.log_message(f"Máscara exportada en: {os.path.basename(p)}")
 
     def load_mask(self):
         if self.canvas.orig_rgb is None:
             return
+        is_refl = self._is_editing_reflection()
         cfg = load_config()
         default_dir = cfg.get("masks_dir", os.getcwd())
-        
+
         p, _ = QFileDialog.getOpenFileName(self, "Cargar Máscara PNG", default_dir, "Imágenes (*.png *.tif *.tiff)")
         if not p:
             return
@@ -327,8 +529,14 @@ class StackerMaskProjectMixin:
         if raw.shape != (h, w):
             raw = cv2.resize(raw, (w, h))
         max_v = 65535.0 if raw.dtype == np.uint16 else 255.0
-        self.computed_mask = np.clip(raw.astype(np.float32) / max_v, 0.0, 1.0)
-        self.canvas.set_refined_mask(self.computed_mask)
+        loaded = np.clip(raw.astype(np.float32) / max_v, 0.0, 1.0)
+        if is_refl:
+            self.reflection_mask = self._sanitize_reflection_mask(loaded)
+        else:
+            self.computed_mask = loaded
+            if self.reflection_mask is not None:
+                self.reflection_mask = self._sanitize_reflection_mask(self.reflection_mask)
+        self._refresh_mask_overlay()
         self.log_message(f"Máscara cargada desde: {os.path.basename(p)}")
 
     def save_project(self):
@@ -363,7 +571,11 @@ class StackerMaskProjectMixin:
 
         try:
             data, loaded_mask = self.project_mgr.load(p)
+            loaded_refl_mask = getattr(self.project_mgr, "loaded_reflection_mask", None)
 
+            self.reflection_mask = None
+            if hasattr(self, "chk_enable_reflection"):
+                self.chk_enable_reflection.setChecked(False)
             self.clear_mask()
             self.canvas.clear_image()
             self._last_stack_geometry_corrected = False
@@ -454,9 +666,16 @@ class StackerMaskProjectMixin:
 
             if loaded_mask is not None:
                 self.computed_mask = loaded_mask
-                self.canvas.set_refined_mask(self.computed_mask)
+            if loaded_refl_mask is not None:
+                self.reflection_mask = self._sanitize_reflection_mask(loaded_refl_mask)
+            if hasattr(self, "chk_enable_reflection"):
+                self.chk_enable_reflection.setChecked(
+                    bool(params.get("enable_reflection", loaded_refl_mask is not None))
+                )
+            if loaded_mask is not None or loaded_refl_mask is not None:
+                self._refresh_mask_overlay()
                 self.chk_show_mask.setChecked(True)
-                self.log_message("[PROYECTO] Máscara restaurada.")
+                self.log_message("[PROYECTO] Máscara(s) restaurada(s).")
 
             name = os.path.basename(p)
             self.lbl_session.setText(f"Sesión: {name}")
@@ -518,9 +737,16 @@ class StackerMaskProjectMixin:
             "geometry_corrected": bool(getattr(self, "_last_stack_geometry_corrected", False)),
             "lens_profile_name": str(getattr(self, "_last_stack_lens_profile_name", "") or ""),
             "lens_state": self.lens_widget.get_state() if hasattr(self, "lens_widget") else None,
+            "enable_reflection": bool(
+                hasattr(self, "chk_enable_reflection") and self.chk_enable_reflection.isChecked()
+            ),
         }
 
-        self.project_mgr.save(filepath, mask_array=self.computed_mask)
+        self.project_mgr.save(
+            filepath,
+            mask_array=self.computed_mask,
+            reflection_mask_array=self.reflection_mask,
+        )
         name = os.path.basename(filepath)
         self.lbl_session.setText(f"Sesión: {name}")
         self.session_title_changed.emit(name)
@@ -545,6 +771,9 @@ class StackerMaskProjectMixin:
         self.lbl_session.setText("Sesión: Sin guardar")
         self.session_title_changed.emit("")
 
+        self.reflection_mask = None
+        if hasattr(self, "chk_enable_reflection"):
+            self.chk_enable_reflection.setChecked(False)
         self.clear_mask()
         self.canvas.clear_image()
         self._last_stack_geometry_corrected = False
