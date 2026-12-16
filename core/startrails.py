@@ -216,7 +216,10 @@ def extract_shot_exif(filepath: str, meta_batch_item: Optional[Dict[str, Any]] =
                             aperture = float(a)
                     if dt_obj is None:
                         t = getattr(other, "timestamp", None)
-                        if t is not None and float(t) > 0:
+                        if isinstance(t, datetime.datetime):
+                            dt_obj = t
+                            timestamp = t.timestamp()
+                        elif t is not None and float(t) > 0:
                             timestamp = float(t)
                             try:
                                 dt_obj = datetime.datetime.fromtimestamp(timestamp)
