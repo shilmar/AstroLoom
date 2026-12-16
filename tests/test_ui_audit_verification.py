@@ -461,6 +461,119 @@ def test_ui_web_export_dialog_binning_presets(qapp):
         qapp.processEvents()
 
 
+def test_ui_web_export_comparative_split_and_carousel(qapp, tmp_path):
+    """WebExportDialog soporta comparativa 50/50 vertical/horizontal y carrusel de 2 imágenes."""
+    from PIL import Image
+    from PySide6.QtWidgets import QDialog
+    from gui.dialog_web_export import WebExportDialog
+
+    before_buf = np.zeros((40, 60, 3), dtype=np.uint8)
+    before_buf[:, :, 0] = 200  # Rojo = Antes
+    after_buf = np.zeros((40, 60, 3), dtype=np.uint8)
+    after_buf[:, :, 2] = 200   # Azul = Después
+
+    dlg = WebExportDialog(
+        image_buffer=after_buf,
+        default_filename="cmp_test",
+        compare_variants={
+            "sky_annotations": {
+                "label": "Foto limpia vs Anotaciones",
+                "before": lambda: before_buf,
+                "after": None,
+                "suffixes": ("_1_limpia", "_2_anotada"),
+            }
+        },
+    )
+    try:
+        dlg.combo_preset.setCurrentIndex(0)  # Original (60x40)
+        dlg.combo_sharpen.setCurrentIndex(0)
+        dlg.chk_split_divider.setChecked(False)
+
+        # 1) Split 50/50 Vertical
+        idx_sv = dlg.combo_compare_mode.findData("split_v")
+        dlg.combo_compare_mode.setCurrentIndex(idx_sv)
+        assert _wait_until(qapp, lambda: dlg._is_compare_ready() and dlg.btn_export.isEnabled(), timeout_ms=4000)
+        split_v = np.asarray(dlg._prepare_pil_image())
+        assert split_v.shape == (40, 60, 3)
+        assert tuple(split_v[20, 10]) == (200, 0, 0)
+        assert tuple(split_v[20, 50]) == (0, 0, 200)
+
+        # 2) Split 50/50 Horizontal con línea divisoria
+        dlg.chk_split_divider.setChecked(True)
+        idx_sh = dlg.combo_compare_mode.findData("split_h")
+        dlg.combo_compare_mode.setCurrentIndex(idx_sh)
+        split_h = np.asarray(dlg._prepare_pil_image())
+        assert tuple(split_h[5, 30]) == (200, 0, 0)
+        assert tuple(split_h[35, 30]) == (0, 0, 200)
+        assert int(split_h[20, 30, 1]) > 100  # Divisor claro en el centro
+
+        # 3) Carrusel de 2 imágenes (exporta 2 archivos con sufijos)
+        idx_car = dlg.combo_compare_mode.findData("carousel")
+        dlg.combo_compare_mode.setCurrentIndex(idx_car)
+        dlg.combo_format.setCurrentIndex(2)  # PNG sin pérdidas para validar píxeles
+        dlg._update_size_estimate()
+        assert "+" in dlg.lbl_estimate.text()
+
+        out_base = str(tmp_path / "mivideo.png")
+        with patch("gui.dialog_web_export.QFileDialog.getSaveFileName", return_value=(out_base, "PNG (*.png)")):
+            dlg._on_export_clicked()
+
+        assert dlg.result() == QDialog.DialogCode.Accepted
+        p1 = tmp_path / "mivideo_1_limpia.png"
+        p2 = tmp_path / "mivideo_2_anotada.png"
+        assert p1.is_file() and p2.is_file()
+        assert tuple(np.asarray(Image.open(p1))[0, 0]) == (200, 0, 0)
+        assert tuple(np.asarray(Image.open(p2))[0, 0]) == (0, 0, 200)
+    finally:
+        if dlg._compare_worker and dlg._compare_worker.isRunning():
+            dlg._compare_worker.wait(2000)
+        dlg.close()
+        dlg.deleteLater()
+        qapp.processEvents()
+
+
+def test_ui_developer_web_export_passes_compare_variants(qapp):
+    """DeveloperTab.export_web_image expone Base lineal vs Revelado y Limpia vs Anotaciones."""
+    from gui.tab_developer import DeveloperTab
+
+    tab = DeveloperTab()
+    captured = {}
+
+    class _FakeWebDlg:
+        def __init__(self, *args, **kwargs):
+            captured["kwargs"] = kwargs
+
+        def exec(self):
+            return 0
+
+    try:
+        tab.image_32bit = np.full((32, 48, 3), 0.15, dtype=np.float32)
+        annot_rgb = np.zeros((32, 48, 3), dtype=np.float32)
+        annot_rgb[:, :, 1] = 1.0
+        annot_alpha = np.full((32, 48), 0.5, dtype=np.float32)
+        layer = tab.mask_layers_widget.add_raster_layer(
+            name="Constelaciones y Estrellas",
+            image_data=annot_rgb,
+            blend_mode="normal",
+            opacity=0.9,
+        )
+        layer.set_brush_mask(annot_alpha)
+
+        with patch("gui.dialog_web_export.WebExportDialog", _FakeWebDlg):
+            tab.export_web_image()
+
+        variants = captured["kwargs"]["compare_variants"]
+        assert "linear_vs_dev" in variants
+        assert "sky_annotations" in variants
+        clean_res = variants["sky_annotations"]["before"]()
+        assert clean_res is not None and clean_res.shape == (32, 48, 3)
+        before_lin = variants["linear_vs_dev"]["before"]()
+        assert before_lin is not None and before_lin.shape == (32, 48, 3)
+    finally:
+        tab.clear_session()
+        tab.close()
+
+
 def test_ui_load_project_cancel_dialog_leaves_state_intact(qapp, tmp_path):
     """Cancelar QProgressDialog durante load_project aborta limpio sin pisar la imagen actual."""
     import threading

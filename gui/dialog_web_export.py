@@ -17,10 +17,10 @@ from __future__ import annotations
 import io
 import os
 from pathlib import Path
-from typing import Callable, Optional, Tuple, Union
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 import numpy as np
-from PIL import Image, ImageFile, ImageFilter
+from PIL import Image, ImageFile, ImageFilter, ImageOps
 from PySide6.QtCore import QObject, Qt, QThread, QTimer, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -106,6 +106,63 @@ def _bin_downsample(buf: np.ndarray, factor: int, target_w: int, target_h: int) 
     return ((blocks.astype(np.uint16).sum(axis=(1, 3)) + (area // 2)) // area).astype(np.uint8)
 
 
+def build_split_comparison_image(
+    before_img: Image.Image,
+    after_img: Image.Image,
+    orientation: str = "vertical",
+    draw_divider: bool = True,
+) -> Image.Image:
+    """Compone una comparativa 50/50 (Antes/Después) con línea divisoria opcional."""
+    if before_img.size != after_img.size:
+        before_img = before_img.resize(after_img.size, resample=Image.Resampling.LANCZOS)
+
+    arr_b = np.asarray(before_img.convert("RGB"), dtype=np.uint8).copy()
+    arr_a = np.asarray(after_img.convert("RGB"), dtype=np.uint8)
+    h, w = arr_a.shape[:2]
+
+    if orientation == "horizontal":
+        mid = h // 2
+        arr_b[mid:, :] = arr_a[mid:, :]
+        if draw_divider and h >= 4:
+            y0 = max(0, mid - 1)
+            y1 = min(h, mid + 1)
+            arr_b[y0:y1, :] = (arr_b[y0:y1, :].astype(np.uint16) * 51 + 245 * 204) // 255
+    else:
+        mid = w // 2
+        arr_b[:, mid:] = arr_a[:, mid:]
+        if draw_divider and w >= 4:
+            x0 = max(0, mid - 1)
+            x1 = min(w, mid + 1)
+            arr_b[:, x0:x1] = (arr_b[:, x0:x1].astype(np.uint16) * 51 + 245 * 204) // 255
+
+    return Image.fromarray(arr_b, mode="RGB")
+
+
+def load_external_compare_image(filepath: str, source_colorspace: str = "srgb") -> np.ndarray:
+    """Carga una imagen externa (RAW/FITS/TIFF/JPEG/PNG) como uint8 sRGB estirada si es lineal."""
+    ext = os.path.splitext(filepath)[1].lower()
+    if ext in (".jpg", ".jpeg", ".png", ".webp"):
+        with Image.open(filepath) as img:
+            img_rgb = ImageOps.exif_transpose(img).convert("RGB")
+            return np.ascontiguousarray(np.asarray(img_rgb, dtype=np.uint8))
+
+    from core.stacking import load_image_as_float32
+    from core.stretch import auto_statistical_stretch
+
+    arr = load_image_as_float32(filepath, color_space=source_colorspace)
+    if arr is None:
+        raise RuntimeError(f"No se pudo decodificar la imagen: {os.path.basename(filepath)}")
+    if float(np.median(arr[::8, ::8])) < 0.08:
+        arr, _, _ = auto_statistical_stretch(arr)
+    return normalize_to_uint8_rgb(arr, source_colorspace="srgb")
+
+
+def _format_size_kb(size_kb: float) -> str:
+    if size_kb >= 1024:
+        return f"~{size_kb / 1024.0:.2f} MB"
+    return f"~{size_kb:.0f} KB"
+
+
 class WebExportWorker(QThread):
     """Hilo en segundo plano para renderizar la composición a máxima resolución sin bloquear la UI."""
     finished_render = Signal(object)
@@ -143,11 +200,12 @@ class WebExportDialog(QDialog):
         default_filename: str = "astroloom_web",
         exif_bytes: Optional[bytes] = None,
         source_colorspace: str = "srgb",
+        compare_variants: Optional[Dict[str, Dict[str, Any]]] = None,
         parent: Optional[QWidget] = None,
     ):
         super().__init__(parent)
         self.setWindowTitle("Exportar para Web / Redes Sociales")
-        self.setMinimumWidth(440)
+        self.setMinimumWidth(460)
         self.setModal(True)
         self.setWindowIcon(get_icon("globe", size=16))
 
@@ -156,7 +214,12 @@ class WebExportDialog(QDialog):
         self._exif_bytes = exif_bytes
         self._updating_dims = False
         self._worker: Optional[WebExportWorker] = None
+        self._compare_worker: Optional[WebExportWorker] = None
         self._base_8bit: Optional[np.ndarray] = None
+        self._compare_variants: Dict[str, Dict[str, Any]] = dict(compare_variants or {})
+        self._variant_cache: Dict[str, Tuple[Optional[np.ndarray], Optional[np.ndarray]]] = {}
+        self._external_compare_path: Optional[str] = None
+        self._pending_compare_key: Optional[str] = None
 
         # Si image_buffer es una función invocable, tratarlo como render_fn
         if callable(image_buffer):
@@ -305,6 +368,41 @@ class WebExportDialog(QDialog):
         vbox_meta.addWidget(self.chk_keep_exif)
         main_layout.addWidget(grp_meta)
 
+        # --- Bloque 4: Comparativa / Redes (Antes/Después y Carrusel) ---
+        self.grp_compare = QGroupBox("Comparativa / Redes (Opcional)")
+        form_cmp = QFormLayout(self.grp_compare)
+        form_cmp.setSpacing(8)
+
+        self.combo_compare_mode = QComboBox()
+        self.combo_compare_mode.addItem("Imagen única (Normal)", "single")
+        self.combo_compare_mode.addItem("Imagen partida 50/50 (Vertical)", "split_v")
+        self.combo_compare_mode.addItem("Imagen partida 50/50 (Horizontal)", "split_h")
+        self.combo_compare_mode.addItem("Carrusel de 2 imágenes (Antes + Después)", "carousel")
+
+        src_row = QHBoxLayout()
+        src_row.setSpacing(6)
+        self.combo_compare_source = QComboBox()
+        for key, spec in self._compare_variants.items():
+            self.combo_compare_source.addItem(spec.get("label", key), key)
+        self.combo_compare_source.addItem("Toma única externa (elegir archivo)...", "external")
+        self.combo_compare_source.setEnabled(False)
+
+        self.btn_pick_compare = QPushButton("Elegir...")
+        self.btn_pick_compare.setStyleSheet(STYLE_SECONDARY_BTN)
+        self.btn_pick_compare.setVisible(False)
+
+        src_row.addWidget(self.combo_compare_source, stretch=1)
+        src_row.addWidget(self.btn_pick_compare)
+
+        self.chk_split_divider = QCheckBox("Línea divisoria 50/50")
+        self.chk_split_divider.setChecked(True)
+        self.chk_split_divider.setVisible(False)
+
+        form_cmp.addRow("Salida:", self.combo_compare_mode)
+        form_cmp.addRow("Comparar:", src_row)
+        form_cmp.addRow("", self.chk_split_divider)
+        main_layout.addWidget(self.grp_compare)
+
         # Barra de progreso delgada de actividad para renderizado asíncrono
         self.progress_bar = QProgressBar()
         self.progress_bar.setRange(0, 0)
@@ -346,6 +444,11 @@ class WebExportDialog(QDialog):
         self.chk_srgb.toggled.connect(self._schedule_estimate)
         self.chk_keep_exif.toggled.connect(self._schedule_estimate)
 
+        self.combo_compare_mode.currentIndexChanged.connect(self._on_compare_changed)
+        self.combo_compare_source.currentIndexChanged.connect(self._on_compare_changed)
+        self.btn_pick_compare.clicked.connect(self._on_pick_external_compare)
+        self.chk_split_divider.toggled.connect(self._schedule_estimate)
+
         self.btn_cancel.clicked.connect(self.reject)
         self.btn_export.clicked.connect(self._on_export_clicked)
 
@@ -380,8 +483,7 @@ class WebExportDialog(QDialog):
             self._on_preset_changed(self.combo_preset.currentIndex())
 
         self.lbl_estimate.setStyleSheet(f"font-weight: bold; color: {STATUS_INFO}; font-size: 12px;")
-        self.btn_export.setEnabled(True)
-        self._schedule_estimate()
+        self._ensure_compare_ready_or_schedule()
 
     def _on_render_failed(self, error_msg: str) -> None:
         """Slot llamado en caso de error durante la composición asíncrona."""
@@ -446,18 +548,128 @@ class WebExportDialog(QDialog):
         if self._base_8bit is None:
             self.lbl_estimate.setText("Componiendo imagen a máxima resolución...")
             return
+        if not self._is_compare_ready():
+            return
         self.lbl_estimate.setText("Calculando peso...")
         self._estimate_timer.start()
 
-    def _prepare_pil_image(self) -> Image.Image:
-        if self._base_8bit is None:
-            raise RuntimeError("La imagen aún no ha terminado de generarse.")
+    def _is_compare_ready(self) -> bool:
+        mode = self.combo_compare_mode.currentData()
+        if mode == "single":
+            return True
+        src_key = self.combo_compare_source.currentData()
+        if src_key == "external":
+            return bool(self._external_compare_path and src_key in self._variant_cache)
+        return src_key in self._variant_cache
 
+    def _on_compare_changed(self) -> None:
+        mode = self.combo_compare_mode.currentData()
+        is_cmp = (mode != "single")
+        is_split = mode in ("split_v", "split_h")
+        src_key = self.combo_compare_source.currentData()
+
+        self.combo_compare_source.setEnabled(is_cmp)
+        self.btn_pick_compare.setVisible(is_cmp and src_key == "external")
+        self.chk_split_divider.setVisible(is_split)
+
+        if not is_cmp:
+            self.btn_export.setEnabled(self._base_8bit is not None)
+            self._schedule_estimate()
+            return
+
+        if src_key == "external" and not self._external_compare_path:
+            self.btn_export.setEnabled(False)
+            self.lbl_estimate.setText("Elige una imagen externa 'Antes' para comparar.")
+            return
+
+        self._ensure_compare_ready_or_schedule()
+
+    def _on_pick_external_compare(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Seleccionar imagen 'Antes' (toma única)",
+            "",
+            "Imágenes / RAW (*.nef *.cr2 *.cr3 *.arw *.dng *.tif *.tiff *.fits *.xisf *.jpg *.jpeg *.png *.webp)",
+        )
+        if not path:
+            return
+        self._external_compare_path = path
+        ext_idx = self.combo_compare_source.findData("external")
+        if ext_idx >= 0:
+            self.combo_compare_source.setItemText(ext_idx, f"Externa: {os.path.basename(path)}")
+        self._variant_cache.pop("external", None)
+        self._ensure_compare_ready_or_schedule()
+
+    def _ensure_compare_ready_or_schedule(self) -> None:
+        if self._base_8bit is None:
+            return
+        mode = self.combo_compare_mode.currentData()
+        if mode == "single":
+            self.btn_export.setEnabled(True)
+            self._schedule_estimate()
+            return
+
+        src_key = self.combo_compare_source.currentData()
+        if src_key in self._variant_cache:
+            self.btn_export.setEnabled(True)
+            self._schedule_estimate()
+            return
+
+        if src_key == "external":
+            ext_path = self._external_compare_path
+            if not ext_path or not os.path.isfile(ext_path):
+                self.btn_export.setEnabled(False)
+                self.lbl_estimate.setText("Elige una imagen externa 'Antes' para comparar.")
+                return
+            render_pair_fn = lambda: (load_external_compare_image(ext_path, self._source_colorspace), None)
+        else:
+            spec = self._compare_variants.get(src_key, {})
+            before_src = spec.get("before")
+            after_src = spec.get("after")
+
+            def _resolve(src):
+                if src is None:
+                    return None
+                arr = src() if callable(src) else src
+                return normalize_to_uint8_rgb(arr, self._source_colorspace) if arr is not None else None
+
+            if not callable(before_src) and not callable(after_src):
+                self._variant_cache[src_key] = (_resolve(before_src), _resolve(after_src))
+                self.btn_export.setEnabled(True)
+                self._schedule_estimate()
+                return
+            render_pair_fn = lambda: (_resolve(before_src), _resolve(after_src))
+
+        self._cancel_compare_worker()
+        self._pending_compare_key = src_key
+        self.btn_export.setEnabled(False)
+        self.lbl_estimate.setText("Generando imagen comparativa...")
+        self.lbl_estimate.setStyleSheet(f"font-weight: bold; color: {STATUS_INFO}; font-size: 12px;")
+        self.progress_bar.setVisible(True)
+
+        self._compare_worker = WebExportWorker(render_pair_fn, self)
+        self._compare_worker.finished_render.connect(self._on_compare_render_finished)
+        self._compare_worker.failed_render.connect(self._on_render_failed)
+        self._compare_worker.start()
+
+    def _on_compare_render_finished(self, pair_res: Any) -> None:
+        self.progress_bar.setVisible(False)
+        key = self._pending_compare_key
+        if key and isinstance(pair_res, tuple) and len(pair_res) == 2:
+            b_arr, a_arr = pair_res
+            b_8 = normalize_to_uint8_rgb(b_arr, "srgb") if b_arr is not None else None
+            a_8 = normalize_to_uint8_rgb(a_arr, "srgb") if a_arr is not None else None
+            self._variant_cache[key] = (b_8, a_8)
+        self.btn_export.setEnabled(True)
+        self._schedule_estimate()
+
+    def _process_8bit_to_pil(self, buf_8bit: np.ndarray) -> Image.Image:
         target_w = self.spin_width.value()
         target_h = self.spin_height.value()
+        bh, bw = buf_8bit.shape[:2]
 
-        if (target_w, target_h) == (self._orig_w, self._orig_h):
-            pil_img = Image.fromarray(self._base_8bit, mode="RGB")
+        if (target_w, target_h) == (bw, bh):
+            pil_img = Image.fromarray(buf_8bit, mode="RGB")
         else:
             preset_data = self.combo_preset.currentData()
             bin_factor = 2 if preset_data == "bin_2" else (4 if preset_data == "bin_4" else None)
@@ -467,11 +679,16 @@ class WebExportDialog(QDialog):
                         bin_factor = k
                         break
 
-            if bin_factor and target_w * bin_factor <= self._orig_w and target_h * bin_factor <= self._orig_h:
+            if (
+                bin_factor
+                and (bw, bh) == (self._orig_w, self._orig_h)
+                and target_w * bin_factor <= bw
+                and target_h * bin_factor <= bh
+            ):
                 # Recorta a múltiplo exacto (solo en bordes si hubo crop impar) para promediado puro sin interpolación
-                pil_img = Image.fromarray(_bin_downsample(self._base_8bit, bin_factor, target_w, target_h), mode="RGB")
+                pil_img = Image.fromarray(_bin_downsample(buf_8bit, bin_factor, target_w, target_h), mode="RGB")
             else:
-                pil_img = Image.fromarray(self._base_8bit, mode="RGB").resize(
+                pil_img = Image.fromarray(buf_8bit, mode="RGB").resize(
                     (target_w, target_h), resample=Image.Resampling.LANCZOS
                 )
 
@@ -483,8 +700,49 @@ class WebExportDialog(QDialog):
 
         return pil_img
 
-    def _encode_to_bytes(self) -> bytes:
-        pil_img = self._prepare_pil_image()
+    def _get_compare_pair_8bit(self) -> Tuple[np.ndarray, np.ndarray, Tuple[str, str]]:
+        assert self._base_8bit is not None
+        src_key = self.combo_compare_source.currentData()
+        cached = self._variant_cache.get(src_key)
+        if not cached:
+            raise RuntimeError("La imagen comparativa aún no está lista.")
+        before_8, after_8 = cached
+        if before_8 is None:
+            before_8 = self._base_8bit
+        if after_8 is None:
+            after_8 = self._base_8bit
+        spec = self._compare_variants.get(src_key, {})
+        suffixes = spec.get("suffixes", ("_1_antes", "_2_despues"))
+        return before_8, after_8, (str(suffixes[0]), str(suffixes[1]))
+
+    def _prepare_export_items(self) -> List[Tuple[str, Image.Image]]:
+        if self._base_8bit is None:
+            raise RuntimeError("La imagen aún no ha terminado de generarse.")
+
+        mode = self.combo_compare_mode.currentData()
+        if mode == "single":
+            return [("", self._process_8bit_to_pil(self._base_8bit))]
+
+        before_8, after_8, suffixes = self._get_compare_pair_8bit()
+        pil_before = self._process_8bit_to_pil(before_8)
+        pil_after = self._process_8bit_to_pil(after_8)
+
+        if mode in ("split_v", "split_h"):
+            ori = "horizontal" if mode == "split_h" else "vertical"
+            split_pil = build_split_comparison_image(
+                pil_before,
+                pil_after,
+                orientation=ori,
+                draw_divider=self.chk_split_divider.isChecked(),
+            )
+            return [("", split_pil)]
+
+        return [(suffixes[0], pil_before), (suffixes[1], pil_after)]
+
+    def _prepare_pil_image(self) -> Image.Image:
+        return self._prepare_export_items()[0][1]
+
+    def _encode_pil_to_bytes(self, pil_img: Image.Image) -> bytes:
         fmt = self.combo_format.currentData()
         quality = self.spin_quality.value()
 
@@ -516,23 +774,30 @@ class WebExportDialog(QDialog):
         pil_img.save(buffer, format=fmt, **save_kwargs)
         return buffer.getvalue()
 
+    def _encode_to_bytes(self) -> bytes:
+        return self._encode_pil_to_bytes(self._prepare_pil_image())
+
     def _update_size_estimate(self) -> None:
-        if self._base_8bit is None:
+        if self._base_8bit is None or not self._is_compare_ready():
             return
         try:
-            raw_bytes = self._encode_to_bytes()
-            size_kb = len(raw_bytes) / 1024.0
+            items = self._prepare_export_items()
+            sizes_kb = [len(self._encode_pil_to_bytes(img)) / 1024.0 for _, img in items]
             w, h = self.spin_width.value(), self.spin_height.value()
-            if size_kb >= 1024:
-                self.lbl_estimate.setText(f"~{size_kb / 1024.0:.2f} MB ({w} × {h} px)")
+            if len(sizes_kb) == 1:
+                self.lbl_estimate.setText(f"{_format_size_kb(sizes_kb[0])} ({w} × {h} px)")
             else:
-                self.lbl_estimate.setText(f"~{size_kb:.0f} KB ({w} × {h} px)")
+                parts = " + ".join(_format_size_kb(s) for s in sizes_kb)
+                self.lbl_estimate.setText(f"{parts} ({len(sizes_kb)} × {w} × {h} px)")
         except Exception:
             self.lbl_estimate.setText("Estimación no disponible")
 
     def _on_export_clicked(self) -> None:
         if self._base_8bit is None:
             QMessageBox.warning(self, "Espera", "La imagen aún se está componiendo en segundo plano. Por favor, espera.")
+            return
+        if not self._is_compare_ready():
+            QMessageBox.warning(self, "Espera", "La imagen comparativa aún no está lista.")
             return
 
         fmt = self.combo_format.currentData()
@@ -564,31 +829,46 @@ class WebExportDialog(QDialog):
             filepath += ext
 
         try:
-            data = self._encode_to_bytes()
-            Path(filepath).write_bytes(data)
+            items = self._prepare_export_items()
+            if len(items) == 1:
+                data = self._encode_pil_to_bytes(items[0][1])
+                Path(filepath).write_bytes(data)
+                notice = f"Imagen web guardada: {os.path.basename(filepath)}"
+            else:
+                stem, file_ext = os.path.splitext(filepath)
+                saved_names = []
+                for suffix, pil_img in items:
+                    out_p = f"{stem}{suffix}{file_ext}"
+                    Path(out_p).write_bytes(self._encode_pil_to_bytes(pil_img))
+                    saved_names.append(os.path.basename(out_p))
+                notice = f"Carrusel web guardado (2 imágenes): {', '.join(saved_names)}"
+
             self.accept()
             parent = self.parent()
             if parent is not None and hasattr(parent, "canvas_footer"):
-                parent.canvas_footer.set_progress(100, f"Imagen web guardada: {os.path.basename(filepath)}")
+                parent.canvas_footer.set_progress(100, notice)
         except Exception as e:
             QMessageBox.critical(self, "Error al Exportar", f"No se pudo guardar la imagen:\n{e}")
 
-    def reject(self) -> None:
-        if self._worker and self._worker.isRunning():
-            self._worker.cancel()
+    def _cancel_worker(self, worker: Optional[WebExportWorker]) -> None:
+        if worker and worker.isRunning():
+            worker.cancel()
             try:
-                self._worker.finished_render.disconnect()
-                self._worker.failed_render.disconnect()
+                worker.finished_render.disconnect()
+                worker.failed_render.disconnect()
             except Exception:
                 pass
+
+    def _cancel_compare_worker(self) -> None:
+        self._cancel_worker(self._compare_worker)
+        self._compare_worker = None
+
+    def reject(self) -> None:
+        self._cancel_worker(self._worker)
+        self._cancel_compare_worker()
         super().reject()
 
     def closeEvent(self, event) -> None:
-        if self._worker and self._worker.isRunning():
-            self._worker.cancel()
-            try:
-                self._worker.finished_render.disconnect()
-                self._worker.failed_render.disconnect()
-            except Exception:
-                pass
+        self._cancel_worker(self._worker)
+        self._cancel_compare_worker()
         super().closeEvent(event)

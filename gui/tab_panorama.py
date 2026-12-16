@@ -1539,11 +1539,36 @@ class PanoramaTab(QWidget):
         exif_bytes = extract_exif_bytes(first_panel) if first_panel else None
         base_name = "panoramica_nocturna"
 
+        compare_variants = None
+        ann_rgba = getattr(self.current_result, "annotation_rgba", None)
+        if ann_rgba is not None:
+            if is_cropped and self.current_result.crop_rect is not None:
+                rx, ry, rw, rh = self.current_result.crop_rect
+                ann_slice = ann_rgba[ry:ry + rh, rx:rx + rw]
+            else:
+                ann_slice = ann_rgba
+            if ann_slice.shape[:2] == img.shape[:2]:
+                def _render_pano_annot():
+                    alpha = (ann_slice[..., 3:4].astype(np.float32) / 255.0) * 0.90
+                    rgb = ann_slice[..., :3].astype(np.float32) / 255.0
+                    base_f = img.astype(np.float32) / 255.0 if img.dtype == np.uint8 else np.clip(img, 0.0, 1.0)
+                    return np.clip(base_f * (1.0 - alpha) + rgb * alpha, 0.0, 1.0)
+
+                compare_variants = {
+                    "sky_annotations": {
+                        "label": "Foto limpia vs Anotaciones (Plate Solver)",
+                        "before": None,
+                        "after": _render_pano_annot,
+                        "suffixes": ("_1_limpia", "_2_anotada"),
+                    }
+                }
+
         dlg = WebExportDialog(
             image_buffer=img,
             default_filename=base_name,
             exif_bytes=exif_bytes,
             source_colorspace="srgb",
+            compare_variants=compare_variants,
             parent=self,
         )
         dlg.exec()

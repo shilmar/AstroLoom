@@ -20,7 +20,7 @@ from core.config_manager import load_config, get_config_val
 from core.icc_manager import save_tiff_with_icc, normalize_colorspace_name, get_icc_profile_bytes
 from core.stretch import apply_ghs_stretch, manual_stretch
 from core.star_diffusion import apply_star_diffusion
-from core.mask_layers import MaskLayer, MASK_TYPE_GRADIENT_RADIAL, MASK_TYPE_IMAGE_STARS, LIMIT_MASK_NONE, apply_local_adjustments_to_image
+from core.mask_layers import MaskLayer, MASK_TYPE_GRADIENT_RADIAL, MASK_TYPE_IMAGE_RASTER, MASK_TYPE_IMAGE_STARS, LIMIT_MASK_NONE, apply_local_adjustments_to_image
 from gui.developer.developer_state import DeveloperState
 from gui.developer.pipeline import apply_developer_pipeline
 from gui.developer.pipeline_stages import process_starless_base_array
@@ -997,7 +997,18 @@ class ProjectIOMixin:
         )
         mask_layers_snap = [l.shallow_snapshot() for l in raw_layers] if raw_layers else None
 
-        def _render_full_composite() -> Optional[np.ndarray]:
+        init_stretch_mode = str(getattr(self, "initial_stretch_mode", "mtf"))
+        init_bp = float(getattr(self, "initial_bp", 0.0))
+        init_mtf = float(getattr(self, "initial_mtf", 0.1))
+        init_ghs_sp = float(getattr(self, "initial_ghs_sp", 0.02))
+        init_ghs_d = float(getattr(self, "initial_ghs_d", 5.0))
+        init_ghs_b = float(getattr(self, "initial_ghs_b", 2.0))
+        init_ghs_hp = float(getattr(self, "initial_ghs_hp", 0.0))
+        init_ghs_lp = float(getattr(self, "initial_ghs_lp", 0.0))
+        init_ghs_bp = float(getattr(self, "initial_ghs_bp", 0.0))
+        init_ghs_cm = str(getattr(self, "initial_ghs_color_mode", "luma"))
+
+        def _render_full_composite(layers_override: Optional[List[Any]] = None) -> Optional[np.ndarray]:
             full_mask = None
             if cur_mask_snap is not None:
                 clean_m = np.squeeze(cur_mask_snap)
@@ -1037,13 +1048,14 @@ class ProjectIOMixin:
             else:
                 full_base = img_32bit_snap
 
+            active_layers = mask_layers_snap if layers_override is None else layers_override
             return apply_developer_pipeline(
                 target_img=full_base,
                 state=state_snap,
                 precomputed_mask=full_mask,
                 image_stars=st_img_snap,
                 image_starless=sl_img_snap,
-                mask_layers=mask_layers_snap,
+                mask_layers=active_layers,
                 curve_luts=curve_luts_snap,
                 psf_kernel=psf_kernel_snap,
                 is_preview=False,
@@ -1053,6 +1065,55 @@ class ProjectIOMixin:
                 cached_ground_ai=cached_gnd_ai_snap,
                 is_full_res=True,
             )
+
+        def _render_before_linear() -> Optional[np.ndarray]:
+            if init_stretch_mode == "ghs":
+                return apply_ghs_stretch(
+                    img_32bit_snap,
+                    sp=init_ghs_sp,
+                    d=init_ghs_d,
+                    b=init_ghs_b,
+                    hp=init_ghs_hp,
+                    lp=init_ghs_lp,
+                    bp=init_ghs_bp,
+                    color_mode=init_ghs_cm,
+                )
+            return manual_stretch(img_32bit_snap, black_point=init_bp, midtone=init_mtf)
+
+        def _is_annot_layer(layer: Any) -> bool:
+            return (
+                getattr(layer, "mask_type", None) == MASK_TYPE_IMAGE_RASTER
+                and "constelaciones" in str(getattr(layer, "name", "")).lower()
+            )
+
+        compare_variants: Dict[str, Dict[str, Any]] = {}
+        if mask_layers_snap:
+            annot_layers = [l for l in mask_layers_snap if _is_annot_layer(l)]
+            if annot_layers:
+                any_annot_on = any(bool(getattr(l, "enabled", True)) for l in annot_layers)
+
+                def _clone_layers_with_annot(enabled_flag: bool) -> List[Any]:
+                    cloned = []
+                    for l in mask_layers_snap:
+                        c = l.shallow_snapshot()
+                        if _is_annot_layer(c):
+                            c.enabled = enabled_flag
+                        cloned.append(c)
+                    return cloned
+
+                compare_variants["sky_annotations"] = {
+                    "label": "Foto limpia vs Anotaciones (Plate Solver)",
+                    "before": (lambda: _render_full_composite(_clone_layers_with_annot(False))) if any_annot_on else None,
+                    "after": None if any_annot_on else (lambda: _render_full_composite(_clone_layers_with_annot(True))),
+                    "suffixes": ("_1_limpia", "_2_anotada"),
+                }
+
+        compare_variants["linear_vs_dev"] = {
+            "label": "Sin revelar (Base lineal) vs Revelado",
+            "before": _render_before_linear,
+            "after": None,
+            "suffixes": ("_1_antes", "_2_revelado"),
+        }
 
         from gui.dialog_web_export import WebExportDialog, extract_exif_bytes
         exif_bytes = extract_exif_bytes(self.active_filepath) if getattr(self, 'active_filepath', None) else None
@@ -1066,6 +1127,7 @@ class ProjectIOMixin:
             default_filename=base_name,
             exif_bytes=exif_bytes,
             source_colorspace=src_cs,
+            compare_variants=compare_variants,
             parent=self,
         )
         dlg.exec()
