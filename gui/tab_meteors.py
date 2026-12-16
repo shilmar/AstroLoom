@@ -20,14 +20,14 @@ import tifffile
 import numpy as np
 import cv2
 
-from PySide6.QtCore import Qt, QThread, Signal
+from PySide6.QtCore import Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QColor, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QGroupBox, QLabel,
     QPushButton, QFileDialog, QMessageBox, QComboBox, QCheckBox,
     QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView,
     QProgressBar, QScrollArea, QSplitter, QFrame, QSizePolicy,
-    QApplication, QLineEdit, QTextEdit, QPlainTextEdit, QDoubleSpinBox, QSpinBox
+    QApplication, QLineEdit, QTextEdit, QPlainTextEdit, QDoubleSpinBox, QSpinBox, QSlider
 )
 
 from core.log_hub import log_hub
@@ -45,6 +45,11 @@ from core.meteors import (
     classify_sporadics,
     refine_satellite_classifications,
     compose_meteor_shower_image,
+    build_astrometry_from_homographies,
+    compute_virtual_time_homographies,
+    warp_sky_to_time,
+    build_meteor_proxy_cache,
+    render_meteor_proxy_at_time,
     export_meteor_layered_psd,
     load_fast_meteor_frame,
     ThreadSafeFrameCache,
@@ -92,6 +97,8 @@ class MeteorWorker(QThread):
                 self._run_scan()
             elif self.task_type == "fuse_meteors":
                 self._run_fuse()
+            elif self.task_type == "build_proxy":
+                self._run_build_proxy()
         except InterruptedError:
             self.cancelled.emit()
         except Exception as e:
@@ -235,11 +242,13 @@ class MeteorWorker(QThread):
 
         # Ordenar por índice de fotograma y resolver alineación astrométrica (solo en Trípode Fijo)
         completed_tasks.sort(key=lambda t: t[0])
+        astrometry_out: Optional[Dict[str, Any]] = None
         if mount_mode == "star_tracker":
             self.progress.emit(84, "Modo Star Tracker: omitiendo compensación de rotación terrestre...")
             homographies_map: Dict[int, Optional[np.ndarray]] = {i: None for i in range(total)}
         else:
             frames_with_cands = [idx_res for idx_res, cands_res in completed_tasks if cands_res]
+            astrometry_out = {"timestamps": dict(self.params.get("cached_timestamps") or {})}
             homographies_map = resolve_meteor_homographies(
                 files=files,
                 ref_idx=ref_idx,
@@ -250,6 +259,7 @@ class MeteorWorker(QThread):
                 ref_asterisms=ref_asterisms,
                 ground_mask=ground_mask,
                 progress_callback=lambda p, m: self.progress.emit(p, m),
+                astrometry_out=astrometry_out,
             )
 
         all_candidates: List[MeteorCandidate] = []
@@ -280,6 +290,7 @@ class MeteorWorker(QThread):
             "candidates": all_candidates,
             "radiant_pt": radiant_pt,
             "homographies": homographies_map,
+            "astrometry": astrometry_out,
             "ref_img": ref_img_scan,
             "files": files,
             "ref_idx": ref_idx,
@@ -303,6 +314,9 @@ class MeteorWorker(QThread):
         lens_cfg: Optional[Dict[str, Any]] = self.params.get("lens_config")
         mask_already_corrected: bool = bool(self.params.get("mask_already_lens_corrected", False))
         base_is_custom_sky: bool = bool(self.params.get("base_is_custom_sky", False))
+        target_ts: Optional[float] = self.params.get("target_time_ts")
+        astrometry: Optional[Dict[str, Any]] = self.params.get("astrometry")
+        base_radiant_pt: Optional[Tuple[float, float]] = self.params.get("radiant_point")
 
         if lens_cfg is not None:
             from core.lens_profiles import apply_lens_correction_to_frame, apply_lens_correction_to_mask
@@ -334,27 +348,132 @@ class MeteorWorker(QThread):
                 )
                 new_ref_idx = target_idx
                 radiant_pt = estimate_radiant_intersection(candidates, base_img.shape[:2])
+                if astrometry is not None:
+                    astrometry = dict(astrometry)
+                    astrometry["ref_idx"] = new_ref_idx
+
+        eff_homographies = homographies_map
+        reprojected_override: Optional[Dict[int, Tuple[Tuple[float, float], Tuple[float, float]]]] = None
+        radiant_pt_t: Optional[Tuple[float, float]] = None
+        warped_base: Optional[np.ndarray] = None
+
+        if mount_mode != "star_tracker" and target_ts is not None and astrometry is not None:
+            timestamps = astrometry.get("timestamps") or {}
+            t_ref = float(timestamps.get(new_ref_idx, 0.0)) if new_ref_idx is not None else 0.0
+            if t_ref > 0.0 and abs(float(target_ts) - t_ref) >= 0.5:
+                H_ref_to_t, eff_candidate_map = compute_virtual_time_homographies(
+                    astrometry, homographies_map, float(target_ts)
+                )
+                if H_ref_to_t is not None:
+                    eff_homographies = eff_candidate_map
+                    # Usar el frame real más cercano a t cuando no hay cielo apilado externo para evitar bordes vacíos
+                    valid_anchor_indices = [
+                        i for i, ts in timestamps.items()
+                        if 0 <= i < len(scanned_files) and ts > 0.0
+                    ]
+                    if not base_is_custom_sky and valid_anchor_indices:
+                        anchor_idx = min(valid_anchor_indices, key=lambda i: abs(float(timestamps[i]) - float(target_ts)))
+                        if anchor_idx != new_ref_idx:
+                            self.progress.emit(3, f"Cargando cielo ancla cercano ({os.path.basename(scanned_files[anchor_idx])})...")
+                            anchor_img = load_image_as_float32(scanned_files[anchor_idx])
+                            if lens_cfg is not None:
+                                from core.lens_profiles import apply_lens_correction_to_frame
+                                anchor_img = apply_lens_correction_to_frame(anchor_img, lens_cfg)
+                            H_base_to_t, _ = compute_virtual_time_homographies(
+                                astrometry, homographies_map, float(target_ts), base_ts=float(timestamps[anchor_idx])
+                            )
+                            base_img = warp_sky_to_time(anchor_img, H_base_to_t, ground_mask=ground_mask, feather_px=feather)
+                        else:
+                            base_img = warp_sky_to_time(base_img, H_ref_to_t, ground_mask=ground_mask, feather_px=feather)
+                    else:
+                        base_img = warp_sky_to_time(base_img, H_ref_to_t, ground_mask=ground_mask, feather_px=feather)
+
+                    warped_base = base_img
+                    reprojected_override = {}
+                    for c in candidates:
+                        H_c = eff_homographies.get(c.frame_index)
+                        if H_c is not None:
+                            pts = np.array([[c.start_pt[0], c.start_pt[1]], [c.end_pt[0], c.end_pt[1]]], dtype=np.float32).reshape(-1, 1, 2)
+                            w_pts = cv2.perspectiveTransform(pts, H_c)
+                            reprojected_override[c.id] = (
+                                (float(w_pts[0, 0, 0]), float(w_pts[0, 0, 1])),
+                                (float(w_pts[1, 0, 0]), float(w_pts[1, 0, 1])),
+                            )
+                        else:
+                            reprojected_override[c.id] = (c.start_pt, c.end_pt)
+
+                    ref_rad = radiant_pt or base_radiant_pt
+                    if ref_rad is not None:
+                        r_arr = np.array([[[ref_rad[0], ref_rad[1]]]], dtype=np.float32)
+                        rw = cv2.perspectiveTransform(r_arr, H_ref_to_t)[0, 0]
+                        if np.all(np.isfinite(rw)):
+                            radiant_pt_t = (float(rw[0]), float(rw[1]))
 
         fused = compose_meteor_shower_image(
             base_image=base_img,
             candidates=candidates,
-            homographies_map=homographies_map,
+            homographies_map=eff_homographies,
             boost_flux=boost,
             include_sporadics=include_sporadics,
             ground_mask=ground_mask,
             feather_px=feather,
             progress_callback=self.progress.emit,
             lens_config=lens_cfg,
+            cancel_check=lambda: self._is_cancelled,
+            reprojected_override=reprojected_override,
         )
         self.finished.emit(
             {
                 "fused": fused,
                 "homographies": homographies_map,
+                "effective_homographies": eff_homographies,
+                "reprojected_override": reprojected_override,
+                "radiant_pt_t": radiant_pt_t,
+                "target_time_ts": target_ts,
+                "warped_base": warped_base,
+                "astrometry": astrometry,
                 "ref_idx": new_ref_idx,
                 "radiant_pt": radiant_pt,
             },
             "fuse_meteors",
         )
+
+    def _run_build_proxy(self):
+        base_img: Optional[np.ndarray] = self.params.get("base_img")
+        ref_path: Optional[str] = self.params.get("ref_path")
+        base_is_fast: bool = bool(self.params.get("base_is_fast", False))
+        base_is_custom_sky: bool = bool(self.params.get("base_is_custom_sky", False))
+        lens_cfg: Optional[Dict[str, Any]] = self.params.get("lens_config")
+        ground_mask: Optional[np.ndarray] = self.params.get("ground_mask")
+        mask_already_corrected: bool = bool(self.params.get("mask_already_lens_corrected", False))
+
+        if base_img is None and ref_path:
+            base_img, _ = load_fast_meteor_frame(ref_path)
+            base_is_fast = True
+        if base_img is None:
+            self.finished.emit({"proxy_cache": None}, "build_proxy")
+            return
+
+        if lens_cfg is not None:
+            from core.lens_profiles import apply_lens_correction_to_frame, apply_lens_correction_to_mask
+            if not base_is_custom_sky and not base_is_fast:
+                base_img = apply_lens_correction_to_frame(base_img, lens_cfg)
+            if ground_mask is not None and not mask_already_corrected:
+                ground_mask = apply_lens_correction_to_mask(ground_mask, lens_cfg)
+
+        cache = build_meteor_proxy_cache(
+            base_image=base_img,
+            candidates=self.params["candidates"],
+            homographies_map=self.params.get("homographies"),
+            ground_mask=ground_mask,
+            lens_config=lens_cfg,
+            size_full=self.params.get("size_full"),
+            max_dim=1200,
+            feather_px=10,
+            progress_callback=self.progress.emit,
+            cancel_check=lambda: self._is_cancelled,
+        )
+        self.finished.emit({"proxy_cache": cache}, "build_proxy")
 
 
 class MeteorTab(QWidget):
@@ -385,7 +504,23 @@ class MeteorTab(QWidget):
         self._inflight_ai_lens_sig: Optional[tuple] = None
         self._canvas_lens_sig: Optional[tuple] = None
         self._current_preview_idx: Optional[int] = None
+        self._astrometry: Optional[Dict[str, Any]] = None
+        self._target_time_ts: Optional[float] = None
+        self._time_range: Optional[Tuple[float, float]] = None
+        self._proxy_cache: Optional[Dict[str, Any]] = None
+        self._sky_only_proxy: Optional[Dict[str, Any]] = None
+        self._effective_homographies: Optional[Dict[int, Optional[np.ndarray]]] = None
+        self._display_reprojected: Dict[int, Tuple[Tuple[float, float], Tuple[float, float]]] = {}
+        self._display_radiant_point: Optional[Tuple[float, float]] = None
+        self._warped_base_for_psd: Optional[np.ndarray] = None
+        self._preview_scale: float = 1.0
+        self._is_time_preview_active: bool = False
+        self._time_preview_timer = QTimer(self)
+        self._time_preview_timer.setSingleShot(True)
+        self._time_preview_timer.setInterval(16)
+        self._time_preview_timer.timeout.connect(self._render_time_preview_tick)
         self.worker: Optional[MeteorWorker] = None
+        self.proxy_worker: Optional[MeteorWorker] = None
         self.ai_worker: Optional[AIHorizonWorker] = None
 
         self._setup_ui()
@@ -644,6 +779,7 @@ class MeteorTab(QWidget):
         self.chk_include_sporadics = QCheckBox("Incluir bólidos esporádicos en compuesto")
         self.chk_include_sporadics.setChecked(True)
         self.chk_include_sporadics.setToolTip("Si se desmarca, solo se fundirán los meteoros que convergen físicamente hacia el radiante.")
+        self.chk_include_sporadics.toggled.connect(self._on_preview_params_changed)
         rad_l.addWidget(self.chk_include_sporadics)
 
         self.lbl_radiant_info = QLabel("Radiante: No calculado (ejecuta el escaneo)")
@@ -675,7 +811,36 @@ class MeteorTab(QWidget):
             decimals=2,
             label_width=135
         )
+        self.slider_boost.valueChanged.connect(self._on_preview_params_changed)
         fuse_l.addWidget(self.slider_boost)
+
+        self.time_slider_container = QWidget()
+        row_time = QHBoxLayout(self.time_slider_container)
+        row_time.setContentsMargins(0, 2, 0, 2)
+        row_time.setSpacing(6)
+        self.lbl_time_title = QLabel("Instante Cielo:")
+        self.lbl_time_title.setFixedWidth(135)
+        self.lbl_time_title.setCursor(Qt.PointingHandCursor)
+        self.lbl_time_title.setToolTip(
+            "Desplaza el instante virtual de la noche para encuadrar Vía Láctea y radiante sobre el paisaje.\n"
+            "Doble clic para restablecer al instante de la toma de referencia."
+        )
+        self.lbl_time_title.mouseDoubleClickEvent = lambda e: self._reset_time_slider_to_ref()
+        self.slider_time = QSlider(Qt.Horizontal)
+        self.slider_time.setRange(0, 1000)
+        self.slider_time.setValue(0)
+        self.slider_time.setEnabled(False)
+        self.slider_time.setToolTip("Elige la hora virtual del cielo estrellado (preview instantáneo; pulsa Fusionar para resolución nativa).")
+        self.slider_time.valueChanged.connect(self._on_time_slider_changed)
+        self.lbl_time_value = QLabel("--:--:--")
+        self.lbl_time_value.setFixedWidth(68)
+        self.lbl_time_value.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.lbl_time_value.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px; font-weight: 600;")
+        row_time.addWidget(self.lbl_time_title)
+        row_time.addWidget(self.slider_time, 1)
+        row_time.addWidget(self.lbl_time_value)
+        self.time_slider_container.setVisible(self.combo_mount_mode.currentData() == "fixed_tripod")
+        fuse_l.addWidget(self.time_slider_container)
 
         self.btn_fuse = QPushButton("FUSIONAR LLUVIA DE METEOROS")
         self.btn_fuse.setIcon(get_icon("sparkles", color=ON_PRIMARY))
@@ -1029,6 +1194,18 @@ class MeteorTab(QWidget):
         self.current_preview_img = None
         self._current_preview_idx = None
         self._canvas_lens_sig = None
+        self._astrometry = None
+        self._target_time_ts = None
+        self._time_range = None
+        self._proxy_cache = None
+        self._sky_only_proxy = None
+        self._effective_homographies = None
+        self._display_reprojected = {}
+        self._display_radiant_point = None
+        self._warped_base_for_psd = None
+        self._preview_scale = 1.0
+        self._is_time_preview_active = False
+        self._sync_time_slider_bounds()
         if hasattr(self, 'btn_view_composite'):
             self.btn_view_composite.setChecked(False)
             self.btn_view_composite.setEnabled(False)
@@ -1041,6 +1218,8 @@ class MeteorTab(QWidget):
     def _on_mount_mode_changed(self) -> None:
         is_tracker = self.combo_mount_mode.currentData() == "star_tracker"
         self.row_mask_mode_widget.setVisible(is_tracker)
+        if hasattr(self, "time_slider_container"):
+            self.time_slider_container.setVisible(not is_tracker)
         if not is_tracker:
             self.combo_mask_mode.setCurrentIndex(0)
 
@@ -1049,6 +1228,7 @@ class MeteorTab(QWidget):
         if rows:
             self.ref_idx = rows[0].row()
             self.table_widget_files.set_reference_index(self.ref_idx)
+            self._invalidate_proxy_cache()
             self._preview_frame(self.ref_idx)
             self.log(f"Toma de referencia maestra establecida: {os.path.basename(self.files_list[self.ref_idx])}")
 
@@ -1084,6 +1264,8 @@ class MeteorTab(QWidget):
             "radiant_point": self.radiant_point,
             "candidates": self.candidates,
             "homographies": self.homographies_map,
+            "astrometry": self._astrometry,
+            "target_time_ts": self._target_time_ts,
         }
         try:
             save_meteor_session(
@@ -1155,6 +1337,8 @@ class MeteorTab(QWidget):
         self.candidates = data.get("candidates", [])
         self.homographies_map = data.get("homographies", {})
         self.radiant_point = data.get("radiant_point")
+        self._astrometry = data.get("astrometry")
+        self._target_time_ts = data.get("target_time_ts")
         self._scanned_files = data.get("scanned_files", [])
         self._scanned_ref_idx = data.get("scanned_ref_idx")
         self.frame_masks = frame_masks
@@ -1165,7 +1349,29 @@ class MeteorTab(QWidget):
             else None
         )
 
+        # Retrocompatibilidad: reconstruir astrometría desde homografías si la sesión es anterior al deslizador
+        if (
+            self._astrometry is None
+            and self.combo_mount_mode.currentData() == "fixed_tripod"
+            and len(self.homographies_map) >= 2
+        ):
+            astro_files = [f for f in self._scanned_files if os.path.exists(f)] if self._scanned_files else active_files
+            astro_ref = self._scanned_ref_idx if (self._scanned_ref_idx is not None and 0 <= self._scanned_ref_idx < len(astro_files)) else 0
+            if astro_files:
+                cached_ts = {
+                    i: float(self.table_widget_files.get_timestamp(fp))
+                    for i, fp in enumerate(astro_files)
+                    if (self.table_widget_files.get_timestamp(fp) or 0.0) > 0.0
+                }
+                self._astrometry = build_astrometry_from_homographies(
+                    files=astro_files,
+                    ref_idx=astro_ref,
+                    homographies_map=self.homographies_map,
+                    timestamps_hint=cached_ts,
+                )
+
         self._set_active_mask(ref_mask, "Sesión guardada" if ref_mask is not None else "")
+        self._sync_time_slider_bounds()
 
         if self.radiant_point is not None:
             self.lbl_radiant_info.setText(
@@ -1184,6 +1390,11 @@ class MeteorTab(QWidget):
 
         if self.files_list:
             self._preview_frame(self.ref_idx)
+
+        if self._astrometry and self._target_time_ts is not None:
+            t_ref_loaded = float((self._astrometry.get("timestamps") or {}).get(self._astrometry.get("ref_idx"), 0.0))
+            if t_ref_loaded > 0.0 and abs(float(self._target_time_ts) - t_ref_loaded) >= 0.5:
+                self._render_time_preview_tick()
 
         self.log(f"Sesión cargada: {len(self.files_list)} tomas, {len(self.candidates)} trazas.")
 
@@ -1293,6 +1504,7 @@ class MeteorTab(QWidget):
         return lens_cfg, mask_already_corrected
 
     def _on_lens_config_changed(self) -> None:
+        self._invalidate_proxy_cache()
         if not self.files_list:
             return
         if hasattr(self, "btn_view_composite") and self.btn_view_composite.isChecked():
@@ -1303,6 +1515,8 @@ class MeteorTab(QWidget):
 
     def _preview_frame(self, idx: int) -> None:
         try:
+            self._is_time_preview_active = False
+            self._preview_scale = 1.0
             img = load_image_as_float32(self.files_list[idx])
             if idx == self.ref_idx:
                 self.base_reference_img = img.copy()
@@ -1360,6 +1574,12 @@ class MeteorTab(QWidget):
             else None
         )
 
+        cached_ts: Dict[int, float] = {}
+        for i_f, fp in enumerate(active_files):
+            ts_f = self.table_widget_files.get_timestamp(fp)
+            if ts_f and ts_f > 0.0:
+                cached_ts[i_f] = float(ts_f)
+
         params = {
             "files": active_files,
             "ref_idx": active_ref_idx,
@@ -1372,6 +1592,7 @@ class MeteorTab(QWidget):
             "mount_mode": mount_mode,
             "mask_mode": mask_mode,
             "cached_frame_masks": cached_masks,
+            "cached_timestamps": cached_ts,
             "lens_config": lens_cfg,
             "mask_already_lens_corrected": mask_already_corrected,
         }
@@ -1386,6 +1607,8 @@ class MeteorTab(QWidget):
     def _on_fuse_clicked(self) -> None:
         if self.worker is not None and self.worker.isRunning():
             return
+        if self.proxy_worker is not None and self.proxy_worker.isRunning():
+            self.proxy_worker.cancel()
 
         active_cands = [c for c in self.candidates if c.is_meteor]
         if not active_cands:
@@ -1443,12 +1666,16 @@ class MeteorTab(QWidget):
             "lens_config": lens_cfg,
             "mask_already_lens_corrected": mask_already_corrected,
             "base_is_custom_sky": self.custom_stacked_sky is not None,
+            "target_time_ts": self._target_time_ts,
+            "astrometry": self._astrometry,
+            "radiant_point": self.radiant_point,
         }
 
         self.worker = MeteorWorker("fuse_meteors", params)
         self.worker.progress.connect(self._on_worker_progress)
         self.worker.finished.connect(self._on_worker_finished)
         self.worker.error.connect(self._on_worker_error)
+        self.worker.cancelled.connect(self._on_worker_cancelled)
         self.worker.start()
 
     def _on_worker_progress(self, val: int, msg: str) -> None:
@@ -1471,6 +1698,13 @@ class MeteorTab(QWidget):
             self.candidates = data["candidates"]
             self.radiant_point = data["radiant_pt"]
             self.homographies_map = data["homographies"]
+            self._astrometry = data.get("astrometry")
+            self._target_time_ts = None
+            self._effective_homographies = None
+            self._display_reprojected = {}
+            self._display_radiant_point = None
+            self._warped_base_for_psd = None
+            self._invalidate_proxy_cache()
             self._scanned_files = data.get("files", [])
             self._scanned_ref_idx = data.get("ref_idx")
             self.frame_masks = data.get("frame_masks") or {}
@@ -1494,6 +1728,7 @@ class MeteorTab(QWidget):
             else:
                 self.lbl_radiant_info.setText("Radiante: No convergente (pocos meteoros o dispersión alta)")
 
+            self._sync_time_slider_bounds()
             self._refresh_cull_table()
             if hasattr(self, 'btn_view_composite'):
                 self.btn_view_composite.setEnabled(True)
@@ -1508,18 +1743,33 @@ class MeteorTab(QWidget):
             if isinstance(result, dict):
                 self.homographies_map = result["homographies"]
                 self._scanned_ref_idx = result["ref_idx"]
+                if result.get("astrometry") is not None:
+                    self._astrometry = result["astrometry"]
+                self._effective_homographies = result.get("effective_homographies") or self.homographies_map
+                self._display_reprojected = result.get("reprojected_override") or {}
+                self._display_radiant_point = result.get("radiant_pt_t")
+                self._warped_base_for_psd = result.get("warped_base")
                 if result.get("radiant_pt") is not None:
                     self.radiant_point = result["radiant_pt"]
                     self.lbl_radiant_info.setText(
                         f"Radiante detectado: ({self.radiant_point[0]:.1f}, {self.radiant_point[1]:.1f}) px"
                     )
+            self._is_time_preview_active = False
+            self._preview_scale = 1.0
             self.composite_result = fused_img
             self._base_ref_is_fast_preview = False
             if hasattr(self, 'btn_view_composite'):
                 self.btn_view_composite.setEnabled(True)
+                self.btn_view_composite.blockSignals(True)
                 self.btn_view_composite.setChecked(True)
+                self.btn_view_composite.blockSignals(False)
             self._display_image_in_canvas(fused_img)
-            self.lbl_view_status.setText("Compuesto final de meteoros")
+            t_used = result.get("target_time_ts") if isinstance(result, dict) else None
+            if t_used is not None and self._astrometry:
+                t_str = time.strftime("%H:%M:%S", time.localtime(float(t_used)))
+                self.lbl_view_status.setText(f"Compuesto final ({t_str})")
+            else:
+                self.lbl_view_status.setText("Compuesto final de meteoros")
             self.log("Composición final de lluvia de meteoros completada con flujo neto.")
             rows = self.table_cull.selectionModel().selectedRows()
             if rows and rows[0].row() < len(self.candidates):
@@ -1547,6 +1797,259 @@ class MeteorTab(QWidget):
         self.btn_scan.setEnabled(True)
         self.btn_fuse.setEnabled(True)
         self.log("Operación cancelada por el usuario.")
+
+    # -------------------------------------------------------------
+    # DESLIZADOR TEMPORAL Y PREVIEW PROXY EN TIEMPO REAL
+    # -------------------------------------------------------------
+    def _invalidate_proxy_cache(self) -> None:
+        if self.proxy_worker is not None and self.proxy_worker.isRunning():
+            self.proxy_worker.cancel()
+        self._proxy_cache = None
+        self._sky_only_proxy = None
+
+    def _sync_time_slider_bounds(self) -> None:
+        if not hasattr(self, "slider_time"):
+            return
+        astro = self._astrometry
+        valid_ts = sorted(
+            float(ts) for ts in (astro.get("timestamps") or {}).values() if ts and float(ts) > 0.0
+        ) if astro else []
+        can_slide = bool(
+            astro
+            and len(astro.get("solved_poses") or {}) >= 2
+            and astro.get("focal_px")
+            and astro.get("size_full")
+            and len(valid_ts) >= 2
+            and (valid_ts[-1] - valid_ts[0]) >= 1.0
+        )
+        if not can_slide:
+            self._time_range = None
+            self.slider_time.blockSignals(True)
+            self.slider_time.setEnabled(False)
+            self.slider_time.setValue(0)
+            self.slider_time.blockSignals(False)
+            self.lbl_time_value.setText("--:--:--")
+            return
+
+        t_min, t_max = valid_ts[0], valid_ts[-1]
+        self._time_range = (t_min, t_max)
+        ref_idx = astro.get("ref_idx")
+        t_ref = float((astro.get("timestamps") or {}).get(ref_idx, t_min))
+        if self._target_time_ts is None or not (t_min <= self._target_time_ts <= t_max):
+            self._target_time_ts = t_ref if (t_min <= t_ref <= t_max) else t_min
+
+        frac = (self._target_time_ts - t_min) / max(1e-6, t_max - t_min)
+        self.slider_time.blockSignals(True)
+        self.slider_time.setEnabled(True)
+        self.slider_time.setValue(int(round(np.clip(frac, 0.0, 1.0) * 1000.0)))
+        self.slider_time.blockSignals(False)
+        self.lbl_time_value.setText(time.strftime("%H:%M:%S", time.localtime(self._target_time_ts)))
+
+    def _reset_time_slider_to_ref(self) -> None:
+        if not self._astrometry or not self._time_range:
+            return
+        ref_idx = self._astrometry.get("ref_idx")
+        t_ref = float((self._astrometry.get("timestamps") or {}).get(ref_idx, 0.0))
+        t_min, t_max = self._time_range
+        if t_min <= t_ref <= t_max:
+            frac = (t_ref - t_min) / max(1e-6, t_max - t_min)
+            self.slider_time.setValue(int(round(np.clip(frac, 0.0, 1.0) * 1000.0)))
+
+    def _on_time_slider_changed(self, value: int) -> None:
+        if not self._time_range:
+            return
+        t_min, t_max = self._time_range
+        t = t_min + (float(value) / 1000.0) * (t_max - t_min)
+        self._target_time_ts = t
+        self.lbl_time_value.setText(time.strftime("%H:%M:%S", time.localtime(t)))
+        self._time_preview_timer.start()
+
+    def _on_preview_params_changed(self) -> None:
+        if self._is_time_preview_active:
+            self._time_preview_timer.start()
+
+    def _get_base_img_for_proxy(self) -> Tuple[Optional[np.ndarray], Optional[str], bool, bool]:
+        if self.custom_stacked_sky is not None:
+            return self.custom_stacked_sky, None, False, True
+        ref_path = (
+            self.files_list[self.ref_idx]
+            if (self.files_list and 0 <= self.ref_idx < len(self.files_list))
+            else None
+        )
+        if self.base_reference_img is not None:
+            return self.base_reference_img, ref_path, bool(getattr(self, "_base_ref_is_fast_preview", False)), False
+        return None, ref_path, False, False
+
+    def _start_proxy_worker_if_needed(self) -> None:
+        if self._proxy_cache is not None or not self._astrometry:
+            return
+        if self.proxy_worker is not None and self.proxy_worker.isRunning():
+            return
+        if not any(c.is_meteor for c in self.candidates):
+            return
+
+        base_img, ref_path, base_is_fast, is_custom = self._get_base_img_for_proxy()
+        if base_img is None and not ref_path:
+            return
+        lens_cfg, mask_already_corrected = self._build_lens_state()
+
+        if hasattr(self, "canvas_footer"):
+            self.canvas_footer.set_progress(0, "Preparando capa rápida de meteoros...")
+        self.progress_bar.setVisible(True)
+        self.progress_bar.setValue(0)
+
+        self.proxy_worker = MeteorWorker(
+            "build_proxy",
+            {
+                "base_img": base_img,
+                "ref_path": ref_path,
+                "base_is_fast": base_is_fast,
+                "base_is_custom_sky": is_custom,
+                "candidates": self.candidates,
+                "homographies": self.homographies_map,
+                "ground_mask": self.current_mask,
+                "lens_config": lens_cfg,
+                "mask_already_lens_corrected": mask_already_corrected,
+                "size_full": self._astrometry.get("size_full"),
+            },
+        )
+        self.proxy_worker.progress.connect(self._on_proxy_worker_progress)
+        self.proxy_worker.finished.connect(self._on_proxy_worker_finished)
+        self.proxy_worker.error.connect(self._on_proxy_worker_error)
+        self.proxy_worker.cancelled.connect(self._on_proxy_worker_cancelled)
+        self.proxy_worker.start()
+
+    def _on_proxy_worker_progress(self, val: int, msg: str) -> None:
+        self.progress_bar.setValue(val)
+        if hasattr(self, "canvas_footer"):
+            self.canvas_footer.set_progress(val, msg)
+
+    def _on_proxy_worker_finished(self, result: object, _task_type: str) -> None:
+        self.progress_bar.setVisible(False)
+        if hasattr(self, "canvas_footer"):
+            self.canvas_footer.hide_progress()
+        if isinstance(result, dict) and result.get("proxy_cache") is not None:
+            self._proxy_cache = result["proxy_cache"]
+            self._sky_only_proxy = None
+            if self._is_time_preview_active and self._target_time_ts is not None:
+                self._render_time_preview_tick()
+
+    def _on_proxy_worker_error(self, err_msg: str) -> None:
+        self.progress_bar.setVisible(False)
+        if hasattr(self, "canvas_footer"):
+            self.canvas_footer.hide_progress()
+        self.log(f"Aviso preparando preview rápido: {err_msg}")
+
+    def _on_proxy_worker_cancelled(self) -> None:
+        self.progress_bar.setVisible(False)
+        if hasattr(self, "canvas_footer"):
+            self.canvas_footer.hide_progress()
+
+    def _ensure_sky_only_proxy(self) -> Optional[Dict[str, Any]]:
+        if self._sky_only_proxy is not None:
+            return self._sky_only_proxy
+        if not self._astrometry:
+            return None
+        base_img, ref_path, base_is_fast, is_custom = self._get_base_img_for_proxy()
+        if base_img is None:
+            if ref_path:
+                base_img, _ = load_fast_meteor_frame(ref_path)
+                self.base_reference_img = base_img
+                self._base_ref_is_fast_preview = True
+                self._base_ref_path = ref_path
+                base_is_fast = True
+            else:
+                return None
+
+        lens_cfg, mask_already_corrected = self._build_lens_state()
+        if lens_cfg is not None and not is_custom and not base_is_fast:
+            from core.lens_profiles import apply_lens_correction_to_frame
+            base_img = apply_lens_correction_to_frame(base_img, lens_cfg)
+        gmask = self.current_mask
+        if lens_cfg is not None and gmask is not None and not mask_already_corrected:
+            from core.lens_profiles import apply_lens_correction_to_mask
+            gmask = apply_lens_correction_to_mask(gmask, lens_cfg)
+
+        self._sky_only_proxy = build_meteor_proxy_cache(
+            base_image=base_img,
+            candidates=[],
+            homographies_map=self.homographies_map,
+            ground_mask=gmask,
+            lens_config=lens_cfg,
+            size_full=self._astrometry.get("size_full"),
+            max_dim=1200,
+            feather_px=10,
+        )
+        return self._sky_only_proxy
+
+    def _render_time_preview_tick(self) -> None:
+        if self._target_time_ts is None or not self._astrometry:
+            return
+        if self.combo_mount_mode.currentData() == "star_tracker":
+            return
+
+        cache = self._proxy_cache
+        preparing_meteors = False
+        if cache is None:
+            self._start_proxy_worker_if_needed()
+            cache = self._ensure_sky_only_proxy()
+            preparing_meteors = any(c.is_meteor for c in self.candidates)
+            if cache is None:
+                return
+
+        H_ref_to_t, eff_hmap = compute_virtual_time_homographies(
+            self._astrometry, self.homographies_map, float(self._target_time_ts)
+        )
+        if H_ref_to_t is None:
+            return
+
+        proxy_img = render_meteor_proxy_at_time(
+            proxy_cache=cache,
+            H_ref_to_t_full=H_ref_to_t,
+            boost_flux=self.slider_boost.float_value(),
+            include_sporadics=self.chk_include_sporadics.isChecked(),
+        )
+
+        self._effective_homographies = eff_hmap
+        self._display_reprojected = {}
+        for c in self.candidates:
+            H_c = eff_hmap.get(c.frame_index)
+            if H_c is not None:
+                pts = np.array([[c.start_pt[0], c.start_pt[1]], [c.end_pt[0], c.end_pt[1]]], dtype=np.float32).reshape(-1, 1, 2)
+                w_pts = cv2.perspectiveTransform(pts, H_c)
+                self._display_reprojected[c.id] = (
+                    (float(w_pts[0, 0, 0]), float(w_pts[0, 0, 1])),
+                    (float(w_pts[1, 0, 0]), float(w_pts[1, 0, 1])),
+                )
+        if self.radiant_point is not None:
+            r_arr = np.array([[[self.radiant_point[0], self.radiant_point[1]]]], dtype=np.float32)
+            rw = cv2.perspectiveTransform(r_arr, H_ref_to_t)[0, 0]
+            self._display_radiant_point = (float(rw[0]), float(rw[1])) if np.all(np.isfinite(rw)) else self.radiant_point
+        else:
+            self._display_radiant_point = None
+
+        self._preview_scale = float(cache["scale_p"])
+        self._is_time_preview_active = True
+
+        if hasattr(self, "btn_view_composite"):
+            self.btn_view_composite.setEnabled(True)
+            if not self.btn_view_composite.isChecked():
+                self.btn_view_composite.blockSignals(True)
+                self.btn_view_composite.setChecked(True)
+                self.btn_view_composite.blockSignals(False)
+
+        self._display_image_in_canvas(proxy_img)
+        t_str = time.strftime("%H:%M:%S", time.localtime(float(self._target_time_ts)))
+        if preparing_meteors:
+            self.lbl_view_status.setText(f"Preview temporal ({t_str}) — preparando capa de meteoros...")
+        else:
+            self.lbl_view_status.setText(f"Preview temporal ({t_str}) — pulsa Fusionar para resolución nativa")
+
+        rows = self.table_cull.selectionModel().selectedRows()
+        if rows and rows[0].row() < len(self.candidates):
+            self._update_highlight_reticle(self.candidates[rows[0].row()])
+        self._update_multi_highlight_reticles()
+        self._update_radiant_overlay()
 
     # -------------------------------------------------------------
     # GALERÍA DE CULLING E INSPECCIÓN INTERACTIVA
@@ -1606,8 +2109,11 @@ class MeteorTab(QWidget):
             row = item.row()
             if row < len(self.candidates):
                 self.candidates[row].is_meteor = (item.checkState() == Qt.Checked)
+                self._invalidate_proxy_cache()
                 active_count = sum(1 for c in self.candidates if c.is_meteor)
                 self.lbl_cand_summary.setText(f"{active_count}/{len(self.candidates)} meteoros seleccionados")
+                if self._is_time_preview_active:
+                    self._time_preview_timer.start()
                 rows = self.table_cull.selectionModel().selectedRows()
                 if rows and rows[0].row() == row:
                     self._update_highlight_reticle(self.candidates[row])
@@ -1615,9 +2121,17 @@ class MeteorTab(QWidget):
 
     def _on_toggle_view_composite(self, checked: bool) -> None:
         if checked:
-            if self.composite_result is not None:
+            if self._is_time_preview_active and self._target_time_ts is not None:
+                self._render_time_preview_tick()
+                return
+            elif self.composite_result is not None:
+                self._is_time_preview_active = False
+                self._preview_scale = 1.0
                 self._display_image_in_canvas(self.composite_result)
                 self.lbl_view_status.setText("Compuesto final de meteoros")
+            elif self._target_time_ts is not None and self._astrometry:
+                self._render_time_preview_tick()
+                return
             elif self.files_list:
                 self._preview_frame(self.ref_idx)
                 self.lbl_view_status.setText(f"Toma de referencia: {os.path.basename(self.files_list[self.ref_idx])}")
@@ -1627,6 +2141,8 @@ class MeteorTab(QWidget):
             if rows and rows[0].row() < len(self.candidates):
                 self._update_highlight_reticle(self.candidates[rows[0].row()])
         else:
+            self._is_time_preview_active = False
+            self._preview_scale = 1.0
             rows = self.table_cull.selectionModel().selectedRows()
             if rows and rows[0].row() < len(self.candidates):
                 c = self.candidates[rows[0].row()]
@@ -1635,6 +2151,7 @@ class MeteorTab(QWidget):
             elif self.files_list:
                 self._preview_frame(self.ref_idx)
         self._update_multi_highlight_reticles()
+        self._update_radiant_overlay()
 
     def _on_cull_selection_changed(self) -> None:
         rows = self.table_cull.selectionModel().selectedRows()
@@ -1658,6 +2175,22 @@ class MeteorTab(QWidget):
             self._update_multi_highlight_reticles()
             self._update_radiant_overlay()
 
+    def _get_cand_overlay_pts(
+        self, c: MeteorCandidate, is_global: bool
+    ) -> Tuple[Tuple[float, float], Tuple[float, float]]:
+        if is_global:
+            if c.id in self._display_reprojected:
+                p1, p2 = self._display_reprojected[c.id]
+            elif c.reprojected_start is not None and c.reprojected_end is not None:
+                p1, p2 = c.reprojected_start, c.reprojected_end
+            else:
+                p1, p2 = c.start_pt, c.end_pt
+            s = self._preview_scale if self._is_time_preview_active else 1.0
+            if abs(s - 1.0) > 1e-4:
+                return (p1[0] * s, p1[1] * s), (p2[0] * s, p2[1] * s)
+            return p1, p2
+        return c.start_pt, c.end_pt
+
     def _update_highlight_reticle(self, c: MeteorCandidate) -> None:
         """Actualiza el óvalo luminoso en el visor para la traza indicada."""
         if not hasattr(self, 'chk_highlight_streak') or not self.chk_highlight_streak.isChecked():
@@ -1671,9 +2204,8 @@ class MeteorTab(QWidget):
             (hasattr(self, 'btn_view_composite') and self.btn_view_composite.isChecked())
             or (hasattr(self, 'chk_highlight_all') and self.chk_highlight_all.isChecked())
         )
-        start = c.reprojected_start if (is_global and c.reprojected_start is not None) else c.start_pt
-        end = c.reprojected_end if (is_global and c.reprojected_end is not None) else c.end_pt
-        if is_global and c.reprojected_start is not None and c.reprojected_end is not None:
+        start, end = self._get_cand_overlay_pts(c, is_global)
+        if is_global and (c.id in self._display_reprojected or (c.reprojected_start is not None and c.reprojected_end is not None)):
             pad = 20
             bbox = (
                 int(min(start[0], end[0])) - pad,
@@ -1711,8 +2243,7 @@ class MeteorTab(QWidget):
             (hasattr(self, 'btn_view_composite') and self.btn_view_composite.isChecked())
             or (hasattr(self, 'chk_highlight_all') and self.chk_highlight_all.isChecked())
         )
-        start = c.reprojected_start if (is_global and c.reprojected_start is not None) else c.start_pt
-        end = c.reprojected_end if (is_global and c.reprojected_end is not None) else c.end_pt
+        start, end = self._get_cand_overlay_pts(c, is_global)
         mid_x = (start[0] + end[0]) / 2.0
         mid_y = (start[1] + end[1]) / 2.0
         self.canvas.center_on_image_point((mid_x, mid_y), zoom_in=True)
@@ -1725,7 +2256,10 @@ class MeteorTab(QWidget):
                 c.is_meteor = state
             elif filter_type == "sporadics" and c.is_sporadic:
                 c.is_meteor = state
+        self._invalidate_proxy_cache()
         self._refresh_cull_table()
+        if self._is_time_preview_active:
+            self._time_preview_timer.start()
         rows = self.table_cull.selectionModel().selectedRows()
         if rows and rows[0].row() < len(self.candidates):
             self._update_highlight_reticle(self.candidates[rows[0].row()])
@@ -1738,14 +2272,17 @@ class MeteorTab(QWidget):
             self.canvas.clear_multi_highlight_reticles()
             return
 
+        is_global = (
+            (hasattr(self, 'btn_view_composite') and self.btn_view_composite.isChecked())
+            or (hasattr(self, 'chk_highlight_all') and self.chk_highlight_all.isChecked())
+        )
         active_reticles = []
 
         for c in self.candidates:
             if not c.is_meteor:
                 continue
 
-            start = c.reprojected_start if c.reprojected_start is not None else c.start_pt
-            end = c.reprojected_end if c.reprojected_end is not None else c.end_pt
+            start, end = self._get_cand_overlay_pts(c, is_global)
 
             color = OVERLAY_ACTIVE if not c.is_sporadic else OVERLAY_WARN
             label = f"#{c.id:02d}"
@@ -1785,15 +2322,16 @@ class MeteorTab(QWidget):
         """Actualiza en el visor el marcador del radiante y la prolongación real de cada traza."""
         show_pt = hasattr(self, 'chk_show_radiant') and self.chk_show_radiant.isChecked()
         show_rays = hasattr(self, 'chk_show_radiant_rays') and self.chk_show_radiant_rays.isChecked()
-        pt = self.radiant_point if (show_pt and self.radiant_point is not None) else None
+        s = self._preview_scale if self._is_time_preview_active else 1.0
+        raw_pt = self._display_radiant_point if self._display_radiant_point is not None else self.radiant_point
+        pt = (raw_pt[0] * s, raw_pt[1] * s) if (show_pt and raw_pt is not None) else None
         rays = []
         if show_rays:
-            ext = 20000.0
+            ext = 20000.0 * s
             for c in self.candidates:
                 if not c.is_meteor:
                     continue
-                start = c.reprojected_start if c.reprojected_start is not None else c.start_pt
-                end = c.reprojected_end if c.reprojected_end is not None else c.end_pt
+                start, end = self._get_cand_overlay_pts(c, is_global=True)
                 dx = float(end[0]) - float(start[0])
                 dy = float(end[1]) - float(start[1])
                 length = (dx * dx + dy * dy) ** 0.5
@@ -1834,6 +2372,7 @@ class MeteorTab(QWidget):
             return
         try:
             self.custom_stacked_sky = load_image_as_float32(path)
+            self._invalidate_proxy_cache()
             self._display_image_in_canvas(self.custom_stacked_sky)
             self.lbl_view_status.setText(f"Cielo apilado: {os.path.basename(path)}")
             self.log(f"Cielo apilado maestro cargado desde: {os.path.basename(path)}")
@@ -1851,6 +2390,7 @@ class MeteorTab(QWidget):
     def _set_active_mask(self, mask: Optional[np.ndarray], source_name: str) -> None:
         self._pending_ai_lens_sig = None
         self.current_mask = mask
+        self._invalidate_proxy_cache()
         if mask is not None:
             txt = f"Máscara activa: {source_name} (Suelo protegido ✓)"
             color = CHART_GREEN
@@ -2033,7 +2573,9 @@ class MeteorTab(QWidget):
 
     def _do_save_psd(self, path: str) -> None:
         lens_cfg, _ = self._build_lens_state()
-        if self.custom_stacked_sky is not None:
+        if self._warped_base_for_psd is not None:
+            base = self._warped_base_for_psd
+        elif self.custom_stacked_sky is not None:
             base = self.custom_stacked_sky
         else:
             base = self.base_reference_img
@@ -2049,7 +2591,7 @@ class MeteorTab(QWidget):
             output_path=path,
             base_image=base,
             candidates=self.candidates,
-            homographies_map=self.homographies_map,
+            homographies_map=self._effective_homographies or self.homographies_map,
             include_sporadics=self.chk_include_sporadics.isChecked(),
             boost_flux=self.slider_boost.float_value(),
             lens_config=lens_cfg,
@@ -2110,6 +2652,8 @@ class MeteorTab(QWidget):
             QMessageBox.critical(self, "Error", f"No se pudo transferir la imagen: {e}")
 
     def closeEvent(self, event):
+        if self.proxy_worker is not None and self.proxy_worker.isRunning():
+            self.proxy_worker.cancel()
         if hasattr(self, "table_widget_files"):
             self.table_widget_files.cancel_scan()
         super().closeEvent(event)

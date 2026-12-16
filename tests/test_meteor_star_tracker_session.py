@@ -56,6 +56,14 @@ def test_meteor_session_save_and_load_roundtrip(tmp_path):
             "radiant_point": (12.5, 8.0),
             "candidates": [cand],
             "homographies": {0: H, 1: None},
+            "astrometry": {
+                "solved_poses": {0: np.eye(3, dtype=np.float64), 1: np.eye(3, dtype=np.float64)},
+                "focal_px": 1200.0,
+                "timestamps": {0: 1700000000.0, 1: 1700001800.0},
+                "ref_idx": 0,
+                "size_full": (40, 32),
+            },
+            "target_time_ts": 1700000900.0,
         },
         ref_mask=ref_mask,
         frame_masks=frame_masks,
@@ -83,6 +91,11 @@ def test_meteor_session_save_and_load_roundtrip(tmp_path):
     assert set(loaded_frame_masks.keys()) == {0, 1, 2, 3, 4}
     assert np.allclose(loaded_frame_masks[2], shared_mask_0, atol=1.0 / 255.0)
     assert np.allclose(loaded_frame_masks[4], mask_4, atol=1.0 / 255.0)
+    assert loaded["target_time_ts"] == pytest.approx(1700000900.0)
+    assert loaded["astrometry"]["focal_px"] == pytest.approx(1200.0)
+    assert loaded["astrometry"]["size_full"] == (40, 32)
+    assert loaded["astrometry"]["timestamps"][1] == pytest.approx(1700001800.0)
+    assert np.allclose(loaded["astrometry"]["solved_poses"][0], np.eye(3))
 
 
 def test_load_meteor_session_legacy_json_plus_external_zip(tmp_path):

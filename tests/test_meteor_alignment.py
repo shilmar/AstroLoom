@@ -11,11 +11,17 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 from core.meteors import (
     MeteorCandidate,
     _is_suspicious_static_homography,
+    _rotation_from_homography,
+    build_meteor_proxy_cache,
+    compute_virtual_time_homographies,
     extract_sky_mask,
     homography_from_so3,
+    predict_so3_at_timestamp,
     predict_so3_from_timestamps,
     rebase_meteor_homographies,
+    render_meteor_proxy_at_time,
     resolve_meteor_homographies,
+    warp_sky_to_time,
 )
 
 
@@ -139,6 +145,117 @@ class TestMeteorAlignment(unittest.TestCase):
         self.assertAlmostEqual(float(new_map[2][1, 2]), -2.0, places=4)
         self.assertAlmostEqual(cand.reprojected_start[0], 35.0, places=3)
         self.assertAlmostEqual(cand.reprojected_start[1], 8.0, places=3)
+
+    def test_rotation_from_homography_and_virtual_time_homographies(self):
+        theta = np.deg2rad(6.0)
+        R_true, _ = cv2.Rodrigues(np.array([0.0, 0.0, theta]))
+        H_true = homography_from_so3(R_true, focal_px=1500.0, width=1000, height=800)
+        R_rec = _rotation_from_homography(H_true, focal_px=1500.0, width=1000, height=800)
+        self.assertIsNotNone(R_rec)
+        self.assertTrue(np.allclose(R_rec, R_true, atol=1e-4))
+
+        R0 = np.eye(3, dtype=np.float64)
+        R2, _ = cv2.Rodrigues(np.array([0.0, 0.0, theta]))
+        astro = {
+            "solved_poses": {0: R0, 2: R2},
+            "timestamps": {0: 1000.0, 1: 1050.0, 2: 1100.0},
+            "ref_idx": 0,
+            "focal_px": 1500.0,
+            "size_full": (1000, 800),
+        }
+        R_half = predict_so3_at_timestamp(astro["solved_poses"], astro["timestamps"], 0, 1050.0)
+        self.assertIsNotNone(R_half)
+        R_half_true, _ = cv2.Rodrigues(np.array([0.0, 0.0, theta * 0.5]))
+        self.assertTrue(np.allclose(R_half, R_half_true, atol=1e-6))
+
+        H_ref_to_t, hmap_t = compute_virtual_time_homographies(
+            astro, {0: np.eye(3, dtype=np.float32), 2: H_true}, target_ts=1050.0
+        )
+        self.assertIsNotNone(H_ref_to_t)
+        # Star at (600, 400) in ref rotated by -theta/2 in target t
+        pt = np.array([[[600.0, 400.0]]], dtype=np.float32)
+        out = cv2.perspectiveTransform(pt, H_ref_to_t)[0, 0]
+        exp_x = 500.0 + 100.0 * np.cos(-theta * 0.5)
+        exp_y = 400.0 + 100.0 * np.sin(-theta * 0.5)
+        self.assertAlmostEqual(float(out[0]), exp_x, places=2)
+        self.assertAlmostEqual(float(out[1]), exp_y, places=2)
+        # Frame 2 -> t has +theta/2 relative rotation
+        out2 = cv2.perspectiveTransform(pt, hmap_t[2])[0, 0]
+        exp2_x = 500.0 + 100.0 * np.cos(theta * 0.5)
+        exp2_y = 400.0 + 100.0 * np.sin(theta * 0.5)
+        self.assertAlmostEqual(float(out2[0]), exp2_x, places=2)
+        self.assertAlmostEqual(float(out2[1]), exp2_y, places=2)
+
+    def test_warp_sky_to_time_preserves_static_ground_and_proxy_render(self):
+        h, w = 200, 300
+        base = np.full((h, w, 3), 0.04, dtype=np.float32)
+        # Bright star in sky (top half) and distinct ground marker (bottom half)
+        cv2.circle(base, (150, 40), 3, (0.95, 0.95, 0.95), -1)
+        base[130:, :, :] = 0.25
+        base[155:175, 130:170, :] = 0.85
+
+        # ground_mask: 1=sky, 0=ground
+        gmask = np.zeros((h, w), dtype=np.float32)
+        gmask[:120, :] = 1.0
+
+        theta = np.deg2rad(12.0)
+        R, _ = cv2.Rodrigues(np.array([0.0, 0.0, -theta]))
+        H_sky = homography_from_so3(R, focal_px=400.0, width=w, height=h)
+        warped = warp_sky_to_time(base, H_sky, ground_mask=gmask, feather_px=2)
+
+        # Ground marker must remain unchanged
+        self.assertGreater(float(np.mean(warped[155:175, 130:170])), 0.80)
+        # Original sky star position should now be sky background
+        self.assertLess(float(np.mean(warped[40, 150])), 0.10)
+
+        # Proxy cache + render with a shower meteor and an out-of-bounds meteor + sporadic
+        src_frame = base.copy()
+        cv2.line(src_frame, (100, 50), (140, 70), (0.95, 0.85, 0.7), 2)
+        src_oob = base.copy()
+        cv2.line(src_oob, (20, 40), (60, 40), (0.9, 0.9, 0.9), 2)
+        cand = MeteorCandidate(
+            id=1, frame_index=0, filepath="mem.tif", filename="mem.tif",
+            bbox=(96, 46, 144, 74), start_pt=(100.0, 50.0), end_pt=(140.0, 70.0),
+            length_px=44.7, thickness_px=2.0, is_meteor=True, is_sporadic=False,
+        )
+        # Frame 1 shifts by (-90, 0) into ref -> meteor ends up out-of-bounds in ref at x < 0
+        H_oob_to_ref = np.array([[1.0, 0.0, -90.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], dtype=np.float32)
+        cand_oob = MeteorCandidate(
+            id=2, frame_index=1, filepath="oob.tif", filename="oob.tif",
+            bbox=(16, 36, 64, 44), start_pt=(20.0, 40.0), end_pt=(60.0, 40.0),
+            length_px=40.0, thickness_px=2.0, is_meteor=True, is_sporadic=True,
+            reprojected_start=(-70.0, 40.0), reprojected_end=(-30.0, 40.0),
+        )
+        def fake_fast_load(fp, max_dim=2400):
+            return (src_oob, 1.0) if fp == "oob.tif" else (src_frame, 1.0)
+
+        with patch("core.meteors.load_fast_meteor_frame", side_effect=fake_fast_load):
+            cache = build_meteor_proxy_cache(
+                base_image=base,
+                candidates=[cand, cand_oob],
+                homographies_map={0: np.eye(3, dtype=np.float32), 1: H_oob_to_ref},
+                ground_mask=gmask,
+                size_full=(w, h),
+                max_dim=150,
+                feather_px=2,
+            )
+        self.assertLessEqual(max(cache["size_p"]), 150)
+        self.assertGreater(cache["pad_size"][0], cache["size_p"][0])
+        self.assertTrue(cache["has_shower"])
+        self.assertTrue(cache["has_sporadics"])
+
+        # Shift ref -> t by (+90, 0): out-of-bounds sporadic meteor enters frame!
+        H_shift_in = np.array([[1.0, 0.0, 90.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], dtype=np.float32)
+        rendered_no_sp = render_meteor_proxy_at_time(
+            cache, H_ref_to_t_full=H_shift_in, boost_flux=1.5, include_sporadics=False
+        )
+        rendered_with_sp = render_meteor_proxy_at_time(
+            cache, H_ref_to_t_full=H_shift_in, boost_flux=1.5, include_sporadics=True
+        )
+        self.assertEqual(rendered_with_sp.shape[:2], (cache["size_p"][1], cache["size_p"][0]))
+        # Sporadic meteor brought into (x=20..60, y=40) in full-res -> x=10..30, y=20 in 150px proxy
+        self.assertLess(float(np.max(rendered_no_sp[15:25, 8:32])), 0.15)
+        self.assertGreater(float(np.max(rendered_with_sp[15:25, 8:32])), 0.50)
 
 
 if __name__ == "__main__":

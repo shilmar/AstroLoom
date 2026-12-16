@@ -88,7 +88,15 @@ class MeteorSessionConfig:
 # =============================================================================
 
 def extract_frame_timestamp(filepath: str) -> float:
-    """Extrae la fecha y hora de captura desde los metadatos EXIF (incluyendo RAW/NEF) o fecha de archivo."""
+    """Extrae la fecha y hora de captura desde EXIF/FITS/RAW (incluyendo NEF/CR3/ARW) o mtime."""
+    try:
+        from core.startrails import extract_shot_exif
+        meta_shot = extract_shot_exif(filepath)
+        ts_val = meta_shot.get("timestamp")
+        if ts_val is not None and float(ts_val) > 0.0:
+            return float(ts_val)
+    except Exception:
+        pass
     try:
         from core.panorama import extract_panel_metadata
         meta = extract_panel_metadata(filepath, 0)
@@ -741,17 +749,16 @@ def homography_from_so3(
     return H_f32 if is_valid_homography_matrix(H_f32) else None
 
 
-def predict_so3_from_timestamps(
+def predict_so3_at_timestamp(
     solved_poses: Dict[int, np.ndarray],
     timestamps: Dict[int, float],
     ref_idx: int,
-    target_idx: int,
+    t_target: float,
 ) -> Optional[np.ndarray]:
     """
-    Estima la rotación relativa R_{target -> ref} en SO(3) interpolando la velocidad
-    angular sidérea observada entre tomas resueltas usando sus sellos temporales EXIF.
+    Estima la rotación relativa R_{t_target -> ref} en SO(3) interpolando la velocidad
+    angular sidérea observada entre tomas resueltas para cualquier instante continuo t_target.
     """
-    t_target = timestamps.get(target_idx, 0.0)
     t_ref = timestamps.get(ref_idx, 0.0)
     if t_target <= 0.0 or t_ref <= 0.0 or len(solved_poses) < 2:
         return None
@@ -771,11 +778,52 @@ def predict_so3_from_timestamps(
     rvec_ab, _ = cv2.Rodrigues(R_a.T @ R_b)
     omega_in_a = rvec_ab.flatten() / dt_ab
 
-    R_target_to_a, _ = cv2.Rodrigues(omega_in_a * (t_target - timestamps[anchor_a]))
+    R_target_to_a, _ = cv2.Rodrigues(omega_in_a * (float(t_target) - timestamps[anchor_a]))
     if anchor_a == ref_idx:
         return R_target_to_a
     R_ref_to_a, _ = cv2.Rodrigues(omega_in_a * (t_ref - timestamps[anchor_a]))
     return R_ref_to_a.T @ R_target_to_a
+
+
+def predict_so3_from_timestamps(
+    solved_poses: Dict[int, np.ndarray],
+    timestamps: Dict[int, float],
+    ref_idx: int,
+    target_idx: int,
+) -> Optional[np.ndarray]:
+    """
+    Estima la rotación relativa R_{target -> ref} en SO(3) interpolando la velocidad
+    angular sidérea observada entre tomas resueltas usando sus sellos temporales EXIF.
+    """
+    return predict_so3_at_timestamp(solved_poses, timestamps, ref_idx, timestamps.get(target_idx, 0.0))
+
+
+def _rotation_from_homography(
+    H_to_ref: Optional[np.ndarray],
+    focal_px: float,
+    width: int,
+    height: int,
+) -> Optional[np.ndarray]:
+    """Recupera la rotación SO(3) más cercana desde una homografía 3x3 y la focal en píxeles."""
+    if focal_px <= 10.0 or width <= 0 or height <= 0 or not is_valid_homography_matrix(H_to_ref):
+        return None
+    cx, cy = width * 0.5, height * 0.5
+    K = np.array([[focal_px, 0.0, cx], [0.0, focal_px, cy], [0.0, 0.0, 1.0]], dtype=np.float64)
+    K_inv = np.array(
+        [[1.0 / focal_px, 0.0, -cx / focal_px], [0.0, 1.0 / focal_px, -cy / focal_px], [0.0, 0.0, 1.0]],
+        dtype=np.float64,
+    )
+    M = K_inv @ np.asarray(H_to_ref, dtype=np.float64) @ K
+    det = float(np.linalg.det(M))
+    if not np.isfinite(det) or abs(det) < 1e-8:
+        return None
+    M /= np.cbrt(abs(det)) * (1.0 if det > 0 else -1.0)
+    U, _, Vt = np.linalg.svd(M)
+    R = U @ Vt
+    if np.linalg.det(R) < 0:
+        U[:, -1] *= -1.0
+        R = U @ Vt
+    return R if np.all(np.isfinite(R)) else None
 
 
 def _is_suspicious_static_homography(
@@ -804,16 +852,18 @@ def resolve_meteor_homographies(
     ref_asterisms: Optional[Tuple[np.ndarray, np.ndarray, np.ndarray]] = None,
     ground_mask: Optional[np.ndarray] = None,
     progress_callback: Optional[Callable[[int, str], None]] = None,
+    astrometry_out: Optional[Dict[str, Any]] = None,
 ) -> Dict[int, Optional[np.ndarray]]:
     """
     Calcula homografías H_{idx -> ref} de alta precisión combinando:
     1. Plate solving astrométrico (SO(3)) a <=1400 px con focal EXIF y cascada de catálogos.
     2. Interpolación temporal SO(3) vía EXIF DateTimeOriginal para tomas sin solución directa.
     3. Asterismos/ORB directos (con máscara de cielo) y encadenamiento adyacente como fallback.
+    Si `astrometry_out` no es None, lo rellena con poses SO(3), focal_px y timestamps de la serie.
     """
     homographies_map: Dict[int, Optional[np.ndarray]] = {ref_idx: np.eye(3, dtype=np.float32)}
     needed = sorted(set(i for i in target_indices if 0 <= i < len(files) and i != ref_idx))
-    if not needed:
+    if not needed and astrometry_out is None:
         return homographies_map
 
     h_ref_full = int(round(ref_img_scan.shape[0] * scale_ref))
@@ -845,6 +895,7 @@ def resolve_meteor_homographies(
         cat_paths = []
 
     solved_poses: Dict[int, np.ndarray] = {}
+    timestamps: Dict[int, float] = dict(astrometry_out.get("timestamps") or {}) if astrometry_out is not None else {}
 
     if cat_paths:
         def _solve_idx(frame_i: int, img_s: Optional[np.ndarray] = None, sc: Optional[float] = None):
@@ -904,18 +955,20 @@ def resolve_meteor_homographies(
                     if H_so3 is not None:
                         homographies_map[idx] = H_so3
 
-            # Si alguna toma falló el plate solving, intentar ancla lejana + interpolación EXIF SO(3)
+            # Si alguna toma falló el plate solving (o se pide astrometría completa), asegurar ≥2 anclas SO(3)
             missing_after_ps = [idx for idx in needed if idx not in homographies_map]
-            if missing_after_ps and focal_px_full:
+            if focal_px_full and (missing_after_ps or (astrometry_out is not None and len(solved_poses) < 2)):
                 if len(solved_poses) == 1 and len(files) >= 2:
                     only_idx = next(iter(solved_poses))
                     far_idx = 0 if only_idx >= len(files) // 2 else (len(files) - 1)
                     if far_idx != only_idx:
                         _solve_idx(far_idx)
 
-                if len(solved_poses) >= 2:
+                if len(solved_poses) >= 2 and missing_after_ps:
                     ts_indices = set(solved_poses.keys()) | {ref_idx} | set(missing_after_ps)
-                    timestamps = {i: extract_frame_timestamp(files[i]) for i in ts_indices}
+                    for i in ts_indices:
+                        if i not in timestamps:
+                            timestamps[i] = extract_frame_timestamp(files[i])
                     for idx in missing_after_ps:
                         R_pred = predict_so3_from_timestamps(solved_poses, timestamps, ref_idx, idx)
                         if R_pred is not None:
@@ -1019,7 +1072,101 @@ def resolve_meteor_homographies(
                 if is_valid_homography_matrix(H_f32):
                     homographies_map[idx] = H_f32
 
+    if astrometry_out is not None:
+        for i in range(len(files)):
+            if i not in timestamps or timestamps[i] <= 0.0:
+                timestamps[i] = extract_frame_timestamp(files[i])
+
+        # Fallback sin plate-solving: recuperar SO(3) desde homografías Tier 2/3 y focal EXIF
+        if len(solved_poses) < 2 and focal_px_full:
+            t_ref_val = timestamps.get(ref_idx, 0.0)
+            cand_indices = [
+                k for k, H_k in homographies_map.items()
+                if k != ref_idx and H_k is not None and abs(timestamps.get(k, 0.0) - t_ref_val) >= 1.0
+            ]
+            if not cand_indices and len(files) >= 2:
+                far_idx = 0 if ref_idx >= len(files) // 2 else (len(files) - 1)
+                if far_idx != ref_idx and abs(timestamps.get(far_idx, 0.0) - t_ref_val) >= 1.0:
+                    img_far, sc_far = frame_cache.get_or_load(files[far_idx])
+                    H_far = compute_frame_homography_to_ref(
+                        img_target=img_far, img_ref=ref_img_scan, ref_asterisms=ref_asterisms,
+                        scale_factor=sc_far, ground_mask=ground_mask,
+                    )
+                    if H_far is not None and not _is_suspicious_static_homography(
+                        H_far, timestamps[far_idx] - t_ref_val, w_ref_full, h_ref_full
+                    ):
+                        homographies_map[far_idx] = H_far
+                        cand_indices = [far_idx]
+
+            if cand_indices:
+                best_k = max(cand_indices, key=lambda k: abs(timestamps.get(k, 0.0) - t_ref_val))
+                R_best = _rotation_from_homography(homographies_map[best_k], focal_px_full, w_ref_full, h_ref_full)
+                if R_best is not None:
+                    solved_poses[ref_idx] = np.eye(3, dtype=np.float64)
+                    solved_poses[best_k] = R_best
+
+        astrometry_out["solved_poses"] = solved_poses
+        astrometry_out["focal_px"] = focal_px_full
+        astrometry_out["timestamps"] = timestamps
+        astrometry_out["ref_idx"] = ref_idx
+        astrometry_out["size_full"] = (w_ref_full, h_ref_full)
+
     return homographies_map
+
+
+def build_astrometry_from_homographies(
+    files: List[str],
+    ref_idx: int,
+    homographies_map: Dict[int, Optional[np.ndarray]],
+    size_full: Optional[Tuple[int, int]] = None,
+    timestamps_hint: Optional[Dict[int, float]] = None,
+) -> Optional[Dict[str, Any]]:
+    """Reconstruye estado astrométrico SO(3) desde homografías ya calculadas, EXIF focal y timestamps (sesiones legacy)."""
+    if not files or not (0 <= ref_idx < len(files)) or not homographies_map:
+        return None
+    if size_full is None:
+        try:
+            h_f, w_f = get_image_dimensions(files[ref_idx])
+            size_full = (int(w_f), int(h_f))
+        except Exception:
+            return None
+    w_full, h_full = int(size_full[0]), int(size_full[1])
+    max_dim = max(w_full, h_full)
+    focal_px: Optional[float] = None
+    try:
+        from core.panorama import extract_panel_metadata
+        meta_ref = extract_panel_metadata(files[ref_idx], 0)
+        if meta_ref.focal_length_mm and meta_ref.focal_length_mm > 1.0:
+            focal_px = float(meta_ref.focal_length_mm) * (max_dim / 36.0)
+    except Exception:
+        pass
+    if not focal_px:
+        return None
+
+    timestamps: Dict[int, float] = dict(timestamps_hint or {})
+    for i in range(len(files)):
+        if i not in timestamps or timestamps[i] <= 0.0:
+            timestamps[i] = extract_frame_timestamp(files[i])
+
+    t_ref = timestamps.get(ref_idx, 0.0)
+    cand_indices = [
+        k for k, H_k in homographies_map.items()
+        if k != ref_idx and H_k is not None and abs(timestamps.get(k, 0.0) - t_ref) >= 1.0
+    ]
+    if not cand_indices:
+        return None
+    best_k = max(cand_indices, key=lambda k: abs(timestamps.get(k, 0.0) - t_ref))
+    R_best = _rotation_from_homography(homographies_map[best_k], focal_px, w_full, h_full)
+    if R_best is None:
+        return None
+
+    return {
+        "solved_poses": {ref_idx: np.eye(3, dtype=np.float64), best_k: R_best},
+        "focal_px": focal_px,
+        "timestamps": timestamps,
+        "ref_idx": ref_idx,
+        "size_full": (w_full, h_full),
+    }
 
 
 def rebase_meteor_homographies(
@@ -1092,6 +1239,64 @@ def rebase_meteor_homographies(
         reproject_candidate_to_ref(c, new_map.get(c.frame_index))
 
     return new_map
+
+
+def compute_virtual_time_homographies(
+    astrometry: Optional[Dict[str, Any]],
+    homographies_map: Dict[int, Optional[np.ndarray]],
+    target_ts: float,
+    base_ts: Optional[float] = None,
+) -> Tuple[Optional[np.ndarray], Dict[int, Optional[np.ndarray]]]:
+    """
+    Calcula las homografías para un instante continuo `target_ts`:
+    - `H_base_to_t`: mapea el cielo desde `base_ts` (o `t_ref` si es None) al instante `target_ts`.
+    - `out_map`: mapa `H_{i -> t} = H_{ref -> t} @ H_{i -> ref}` para cada frame de meteoros.
+    """
+    if not astrometry:
+        return None, dict(homographies_map)
+
+    solved_poses = astrometry.get("solved_poses") or {}
+    timestamps = astrometry.get("timestamps") or {}
+    ref_idx = astrometry.get("ref_idx")
+    focal_px = astrometry.get("focal_px")
+    size_full = astrometry.get("size_full")
+    if ref_idx is None or not focal_px or not size_full or len(solved_poses) < 2:
+        return None, dict(homographies_map)
+
+    w_full, h_full = int(size_full[0]), int(size_full[1])
+    R_t_to_ref = predict_so3_at_timestamp(solved_poses, timestamps, int(ref_idx), float(target_ts))
+    if R_t_to_ref is None:
+        return None, dict(homographies_map)
+
+    R_ref_to_t = R_t_to_ref.T
+    H_ref_to_t = homography_from_so3(R_ref_to_t, float(focal_px), w_full, h_full)
+    if H_ref_to_t is None:
+        return None, dict(homographies_map)
+
+    if base_ts is not None:
+        R_base_to_ref = predict_so3_at_timestamp(solved_poses, timestamps, int(ref_idx), float(base_ts))
+        if R_base_to_ref is None:
+            return None, dict(homographies_map)
+        H_base_to_t = homography_from_so3(R_ref_to_t @ R_base_to_ref, float(focal_px), w_full, h_full)
+    else:
+        H_base_to_t = H_ref_to_t
+
+    H_r2t_f64 = H_ref_to_t.astype(np.float64)
+    out_map: Dict[int, Optional[np.ndarray]] = {}
+    for idx, H_i_to_ref in homographies_map.items():
+        if H_i_to_ref is None:
+            out_map[idx] = H_ref_to_t if idx == ref_idx else None
+            continue
+        H_comp = H_r2t_f64 @ H_i_to_ref.astype(np.float64)
+        if abs(H_comp[2, 2]) > 1e-6:
+            H_f32 = (H_comp / H_comp[2, 2]).astype(np.float32)
+            out_map[idx] = H_f32 if is_valid_homography_matrix(H_f32) else None
+        else:
+            out_map[idx] = None
+    if ref_idx not in out_map:
+        out_map[int(ref_idx)] = H_ref_to_t
+
+    return H_base_to_t, out_map
 
 
 def estimate_radiant_intersection(
@@ -1316,6 +1521,169 @@ def _load_meteor_source_frame(
     return src_img, (filepath, src_img)
 
 
+def _prepare_ground_mask(
+    ground_mask: Optional[np.ndarray],
+    target_hw: Tuple[int, int],
+    feather_px: int = 10,
+) -> Optional[np.ndarray]:
+    """Normaliza la máscara de horizonte a float32 [0, 1] donde 1.0=suelo y 0.0=cielo."""
+    if ground_mask is None or ground_mask.size == 0:
+        return None
+    g_raw = ground_mask.astype(np.float32)
+    if g_raw.ndim == 3:
+        g_raw = cv2.cvtColor(g_raw, cv2.COLOR_RGB2GRAY)
+    max_g = float(np.max(g_raw))
+    if max_g > 1.05:
+        g_raw /= (65535.0 if max_g > 255.0 else 255.0)
+    h_m = g_raw.shape[0]
+    top_mean = float(np.mean(g_raw[:max(1, int(h_m * 0.15)), :]))
+    bot_mean = float(np.mean(g_raw[-max(1, int(h_m * 0.15)):, :]))
+    gmask = (1.0 - g_raw) if (top_mean >= bot_mean) else g_raw
+    if gmask.shape[:2] != target_hw:
+        gmask = cv2.resize(gmask, (target_hw[1], target_hw[0]), interpolation=cv2.INTER_LINEAR)
+    if feather_px > 0:
+        k = 2 * feather_px + 1
+        gmask = cv2.GaussianBlur(gmask, (k, k), feather_px / 2.0)
+    return np.clip(gmask, 0.0, 1.0)
+
+
+def _compute_sky_fill_value(
+    img: np.ndarray,
+    gmask: Optional[np.ndarray],
+    upper_dark: bool = False,
+) -> Any:
+    """Estima la mediana del cielo (cerca del horizonte o cielo superior oscuro para bordes)."""
+    if upper_dark:
+        h = img.shape[0]
+        top_slice = img[:max(1, h // 3), ::4]
+        if gmask is not None:
+            top_g = gmask[:max(1, h // 3), ::4]
+            sky_top = top_slice[top_g < 0.25]
+            if sky_top.size >= 32:
+                val = np.percentile(sky_top, 10, axis=0)
+                return tuple(float(v) for v in np.atleast_1d(val)) if img.ndim == 3 else float(val)
+        val = np.percentile(top_slice, 10, axis=(0, 1) if img.ndim == 3 else None)
+        return tuple(float(v) for v in np.atleast_1d(val)) if img.ndim == 3 else float(val)
+
+    if gmask is not None:
+        band = (gmask > 0.05) & (gmask < 0.45)
+        if np.sum(band) < 64:
+            band = (gmask < 0.5)
+        if np.any(band):
+            med = np.median(img[band], axis=0)
+            return tuple(float(v) for v in np.atleast_1d(med)) if img.ndim == 3 else float(med)
+    med = np.median(img[::4, ::4], axis=(0, 1) if img.ndim == 3 else None)
+    return tuple(float(v) for v in np.atleast_1d(med)) if img.ndim == 3 else float(med)
+
+
+def warp_sky_to_time(
+    base_image: np.ndarray,
+    H_sky: Optional[np.ndarray],
+    ground_mask: Optional[np.ndarray] = None,
+    feather_px: int = 10,
+    interpolation: int = cv2.INTER_LANCZOS4,
+) -> np.ndarray:
+    """Rota solo la región del cielo mediante `H_sky`, manteniendo el paisaje estático bajo `ground_mask`."""
+    base_f = np.ascontiguousarray(base_image, dtype=np.float32)
+    if H_sky is None or np.allclose(H_sky, np.eye(3, dtype=np.float32), atol=1e-4):
+        return base_f.copy()
+
+    h, w = base_f.shape[:2]
+    gmask = _prepare_ground_mask(ground_mask, (h, w), feather_px=feather_px)
+    sky_fill = _compute_sky_fill_value(base_f, gmask, upper_dark=False)
+    border_fill = _compute_sky_fill_value(base_f, gmask, upper_dark=True)
+    if gmask is not None:
+        sky_src = base_f.copy()
+        fill_arr = np.asarray(sky_fill, dtype=np.float32)
+        sky_src[gmask > 0.25] = fill_arr
+    else:
+        sky_src = base_f
+
+    warped = cv2.warpPerspective(
+        sky_src, H_sky, (w, h),
+        flags=interpolation, borderMode=cv2.BORDER_CONSTANT, borderValue=border_fill,
+    )
+    if gmask is not None:
+        g3 = gmask[..., None] if warped.ndim == 3 else gmask
+        warped = warped * (1.0 - g3) + base_f * g3
+    return np.clip(warped, 0.0, 1.0).astype(np.float32)
+
+
+def _extract_meteor_net_patch(
+    src_img: np.ndarray,
+    cand: MeteorCandidate,
+    feather_px: int = 10,
+    coord_scale: float = 1.0,
+) -> Optional[Tuple[int, int, int, int, np.ndarray, np.ndarray]]:
+    """Aísla el parche diferencial y su máscara de cápsula con puerta de ruido MAD."""
+    h_src, w_src = src_img.shape[:2]
+    f_px = max(1, int(round(feather_px * coord_scale))) if feather_px > 0 else 0
+    pad = max(12 if coord_scale < 0.99 else 24, int(round(cand.thickness_px * coord_scale * 2.0)) + f_px)
+    x1, y1, x2, y2 = cand.bbox
+    x1_p = max(0, int(np.floor(x1 * coord_scale)) - pad)
+    y1_p = max(0, int(np.floor(y1 * coord_scale)) - pad)
+    x2_p = min(w_src, int(np.ceil(x2 * coord_scale)) + pad)
+    y2_p = min(h_src, int(np.ceil(y2 * coord_scale)) + pad)
+
+    patch = src_img[y1_p:y2_p, x1_p:x2_p]
+    if patch.size == 0:
+        return None
+
+    p_start = (int(round(cand.start_pt[0] * coord_scale - x1_p)), int(round(cand.start_pt[1] * coord_scale - y1_p)))
+    p_end = (int(round(cand.end_pt[0] * coord_scale - x1_p)), int(round(cand.end_pt[1] * coord_scale - y1_p)))
+    thick = max(4 if coord_scale < 0.99 else 6, int(round(cand.thickness_px * coord_scale * 1.5)) + (2 if coord_scale < 0.99 else 4))
+
+    if HAS_RUST and hasattr(astroloom_rs, "compute_meteor_capsule_mask_rs"):
+        mask_capsule_f = astroloom_rs.compute_meteor_capsule_mask_rs(
+            patch.shape[0], patch.shape[1],
+            (float(p_start[0]), float(p_start[1])),
+            (float(p_end[0]), float(p_end[1])),
+            float(thick),
+            float(f_px),
+        )
+        mask_capsule = (mask_capsule_f > 0.5).astype(np.uint8)
+    else:
+        mask_capsule = np.zeros((patch.shape[0], patch.shape[1]), dtype=np.uint8)
+        cv2.line(mask_capsule, p_start, p_end, 255, thick)
+        cv2.circle(mask_capsule, p_start, thick // 2, 255, -1)
+        cv2.circle(mask_capsule, p_end, thick // 2, 255, -1)
+        k_blur_cap = max(3, (thick // 2) * 2 + 1)
+        mask_capsule_f = cv2.GaussianBlur(
+            mask_capsule.astype(np.float32) / 255.0, (k_blur_cap, k_blur_cap), thick / 3.0
+        )
+
+    is_sky = (mask_capsule == 0)
+    if HAS_RUST and hasattr(astroloom_rs, "estimate_channel_percentile_rs") and patch.ndim == 3:
+        bg_src = np.array(astroloom_rs.estimate_channel_percentile_rs(
+            np.ascontiguousarray(patch, dtype=np.float32),
+            np.ascontiguousarray(mask_capsule, dtype=np.uint8),
+            30.0,
+        ), dtype=np.float32)
+    elif np.sum(is_sky) > 25:
+        bg_src = np.percentile(patch[is_sky], 30, axis=0)
+    else:
+        bg_src = np.percentile(patch, 25, axis=(0, 1) if patch.ndim > 2 else 0)
+
+    delta = patch - bg_src
+    if delta.ndim == 3 and delta.shape[2] == 3:
+        delta_lum = 0.299 * delta[..., 0] + 0.587 * delta[..., 1] + 0.114 * delta[..., 2]
+    else:
+        delta_lum = delta.squeeze() if delta.ndim == 3 else delta
+    sky_delta_lum = delta_lum[is_sky] if np.sum(is_sky) > 25 else delta_lum
+
+    neg_sky = sky_delta_lum[sky_delta_lum < 0]
+    if len(neg_sky) > 10:
+        sigma_sky = float(1.4826 * np.median(np.abs(neg_sky)))
+    else:
+        sigma_sky = float(np.std(sky_delta_lum)) if sky_delta_lum.size > 0 else 0.003
+
+    noise_floor = max(2.0 * sigma_sky, 0.003)
+    noise_ceil = max(3.5 * sigma_sky, 0.008)
+    mask_gate = np.clip((delta_lum - noise_floor) / max(noise_ceil - noise_floor, 1e-5), 0.0, 1.0)
+    mask_final = cv2.GaussianBlur(mask_capsule_f * mask_gate, (3, 3), 0.8)
+    return x1_p, y1_p, x2_p, y2_p, delta.astype(np.float32), mask_final.astype(np.float32)
+
+
 def compose_meteor_shower_image(
     base_image: np.ndarray,
     candidates: List[MeteorCandidate],
@@ -1326,6 +1694,8 @@ def compose_meteor_shower_image(
     feather_px: int = 10,
     progress_callback: Optional[Callable[[int, str], None]] = None,
     lens_config: Optional[Dict[str, Any]] = None,
+    cancel_check: Optional[Callable[[], bool]] = None,
+    reprojected_override: Optional[Dict[int, Tuple[Tuple[float, float], Tuple[float, float]]]] = None,
 ) -> np.ndarray:
     """
     Funde los meteoros aprobados sobre la imagen base limpia. Aísla el flujo fotométrico
@@ -1337,83 +1707,34 @@ def compose_meteor_shower_image(
     h_out, w_out = out_img.shape[:2]
 
     active = [c for c in candidates if c.is_meteor and (include_sporadics or not c.is_sporadic)]
-    # La selección explícita del usuario en la tabla de culling (c.is_meteor) es la máxima autoridad:
     if not active:
         active = [c for c in candidates if c.is_meteor]
 
     total = len(active)
-
     if total == 0:
         return out_img
 
     last_loaded: Optional[Tuple[str, np.ndarray]] = None
     for idx, c in enumerate(active):
+        if cancel_check is not None and cancel_check():
+            raise InterruptedError("Operación cancelada por el usuario.")
         if progress_callback:
             progress_callback(int((idx / total) * 100), f"Fundiendo meteoro {idx + 1}/{total}...")
 
         try:
-            # Cargar fotograma de origen del meteoro
             src_img, last_loaded = _load_meteor_source_frame(c.filepath, lens_config, last_loaded)
-            h_src, w_src = src_img.shape[:2]
-
-            pad = max(24, int(round(c.thickness_px * 2.0)) + feather_px)
-            x1, y1, x2, y2 = c.bbox
-            x1_p = max(0, x1 - pad)
-            y1_p = max(0, y1 - pad)
-            x2_p = min(w_src, x2 + pad)
-            y2_p = min(h_src, y2 + pad)
-
-            patch = src_img[y1_p:y2_p, x1_p:x2_p]
-            if patch.size == 0:
+            extracted = _extract_meteor_net_patch(src_img, c, feather_px=feather_px)
+            if extracted is None:
                 continue
-
-            # Coordenadas locales en el parche
-            u_start = c.start_pt[0] - x1_p
-            v_start = c.start_pt[1] - y1_p
-            u_end = c.end_pt[0] - x1_p
-            v_end = c.end_pt[1] - y1_p
-            p_start = (int(round(u_start)), int(round(v_start)))
-            p_end = (int(round(u_end)), int(round(v_end)))
-
-            # 1. Crear máscara de cápsula vectorial ajustada a la traza del meteoro
-            thick = max(6, int(round(c.thickness_px * 1.5)) + 4)
-            if HAS_RUST and hasattr(astroloom_rs, "compute_meteor_capsule_mask_rs"):
-                mask_capsule_f = astroloom_rs.compute_meteor_capsule_mask_rs(
-                    patch.shape[0], patch.shape[1],
-                    (float(p_start[0]), float(p_start[1])),
-                    (float(p_end[0]), float(p_end[1])),
-                    float(thick),
-                    float(feather_px)
-                )
-                mask_capsule = (mask_capsule_f > 0.5).astype(np.uint8)
-            else:
-                mask_capsule = np.zeros((patch.shape[0], patch.shape[1]), dtype=np.uint8)
-                cv2.line(mask_capsule, p_start, p_end, 255, thick)
-                cv2.circle(mask_capsule, p_start, thick // 2, 255, -1)
-                cv2.circle(mask_capsule, p_end, thick // 2, 255, -1)
-
-                k_blur_cap = max(3, (thick // 2) * 2 + 1)
-                mask_capsule_f = cv2.GaussianBlur(
-                    mask_capsule.astype(np.float32) / 255.0, (k_blur_cap, k_blur_cap), thick / 3.0
-                )
-
-            # 2. Estimar fondo local en el parche y en la imagen base por canal RGB (percentil 30)
-            is_sky = (mask_capsule == 0)
-            if HAS_RUST and hasattr(astroloom_rs, "estimate_channel_percentile_rs") and patch.ndim == 3:
-                bg_src = np.array(astroloom_rs.estimate_channel_percentile_rs(
-                    np.ascontiguousarray(patch, dtype=np.float32),
-                    np.ascontiguousarray(mask_capsule, dtype=np.uint8),
-                    30.0
-                ), dtype=np.float32)
-            elif np.sum(is_sky) > 25:
-                sky_pixels = patch[is_sky]
-                bg_src = np.percentile(sky_pixels, 30, axis=0)
-            else:
-                bg_src = np.percentile(patch, 25, axis=(0, 1) if patch.ndim > 2 else 0)
+            x1_p, y1_p, x2_p, y2_p, delta, mask_final = extracted
 
             # Posición equivalente en la imagen base para igualación exacta de pedestal
-            p1_ref = c.reprojected_start or c.start_pt
-            p2_ref = c.reprojected_end or c.end_pt
+            pad = max(24, int(round(c.thickness_px * 2.0)) + feather_px)
+            if reprojected_override and c.id in reprojected_override:
+                p1_ref, p2_ref = reprojected_override[c.id]
+            else:
+                p1_ref = c.reprojected_start or c.start_pt
+                p2_ref = c.reprojected_end or c.end_pt
             margin = pad + 16
             bx1 = max(0, int(min(p1_ref[0], p2_ref[0]) - margin))
             by1 = max(0, int(min(p1_ref[1], p2_ref[1]) - margin))
@@ -1425,33 +1746,8 @@ def compose_meteor_shower_image(
             else:
                 bg_base = np.percentile(out_img, 30, axis=(0, 1) if out_img.ndim > 2 else 0)
 
-            # 3. Puerta de ruido (Noise Gate) basada en la luminancia diferencial
-            delta = patch - bg_src
-            if delta.ndim == 3 and delta.shape[2] == 3:
-                delta_lum = 0.299 * delta[..., 0] + 0.587 * delta[..., 1] + 0.114 * delta[..., 2]
-                sky_delta_lum = delta_lum[is_sky] if np.sum(is_sky) > 25 else delta_lum
-            else:
-                delta_lum = delta.squeeze() if delta.ndim == 3 else delta
-                sky_delta_lum = delta_lum[is_sky] if np.sum(is_sky) > 25 else delta_lum
-
-            neg_sky = sky_delta_lum[sky_delta_lum < 0]
-            if len(neg_sky) > 10:
-                sigma_sky = float(1.4826 * np.median(np.abs(neg_sky)))
-            else:
-                sigma_sky = float(np.std(sky_delta_lum)) if sky_delta_lum.size > 0 else 0.003
-
-            noise_floor = max(2.0 * sigma_sky, 0.003)
-            noise_ceil = max(3.5 * sigma_sky, 0.008)
-
-            # Máscara adaptativa: 0.0 en ruido de cielo, 1.0 en traza del meteoro
-            mask_gate = np.clip((delta_lum - noise_floor) / max(noise_ceil - noise_floor, 1e-5), 0.0, 1.0)
-            mask_final = mask_capsule_f * mask_gate
-            mask_final = cv2.GaussianBlur(mask_final, (3, 3), 0.8)
-
-            # 4. Calibración fotométrica con realce de flujo
             patch_calibrated = bg_base + delta * boost_flux
 
-            # 5. Proyectar y fundir al sistema de coordenadas de la imagen de referencia
             H = homographies_map.get(c.frame_index)
             if H is not None:
                 T = np.eye(3, dtype=np.float32)
@@ -1501,39 +1797,263 @@ def compose_meteor_shower_image(
                     out_img += warped_mask_3d * excess
                     del warped_patch, warped_mask
 
-            del src_img, patch
+            del src_img
+        except InterruptedError:
+            raise
         except Exception:
             continue
 
-    # 6. Preservar suelo estático limpio si hay máscara de tierra definida
-    if ground_mask is not None and ground_mask.size > 0:
-        g_raw = ground_mask.astype(np.float32)
-        if g_raw.ndim == 3:
-            g_raw = cv2.cvtColor(g_raw, cv2.COLOR_RGB2GRAY)
-        if np.max(g_raw) > 1.05:
-            max_val = 65535.0 if np.max(g_raw) > 255.0 else 255.0
-            g_raw /= max_val
-        h_m, w_m = g_raw.shape[:2]
-        top_mean = float(np.mean(g_raw[:max(1, int(h_m * 0.15)), :]))
-        bot_mean = float(np.mean(g_raw[-max(1, int(h_m * 0.15)):, :]))
-        # En la composición gmask debe ser 1.0 en suelo y 0.0 en cielo
-        is_top_sky = (top_mean >= bot_mean)
-        gmask = (1.0 - g_raw) if is_top_sky else g_raw
-
-        if gmask.shape[:2] != out_img.shape[:2]:
-            gmask = cv2.resize(gmask, (out_img.shape[1], out_img.shape[0]), interpolation=cv2.INTER_LINEAR)
-
-        if feather_px > 0:
-            k = 2 * feather_px + 1
-            gmask = cv2.GaussianBlur(gmask, (k, k), feather_px / 2.0)
-
+    gmask = _prepare_ground_mask(ground_mask, out_img.shape[:2], feather_px=feather_px)
+    if gmask is not None:
         if gmask.ndim == 2 and out_img.ndim == 3:
             gmask = gmask[..., None]
-
-        # Restablecer suelo sin trazas
         out_img = out_img * (1.0 - gmask) + base_image * gmask
 
     return np.clip(out_img, 0.0, 1.0)
+
+
+def build_meteor_proxy_cache(
+    base_image: np.ndarray,
+    candidates: List[MeteorCandidate],
+    homographies_map: Optional[Dict[int, Optional[np.ndarray]]] = None,
+    ground_mask: Optional[np.ndarray] = None,
+    lens_config: Optional[Dict[str, Any]] = None,
+    size_full: Optional[Tuple[int, int]] = None,
+    max_dim: int = 1200,
+    feather_px: int = 10,
+    progress_callback: Optional[Callable[[int, str], None]] = None,
+    cancel_check: Optional[Callable[[], bool]] = None,
+) -> Dict[str, Any]:
+    """
+    Precompone en memoria una capa proxy O(1) (<=1200 px) con margen exterior en `ref_idx`:
+    - `proxy_sky_src` + `proxy_base`: cielo y paisaje estático.
+    - `shower_flux_pad` / `sporadic_flux_pad`: todos los meteoros activos ya proyectados en `ref_idx`
+      (incluyendo trazas fuera de campo para que entren al rotar sin recalcular por tick).
+    """
+    from concurrent.futures import ThreadPoolExecutor
+
+    base_f = np.ascontiguousarray(base_image, dtype=np.float32)
+    h_b, w_b = base_f.shape[:2]
+    w_full, h_full = size_full if size_full else (w_b, h_b)
+
+    if max(h_b, w_b) > max_dim:
+        s_b = float(max_dim) / float(max(h_b, w_b))
+        w_p = max(64, int(round(w_b * s_b)))
+        h_p = max(64, int(round(h_b * s_b)))
+        proxy_base = cv2.resize(base_f, (w_p, h_p), interpolation=cv2.INTER_AREA)
+    else:
+        w_p, h_p = w_b, h_b
+        proxy_base = base_f.copy()
+
+    scale_p = float(w_p) / float(max(1, w_full))
+    feather_p = max(2, int(round(feather_px * scale_p)))
+    gmask_p = _prepare_ground_mask(ground_mask, (h_p, w_p), feather_px=feather_p)
+    sky_fill = _compute_sky_fill_value(proxy_base, gmask_p, upper_dark=False)
+    border_fill = _compute_sky_fill_value(proxy_base, gmask_p, upper_dark=True)
+
+    if gmask_p is not None:
+        proxy_sky_src = proxy_base.copy()
+        proxy_sky_src[gmask_p > 0.25] = np.asarray(sky_fill, dtype=np.float32)
+    else:
+        proxy_sky_src = proxy_base
+
+    # Calcular lienzo ampliado en coordenadas proxy de `ref_idx` para preservar meteoros fuera de campo
+    hmap = homographies_map or {}
+    margin_lim = 0.75 * float(max(w_p, h_p))
+    min_x, min_y = 0.0, 0.0
+    max_x, max_y = float(w_p), float(h_p)
+    active_cands = [c for c in candidates if c.is_meteor]
+    for c in active_cands:
+        p1, p2 = c.reprojected_start, c.reprojected_end
+        if p1 is None or p2 is None:
+            H_c = hmap.get(c.frame_index)
+            if H_c is not None:
+                pts = np.array([[c.start_pt[0], c.start_pt[1]], [c.end_pt[0], c.end_pt[1]]], dtype=np.float32).reshape(-1, 1, 2)
+                wp = cv2.perspectiveTransform(pts, H_c)
+                p1 = (float(wp[0, 0, 0]), float(wp[0, 0, 1]))
+                p2 = (float(wp[1, 0, 0]), float(wp[1, 0, 1]))
+            else:
+                p1, p2 = c.start_pt, c.end_pt
+        for px, py in ((p1[0] * scale_p, p1[1] * scale_p), (p2[0] * scale_p, p2[1] * scale_p)):
+            if np.isfinite(px) and np.isfinite(py) and (-margin_lim <= px <= w_p + margin_lim) and (-margin_lim <= py <= h_p + margin_lim):
+                min_x = min(min_x, px - 24.0)
+                min_y = min(min_y, py - 24.0)
+                max_x = max(max_x, px + 24.0)
+                max_y = max(max_y, py + 24.0)
+
+    ox = int(np.floor(min_x))
+    oy = int(np.floor(min_y))
+    w_pad = min(w_p * 3, max(w_p, int(np.ceil(max_x)) - ox))
+    h_pad = min(h_p * 3, max(h_p, int(np.ceil(max_y)) - oy))
+
+    channels = proxy_base.shape[2] if proxy_base.ndim == 3 else 1
+    pad_shape = (h_pad, w_pad, channels) if proxy_base.ndim == 3 else (h_pad, w_pad)
+    shower_flux_pad = np.zeros(pad_shape, dtype=np.float32)
+    sporadic_flux_pad = np.zeros(pad_shape, dtype=np.float32)
+    has_shower = False
+    has_sporadics = False
+
+    # Agrupar por archivo y decodificar con load_fast_meteor_frame (half_size 5x-10x más rápido)
+    by_file: Dict[str, List[MeteorCandidate]] = {}
+    for c in active_cands:
+        by_file.setdefault(c.filepath, []).append(c)
+
+    def _extract_file_patches(item: Tuple[str, List[MeteorCandidate]]):
+        fp, file_cands = item
+        if cancel_check is not None and cancel_check():
+            return []
+        src_fast, sc_fast = load_fast_meteor_frame(fp, max_dim=max(1600, max_dim))
+        if lens_config is not None:
+            from core.lens_profiles import apply_lens_correction_to_frame
+            src_fast = apply_lens_correction_to_frame(src_fast, lens_config)
+        coord_scale = 1.0 / float(max(1e-6, sc_fast))
+        out_items = []
+        for c in file_cands:
+            ext = _extract_meteor_net_patch(src_fast, c, feather_px=feather_px, coord_scale=coord_scale)
+            if ext is None:
+                continue
+            x1_p, y1_p, x2_p, y2_p, delta, mask_final = ext
+            m3 = mask_final[..., None] if (delta.ndim == 3 and mask_final.ndim == 2) else mask_final
+            net_flux = np.maximum(0.0, delta) * m3
+            T_patch_to_full = np.array(
+                [[sc_fast, 0.0, float(x1_p) * sc_fast], [0.0, sc_fast, float(y1_p) * sc_fast], [0.0, 0.0, 1.0]],
+                dtype=np.float64,
+            )
+            out_items.append((c, net_flux.astype(np.float32), T_patch_to_full))
+        return out_items
+
+    S_p = np.diag([scale_p, scale_p, 1.0])
+    T_unpad = np.array([[1.0, 0.0, float(-ox)], [0.0, 1.0, float(-oy)], [0.0, 0.0, 1.0]], dtype=np.float64)
+
+    file_items = list(by_file.items())
+    total_files = len(file_items)
+    if total_files > 0:
+        from core.config_manager import get_config_val
+        n_workers = min(max(1, int(get_config_val("cpu_workers", 6) or 6)), 6, total_files)
+        done_files = 0
+
+        def _accumulate(extracted_list):
+            nonlocal has_shower, has_sporadics
+            for c, net_flux, T_patch_to_full in extracted_list:
+                H_m = hmap.get(c.frame_index)
+                H_m64 = H_m.astype(np.float64) if H_m is not None else np.eye(3, dtype=np.float64)
+                H_to_pad = T_unpad @ S_p @ H_m64 @ T_patch_to_full
+
+                ph, pw = net_flux.shape[:2]
+                corners = np.array([[[0.0, 0.0]], [[float(pw), 0.0]], [[float(pw), float(ph)]], [[0.0, float(ph)]]], dtype=np.float64)
+                wc = cv2.perspectiveTransform(corners, H_to_pad)[:, 0, :]
+                if not np.all(np.isfinite(wc)):
+                    continue
+                rx1 = max(0, int(np.floor(np.min(wc[:, 0]))) - 2)
+                ry1 = max(0, int(np.floor(np.min(wc[:, 1]))) - 2)
+                rx2 = min(w_pad, int(np.ceil(np.max(wc[:, 0]))) + 2)
+                ry2 = min(h_pad, int(np.ceil(np.max(wc[:, 1]))) + 2)
+                rw, rh = rx2 - rx1, ry2 - ry1
+                if rw <= 1 or rh <= 1:
+                    continue
+
+                T_roi = np.array([[1.0, 0.0, float(-rx1)], [0.0, 1.0, float(-ry1)], [0.0, 0.0, 1.0]], dtype=np.float64)
+                warped = cv2.warpPerspective(
+                    net_flux, (T_roi @ H_to_pad).astype(np.float32), (rw, rh),
+                    flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0.0,
+                )
+                target_layer = sporadic_flux_pad if c.is_sporadic else shower_flux_pad
+                roi = target_layer[ry1:ry2, rx1:rx2]
+                np.maximum(roi, warped, out=roi)
+                if c.is_sporadic:
+                    has_sporadics = True
+                else:
+                    has_shower = True
+
+        if n_workers == 1:
+            for item in file_items:
+                if cancel_check is not None and cancel_check():
+                    raise InterruptedError("Operación cancelada por el usuario.")
+                _accumulate(_extract_file_patches(item))
+                done_files += 1
+                if progress_callback:
+                    progress_callback(int((done_files / total_files) * 100), f"Preparando preview rápido ({done_files}/{total_files})...")
+        else:
+            with ThreadPoolExecutor(max_workers=n_workers) as ex:
+                for res in ex.map(_extract_file_patches, file_items):
+                    if cancel_check is not None and cancel_check():
+                        raise InterruptedError("Operación cancelada por el usuario.")
+                    _accumulate(res)
+                    done_files += 1
+                    if progress_callback:
+                        progress_callback(int((done_files / total_files) * 100), f"Preparando preview rápido ({done_files}/{total_files})...")
+
+    return {
+        "proxy_base": proxy_base,
+        "proxy_sky_src": proxy_sky_src,
+        "gmask_p": gmask_p,
+        "sky_fill": sky_fill,
+        "border_fill": border_fill,
+        "size_p": (w_p, h_p),
+        "size_full": (w_full, h_full),
+        "scale_p": scale_p,
+        "pad_origin": (ox, oy),
+        "pad_size": (w_pad, h_pad),
+        "shower_flux_pad": shower_flux_pad,
+        "sporadic_flux_pad": sporadic_flux_pad,
+        "has_shower": has_shower,
+        "has_sporadics": has_sporadics,
+    }
+
+
+def render_meteor_proxy_at_time(
+    proxy_cache: Dict[str, Any],
+    H_ref_to_t_full: Optional[np.ndarray],
+    boost_flux: float = 1.0,
+    include_sporadics: bool = True,
+) -> np.ndarray:
+    """Renderiza en RAM el preview compuesto proxy en O(1) rotando el cielo y la capa precompuesta."""
+    w_p, h_p = proxy_cache["size_p"]
+    scale_p = float(proxy_cache["scale_p"])
+    S_p = np.diag([scale_p, scale_p, 1.0])
+    S_p_inv = np.diag([1.0 / scale_p, 1.0 / scale_p, 1.0])
+
+    if H_ref_to_t_full is not None and not np.allclose(H_ref_to_t_full, np.eye(3, dtype=np.float32), atol=1e-4):
+        H_sky_p = (S_p @ H_ref_to_t_full.astype(np.float64) @ S_p_inv)
+        out_img = cv2.warpPerspective(
+            proxy_cache["proxy_sky_src"], H_sky_p.astype(np.float32), (w_p, h_p),
+            flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=proxy_cache["border_fill"],
+        )
+    else:
+        H_sky_p = np.eye(3, dtype=np.float64)
+        out_img = proxy_cache["proxy_sky_src"].copy()
+
+    ox, oy = proxy_cache["pad_origin"]
+    T_pad_to_ref_p = np.array([[1.0, 0.0, float(ox)], [0.0, 1.0, float(oy)], [0.0, 0.0, 1.0]], dtype=np.float64)
+    H_pad_to_t = (H_sky_p @ T_pad_to_ref_p).astype(np.float32)
+
+    has_shower = proxy_cache.get("has_shower", False)
+    has_sporadics = proxy_cache.get("has_sporadics", False)
+    layers_to_warp = []
+    if has_shower:
+        layers_to_warp.append(proxy_cache["shower_flux_pad"])
+    if has_sporadics and (include_sporadics or not has_shower):
+        layers_to_warp.append(proxy_cache["sporadic_flux_pad"])
+
+    if layers_to_warp:
+        flux_accum = cv2.warpPerspective(
+            layers_to_warp[0], H_pad_to_t, (w_p, h_p),
+            flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0.0,
+        )
+        if len(layers_to_warp) > 1:
+            flux_sp = cv2.warpPerspective(
+                layers_to_warp[1], H_pad_to_t, (w_p, h_p),
+                flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0.0,
+            )
+            np.maximum(flux_accum, flux_sp, out=flux_accum)
+        out_img = out_img + np.maximum(0.0, flux_accum) * float(boost_flux)
+
+    gmask_p = proxy_cache.get("gmask_p")
+    if gmask_p is not None:
+        g3 = gmask_p[..., None] if out_img.ndim == 3 else gmask_p
+        out_img = out_img * (1.0 - g3) + proxy_cache["proxy_base"] * g3
+
+    return np.clip(out_img, 0.0, 1.0).astype(np.float32)
 
 
 # =============================================================================
@@ -1579,63 +2099,10 @@ def export_meteor_layered_psd(
         for idx, c in enumerate(active):
             try:
                 src_img, last_loaded = _load_meteor_source_frame(c.filepath, lens_config, last_loaded)
-                h_src, w_src = src_img.shape[:2]
-                pad = max(24, int(round(c.thickness_px * 2.0)))
-                x1, y1, x2, y2 = c.bbox
-                x1_p = max(0, x1 - pad)
-                y1_p = max(0, y1 - pad)
-                x2_p = min(w_src, x2 + pad)
-                y2_p = min(h_src, y2 + pad)
-
-                patch = src_img[y1_p:y2_p, x1_p:x2_p]
-                if patch.size == 0:
+                extracted = _extract_meteor_net_patch(src_img, c, feather_px=0)
+                if extracted is None:
                     continue
-
-                u_start = c.start_pt[0] - x1_p
-                v_start = c.start_pt[1] - y1_p
-                u_end = c.end_pt[0] - x1_p
-                v_end = c.end_pt[1] - y1_p
-                p_start = (int(round(u_start)), int(round(v_start)))
-                p_end = (int(round(u_end)), int(round(v_end)))
-
-                thick = max(6, int(round(c.thickness_px * 1.5)) + 4)
-                mask_capsule = np.zeros((patch.shape[0], patch.shape[1]), dtype=np.uint8)
-                cv2.line(mask_capsule, p_start, p_end, 255, thick)
-                cv2.circle(mask_capsule, p_start, thick // 2, 255, -1)
-                cv2.circle(mask_capsule, p_end, thick // 2, 255, -1)
-
-                k_blur_cap = max(3, (thick // 2) * 2 + 1)
-                mask_capsule_f = cv2.GaussianBlur(
-                    mask_capsule.astype(np.float32) / 255.0, (k_blur_cap, k_blur_cap), thick / 3.0
-                )
-
-                # Estimar fondo local por canal RGB (percentil 30)
-                is_sky = (mask_capsule == 0)
-                if np.sum(is_sky) > 25:
-                    bg_src = np.percentile(patch[is_sky], 30, axis=0)
-                else:
-                    bg_src = np.percentile(patch, 25, axis=(0, 1) if patch.ndim > 2 else 0)
-
-                delta = patch - bg_src
-                if delta.ndim == 3 and delta.shape[2] == 3:
-                    delta_lum = 0.299 * delta[..., 0] + 0.587 * delta[..., 1] + 0.114 * delta[..., 2]
-                    sky_delta_lum = delta_lum[is_sky] if np.sum(is_sky) > 25 else delta_lum
-                else:
-                    delta_lum = delta.squeeze() if delta.ndim == 3 else delta
-                    sky_delta_lum = delta_lum[is_sky] if np.sum(is_sky) > 25 else delta_lum
-
-                neg_sky = sky_delta_lum[sky_delta_lum < 0]
-                if len(neg_sky) > 10:
-                    sigma_sky = float(1.4826 * np.median(np.abs(neg_sky)))
-                else:
-                    sigma_sky = float(np.std(sky_delta_lum)) if sky_delta_lum.size > 0 else 0.003
-
-                noise_floor = max(2.0 * sigma_sky, 0.003)
-                noise_ceil = max(3.5 * sigma_sky, 0.008)
-
-                mask_gate = np.clip((delta_lum - noise_floor) / max(noise_ceil - noise_floor, 1e-5), 0.0, 1.0)
-                mask_final = mask_capsule_f * mask_gate
-                mask_final = cv2.GaussianBlur(mask_final, (3, 3), 0.8)
+                x1_p, y1_p, x2_p, y2_p, delta, mask_final = extracted
 
                 # Flujo neto aislado (0.0 estricto en el fondo del cielo)
                 net_flux = np.maximum(0.0, delta) * boost_flux
@@ -1701,6 +2168,47 @@ def export_meteor_layered_psd(
 # =============================================================================
 # 7. SERIALIZACIÓN DE SESIÓN (.meteorloom)
 # =============================================================================
+
+
+def _serialize_astrometry(astrometry: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    if not astrometry:
+        return None
+    return {
+        "solved_poses": {
+            str(k): (v.tolist() if isinstance(v, np.ndarray) else v)
+            for k, v in (astrometry.get("solved_poses") or {}).items()
+        },
+        "focal_px": float(astrometry["focal_px"]) if astrometry.get("focal_px") else None,
+        "timestamps": {
+            str(k): float(v)
+            for k, v in (astrometry.get("timestamps") or {}).items()
+        },
+        "ref_idx": astrometry.get("ref_idx"),
+        "size_full": list(astrometry["size_full"]) if astrometry.get("size_full") else None,
+    }
+
+
+def _deserialize_astrometry(raw: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    if not isinstance(raw, dict):
+        return None
+    solved_poses = {
+        int(k): np.asarray(v, dtype=np.float64)
+        for k, v in (raw.get("solved_poses") or {}).items()
+        if v is not None
+    }
+    timestamps = {
+        int(k): float(v)
+        for k, v in (raw.get("timestamps") or {}).items()
+    }
+    size_raw = raw.get("size_full")
+    size_full = (int(size_raw[0]), int(size_raw[1])) if (size_raw and len(size_raw) == 2) else None
+    return {
+        "solved_poses": solved_poses,
+        "focal_px": float(raw["focal_px"]) if raw.get("focal_px") else None,
+        "timestamps": timestamps,
+        "ref_idx": int(raw["ref_idx"]) if raw.get("ref_idx") is not None else None,
+        "size_full": size_full,
+    }
 
 
 def _encode_bw_mask_png(mask: np.ndarray) -> bytes:
@@ -1804,6 +2312,8 @@ def save_meteor_session(
             str(k): (v.tolist() if isinstance(v, np.ndarray) else v)
             for k, v in (session_data.get("homographies") or {}).items()
         },
+        "astrometry": _serialize_astrometry(session_data.get("astrometry")),
+        "target_time_ts": session_data.get("target_time_ts"),
         "masks_zip": "",
         "mask_path": "",
         "frame_masks": {},
@@ -1911,6 +2421,8 @@ def load_meteor_session(
     if data.get("radiant_point") is not None:
         rp = data["radiant_point"]
         data["radiant_point"] = (float(rp[0]), float(rp[1]))
+
+    data["astrometry"] = _deserialize_astrometry(data.get("astrometry"))
 
     return data, ref_mask, frame_masks
 

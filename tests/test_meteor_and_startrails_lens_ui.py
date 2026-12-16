@@ -154,3 +154,62 @@ def test_meteor_worker_scan_respects_mask_already_lens_corrected(qapp, tmp_path:
 
     assert mock_rect_frame.call_count >= 2
     mock_rect_mask.assert_not_called()
+
+
+def test_meteor_time_slider_visibility_and_proxy_preview(qapp, tmp_path: Path):
+    import cv2
+    from core.meteors import MeteorCandidate, build_meteor_proxy_cache
+    from gui.tab_meteors import MeteorTab
+
+    tab = MeteorTab()
+    # Visible in fixed_tripod, hidden in star_tracker
+    idx_fixed = tab.combo_mount_mode.findData("fixed_tripod")
+    idx_tracker = tab.combo_mount_mode.findData("star_tracker")
+    tab.combo_mount_mode.setCurrentIndex(idx_fixed)
+    assert not tab.time_slider_container.isHidden()
+    tab.combo_mount_mode.setCurrentIndex(idx_tracker)
+    assert tab.time_slider_container.isHidden()
+    tab.combo_mount_mode.setCurrentIndex(idx_fixed)
+    assert not tab.time_slider_container.isHidden()
+
+    f0 = tmp_path / "f0.tif"
+    img = np.full((80, 120, 3), 0.04, dtype=np.float32)
+    cv2.line(img, (20, 20), (50, 35), (0.9, 0.9, 0.9), 2)
+    tifffile.imwrite(f0, img, photometric="rgb")
+
+    R0 = np.eye(3, dtype=np.float64)
+    R1, _ = cv2.Rodrigues(np.array([0.0, 0.0, np.deg2rad(5.0)]))
+    tab.base_reference_img = img.copy()
+    tab._base_ref_is_fast_preview = False
+    tab.homographies_map = {0: np.eye(3, dtype=np.float32)}
+    tab.candidates = [
+        MeteorCandidate(
+            id=1, frame_index=0, filepath=str(f0), filename="f0.tif",
+            bbox=(16, 16, 54, 39), start_pt=(20.0, 20.0), end_pt=(50.0, 35.0),
+            length_px=33.5, thickness_px=2.0, is_meteor=True,
+        )
+    ]
+    tab._astrometry = {
+        "solved_poses": {0: R0, 1: R1},
+        "timestamps": {0: 1700000000.0, 1: 1700003600.0},
+        "ref_idx": 0,
+        "focal_px": 250.0,
+        "size_full": (120, 80),
+    }
+    tab._sync_time_slider_bounds()
+    assert tab.slider_time.isEnabled()
+
+    tab._proxy_cache = build_meteor_proxy_cache(
+        base_image=img, candidates=tab.candidates, homographies_map=tab.homographies_map, size_full=(120, 80)
+    )
+    with patch.object(tab, "_on_fuse_clicked") as mock_fuse:
+        tab.slider_time.setValue(500)
+        tab.slider_time.sliderReleased.emit()
+        tab._time_preview_timer.stop()
+        tab._render_time_preview_tick()
+        mock_fuse.assert_not_called()
+
+    assert tab._is_time_preview_active is True
+    assert tab.btn_view_composite.isChecked() is True
+    assert tab.current_preview_img is not None
+    assert tab.lbl_time_value.text() != "--:--:--"

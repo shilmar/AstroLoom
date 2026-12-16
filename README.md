@@ -57,6 +57,7 @@ Su arquitectura híbrida combina una interfaz reactiva en **Python (`PySide6`)**
 ## Novedades de la versión v0.22.1
 
 - **Alineación de reflejos en agua (3.ª región en el Apilador)**: Soporte opcional en `Trípode Fijo` para registrar y apilar reflejos estelares en lagos/mar mediante prior especular, asterismos en Rust y deformación TPS local, con máscara independiente cian/magenta integrada en `.stackloom`.
+- **Deslizador `Instante Cielo` en Lluvias de Meteoros**: Selección continua del momento de la noche en `Trípode Fijo` mediante interpolación `SO(3)`, preview proxy *O*(1) en tiempo real con capa ampliada de meteoros y paisaje estático, fusión nativa 1:1 sobre el fotograma ancla más cercano y persistencia en `.meteorloom`.
 - **Star Tracker y máscara dinámica en Lluvias de Meteoros**: Selector de montura (`Trípode Fijo` / `Star Tracker`) que omite la compensación de rotación terrestre cuando la cámara realiza seguimiento, junto con cálculo dinámico de máscara IA de horizonte (`Fija`, `Cada 4 frames` o `Cada frame`) y caché automática entre escaneos.
 - **Sesiones `.meteorloom` y `.stackloom` autocontenidas**: Guarda y restaura en un único archivo contenedor ZIP (sin máscaras ni `_masks.zip` sueltos) la serie de tomas, referencia, parámetros, detecciones, homografías y máscaras integradas, manteniendo compatibilidad de lectura con sesiones previas.
 
