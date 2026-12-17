@@ -92,8 +92,16 @@ class StackerSettingsUiMixin:
         self.combo_ground.addItems([
             "Apilar Suelo Completo (Dual)",
             "Suelo de Referencia (Sin apilar)",
-            "Usar Toma de Pestaña Suelo"
+            "Usar Toma de Pestaña Suelo",
+            "Focus Stack de Suelo (Pestaña Suelo)",
         ])
+        self.combo_ground.setToolTip(
+            "Tratamiento de la capa de suelo en modo Trípode Fijo:\n"
+            "• Apilar Suelo Completo (Dual): Integra los Lights por debajo del horizonte.\n"
+            "• Suelo de Referencia: Toma el suelo de una única toma de referencia.\n"
+            "• Usar Toma de Pestaña Suelo: Usa una toma externa seleccionada en la pestaña Suelo.\n"
+            "• Focus Stack de Suelo: Fusiona por nitidez (Pirámide Laplaciana en 1 - sky_mask) las tomas activas de la pestaña Suelo."
+        )
         row_ground.addWidget(lbl_ground)
         row_ground.addWidget(self.combo_ground, stretch=1)
         set_layout.addWidget(self.row_ground_widget)

@@ -642,9 +642,18 @@ class AIWorkersMixin:
             if reply != QMessageBox.Yes:
                 return
 
+        # Leer parámetros configurados desde el gestor de capas
+        params = self.mask_layers_widget.get_autostretch_params() if hasattr(self, 'mask_layers_widget') else {}
+        target_bg = params.get("target_bg", 0.15)
+        shadow_clip_sigma = params.get("shadow_clip_sigma", 2.0)
+        saturation_boost = params.get("saturation_boost", 2.5)
+        unlinked = params.get("unlinked", True)
+        feather_radius = params.get("feather_radius", 2)
+
         # Snapshot de estado previo para Deshacer
         undo_item = {
             "type": "starless",
+            "_hist_label": f"Estirado Starless (Bg {target_bg*100:.0f}%, {shadow_clip_sigma:.1f}σ)",
             "image_starless": self.image_starless.copy(),
             "starless_is_stretched": getattr(self, "starless_is_stretched", False),
             "_cache_starless_ai": self._cache_starless_ai.copy() if getattr(self, "_cache_starless_ai", None) is not None else None,
@@ -661,14 +670,6 @@ class AIWorkersMixin:
         # Usar la base lineal virgen para garantizar idempotencia estadística (CoW si aún no se estiró)
         prev_raw = getattr(self, "raw_linear_starless", None)
         src = prev_raw if prev_raw is not None else self.image_starless
-
-        # Leer parámetros configurados desde el gestor de capas
-        params = self.mask_layers_widget.get_autostretch_params() if hasattr(self, 'mask_layers_widget') else {}
-        target_bg = params.get("target_bg", 0.15)
-        shadow_clip_sigma = params.get("shadow_clip_sigma", 2.0)
-        saturation_boost = params.get("saturation_boost", 2.5)
-        unlinked = params.get("unlinked", True)
-        feather_radius = params.get("feather_radius", 2)
 
         from core.stretch import auto_stretch_adaptive_starless
         mode_str = "RGB independiente" if unlinked else "vinculado"
@@ -706,6 +707,10 @@ class AIWorkersMixin:
             self.mask_layers_widget.invalidate_layer_thumbnail(None, rebuild_now=True)
             self.mask_layers_widget.update_active_layer_histogram()
         self.update_stretch_preview(immediate=True)
+        if hasattr(self, '_undo_debounce_timer'):
+            self._undo_debounce_timer.stop()
+        if hasattr(self, '_capture_state'):
+            self._last_committed_state = self._capture_state()
         if has_ai_denoise:
             self.log_message("[AUTO-STRETCH] ℹ️ Base re-estirada: Reducción de ruido IA desactivada y control restablecido a 0%.")
         self.log_message(
@@ -1164,6 +1169,10 @@ class AIWorkersMixin:
             self._update_undo_redo_buttons()
 
             self.on_bg_extraction_success(corrected)
+            if hasattr(self, '_undo_debounce_timer'):
+                self._undo_debounce_timer.stop()
+            if hasattr(self, '_capture_state'):
+                self._last_committed_state = self._capture_state()
             if clear_samples and hasattr(self, "canvas"):
                 self.canvas.set_bg_sample_mode(False)
             if hasattr(self, "set_canvas_progress"):

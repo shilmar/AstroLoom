@@ -43,7 +43,7 @@ Su arquitectura híbrida combina una interfaz reactiva en **Python (`PySide6`)**
 
 | Módulo | Capacidades principales |
 | :--- | :--- |
-| **Apilador** | Apilado dual cielo/suelo y 3.ª región opcional para reflejos en agua con alineación estelar subpíxel, corrección elástica TPS, máscara de horizonte por IA y rechazo Kappa-Sigma con relleno reflectivo. |
+| **Apilador** | Apilado dual cielo/suelo, *Focus Stack* de primer plano (pirámide Laplaciana en Rust sobre `1 - sky_mask` con alineación ECC) y 3.ª región opcional para reflejos en agua con alineación estelar subpíxel, TPS y rechazo Kappa-Sigma. |
 | **Revelador** | Edición no destructiva de 32 bits: Estirado Hiperbólico (GHS), capas y máscaras algorítmicas, supresión de contaminación lumínica (RBF 2D / elíptica), balance fotométrico Gaia (PCC), paletas Dual-Band OSC y presets adaptativos. |
 | **Eclipses HDR** | Fusión HDR de series de bracketing solar y lunar con transición gradual anti-anillos, filtros coronales (Steerable G2, Larson-Sekanina, SWAP, WOW Bilateral, NAFE, NRGF, MGN) y exportación PSD multicapa de 16 bits. |
 | **Eclipses Collage** | Composición cronológica automatizada de fases sobre paisajes con trayectorias geométricas (diagonal, arco, romboide), espaciado regular y fusión transparente. |
@@ -56,7 +56,10 @@ Su arquitectura híbrida combina una interfaz reactiva en **Python (`PySide6`)**
 
 ## Novedades de la versión v0.22.1
 
+- **Panel de Historial Visual y salto multi-paso en el Revelador**: Sección colapsable `Historial` encima del histograma en vivo con descripción legible de cada operación, fusión de ajustes consecutivos del mismo parámetro y salto directo de varios pasos atrás o adelante (`Deshacer / Rehacer N pasos hasta aquí`).
 - **Alineación de reflejos en agua (3.ª región en el Apilador)**: Soporte opcional en `Trípode Fijo` para registrar y apilar reflejos estelares en lagos/mar mediante prior especular, asterismos en Rust y deformación TPS local, con máscara independiente cian/magenta integrada en `.stackloom`.
+- **Focus Stack de Suelo en el Apilador**: Apilado de enfoque para primer plano en `Trípode Fijo` usando las tomas seleccionadas (`Usar`) de la pestaña **Suelo**, con compensación de *focus breathing* por ECC en `1 - sky_mask` y fusión piramidal Laplaciana acelerada en Rust (`MultiBandBlenderRs`).
+- **Exportación comparativa en `WebExportDialog`**: Exportación directa en **imagen partida 50/50** (vertical/horizontal) o **carrusel de 2 imágenes** para comparar *Foto limpia vs Anotaciones (Plate Solver)*, *Sin revelar vs Revelado* o una toma única externa.
 - **Deslizador `Instante Cielo` en Lluvias de Meteoros**: Selección continua del momento de la noche en `Trípode Fijo` mediante interpolación `SO(3)`, preview proxy *O*(1) en tiempo real con capa ampliada de meteoros y paisaje estático, fusión nativa 1:1 sobre el fotograma ancla más cercano y persistencia en `.meteorloom`.
 - **Star Tracker y máscara dinámica en Lluvias de Meteoros**: Selector de montura (`Trípode Fijo` / `Star Tracker`) que omite la compensación de rotación terrestre cuando la cámara realiza seguimiento, junto con cálculo dinámico de máscara IA de horizonte (`Fija`, `Cada 4 frames` o `Cada frame`) y caché automática entre escaneos.
 - **Sesiones `.meteorloom` y `.stackloom` autocontenidas**: Guarda y restaura en un único archivo contenedor ZIP (sin máscaras ni `_masks.zip` sueltos) la serie de tomas, referencia, parámetros, detecciones, homografías y máscaras integradas, manteniendo compatibilidad de lectura con sesiones previas.

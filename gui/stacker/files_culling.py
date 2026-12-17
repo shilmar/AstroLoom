@@ -238,8 +238,19 @@ class StackerFilesCullingMixin:
             new_paths = [p for p in paths if p not in self.ground_list]
             self.table_widget_ground.add_files(new_paths, meta_batch=meta_batch)
             self.tabs_files.setCurrentIndex(4)
-            self.combo_ground.setCurrentIndex(2)
-            self.log_message(f"Añadida(s) {len(new_paths)} toma(s) de Suelo. Modo suelo actualizado a 'Usar Toma de Pestaña Suelo'.")
+            active_ground_cnt = len([p for p in self.ground_list if p not in self.table_widget_ground.excluded_files])
+            if active_ground_cnt >= 2 and self.combo_ground.currentIndex() != 3:
+                self.combo_ground.setCurrentIndex(3)
+                self.log_message(
+                    f"Añadida(s) {len(new_paths)} toma(s) de Suelo (Total: {len(self.ground_list)}). "
+                    "Modo suelo actualizado a 'Focus Stack de Suelo'."
+                )
+            else:
+                if self.combo_ground.currentIndex() not in (2, 3):
+                    self.combo_ground.setCurrentIndex(2)
+                self.log_message(
+                    f"Añadida(s) {len(new_paths)} toma(s) de Suelo. Modo suelo actualizado a 'Usar Toma de Pestaña Suelo'."
+                )
 
     def clear_current_tab_files(self):
         idx = self.tabs_files.currentIndex()

@@ -88,18 +88,35 @@ class StackerExecutionMixin:
         except Exception:
             saved_storage = "auto"
             
-        ground_modes = ["dual", "reference", "external"]
+        ground_modes = ["dual", "reference", "external", "focus_stack"]
         selected_ground_mode = ground_modes[self.combo_ground.currentIndex()]
 
+        active_ground = [
+            p for p in self.ground_list
+            if p not in getattr(self.table_widget_ground, "excluded_files", set())
+        ]
         external_path = None
+        external_paths = []
         if selected_ground_mode == "external":
-            if not self.ground_list:
+            if not active_ground:
                 self._set_ui_busy(False)
                 self._reset_run_button()
                 if hasattr(self, "canvas_footer"):
-                    self.canvas_footer.show_notice("La pestaña Suelo está vacía; añade una toma o cambia de modo.")
+                    self.canvas_footer.show_notice("La pestaña Suelo no tiene tomas activas; añade o marca una toma o cambia de modo.")
                 return
-            external_path = self.ground_list[0]
+            external_path = active_ground[0]
+            external_paths = [external_path]
+        elif selected_ground_mode == "focus_stack":
+            if len(active_ground) < 2:
+                self._set_ui_busy(False)
+                self._reset_run_button()
+                if hasattr(self, "canvas_footer"):
+                    self.canvas_footer.show_notice(
+                        f"Focus Stack de Suelo requiere al menos 2 tomas activas en la pestaña Suelo ({len(active_ground)}/{len(self.ground_list)})."
+                    )
+                return
+            external_paths = list(active_ground)
+            external_path = external_paths[0]
 
         lens_cfg = self.lens_widget.build_lens_config() if hasattr(self, "lens_widget") else None
         mask_sig = getattr(self, "_mask_lens_signature", None)
@@ -128,6 +145,7 @@ class StackerExecutionMixin:
             "ground_mode": selected_ground_mode,
             "ground_algorithm": self.combo_ground_algo.currentData() if hasattr(self, 'combo_ground_algo') else "kappa_sigma",
             "external_ground_path": external_path,
+            "external_ground_paths": external_paths,
             "kappa": self.spin_kappa.value(),
             "linear_fit": self.chk_linear_fit.isChecked() if hasattr(self, 'chk_linear_fit') else True,
             "weighted_stacking": self.chk_weighted_stack.isChecked() if hasattr(self, 'chk_weighted_stack') else True,

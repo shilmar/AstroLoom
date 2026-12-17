@@ -56,7 +56,18 @@
       "starnet": "5. Desacoplo Estelar y Fondo",
       "deconv": "[Avanzado] Deconvolución Óptica y Enfoque (R-L)",
       "masks": "Máscaras y Capas de Ajuste Local",
+      "history": "Historial",
       "histogram": "Histograma RGB en Vivo"
+    },
+    "history": {
+      "current_state": "Estado actual",
+      "step_singular": "paso",
+      "step_plural": "pasos",
+      "undo_to": "Deshacer {n} {unit} hasta aquí",
+      "redo_to": "Rehacer {n} {unit} hasta aquí",
+      "tip_select": "Selecciona un paso anterior o futuro y pulsa aquí (o doble clic) para saltar.",
+      "tip_undo_to": "Deshace {n} {unit} hasta: {label}",
+      "tip_redo_to": "Rehace {n} {unit} hasta: {label}"
     },
     "stretch": {
       "auto_mtf": "Auto-Estirado MTF",
@@ -1783,7 +1794,8 @@
     "u_1625": "Ajuste polinómico local orden 2 en bordes (anti-halos MGN)",
     "u_1626": "Usa ajuste local cuadrático (AEL 1.5.0) en las escalas gaussianas junto a la máscara lunar/protuberancias para eliminar halos oscuros junto al limbo.",
     "u_1627": "Rechazar píxeles calientes y rayos cósmicos (anti-puntos)",
-    "u_1628": "Descarta en la fusión HDR picos aislados presentes en una sola toma (píxeles calientes por calor del sensor) para evitar constelaciones de puntos tras alinear la deriva, preservando estrellas reales y protuberancias."
+    "u_1628": "Descarta en la fusión HDR picos aislados presentes en una sola toma (píxeles calientes por calor del sensor) para evitar constelaciones de puntos tras alinear la deriva, preservando estrellas reales y protuberancias.",
+    "u_1629": "Focus Stack de Suelo (Pestaña Suelo)"
   },
   "ui_patterns": {
     "p_0001": "Agradecimiento especial a <b>Mikita Misiura</b> por el desarrollo, diseño y entrenamiento de la red neuronal <a href='https://www.starnetastro.com/' style='color: {0}; text-decoration: none;'>StarNet v2</a>, herramienta esencial en la astrofotografía moderna.",

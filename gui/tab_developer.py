@@ -116,6 +116,7 @@ from gui.developer.panels.panel_ground_sky import GroundSkyPanel
 from gui.developer.panels.panel_starnet import StarNetPanel
 from gui.developer.panels.panel_crop import CropToolbar
 from gui.developer.panels.panel_dust import DustPanel
+from gui.developer.panels.panel_history import HistoryPanel
 from gui.developer.panels.panel_sharpening import SharpeningPanel
 from gui.developer.developer_state import DeveloperState
 from gui.developer.pipeline import ResolutionPyramid, apply_developer_pipeline
@@ -1079,13 +1080,20 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
         self.canvas.dust_spots_changed.connect(self._on_canvas_dust_spots_changed)
         self.canvas.dust_spot_mode_toggled.connect(self.panel_dust.btn_manual_spot.setChecked)
 
-        # 4. Contenedor derecho: Histograma RGB en Vivo + Capas y Máscaras
+        # 4. Contenedor derecho: Historial + Histograma RGB en Vivo + Capas y Máscaras
         self.right_container = QWidget()
         right_container_layout = QVBoxLayout(self.right_container)
         right_container_layout.setContentsMargins(4, 4, 4, 4)
         right_container_layout.setSpacing(6)
         self.right_container.setMinimumWidth(280)
         self.right_container.setMaximumWidth(1200)
+
+        # Panel Historial colapsable encima del histograma (cerrado por defecto)
+        self.panel_history = HistoryPanel(self)
+        self.panel_history.jump_requested.connect(self.jump_to_history)
+        self.sec_history = CollapsibleSection("Historial", is_expanded=False, icon_name="history")
+        self.sec_history.set_content_widget(self.panel_history)
+        right_container_layout.addWidget(self.sec_history, 0)
 
         # Widget Histograma RGB en Vivo (Fijo en la parte superior, fuera del scroll)
         self.live_histogram = LiveRGBHistogramWidget(self)
@@ -1303,6 +1311,10 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
             self.btn_toggle_left_panel.setToolTip(tr("developer.toolbar.toggle_left", "Ocultar / Mostrar panel lateral izquierdo de ajustes (Atajo: F7 o [)"))
         if hasattr(self, 'btn_toggle_right_panel'):
             self.btn_toggle_right_panel.setToolTip(tr("developer.toolbar.toggle_right", "Ocultar / Mostrar panel lateral derecho de capas e histograma (Atajo: F8 o ])"))
+        if hasattr(self, 'sec_history'):
+            self.sec_history.set_title(tr("developer.sections.history", "Historial"))
+        if hasattr(self, 'panel_history') and self.panel_history is not None:
+            self.panel_history.retranslate_ui()
         if hasattr(self, '_update_mask_status_ui'):
             self._update_mask_status_ui()
 
@@ -1747,6 +1759,7 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
         if hasattr(self, "undo_stack"):
             self.undo_stack.append({
                 "type": "lens_correction",
+                "_hist_label": f"Corrección óptica ({lens_cfg.get('lens_name', '')})" if lens_cfg.get("lens_name") else "Corrección óptica",
                 "image_32bit": self.image_32bit.copy(),
                 "image_starless": self.image_starless.copy() if getattr(self, "image_starless", None) is not None else None,
                 "raw_linear_starless": self.raw_linear_starless.copy() if getattr(self, "raw_linear_starless", None) is not None else None,
@@ -1784,6 +1797,10 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
         self._generate_before_reference()
         self._invalidate_pipeline_caches()
         self.update_stretch_preview(immediate=True)
+        if hasattr(self, "_undo_debounce_timer"):
+            self._undo_debounce_timer.stop()
+        if hasattr(self, "_capture_state"):
+            self._last_committed_state = self._capture_state()
         if hasattr(self, "_update_undo_redo_buttons"):
             self._update_undo_redo_buttons()
         self.log_message(f"[Óptica] Corrección aplicada en Revelador: {self._lens_profile_name}")

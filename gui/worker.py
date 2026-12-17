@@ -37,6 +37,7 @@ from core.stacking import (
     StorageModeDecision,
     compose_sky_ground_with_anti_ghosting,
     compose_three_region_with_anti_ghosting,
+    focus_stack_ground_frames,
     build_sky_exclusion_mask,
     estimate_smooth_sky_background,
     apply_sky_gradient_offset,
@@ -96,6 +97,9 @@ class StackingWorker(QThread):
             mode = self.config.get("mode", "fixed_tripod")
             ground_mode = self.config.get("ground_mode", "dual")
             external_ground_path = self.config.get("external_ground_path", None)
+            external_ground_paths = self.config.get("external_ground_paths") or (
+                [external_ground_path] if external_ground_path else []
+            )
             kappa = float(self.config.get("kappa", 2.2))
 
             app_cfg = load_config()
@@ -760,10 +764,36 @@ class StackingWorker(QThread):
                 # MODO 3: Suelo externo asignado desde la pestaña Suelo
                 elif ground_mode == "external" and external_ground_path:
                     self.status_changed.emit(f"[Fase 3/4] Cargando suelo externo: {os.path.basename(external_ground_path)}...")
-                    ext_img = load_image_as_float32(external_ground_path)
+                    ext_img = load_image_as_float32(external_ground_path, color_space=icc_profile)
+                    if lens_config is not None:
+                        from core.lens_profiles import apply_lens_correction_to_frame
+                        ext_img = apply_lens_correction_to_frame(ext_img, lens_config)
                     if ext_img.shape[:2] != (h, w):
                         ext_img = cv2.resize(ext_img, (w, h), interpolation=cv2.INTER_LINEAR)
                     ground_layer = ext_img
+
+                # MODO 4: Focus Stack de Suelo (Pestaña Suelo)
+                elif ground_mode == "focus_stack" and len(external_ground_paths) >= 1:
+                    self.status_changed.emit(
+                        f"[Fase 3/4] Focus Stack de Suelo ({len(external_ground_paths)} tomas restringidas a 1 - sky_mask)..."
+                    )
+                    self.progress_changed.emit(78)
+                    t0_fs = time.perf_counter()
+                    ground_layer = focus_stack_ground_frames(
+                        external_ground_paths,
+                        sky_mask=sky_mask,
+                        target_shape=(h, w),
+                        lens_config=lens_config,
+                        align_frames=True,
+                        temp_dir=temp_dir,
+                        color_space=icc_profile,
+                        progress_callback=lambda step, total, _msg: self.progress_changed.emit(
+                            78 + int((step / max(1, total)) * 16)
+                        ),
+                        cancel_check=lambda: self._is_cancelled,
+                    )
+                    dt_fs = time.perf_counter() - t0_fs
+                    self.status_changed.emit(f"-> Focus Stack de suelo completado en {dt_fs:.1f}s.")
 
                 self.progress_changed.emit(95)
 

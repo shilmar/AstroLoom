@@ -404,6 +404,7 @@ class CropToolMixin:
 
         self.image_32bit = crop_res["new_32"]
         new_h, new_w = crop_res["new_h"], crop_res["new_w"]
+        crop_res["undo_item"]["_hist_label"] = f"Recorte ({new_w}×{new_h} px)"
         if src_sl is not None:
             self.image_starless = crop_res["new_sl"]
         if src_raw_sl is not None:

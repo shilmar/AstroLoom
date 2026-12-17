@@ -607,6 +607,8 @@ class StackerMaskProjectMixin:
             if "excluded_lights" in data:
                 self.excluded_lights = set(data["excluded_lights"])
                 self.table_widget_lights.set_excluded_files(self.excluded_lights)
+            if "excluded_ground" in data and hasattr(self, "table_widget_ground"):
+                self.table_widget_ground.set_excluded_files(set(data["excluded_ground"]))
 
             raw_cull = data.get("culling_results", {})
             if raw_cull:
@@ -697,6 +699,8 @@ class StackerMaskProjectMixin:
         self.project_mgr.data["bias_frames"] = self.bias_list
         self.project_mgr.data["ground_frames"] = self.ground_list
         self.project_mgr.data["excluded_lights"] = list(self.excluded_lights)
+        if hasattr(self, "table_widget_ground"):
+            self.project_mgr.data["excluded_ground"] = list(self.table_widget_ground.excluded_files)
         self.project_mgr.data["current_ref_path"] = self.current_ref_path
 
         # Guardar caché de metadatos fotográficos (Hora, Exp, ISO, f/)

@@ -9,6 +9,7 @@ from gui.developer.panels.panel_ground_sky import GroundSkyPanel
 from gui.developer.panels.panel_starnet import StarNetPanel
 from gui.developer.panels.panel_crop import CropToolbar
 from gui.developer.panels.panel_dust import DustPanel
+from gui.developer.panels.panel_history import HistoryPanel
 
 __all__ = [
     "ColorWbPanel",
@@ -21,4 +22,5 @@ __all__ = [
     "StarNetPanel",
     "CropToolbar",
     "DustPanel",
+    "HistoryPanel",
 ]

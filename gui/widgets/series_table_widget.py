@@ -234,7 +234,7 @@ class SeriesFilesTableWidget(QWidget):
                 self.headers.append("")
                 self.col_del = 3
 
-        elif self.mode in ("flats", "ground", "suelo"):
+        elif self.mode == "flats":
             self.headers = ["Archivo", "Exp.", "ISO", "f/"]
             self.col_name = 0
             self.col_exp = 1
@@ -243,6 +243,17 @@ class SeriesFilesTableWidget(QWidget):
             if self.allow_delete:
                 self.headers.append("")
                 self.col_del = 4
+
+        elif self.mode in ("ground", "suelo"):
+            self.headers = ["Usar", "Archivo", "Exp.", "ISO", "f/"]
+            self.col_use = 0
+            self.col_name = 1
+            self.col_exp = 2
+            self.col_iso = 3
+            self.col_ap = 4
+            if self.allow_delete:
+                self.headers.append("")
+                self.col_del = 5
 
         else:
             self.headers = ["Usar", "REF", "Archivo", "Hora", "Exp.", "ISO", "f/"]

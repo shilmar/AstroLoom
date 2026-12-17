@@ -2,7 +2,7 @@
 from __future__ import annotations
 import os
 import gc
-from typing import Optional, Dict, Any, List
+from typing import Optional, Dict, Any, List, Tuple
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QMessageBox, QDialog
@@ -17,6 +17,150 @@ from gui.icons import get_icon
 from gui.theme import (
     DOMAIN_AI, OVERLAY_GUIDE, STATUS_INFO, STATUS_WARNING, TEXT_SECONDARY
 )
+
+
+_SPECIAL_HISTORY_TYPES = frozenset({
+    "crop",
+    "bg_extract",
+    "lens_correction",
+    "starnet_separation",
+    "starless",
+    "mask",
+    "preset",
+})
+
+# Mapeo compacto de claves de estado a (sección, etiqueta legible)
+_PARAM_META: Dict[str, Tuple[str, str]] = {
+    # Estirado
+    "stretch_mode": ("Estirado", "Modo de estirado"),
+    "ghs_color_mode": ("Estirado GHS", "Modo de color"),
+    "ghs_sp_val": ("Estirado GHS", "Punto simetría"),
+    "ghs_d_val": ("Estirado GHS", "Factor D"),
+    "ghs_b_val": ("Estirado GHS", "Forma b"),
+    "ghs_hp_val": ("Estirado GHS", "Protección luces"),
+    "ghs_lp_val": ("Estirado GHS", "Protección sombras"),
+    "ghs_bp_val": ("Estirado GHS", "Punto negro"),
+    "bp_val": ("Estirado", "Punto negro"),
+    "mtf_val": ("Estirado", "MTF"),
+    "mtf_hp_val": ("Estirado", "Protección luces"),
+    "contrast_val": ("Estirado", "Contraste"),
+    # Balance de blancos y color
+    "temp_val": ("Balance", "Temperatura"),
+    "tint_val": ("Balance", "Matiz"),
+    "sat_sky_val": ("Color", "Saturación cielo"),
+    "sat_gnd_val": ("Color", "Saturación suelo"),
+    "vibrance_val": ("Color", "Intensidad"),
+    "scnr_green_val": ("Color", "SCNR verde"),
+    "unpurple_val": ("Color", "Halo púrpura"),
+    "dualband_mode": ("Color", "Modo Dual-Band"),
+    "dualband_oiii_boost": ("Color", "Realce OIII"),
+    "unclip_stars_val": ("Color", "Recuperar estrellas"),
+    "pcc_kr": ("Calibración PCC", "Ganancia R"),
+    "pcc_kb": ("Calibración PCC", "Ganancia B"),
+    # Polución lumínica
+    "lp_val": ("Polución lumínica", "Reducción"),
+    "lp_cx": ("Polución lumínica", "Centro X"),
+    "lp_cy": ("Polución lumínica", "Centro Y"),
+    "lp_w": ("Polución lumínica", "Ancho"),
+    "lp_h": ("Polución lumínica", "Alto"),
+    "lp_tint_idx": ("Polución lumínica", "Tinte"),
+    "lp_custom_tint": ("Polución lumínica", "Color personalizado"),
+    "lp_tint_strength": ("Polución lumínica", "Intensidad tinte"),
+    "lp_mode_idx": ("Polución lumínica", "Modo"),
+    "lp_legacy_1d": ("Polución lumínica", "Modo 1D"),
+    "bg_model_idx": ("Fondo", "Modelo gradiente"),
+    "rbf_mode_idx": ("Fondo", "Modo RBF"),
+    "rbf_box_size": ("Fondo", "Tamaño muestra"),
+    # Deconvolución
+    "deconv_iterations": ("Deconvolución", "Iteraciones"),
+    "deconv_fwhm": ("Deconvolución", "FWHM"),
+    "deconv_deringing": ("Deconvolución", "Anti-anillos"),
+    "deconv_damping": ("Deconvolución", "Amortiguación"),
+    "deconv_aspect": ("Deconvolución", "Aspecto PSF"),
+    "deconv_angle": ("Deconvolución", "Ángulo PSF"),
+    "deconv_model_idx": ("Deconvolución", "Modelo PSF"),
+    "deconv_scope_idx": ("Deconvolución", "Ámbito"),
+    "deconv_luma_only": ("Deconvolución", "Solo luminancia"),
+    # Enfoque y detalles
+    "sharp_amount": ("Enfoque", "Cantidad"),
+    "sharp_radius": ("Enfoque", "Radio"),
+    "sharp_detail": ("Enfoque", "Detalle"),
+    "sharp_masking": ("Enfoque", "Enmascarado"),
+    "sharp_scope_idx": ("Enfoque", "Ámbito"),
+    "sharp_mask_preview": ("Enfoque", "Vista máscara"),
+    "clarity_log_val": ("Enfoque", "Claridad"),
+    "texture_log_val": ("Enfoque", "Textura"),
+    # StarNet y efectos
+    "layer_idx": ("StarNet", "Capa visible"),
+    "stars_val": ("Estrellas", "Presencia"),
+    "contrast_starless_val": ("Fondo nebular", "Contraste"),
+    "texture_clarity_val": ("Fondo nebular", "Claridad"),
+    "dehaze_val": ("Fondo nebular", "Neblina"),
+    "ond_est_val": ("Detalles", "Estructura wavelet"),
+    "ond_bg_val": ("Detalles", "Fondo wavelet"),
+    "denoise_val": ("Ruido", "Luminancia"),
+    "denoise_color_val": ("Ruido", "Crominancia"),
+    "denoise_mask_val": ("Ruido", "Protección"),
+    "banding_val": ("Ruido", "Banding"),
+    "banding_dir_idx": ("Ruido", "Dirección banding"),
+    "orton_strength": ("Efecto Orton", "Intensidad"),
+    "orton_radius": ("Efecto Orton", "Radio"),
+    "orton_threshold": ("Efecto Orton", "Umbral"),
+    "orton_tint_idx": ("Efecto Orton", "Tinte"),
+    "orton_mode_idx": ("Efecto Orton", "Fusión"),
+    "star_diff_strength": ("Difusión estelar", "Intensidad"),
+    "star_diff_radius": ("Difusión estelar", "Radio"),
+    "star_diff_threshold": ("Difusión estelar", "Umbral"),
+    "star_diff_color": ("Difusión estelar", "Color"),
+    "star_diff_mode_idx": ("Difusión estelar", "Fusión"),
+    # Suelo / Paisaje
+    "gnd_ev_val": ("Suelo", "Exposición"),
+    "gnd_sh_val": ("Suelo", "Sombras"),
+    "gnd_bp_val": ("Suelo", "Punto negro"),
+    "gnd_dn_val": ("Suelo", "Reducción ruido"),
+    "gnd_antihalo_val": ("Suelo", "Anti-halo"),
+    "gnd_edge_shift_val": ("Suelo", "Desplazamiento borde"),
+    "gnd_feather_val": ("Suelo", "Suavizado"),
+    # Polvo del sensor
+    "dust_sensitivity": ("Polvo", "Sensibilidad"),
+    "dust_mode": ("Polvo", "Modo corrección"),
+}
+
+_LAYER_ATTR_LABELS: Dict[str, str] = {
+    "enabled": "visibilidad",
+    "inverted": "invertir máscara",
+    "opacity": "opacidad",
+    "blend_mode": "modo de fusión",
+    "exposure": "exposición",
+    "contrast": "contraste",
+    "highlights": "altas luces",
+    "shadows": "sombras",
+    "whites": "blancos",
+    "blacks": "negros",
+    "temp": "temperatura",
+    "tint": "matiz",
+    "saturation": "saturación",
+    "vibrance": "intensidad",
+    "texture_clarity": "claridad",
+    "dehaze": "neblina",
+    "sharp_amount": "enfoque",
+    "denoise_strength": "ruido",
+    "feather": "suavizado",
+    "luma_min": "luma mín.",
+    "luma_max": "luma máx.",
+    "color_hue": "tono",
+    "color_tolerance": "tolerancia",
+    "color_min_sat": "sat. mínima",
+    "linear_midpoint": "punto medio",
+    "linear_span_b": "extensión",
+    "radial_feather": "calado radial",
+    "offset_x": "posición",
+    "offset_y": "posición",
+    "scale_x": "escala",
+    "scale_y": "escala",
+    "scale": "escala",
+    "angle": "rotación",
+}
 
 
 class HistoryPresetsMixin:
@@ -540,22 +684,167 @@ class HistoryPresetsMixin:
         """Comprueba si dos instantáneas paramétricas presentan diferencias efectivas."""
         if s1 is None or s2 is None:
             return True
-        for k, v1 in s1.items():
-            if k in ("dust_visualize", "dust_visualize_threshold"):
+        ignored = ("dust_visualize", "dust_visualize_threshold")
+        for k in set(s1.keys()) | set(s2.keys()):
+            if k in ignored or k.startswith("_hist_"):
                 continue
+            v1 = s1.get(k)
             v2 = s2.get(k)
             if k in ("curves", "mask_layers", "dust_spots"):
                 if v1 != v2:
                     return True
-            elif isinstance(v1, float):
-                if abs(v1 - (v2 or 0.0)) > 1e-5:
+            elif isinstance(v1, float) or isinstance(v2, float):
+                if abs(float(v1 or 0.0) - float(v2 or 0.0)) > 1e-5:
                     return True
             elif v1 != v2:
                 return True
         return False
 
-    def _commit_action(self):
+    @staticmethod
+    def _format_param_value(key: str, val: Any) -> str:
+        """Formatea de forma breve el valor final para mostrarlo en el historial."""
+        if isinstance(val, bool):
+            return "Sí" if val else "No"
+        if key in ("temp_val", "tint_val") and isinstance(val, (int, float)):
+            return f"{val / 1000.0:+.3f}"
+        if key == "gnd_ev_val" and isinstance(val, (int, float)):
+            return f"{val / 100.0:+.2f} EV"
+        if isinstance(val, float):
+            return f"{val:.3f}" if abs(val) < 1.0 else f"{val:.2f}"
+        return str(val)
+
+    def _describe_mask_layers_diff(self, prev_layers: Any, new_layers: Any) -> Tuple[str, Optional[tuple]]:
+        """Describe cambios entre listas de MaskLayer y devuelve (etiqueta, clave_coalescencia)."""
+        prev_list = list(prev_layers or [])
+        new_list = list(new_layers or [])
+        if len(new_list) > len(prev_list):
+            added = [l for l in new_list if l.id not in {p.id for p in prev_list}]
+            name = added[0].name if added else "Nueva capa"
+            return (f"Añadir capa '{name}'", None)
+        if len(new_list) < len(prev_list):
+            removed = [l for l in prev_list if l.id not in {n.id for n in new_list}]
+            name = removed[0].name if removed else "Capa"
+            return (f"Eliminar capa '{name}'", None)
+        if [l.id for l in prev_list] != [l.id for l in new_list]:
+            return ("Reordenar capas", None)
+
+        changed_layers = [(p, n) for p, n in zip(prev_list, new_list) if p != n]
+        if len(changed_layers) == 1:
+            p_layer, n_layer = changed_layers[0]
+            if getattr(p_layer, "brush_mask_version", 0) != getattr(n_layer, "brush_mask_version", 0):
+                return (f"Pincel en '{n_layer.name}'", None)
+            if (
+                getattr(p_layer, "linear_p0", None) != getattr(n_layer, "linear_p0", None)
+                or getattr(p_layer, "linear_p1", None) != getattr(n_layer, "linear_p1", None)
+                or getattr(p_layer, "radial_center", None) != getattr(n_layer, "radial_center", None)
+                or getattr(p_layer, "radial_radius_x", None) != getattr(n_layer, "radial_radius_x", None)
+                or getattr(p_layer, "radial_radius_y", None) != getattr(n_layer, "radial_radius_y", None)
+                or getattr(p_layer, "radial_angle", None) != getattr(n_layer, "radial_angle", None)
+            ):
+                return (f"Gradiente en '{n_layer.name}'", None)
+
+            changed_attrs = [
+                attr for attr in _LAYER_ATTR_LABELS
+                if getattr(p_layer, attr, None) != getattr(n_layer, attr, None)
+            ]
+            if len(changed_attrs) == 1:
+                attr = changed_attrs[0]
+                attr_lbl = _LAYER_ATTR_LABELS[attr]
+                coalesce = ("layer_attr", n_layer.id, attr) if attr not in ("enabled", "inverted", "blend_mode") else None
+                return (f"Capa '{n_layer.name}': {attr_lbl}", coalesce)
+            if getattr(p_layer, "curve_points", None) != getattr(n_layer, "curve_points", None):
+                return (f"Capa '{n_layer.name}': curva", ("layer_attr", n_layer.id, "curve_points"))
+            return (f"Ajuste en capa '{n_layer.name}'", None)
+
+        return ("Ajuste de capas", None)
+
+    def _describe_state_diff(self, prev_state: Optional[dict], new_state: Optional[dict]) -> Tuple[str, Optional[tuple]]:
+        """Genera una etiqueta legible de la operación realizada y su clave de coalescencia consecutiva."""
+        if not prev_state or not new_state:
+            return ("Ajuste", None)
+
+        ignored = ("dust_visualize", "dust_visualize_threshold")
+        changed: List[str] = []
+        for k in set(prev_state.keys()) | set(new_state.keys()):
+            if k in ignored or k.startswith("_hist_"):
+                continue
+            v1, v2 = prev_state.get(k), new_state.get(k)
+            if k in ("curves", "mask_layers", "dust_spots"):
+                if v1 != v2:
+                    changed.append(k)
+            elif isinstance(v1, float) or isinstance(v2, float):
+                if abs(float(v1 or 0.0) - float(v2 or 0.0)) > 1e-5:
+                    changed.append(k)
+            elif v1 != v2:
+                changed.append(k)
+
+        if not changed:
+            return ("Ajuste", None)
+
+        if changed == ["mask_layers"]:
+            return self._describe_mask_layers_diff(prev_state.get("mask_layers"), new_state.get("mask_layers"))
+
+        if changed == ["curves"]:
+            c1 = prev_state.get("curves") or {}
+            c2 = new_state.get("curves") or {}
+            ch_diff = [m for m in set(c1.keys()) | set(c2.keys()) if c1.get(m) != c2.get(m)]
+            if len(ch_diff) == 1:
+                ch_name = ch_diff[0].upper()
+                return (f"Curva tonal ({ch_name})", ("curves", ch_diff[0]))
+            return ("Curva tonal", None)
+
+        if changed == ["dust_spots"]:
+            n1 = len(prev_state.get("dust_spots") or [])
+            n2 = len(new_state.get("dust_spots") or [])
+            if n2 == 0 and n1 > 0:
+                return ("Limpiar marcas de polvo", None)
+            return (f"Polvo del sensor ({n2})", None)
+
+        if len(changed) == 1:
+            k = changed[0]
+            meta = _PARAM_META.get(k)
+            if meta is not None:
+                sec, lbl = meta
+                val_str = self._format_param_value(k, new_state.get(k))
+                coalesce = ("param", k) if isinstance(new_state.get(k), (int, float)) and not isinstance(new_state.get(k), bool) else None
+                return (f"{sec}: {lbl} ({val_str})", coalesce)
+            return (f"Ajuste: {k}", None)
+
+        sections = {_PARAM_META[k][0] for k in changed if k in _PARAM_META}
+        if len(sections) == 1 and all(k in _PARAM_META for k in changed):
+            return (next(iter(sections)), None)
+        return ("Ajuste múltiple", None)
+
+    @staticmethod
+    def _get_history_entry_label(entry: Optional[dict]) -> str:
+        """Devuelve la descripción legible de un elemento de undo_stack o redo_stack."""
+        if not isinstance(entry, dict):
+            return "Ajuste"
+        if entry.get("_hist_label"):
+            return str(entry["_hist_label"])
+        op_type = entry.get("type")
+        if op_type == "crop":
+            return "Recorte"
+        if op_type == "bg_extract":
+            return "Extracción de gradiente"
+        if op_type == "lens_correction":
+            name = entry.get("lens_profile_name")
+            return f"Corrección óptica ({name})" if name else "Corrección óptica"
+        if op_type == "starnet_separation":
+            return "Separación StarNet"
+        if op_type == "starless":
+            return "Estirado adaptativo Starless"
+        if op_type == "mask":
+            return str(entry.get("name") or "Máscara")
+        if op_type == "preset":
+            pname = entry.get("preset_name") or "Preset"
+            return f"Preset: {pname}"
+        return "Ajuste"
+
+    def _commit_action(self, action_label: Optional[str] = None):
         """Registra el cambio actual en la pila de deshacer si difiere del último estado consolidado."""
+        if not isinstance(action_label, str):
+            action_label = None
         if (
             self._is_undoing_or_redoing
             or getattr(self, '_is_applying_preset', False)
@@ -565,9 +854,32 @@ class HistoryPresetsMixin:
             return
         current = self._capture_state()
         if self._state_different(self._last_committed_state, current):
-            self.undo_stack.append(self._last_committed_state)
-            if len(self.undo_stack) > self.MAX_UNDO_STEPS:
-                self.undo_stack.pop(0)
+            if action_label:
+                label, coalesce_key = action_label, None
+            else:
+                label, coalesce_key = self._describe_state_diff(self._last_committed_state, current)
+
+            # Fusionar ajustes consecutivos del mismo parámetro escalar en un solo paso
+            top = self.undo_stack[-1] if self.undo_stack else None
+            if (
+                coalesce_key is not None
+                and top is not None
+                and top.get("type") in (None, "param")
+                and top.get("_hist_key") == coalesce_key
+            ):
+                if not self._state_different(top, current):
+                    self.undo_stack.pop()
+                else:
+                    top["_hist_label"] = label
+            else:
+                entry = dict(self._last_committed_state)
+                entry["_hist_label"] = label
+                if coalesce_key is not None:
+                    entry["_hist_key"] = coalesce_key
+                self.undo_stack.append(entry)
+                if len(self.undo_stack) > self.MAX_UNDO_STEPS:
+                    self.undo_stack.pop(0)
+
             self.redo_stack.clear()
             self._last_committed_state = current
             self._mark_dirty()
@@ -581,17 +893,104 @@ class HistoryPresetsMixin:
         """Rehace el ajuste paramétrico o recorte previamente deshecho (Ctrl+Y / Ctrl+Shift+Z)."""
         self._apply_history_step(is_redo=True)
 
-    def _apply_history_step(self, is_redo: bool) -> None:
+    def jump_to_history(self, target_index: int) -> None:
+        """Salta directamente al índice indicado del historial (0 = estado base, len(undo_stack) = actual)."""
+        if self._is_undoing_or_redoing:
+            return
+        if hasattr(self, '_undo_debounce_timer'):
+            self._undo_debounce_timer.stop()
+        if hasattr(self, 'async_pipeline'):
+            self.async_pipeline.cancel_pending()
+        if getattr(self, 'is_zoomed_100', False) and hasattr(self, 'tile_manager'):
+            self.tile_manager.cancel_all()
+
+        current_idx = len(self.undo_stack)
+        max_idx = current_idx + len(self.redo_stack)
+        target_index = max(0, min(int(target_index), max_idx))
+        if target_index == current_idx:
+            return
+
+        is_redo = target_index > current_idx
+        steps = abs(target_index - current_idx)
+        src_stack = self.redo_stack if is_redo else self.undo_stack
+        dst_stack = self.undo_stack if is_redo else self.redo_stack
+
+        needs_proxy = False
+        needs_before_ref = False
+        needs_layer_thumbs = False
+        target_label = "Estado inicial"
+
+        self._is_undoing_or_redoing = True
+        try:
+            rem = steps
+            while rem > 0 and src_stack:
+                top_type = src_stack[-1].get("type")
+                if top_type not in _SPECIAL_HISTORY_TYPES:
+                    # Coalescer racha de pasos paramétricos consecutivos en un único _restore_state
+                    cur_state = dict(self._last_committed_state if self._last_committed_state is not None else self._capture_state())
+                    while rem > 0 and src_stack and src_stack[-1].get("type") not in _SPECIAL_HISTORY_TYPES:
+                        step_item = src_stack.pop()
+                        pushed = dict(cur_state)
+                        if "_hist_label" in step_item:
+                            pushed["_hist_label"] = step_item["_hist_label"]
+                        if "_hist_key" in step_item:
+                            pushed["_hist_key"] = step_item["_hist_key"]
+                        dst_stack.append(pushed)
+                        cur_state = {k: v for k, v in step_item.items() if not k.startswith("_hist_")}
+                        if "mask_layers" in cur_state:
+                            needs_layer_thumbs = True
+                        rem -= 1
+                    self._restore_state(cur_state, render_preview=False)
+                    self._last_committed_state = self._capture_state()
+                else:
+                    if top_type in ("crop", "bg_extract", "lens_correction"):
+                        needs_proxy = True
+                        needs_before_ref = True
+                        needs_layer_thumbs = True
+                    elif top_type in ("starless", "starnet_separation", "mask"):
+                        needs_proxy = True
+                        needs_layer_thumbs = True
+                    elif top_type == "preset":
+                        needs_layer_thumbs = True
+                    self._apply_history_step(is_redo=is_redo, defer_render=True, _nested=True)
+                    rem -= 1
+
+            if self.undo_stack:
+                target_label = self._get_history_entry_label(self.undo_stack[-1])
+
+            self._invalidate_pipeline_caches()
+            if needs_proxy:
+                self._generate_preview_proxy()
+            if needs_before_ref:
+                self._generate_before_reference()
+                self._update_canvas_info_label()
+            if needs_layer_thumbs and hasattr(self, 'mask_layers_widget') and self.mask_layers_widget is not None:
+                self.mask_layers_widget.invalidate_layer_thumbnail(None, rebuild_now=True)
+                self.mask_layers_widget.update_active_layer_histogram()
+                if hasattr(self.mask_layers_widget, '_update_list_and_props_state'):
+                    self.mask_layers_widget._update_list_and_props_state()
+            if hasattr(self, '_update_mask_status_ui'):
+                self._update_mask_status_ui()
+            self.update_stretch_preview(immediate=True)
+            verb = "↻ Rehacer" if is_redo else "↺ Deshacer"
+            self.log_message(f"{verb} ({steps} {'paso' if steps == 1 else 'pasos'}) → {target_label}")
+        finally:
+            self._is_undoing_or_redoing = False
+            self._mark_dirty()
+            self._update_undo_redo_buttons()
+
+    def _apply_history_step(self, is_redo: bool, defer_render: bool = False, _nested: bool = False) -> None:
         """Ejecuta un paso de Deshacer (is_redo=False) o Rehacer (is_redo=True)."""
         src_stack = self.redo_stack if is_redo else self.undo_stack
         dst_stack = self.undo_stack if is_redo else self.redo_stack
-        if not src_stack or self._is_undoing_or_redoing:
+        if not src_stack or (self._is_undoing_or_redoing and not _nested):
             return
 
         verb = "↻ Rehacer" if is_redo else "↺ Deshacer"
         rem_label = "pasos por rehacer" if is_redo else "pasos restantes"
 
-        self._is_undoing_or_redoing = True
+        if not _nested:
+            self._is_undoing_or_redoing = True
         try:
             target = src_stack.pop()
             op_type = target.get("type")
@@ -624,10 +1023,11 @@ class HistoryPresetsMixin:
                     self.mask_layers_widget.blockSignals(True)
                     self.mask_layers_widget.set_state(target["mask_layers"] or [])
                     self.mask_layers_widget.blockSignals(False)
-                    self.mask_layers_widget.invalidate_layer_thumbnail(None, rebuild_now=True)
-                    self.mask_layers_widget.update_active_layer_histogram()
-                    if hasattr(self.mask_layers_widget, '_update_list_and_props_state'):
-                        self.mask_layers_widget._update_list_and_props_state()
+                    if not defer_render:
+                        self.mask_layers_widget.invalidate_layer_thumbnail(None, rebuild_now=True)
+                        self.mask_layers_widget.update_active_layer_histogram()
+                        if hasattr(self.mask_layers_widget, '_update_list_and_props_state'):
+                            self.mask_layers_widget._update_list_and_props_state()
 
                 if "dust_spots" in target and hasattr(self, 'canvas'):
                     self.canvas.set_dust_spots(target["dust_spots"] or [])
@@ -648,18 +1048,19 @@ class HistoryPresetsMixin:
                 self.canvas.set_native_image_size((w, h))
                 if self.current_mask is not None:
                     self.canvas.set_refined_mask(self.current_mask, mode="bicolor")
-                self._generate_preview_proxy()
-                self._generate_before_reference()
-                self.update_stretch_preview(immediate=True)
-                self._update_canvas_info_label()
-                self._update_mask_status_ui()
-                if op_type == "bg_extract":
-                    op_label = "extracción de gradiente"
-                elif op_type == "lens_correction":
-                    op_label = "corrección óptica"
-                else:
-                    op_label = "recorte"
-                self.log_message(f"{verb} {op_label}: Restaurada imagen ({w}x{h} px)")
+                if not defer_render:
+                    self._generate_preview_proxy()
+                    self._generate_before_reference()
+                    self.update_stretch_preview(immediate=True)
+                    self._update_canvas_info_label()
+                    self._update_mask_status_ui()
+                    if op_type == "bg_extract":
+                        op_label = "extracción de gradiente"
+                    elif op_type == "lens_correction":
+                        op_label = "corrección óptica"
+                    else:
+                        op_label = "recorte"
+                    self.log_message(f"{verb} {op_label}: Restaurada imagen ({w}x{h} px)")
 
             elif op_type == "starless":
                 dst_stack.append({
@@ -684,14 +1085,15 @@ class HistoryPresetsMixin:
                     self.panel_starnet.set_ai_denoise_active(has_ai)
                 if hasattr(self, 'mask_layers_widget'):
                     self.mask_layers_widget.set_ai_denoise_active(has_ai)
-                self._invalidate_pipeline_caches()
-                self._generate_preview_proxy()
-                if hasattr(self, 'mask_layers_widget'):
-                    self.mask_layers_widget.invalidate_layer_thumbnail(None, rebuild_now=True)
-                    self.mask_layers_widget.update_active_layer_histogram()
-                self.update_stretch_preview(immediate=True)
-                action_txt = "restaurado" if is_redo else "revertido"
-                self.log_message(f"{verb}: Estirado Adaptativo de Starless {action_txt}")
+                if not defer_render:
+                    self._invalidate_pipeline_caches()
+                    self._generate_preview_proxy()
+                    if hasattr(self, 'mask_layers_widget'):
+                        self.mask_layers_widget.invalidate_layer_thumbnail(None, rebuild_now=True)
+                        self.mask_layers_widget.update_active_layer_histogram()
+                    self.update_stretch_preview(immediate=True)
+                    action_txt = "restaurado" if is_redo else "revertido"
+                    self.log_message(f"{verb}: Estirado Adaptativo de Starless {action_txt}")
 
             elif op_type == "starnet_separation":
                 if hasattr(self, '_undo_debounce_timer'):
@@ -728,16 +1130,15 @@ class HistoryPresetsMixin:
                         self.mask_layers_widget.clear_all_layers()
                         self.mask_layers_widget.ensure_base_layer()
                     self.mask_layers_widget.blockSignals(False)
-                    self.mask_layers_widget.invalidate_layer_thumbnail(None, rebuild_now=True)
-                    self.mask_layers_widget.update_active_layer_histogram()
-                self._invalidate_pipeline_caches()
-                self._generate_preview_proxy()
-                self.update_stretch_preview(immediate=True)
-                if hasattr(self, '_undo_debounce_timer'):
-                    self._undo_debounce_timer.stop()
-                self._last_committed_state = self._capture_state()
-                action_txt = "restaurada" if is_redo else "revertida"
-                self.log_message(f"{verb}: Separación StarNet {action_txt} ({len(src_stack)} {rem_label})")
+                    if not defer_render:
+                        self.mask_layers_widget.invalidate_layer_thumbnail(None, rebuild_now=True)
+                        self.mask_layers_widget.update_active_layer_histogram()
+                if not defer_render:
+                    self._invalidate_pipeline_caches()
+                    self._generate_preview_proxy()
+                    self.update_stretch_preview(immediate=True)
+                    action_txt = "restaurada" if is_redo else "revertida"
+                    self.log_message(f"{verb}: Separación StarNet {action_txt} ({len(src_stack)} {rem_label})")
 
             elif op_type == "mask":
                 dst_stack.append({
@@ -751,11 +1152,12 @@ class HistoryPresetsMixin:
                 })
                 self.current_mask = target.get("new_mask" if is_redo else "old_mask")
                 self.canvas.set_refined_mask(self.current_mask)
-                self._generate_preview_proxy()
-                self.update_stretch_preview(immediate=True)
-                self._update_mask_status_ui()
-                action_txt = "restablecido" if is_redo else "revertido"
-                self.log_message(f"{verb}: Cambio de máscara {action_txt}")
+                if not defer_render:
+                    self._generate_preview_proxy()
+                    self.update_stretch_preview(immediate=True)
+                    self._update_mask_status_ui()
+                    action_txt = "restablecido" if is_redo else "revertido"
+                    self.log_message(f"{verb}: Cambio de máscara {action_txt}")
 
             elif op_type == "preset":
                 dst_stack.append({
@@ -771,28 +1173,38 @@ class HistoryPresetsMixin:
                 self._mask_source_name = target.get("mask_source_name", "")
                 self.canvas.set_refined_mask(self.current_mask)
                 self.canvas.set_mask_visible(self.current_mask is not None)
-                self._update_mask_status_ui()
+                if not defer_render:
+                    self._update_mask_status_ui()
 
                 if hasattr(self, 'sec_presets'):
                     badge = target.get("badge_text", "")
                     self.sec_presets.set_status_badge(badge, OVERLAY_GUIDE if badge else "")
 
-                self._restore_state(target.get("params", {}))
-                self._last_committed_state = self._capture_state()
-                if hasattr(self, '_undo_debounce_timer'):
-                    self._undo_debounce_timer.stop()
-                action_txt = "restaurado" if is_redo else "revertido"
-                self.log_message(f"{verb}: Preset '{target.get('preset_name', '')}' {action_txt} ({len(src_stack)} {rem_label})")
+                self._restore_state(target.get("params", {}), render_preview=not defer_render)
+                if not defer_render:
+                    action_txt = "restaurado" if is_redo else "revertido"
+                    self.log_message(f"{verb}: Preset '{target.get('preset_name', '')}' {action_txt} ({len(src_stack)} {rem_label})")
 
             else:
                 dst_stack.append(self._capture_state())
-                self._restore_state(target)
-                self._last_committed_state = self._capture_state()
-                self.log_message(f"{verb} aplicado ({len(src_stack)} {rem_label})")
+                self._restore_state(target, render_preview=not defer_render)
+                if not defer_render:
+                    self.log_message(f"{verb} aplicado ({len(src_stack)} {rem_label})")
+
+            if hasattr(self, '_undo_debounce_timer'):
+                self._undo_debounce_timer.stop()
+            self._last_committed_state = self._capture_state()
+
+            if dst_stack:
+                if "_hist_label" in target:
+                    dst_stack[-1]["_hist_label"] = target["_hist_label"]
+                if "_hist_key" in target:
+                    dst_stack[-1]["_hist_key"] = target["_hist_key"]
         finally:
-            self._is_undoing_or_redoing = False
-            self._mark_dirty()
-            self._update_undo_redo_buttons()
+            if not _nested:
+                self._is_undoing_or_redoing = False
+                self._mark_dirty()
+                self._update_undo_redo_buttons()
 
     def _restore_state(self, state: dict, render_preview: bool = True) -> None:
         """Restaura todos los controles al estado paramétrico especificado delegando en los paneles modulares."""
@@ -1007,26 +1419,61 @@ class HistoryPresetsMixin:
             self.update_stretch_preview(immediate=True)
 
     def _update_undo_redo_buttons(self):
-        """Actualiza la disponibilidad visual y tooltips de los botones Deshacer y Rehacer."""
+        """Actualiza la disponibilidad visual, tooltips y el panel de historial."""
         has_undo = len(self.undo_stack) > 0
         has_redo = len(self.redo_stack) > 0
         if hasattr(self, 'btn_undo'):
             self.btn_undo.setEnabled(has_undo)
             if has_undo:
-                last_type = self.undo_stack[-1].get("type", "param")
-                desc = "recorte" if last_type == "crop" else ("separación StarNet" if last_type == "starnet_separation" else ("máscara" if last_type == "mask" else ("preset" if last_type == "preset" else "ajuste")))
-                self.btn_undo.setToolTip(f"Deshacer último {desc} (Ctrl+Z) — {len(self.undo_stack)} pasos en historial")
+                desc = self._get_history_entry_label(self.undo_stack[-1])
+                self.btn_undo.setToolTip(f"Deshacer: {desc} (Ctrl+Z) — {len(self.undo_stack)} pasos en historial")
             else:
                 self.btn_undo.setToolTip("Deshacer (Ctrl+Z) — Sin acciones para deshacer")
 
         if hasattr(self, 'btn_redo'):
             self.btn_redo.setEnabled(has_redo)
             if has_redo:
-                next_type = self.redo_stack[-1].get("type", "param")
-                desc = "recorte" if next_type == "crop" else ("separación StarNet" if next_type == "starnet_separation" else ("máscara" if next_type == "mask" else ("preset" if next_type == "preset" else "ajuste")))
-                self.btn_redo.setToolTip(f"Rehacer {desc} (Ctrl+Y / Ctrl+Shift+Z) — {len(self.redo_stack)} pasos disponibles")
+                desc = self._get_history_entry_label(self.redo_stack[-1])
+                self.btn_redo.setToolTip(f"Rehacer: {desc} (Ctrl+Y / Ctrl+Shift+Z) — {len(self.redo_stack)} pasos disponibles")
             else:
                 self.btn_redo.setToolTip("Rehacer (Ctrl+Y) — Sin acciones para rehacer")
+
+        self._refresh_history_panel()
+
+    def _refresh_history_panel(self) -> None:
+        """Sincroniza el panel colapsable de historial lineal y su badge."""
+        if not hasattr(self, 'panel_history') or self.panel_history is None:
+            return
+        has_img = getattr(self, 'image_32bit', None) is not None
+        if not has_img and not self.undo_stack and not self.redo_stack:
+            self.panel_history.refresh_entries([], 0)
+            if hasattr(self, 'sec_history') and self.sec_history is not None:
+                self.sec_history.set_status_badge("")
+            return
+
+        current_idx = len(self.undo_stack)
+        origin_label = getattr(self, '_history_origin_label', None) or (
+            "Proyecto cargado" if getattr(self, 'current_project_path', None) else "Imagen inicial"
+        )
+        entries: List[Tuple[str, str]] = [
+            (origin_label, "current" if current_idx == 0 else "origin")
+        ]
+        for idx, item in enumerate(self.undo_stack, start=1):
+            kind = "current" if idx == current_idx else "past"
+            entries.append((self._get_history_entry_label(item), kind))
+        for item in reversed(self.redo_stack):
+            entries.append((self._get_history_entry_label(item), "future"))
+
+        self.panel_history.refresh_entries(entries, current_idx)
+        if hasattr(self, 'sec_history') and self.sec_history is not None:
+            total_undo = len(self.undo_stack)
+            total_redo = len(self.redo_stack)
+            if total_undo == 0 and total_redo == 0:
+                self.sec_history.set_status_badge("")
+            elif total_redo > 0:
+                self.sec_history.set_status_badge(f"{total_undo} / +{total_redo}", TEXT_SECONDARY)
+            else:
+                self.sec_history.set_status_badge(f"{total_undo} {'paso' if total_undo == 1 else 'pasos'}", TEXT_SECONDARY)
 
     # -------------------------------------------------------------
     # GESTOR DE PRESETS DE REVELADO (AJUSTES PREESTABLECIDOS)
