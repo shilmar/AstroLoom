@@ -17,6 +17,8 @@ def extract_exposure_info(filepath: str) -> Dict[str, Any]:
     Extrae la información de exposición (tiempo de obturación, ISO, apertura, timestamp)
     desde los metadatos EXIF de la imagen (RAW, TIFF, JPEG).
     """
+    from core.exif_utils import read_fast_exif
+
     info = {
         "filepath": filepath,
         "filename": os.path.basename(filepath),
@@ -29,67 +31,17 @@ def extract_exposure_info(filepath: str) -> Dict[str, Any]:
         "time_str": "--:--:--",
     }
 
-    ext = os.path.splitext(filepath)[1].lower()
-    if ext in ('.nef', '.cr2', '.cr3', '.arw', '.dng', '.raw', '.orf', '.raf', '.rw2', '.pef'):
-        try:
-            meta = astroloom_rs.scan_raw_metadata_rs(filepath)
-            if meta.get("is_valid"):
-                exp_t = float(meta.get("exposure_time", 0.0) or 0.0)
-                if exp_t > 0.0:
-                    info["exposure_s"] = exp_t
-                iso_val = int(meta.get("iso", 0) or 0)
-                if iso_val > 0:
-                    info["iso"] = iso_val
-        except Exception:
-            pass
-    else:
-        try:
-            with Image.open(filepath) as img:
-                exif_raw = img._getexif()
-                if exif_raw:
-                    exif = {
-                        ExifTags.TAGS.get(k, k): v
-                        for k, v in exif_raw.items()
-                    }
-
-                    exp = exif.get("ExposureTime")
-                    if exp is not None:
-                        try:
-                            exp_val = float(exp)
-                            if exp_val > 0:
-                                info["exposure_s"] = exp_val
-                        except (ValueError, TypeError, ZeroDivisionError):
-                            pass
-
-                    iso = exif.get("ISOSpeedRatings") or exif.get("PhotographicSensitivity")
-                    if iso is not None:
-                        try:
-                            if isinstance(iso, (list, tuple)):
-                                info["iso"] = int(iso[0])
-                            else:
-                                info["iso"] = int(iso)
-                        except (ValueError, TypeError):
-                            pass
-
-                    fnum = exif.get("FNumber")
-                    if fnum is not None:
-                        try:
-                            info["aperture"] = float(fnum)
-                        except (ValueError, TypeError):
-                            pass
-
-                    date_str = exif.get("DateTimeOriginal") or exif.get("DateTimeDigitized") or exif.get("DateTime")
-                    if date_str and isinstance(date_str, str):
-                        for fmt in ("%Y:%m:%d %H:%M:%S", "%Y-%m-%d %H:%M:%S", "%Y/%m/%d %H:%M:%S"):
-                            try:
-                                dt = datetime.datetime.strptime(date_str.strip(), fmt)
-                                info["timestamp"] = float(dt.timestamp())
-                                info["time_str"] = dt.strftime("%H:%M:%S")
-                                break
-                            except ValueError:
-                                pass
-        except Exception:
-            pass
+    exif = read_fast_exif(filepath)
+    if exif.get("exp") is not None:
+        info["exposure_s"] = float(exif["exp"])
+    if exif.get("iso") is not None:
+        info["iso"] = int(exif["iso"])
+    if exif.get("aperture") is not None:
+        info["aperture"] = float(exif["aperture"])
+    if exif.get("timestamp") is not None:
+        ts = float(exif["timestamp"])
+        info["timestamp"] = ts
+        info["time_str"] = datetime.datetime.fromtimestamp(ts).strftime("%H:%M:%S")
 
     # Fallback si no hubo timestamp EXIF
     if info.get("timestamp", 0.0) <= 0.0:

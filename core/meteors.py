@@ -89,51 +89,17 @@ class MeteorSessionConfig:
 
 def extract_frame_timestamp(filepath: str) -> float:
     """Extrae la fecha y hora de captura desde EXIF/FITS/RAW (incluyendo NEF/CR3/ARW) o mtime."""
-    ext = os.path.splitext(filepath)[1].lower()
-    if ext in {".nef", ".cr2", ".dng", ".tif", ".tiff", ".raw", ".arw", ".orf", ".rw2"}:
-        try:
-            with tifffile.TiffFile(filepath) as tif:
-                if tif.pages:
-                    p = tif.pages[0]
-                    dt_val = None
-                    if 34665 in p.tags and isinstance(p.tags[34665].value, dict):
-                        exif_d = p.tags[34665].value
-                        dt_val = exif_d.get("DateTimeOriginal") or exif_d.get("DateTimeDigitized") or exif_d.get("DateTime")
-                    if not dt_val:
-                        for tid in (36867, 36868, 306):
-                            if tid in p.tags:
-                                dt_val = p.tags[tid].value
-                                break
-                    if dt_val:
-                        dt_txt = dt_val.decode("ascii", errors="ignore") if isinstance(dt_val, bytes) else str(dt_val)
-                        return time.mktime(time.strptime(dt_txt.strip()[:19], "%Y:%m:%d %H:%M:%S"))
-        except Exception:
-            pass
-    elif ext not in {".cr3", ".raf", ".fits", ".fit", ".fts"}:
-        try:
-            with Image.open(filepath) as img:
-                exif = img.getexif()
-                if exif:
-                    dt_str = exif.get(36867) or exif.get(36868) or exif.get(306)
-                    if dt_str:
-                        return time.mktime(time.strptime(str(dt_str).strip()[:19], "%Y:%m:%d %H:%M:%S"))
-        except Exception:
-            pass
-    try:
-        from core.startrails import extract_shot_exif
-        meta_shot = extract_shot_exif(filepath)
-        ts_val = meta_shot.get("timestamp")
-        if ts_val is not None and float(ts_val) > 0.0:
-            return float(ts_val)
-    except Exception:
-        pass
-    try:
-        from core.panorama import extract_panel_metadata
-        meta = extract_panel_metadata(filepath, 0)
-        if meta.timestamp and meta.timestamp > 0.0:
-            return float(meta.timestamp)
-    except Exception:
-        pass
+    from core.exif_utils import read_fast_exif
+
+    exif = read_fast_exif(
+        filepath,
+        require=("timestamp",),
+        allow_fits=True,
+        allow_raw_other=True,
+    )
+    ts_val = exif.get("timestamp")
+    if ts_val is not None and float(ts_val) > 0.0:
+        return float(ts_val)
     try:
         return os.path.getmtime(filepath)
     except Exception:

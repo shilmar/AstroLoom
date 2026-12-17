@@ -176,6 +176,8 @@ def extract_panel_metadata(filepath: str, index: int = 0) -> PanoramaPanelMetada
     Extrae la información esencial de cada panel (focal, tiempo de captura, dimensiones, etc.).
     Soporta archivos RAW (NEF, CR2, CR3, ARW, DNG), TIFF y JPG.
     """
+    from core.exif_utils import read_fast_exif
+
     filename = os.path.basename(filepath)
     meta = PanoramaPanelMetadata(
         filepath=filepath,
@@ -192,78 +194,21 @@ def extract_panel_metadata(filepath: str, index: int = 0) -> PanoramaPanelMetada
         meta.width = 1920
         meta.height = 1080
 
-    ext = os.path.splitext(filepath)[1].lower()
+    # 2. Metadatos EXIF rápidos unificados (sin abrir rawpy)
+    exif = read_fast_exif(filepath)
+    focal = exif.get("focal_length_35mm") or exif.get("focal_length_mm")
+    if focal is not None:
+        meta.focal_length_mm = float(focal)
+    if exif.get("iso") is not None:
+        meta.iso = int(exif["iso"])
+    if exif.get("exp") is not None:
+        meta.exposure_s = float(exif["exp"])
+    if exif.get("timestamp") is not None:
+        ts = float(exif["timestamp"])
+        meta.timestamp = ts
+        meta.time_str = time.strftime("%H:%M:%S", time.localtime(ts))
 
-    # 2. RAW / TIFF mediante tifffile (acceso rápido a etiquetas EXIF sub-IFD)
-    if ext in ['.nef', '.cr2', '.dng', '.tif', '.tiff', '.raw', '.arw']:
-        try:
-            with tifffile.TiffFile(filepath) as tif:
-                if tif.pages:
-                    p = tif.pages[0]
-                    # Fecha tag 306 (DateTime) o tag 36867 (DateTimeOriginal)
-                    dt_val = None
-                    if 306 in p.tags:
-                        dt_val = str(p.tags[306].value)
-                    elif 36867 in p.tags:
-                        dt_val = str(p.tags[36867].value)
-                    if dt_val:
-                        parts = dt_val.split()
-                        if len(parts) >= 2:
-                            meta.time_str = parts[1]
-
-                    # EXIF sub-IFD (tag 34665)
-                    if 34665 in p.tags:
-                        exif = p.tags[34665].value
-                        if isinstance(exif, dict):
-                            focal = exif.get("FocalLengthIn35mmFilm") or exif.get("FocalLength")
-                            if focal:
-                                if isinstance(focal, (tuple, list)) and len(focal) == 2:
-                                    meta.focal_length_mm = float(focal[0]) / max(1.0, float(focal[1]))
-                                else:
-                                    meta.focal_length_mm = float(focal)
-
-                            iso = exif.get("ISOSpeedRatings") or exif.get("PhotographicSensitivity")
-                            if iso:
-                                if isinstance(iso, (tuple, list)):
-                                    meta.iso = int(iso[0])
-                                else:
-                                    meta.iso = int(iso)
-
-                            exp = exif.get("ExposureTime")
-                            if exp:
-                                if isinstance(exp, (tuple, list)) and len(exp) == 2:
-                                    meta.exposure_s = float(exp[0]) / max(0.0001, float(exp[1]))
-                                else:
-                                    meta.exposure_s = float(exp)
-        except Exception:
-            pass
-
-    # 3. Fallback con PIL para JPG o archivos estándar
-    if meta.focal_length_mm is None or meta.time_str == "--:--:--":
-        try:
-            with Image.open(filepath) as img:
-                exif_data = img._getexif()
-                if exif_data:
-                    exif = {ExifTags.TAGS.get(k, k): v for k, v in exif_data.items()}
-                    focal = exif.get("FocalLengthIn35mmFilm") or exif.get("FocalLength")
-                    if focal and meta.focal_length_mm is None:
-                        if isinstance(focal, (tuple, list)) and len(focal) == 2:
-                            meta.focal_length_mm = float(focal[0]) / max(1.0, float(focal[1]))
-                        else:
-                            meta.focal_length_mm = float(focal)
-
-                    dt = exif.get("DateTimeOriginal") or exif.get("DateTime")
-                    if dt and meta.time_str == "--:--:--":
-                        parts = str(dt).split()
-                        if len(parts) >= 2:
-                            meta.time_str = parts[1]
-
-                    if meta.iso is None:
-                        meta.iso = exif.get("ISOSpeedRatings")
-        except Exception:
-            pass
-
-    # 4. Fallback de fecha por fecha de modificación
+    # 3. Fallback de fecha por fecha de modificación
     if meta.time_str == "--:--:--":
         try:
             mtime = os.path.getmtime(filepath)

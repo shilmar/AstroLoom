@@ -96,129 +96,31 @@ class LensCorrectionProfile:
     lensfun_calib_crop: float = 1.0
 
 
-def _to_float(val) -> float | None:
-    """Convierte racionales EXIF, tuplas (num, den) o strings a float."""
-    if val is None:
-        return None
-    if isinstance(val, (int, float)):
-        return float(val)
-    if isinstance(val, tuple) and len(val) == 2:
-        num, den = val
-        return float(num) / float(den) if den else None
-    if hasattr(val, "numerator") and hasattr(val, "denominator"):
-        return float(val.numerator) / float(val.denominator) if val.denominator else None
-    try:
-        return float(str(val).strip())
-    except (ValueError, TypeError):
-        return None
-
-
-def _clean_str(val) -> str:
-    if val is None:
-        return ""
-    if isinstance(val, bytes):
-        return val.decode("utf-8", errors="ignore").replace("\x00", "").strip()
-    return str(val).replace("\x00", "").strip()
-
-
-def _extract_from_exif_dict(exif_map: dict, meta: OpticalExifMetadata) -> None:
-    """Rellena `meta` a partir de un diccionario de tags EXIF por nombre."""
-    if not meta.make:
-        meta.make = _clean_str(exif_map.get("Make"))
-    if not meta.model:
-        meta.model = _clean_str(exif_map.get("Model"))
-    if not meta.lens_model:
-        meta.lens_model = _clean_str(
-            exif_map.get("LensModel") or exif_map.get("Lens") or exif_map.get("LensType")
-        )
-    if meta.focal_length_mm <= 0.0:
-        fl = _to_float(exif_map.get("FocalLength"))
-        if fl and fl > 0:
-            meta.focal_length_mm = fl
-    if meta.aperture_f <= 0.0:
-        fn = _to_float(exif_map.get("FNumber"))
-        if fn and fn > 0:
-            meta.aperture_f = fn
-    if meta.focus_distance_m is None:
-        fd = _to_float(exif_map.get("SubjectDistance"))
-        if fd and fd > 0:
-            meta.focus_distance_m = fd
-    fl35 = _to_float(exif_map.get("FocalLengthIn35mmFilm"))
-    if fl35 and fl35 > 0 and meta.focal_length_mm > 0:
-        crop = fl35 / meta.focal_length_mm
-        if 0.5 <= crop <= 4.0:
-            meta.sensor_crop_factor = round(crop, 2)
-
-
 def extract_optical_exif(filepath: str) -> OpticalExifMetadata:
     """
     Extrae metadatos ópticos EXIF de RAW, TIFF o JPEG sin dependencias externas.
-    Usa tifffile para contenedores TIFF/RAW, Pillow para JPEG/TIFF y thumb de rawpy como fallback.
+    Usa el lector unificado rápido (tifffile/PIL) y thumb de rawpy como fallback.
     """
-    meta = OpticalExifMetadata()
-    ext = os.path.splitext(filepath)[1].lower()
+    from core.exif_utils import read_fast_exif
 
-    # 1. Contenedores TIFF y RAW basados en TIFF (NEF, ARW, CR2, DNG, TIF)
-    if ext in {".tif", ".tiff", ".nef", ".arw", ".cr2", ".dng", ".orf", ".rw2", ".pef", ".srw"}:
-        try:
-            import tifffile
-
-            with tifffile.TiffFile(filepath) as tif:
-                page = tif.pages[0]
-                tags = {t.name: t.value for t in page.tags.values()}
-                exif_ifd = tags.get("ExifTag")
-                if isinstance(exif_ifd, dict):
-                    tags.update(exif_ifd)
-                _extract_from_exif_dict(tags, meta)
-        except Exception:
-            pass
-
-    # 2. Pillow (JPEG, TIFF, PNG, etc.)
-    if not meta.lens_model or meta.focal_length_mm <= 0.0:
-        try:
-            from PIL import ExifTags, Image
-
-            with Image.open(filepath) as img:
-                exif = img.getexif()
-                if exif:
-                    named = {ExifTags.TAGS.get(k, k): v for k, v in exif.items()}
-                    exif_ifd = exif.get_ifd(0x8769)
-                    if exif_ifd:
-                        for k, v in exif_ifd.items():
-                            named[ExifTags.TAGS.get(k, k)] = v
-                    _extract_from_exif_dict(named, meta)
-        except Exception:
-            pass
-
-    # 3. Fallback: miniatura JPEG embebida en RAW (útil para .CR3 y formatos propietarios)
-    if (not meta.lens_model or meta.focal_length_mm <= 0.0) and ext in {
-        ".cr3",
-        ".raf",
-        ".nef",
-        ".cr2",
-        ".arw",
-        ".dng",
-        ".raw",
-    }:
-        try:
-            import rawpy
-            from PIL import ExifTags, Image
-
-            with rawpy.imread(filepath) as raw:
-                thumb = raw.extract_thumb()
-                if thumb.format == rawpy.ThumbFormat.JPEG:
-                    with Image.open(io.BytesIO(thumb.data)) as img:
-                        exif = img.getexif()
-                        if exif:
-                            named = {ExifTags.TAGS.get(k, k): v for k, v in exif.items()}
-                            exif_ifd = exif.get_ifd(0x8769)
-                            if exif_ifd:
-                                for k, v in exif_ifd.items():
-                                    named[ExifTags.TAGS.get(k, k)] = v
-                            _extract_from_exif_dict(named, meta)
-        except Exception:
-            pass
-
+    exif = read_fast_exif(
+        filepath,
+        require=("lens_model", "focal_length_mm"),
+        allow_raw_thumb=True,
+    )
+    meta = OpticalExifMetadata(
+        make=str(exif.get("make") or ""),
+        model=str(exif.get("model") or ""),
+        lens_model=str(exif.get("lens_model") or ""),
+        focal_length_mm=float(exif.get("focal_length_mm") or 0.0),
+        aperture_f=float(exif.get("aperture") or 0.0),
+        focus_distance_m=float(exif["focus_distance_m"]) if exif.get("focus_distance_m") is not None else None,
+    )
+    fl35 = exif.get("focal_length_35mm")
+    if fl35 and fl35 > 0 and meta.focal_length_mm > 0:
+        crop = float(fl35) / meta.focal_length_mm
+        if 0.5 <= crop <= 4.0:
+            meta.sensor_crop_factor = round(crop, 2)
     return meta
 
 

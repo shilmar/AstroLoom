@@ -178,6 +178,8 @@ def extract_shot_exif(filepath: str, meta_batch_item: Optional[Dict[str, Any]] =
     Extrae tiempo de exposición, ISO, apertura (FNumber) y fecha/hora de un archivo fotográfico, RAW o FITS.
     Retorna un diccionario con valores numéricos y cadenas formateadas listas para la UI.
     """
+    from core.exif_utils import read_fast_exif
+
     exp: Optional[float] = None
     iso: Optional[int] = None
     aperture: Optional[float] = None
@@ -195,92 +197,29 @@ def extract_shot_exif(filepath: str, meta_batch_item: Optional[Dict[str, Any]] =
             except Exception:
                 pass
 
-    ext = os.path.splitext(filepath)[1].lower()
-    if ext in [".nef", ".cr2", ".cr3", ".arw", ".dng", ".raw", ".orf", ".rw2"]:
-        try:
-            import rawpy
-            with rawpy.imread(filepath) as raw:
-                other = getattr(raw, "other", None)
-                if other:
-                    if exp is None:
-                        s = getattr(other, "shutter_speed", None) or getattr(other, "shutter", None)
-                        if s is not None and float(s) > 0:
-                            exp = float(s)
-                    if iso is None:
-                        i = getattr(other, "iso_speed", None) or getattr(other, "iso", None)
-                        if i is not None and float(i) > 0:
-                            iso = int(round(float(i)))
-                    if aperture is None:
-                        a = getattr(other, "aperture", None)
-                        if a is not None and float(a) > 0:
-                            aperture = float(a)
-                    if dt_obj is None:
-                        t = getattr(other, "timestamp", None)
-                        if isinstance(t, datetime.datetime):
-                            dt_obj = t
-                            timestamp = t.timestamp()
-                        elif t is not None and float(t) > 0:
-                            timestamp = float(t)
-                            try:
-                                dt_obj = datetime.datetime.fromtimestamp(timestamp)
-                            except Exception:
-                                pass
-        except Exception:
-            pass
-
-    if ext in [".fits", ".fit", ".fts"]:
-        try:
-            from astropy.io import fits
-            with fits.open(filepath) as hdul:
-                hdr = hdul[0].header
-                if exp is None:
-                    exp = float(hdr.get("EXPTIME", hdr.get("EXPOSURE", 0.0))) or None
-                if iso is None and "ISO" in hdr:
-                    try:
-                        iso = int(hdr["ISO"])
-                    except Exception:
-                        pass
-                if dt_obj is None:
-                    d_obs = hdr.get("DATE-OBS") or hdr.get("DATE")
-                    if d_obs:
-                        try:
-                            cleaned = str(d_obs).replace("T", " ").split(".")[0]
-                            dt_obj = datetime.datetime.fromisoformat(cleaned)
-                            timestamp = dt_obj.timestamp()
-                        except Exception:
-                            pass
-        except Exception:
-            pass
-
-    if exp is None or iso is None or aperture is None or dt_obj is None:
-        try:
-            from PIL import Image
-            with Image.open(filepath) as img:
-                exif_raw = img._getexif() if hasattr(img, "_getexif") else None
-                if exif_raw:
-                    if exp is None and 33434 in exif_raw:
-                        exp = float(exif_raw[33434])
-                    if iso is None and 34855 in exif_raw:
-                        v = exif_raw[34855]
-                        iso = int(v[0] if isinstance(v, (list, tuple)) else v)
-                    if aperture is None and 33437 in exif_raw:
-                        aperture = float(exif_raw[33437])
-                    if dt_obj is None:
-                        for tag_id in (36867, 36868, 306):
-                            if tag_id in exif_raw and exif_raw[tag_id]:
-                                try:
-                                    s_val = str(exif_raw[tag_id]).strip()
-                                    if len(s_val) >= 19 and s_val[4] == ":" and s_val[7] == ":":
-                                        parts = s_val.split(" ")
-                                        date_part = parts[0].replace(":", "-")
-                                        s_val = f"{date_part} {parts[1]}"
-                                    dt_obj = datetime.datetime.fromisoformat(s_val[:19])
-                                    timestamp = dt_obj.timestamp()
-                                    break
-                                except Exception:
-                                    pass
-        except Exception:
-            pass
+    missing = tuple(
+        k for k, v in (("exp", exp), ("iso", iso), ("aperture", aperture), ("timestamp", timestamp))
+        if v is None
+    )
+    if missing:
+        exif = read_fast_exif(
+            filepath,
+            require=missing,
+            allow_fits=True,
+            allow_raw_other=True,
+        )
+        if exp is None and exif.get("exp") is not None:
+            exp = float(exif["exp"])
+        if iso is None and exif.get("iso") is not None:
+            iso = int(exif["iso"])
+        if aperture is None and exif.get("aperture") is not None:
+            aperture = float(exif["aperture"])
+        if dt_obj is None and exif.get("timestamp") is not None:
+            timestamp = float(exif["timestamp"])
+            try:
+                dt_obj = datetime.datetime.fromtimestamp(timestamp)
+            except Exception:
+                pass
 
     # Fallback final a fecha de modificación del fichero
     if dt_obj is None and os.path.exists(filepath):
