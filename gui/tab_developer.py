@@ -1377,6 +1377,11 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
                 background-color: {BORDER_HOVER};
                 border-color: {BORDER_HOVER};
             }}
+            #crop_toolbar QPushButton:checked {{
+                background-color: rgba(47, 129, 247, 0.2);
+                color: {ON_PRIMARY};
+                border-color: {ACCENT_COBALT};
+            }}
             #mask_toolbar {{
                 background-color: {BG_PANEL};
                 border-bottom: 1px solid {BORDER_BASE};

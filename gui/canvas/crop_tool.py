@@ -28,6 +28,27 @@ except ImportError:
     HAS_RUST_BRUSH = False
 
 
+def compute_level_line_delta(
+    p0: QPointF, p1: QPointF, min_len_px: float = 12.0
+) -> Optional[Tuple[str, float]]:
+    """
+    Calcula el ajuste angular (convención CropToolbar: + horario) para volver
+    perfectamente horizontal o vertical la recta entre `p0` y `p1`.
+    Retorna `(eje, delta_grados)` con eje `'H'` o `'V'`, o `None` si el trazo es muy corto.
+    """
+    dx = float(p1.x() - p0.x())
+    dy = float(p1.y() - p0.y())
+    if math.hypot(dx, dy) < min_len_px:
+        return None
+    if abs(dx) >= abs(dy):
+        if dx < 0.0:
+            dx, dy = -dx, -dy
+        return ("H", -math.degrees(math.atan2(dy, dx)))
+    if dy < 0.0:
+        dx, dy = -dx, -dy
+    return ("V", math.degrees(math.atan2(dx, dy)))
+
+
 class CanvasCropToolMixin:
     """Mixin de crop_tool para MaskCanvas."""
 
@@ -57,6 +78,8 @@ class CanvasCropToolMixin:
                 self._crop_drag_mode = None
                 self._crop_drag_start_pos = None
                 self._crop_drag_start_rect = None
+                if getattr(self, "crop_level_line_active", False):
+                    self.set_crop_level_line_active(False)
                 if not self.enable_masking:
                     self.setCursor(Qt.ArrowCursor)
             self.crop_toggled.emit(enabled)
@@ -81,6 +104,28 @@ class CanvasCropToolMixin:
         """Establece el ángulo de rotación / nivelación en grados (-45.0 a +45.0)."""
         self.crop_angle = float(angle)
         self.update()
+
+    def set_crop_level_line_active(self, active: bool) -> None:
+        """Activa o desactiva la regla interactiva de nivelación sobre el lienzo."""
+        active_b = bool(active) and bool(self.crop_mode)
+        if getattr(self, "crop_level_line_active", False) != active_b:
+            self.crop_level_line_active = active_b
+            if not active_b:
+                if self._crop_drag_mode == "level_line":
+                    self._crop_drag_mode = None
+                self._crop_level_p0 = None
+                self._crop_level_p1 = None
+                self.setCursor(Qt.ArrowCursor)
+            else:
+                self.setCursor(Qt.CrossCursor)
+            self.crop_level_line_toggled.emit(active_b)
+            self.update()
+
+    @staticmethod
+    def _compute_level_line_delta(
+        p0: QPointF, p1: QPointF, min_len_px: float = 12.0
+    ) -> Optional[Tuple[str, float]]:
+        return compute_level_line_delta(p0, p1, min_len_px=min_len_px)
 
     def set_crop_guides(self, guides: str) -> None:
         """Configura el tipo de guías de composición ('thirds', 'grid', 'none')."""
@@ -440,5 +485,34 @@ class CanvasCropToolMixin:
         painter.drawRoundedRect(badge_rect, 4.0, 4.0)
         painter.setPen(QColor(OVERLAY_GUIDE))
         painter.drawText(badge_rect, Qt.AlignCenter, badge_txt)
+
+        # 6. Línea guía interactiva de nivelación (Regla H/V)
+        if (
+            self._crop_drag_mode == "level_line"
+            and self._crop_level_p0 is not None
+            and self._crop_level_p1 is not None
+        ):
+            p0, p1 = self._crop_level_p0, self._crop_level_p1
+            painter.setPen(QPen(QColor(0, 0, 0, 210), 3.5, Qt.SolidLine, Qt.RoundCap))
+            painter.drawLine(p0, p1)
+            painter.setPen(QPen(QColor(80, 200, 255, 245), 1.8, Qt.SolidLine, Qt.RoundCap))
+            painter.drawLine(p0, p1)
+            painter.setBrush(QBrush(QColor(80, 200, 255, 245)))
+            painter.setPen(QPen(QColor(16, 20, 28, 230), 1.2))
+            painter.drawEllipse(p0, 4.0, 4.0)
+            painter.drawEllipse(p1, 4.0, 4.0)
+
+            res = compute_level_line_delta(p0, p1)
+            if res is not None:
+                axis, delta = res
+                lbl = f"{axis}: {delta:+.1f}°"
+                tip_x = min(max(4.0, p1.x() + 10.0), max(4.0, float(self.width()) - 78.0))
+                tip_y = max(4.0, p1.y() - 26.0)
+                tip_rect = QRectF(tip_x, tip_y, 74.0, 20.0)
+                painter.setBrush(QBrush(QColor(16, 20, 28, 225)))
+                painter.setPen(QPen(QColor(80, 200, 255, 200), 1))
+                painter.drawRoundedRect(tip_rect, 4.0, 4.0)
+                painter.setPen(QColor(OVERLAY_GUIDE))
+                painter.drawText(tip_rect, Qt.AlignCenter, lbl)
 
         painter.restore()

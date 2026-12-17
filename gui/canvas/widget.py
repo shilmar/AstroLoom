@@ -58,6 +58,8 @@ class MaskCanvas(
     crop_rect_changed = Signal(int, int)         # (pixel_w, pixel_h)
     crop_toggled = Signal(bool)
     crop_applied = Signal()
+    crop_level_line_toggled = Signal(bool)
+    crop_level_angle_picked = Signal(float)
     layer_brush_stroke_started = Signal()        # Inicio de trazado interactivo
     layer_brush_stroke_finished = Signal(object) # np.ndarray máscara de capa tras pintar
     layer_brush_radius_changed = Signal(int)     # Sincronización de radio con rueda
@@ -199,6 +201,9 @@ class MaskCanvas(
         self.crop_aspect_ratio: Optional[float] = None
         self.crop_angle: float = 0.0
         self.crop_guides: str = "thirds"  # "thirds", "grid", "none"
+        self.crop_level_line_active: bool = False
+        self._crop_level_p0: Optional[QPointF] = None
+        self._crop_level_p1: Optional[QPointF] = None
         self._crop_drag_mode: Optional[str] = None
         self._crop_drag_start_pos: Optional[QPointF] = None
         self._crop_drag_start_rect: Optional[QRectF] = None
@@ -338,6 +343,15 @@ class MaskCanvas(
         if self.crop_mode and event.button() == Qt.LeftButton:
             pt = event.position()
             target_rect, _, _ = self.get_render_geometry()
+            if self.crop_level_line_active or (bool(event.modifiers() & Qt.ControlModifier) and target_rect.contains(pt)):
+                if not self.crop_level_line_active:
+                    self.set_crop_level_line_active(True)
+                self._crop_drag_mode = "level_line"
+                self._crop_level_p0 = pt
+                self._crop_level_p1 = pt
+                self.update()
+                event.accept()
+                return
             hit = self._hit_test_crop(pt)
             if hit is not None:
                 self._crop_drag_mode = hit
@@ -675,8 +689,17 @@ class MaskCanvas(
         # -1. Manejo de Recorte Interactivo (Crop Tool)
         if self.crop_mode:
             pt = event.position()
+            if event.buttons() & Qt.LeftButton and self._crop_drag_mode == "level_line":
+                self._crop_level_p1 = pt
+                self.update()
+                event.accept()
+                return
             if event.buttons() & Qt.LeftButton and self._crop_drag_mode is not None:
                 self._handle_crop_drag(pt)
+                event.accept()
+                return
+            if self.crop_level_line_active:
+                self.setCursor(Qt.CrossCursor)
                 event.accept()
                 return
             else:
@@ -851,6 +874,20 @@ class MaskCanvas(
                 return
 
         if event.button() == Qt.LeftButton and self.crop_mode:
+            if self._crop_drag_mode == "level_line":
+                p0, p1 = self._crop_level_p0, self._crop_level_p1
+                self._crop_drag_mode = None
+                self._crop_level_p0 = None
+                self._crop_level_p1 = None
+                res = self._compute_level_line_delta(p0, p1) if (p0 is not None and p1 is not None) else None
+                self.set_crop_level_line_active(False)
+                if res is not None:
+                    _, delta = res
+                    new_angle = float(np.clip(self.crop_angle + delta, -45.0, 45.0))
+                    self.crop_level_angle_picked.emit(new_angle)
+                self.update()
+                event.accept()
+                return
             if self._crop_drag_mode is not None:
                 self._crop_drag_mode = None
                 self._crop_drag_start_pos = None

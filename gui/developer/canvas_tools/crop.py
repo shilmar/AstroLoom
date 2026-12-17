@@ -6,7 +6,7 @@ import cv2
 import numpy as np
 from typing import Optional, Dict, Any, List, Tuple
 
-from PySide6.QtCore import Qt, QCoreApplication, QTimer, QPoint, QEvent, QRectF
+from PySide6.QtCore import Qt, QCoreApplication, QTimer, QPoint, QEvent, QRectF, QSignalBlocker
 from PySide6.QtGui import QPixmap, QImage, QColor, QCursor, QFont, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QWidget, QHBoxLayout, QVBoxLayout, QPushButton, QLabel,
@@ -57,6 +57,7 @@ class CropToolMixin:
         self.lbl_crop_angle_val = toolbar.lbl_crop_angle_val
         self.btn_crop_reset_angle = toolbar.btn_crop_reset_angle
         self.btn_crop_auto_level = toolbar.btn_crop_auto_level
+        self.btn_crop_level_line = toolbar.btn_crop_level_line
         self.combo_crop_guides = toolbar.combo_crop_guides
         self.lbl_crop_dimensions = toolbar.lbl_crop_dimensions
         self.btn_crop_reset = toolbar.btn_crop_reset
@@ -67,10 +68,14 @@ class CropToolMixin:
         toolbar.flip_ratio_clicked.connect(self._on_crop_flip_ratio)
         toolbar.angle_changed.connect(self._on_crop_angle_changed)
         toolbar.auto_level_clicked.connect(self._on_auto_level_horizon)
+        toolbar.level_line_toggled.connect(self.canvas.set_crop_level_line_active)
         toolbar.guides_changed.connect(self._on_crop_guides_changed)
         toolbar.reset_clicked.connect(self._reset_crop)
         toolbar.cancel_clicked.connect(self._cancel_crop)
         toolbar.apply_clicked.connect(self._apply_crop)
+
+        self.canvas.crop_level_line_toggled.connect(self._on_canvas_level_line_toggled)
+        self.canvas.crop_level_angle_picked.connect(self._on_level_line_angle_picked)
 
         return toolbar
 
@@ -182,6 +187,19 @@ class CropToolMixin:
         self.slider_crop_angle.setValue(slider_val)
         applied = slider_val / 10.0
         self.log_message(f"[RECORTE] Horizonte auto-nivelado a {applied:+.1f}°.")
+
+    def _on_canvas_level_line_toggled(self, active: bool) -> None:
+        """Sincroniza el botón Regla de la barra con el estado del lienzo."""
+        if hasattr(self, "btn_crop_level_line"):
+            with QSignalBlocker(self.btn_crop_level_line):
+                self.btn_crop_level_line.setChecked(bool(active))
+
+    def _on_level_line_angle_picked(self, angle: float) -> None:
+        """Aplica al deslizador de rotación el ángulo medido por la línea guía."""
+        slider_val = int(round(np.clip(angle, -45.0, 45.0) * 10.0))
+        self.slider_crop_angle.setValue(slider_val)
+        applied = slider_val / 10.0
+        self.log_message(f"[RECORTE] Horizonte nivelado con regla a {applied:+.1f}°.")
 
     def _on_crop_guides_changed(self, idx: int) -> None:
         """Alterna las guías de composición."""

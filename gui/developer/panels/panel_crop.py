@@ -23,6 +23,7 @@ class CropToolbar(QWidget):
     flip_ratio_clicked = Signal()
     angle_changed = Signal(int)
     auto_level_clicked = Signal()
+    level_line_toggled = Signal(bool)
     guides_changed = Signal(int)
     reset_clicked = Signal()
     cancel_clicked = Signal()
@@ -113,6 +114,14 @@ class CropToolbar(QWidget):
         self.btn_crop_auto_level.setCursor(Qt.PointingHandCursor)
         self.btn_crop_auto_level.clicked.connect(self.auto_level_clicked.emit)
         tb_layout.addWidget(self.btn_crop_auto_level)
+
+        self.btn_crop_level_line = QPushButton("Regla")
+        self.btn_crop_level_line.setCheckable(True)
+        self.btn_crop_level_line.setIcon(get_icon("crosshair", size=12))
+        self.btn_crop_level_line.setToolTip("Traza una línea sobre el horizonte o una vertical para nivelar (también Ctrl+arrastrar)")
+        self.btn_crop_level_line.setCursor(Qt.PointingHandCursor)
+        self.btn_crop_level_line.toggled.connect(self.level_line_toggled.emit)
+        tb_layout.addWidget(self.btn_crop_level_line)
 
         # Separador vertical
         sep2 = QFrame()
