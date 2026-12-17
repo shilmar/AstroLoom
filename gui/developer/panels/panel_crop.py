@@ -22,6 +22,7 @@ class CropToolbar(QWidget):
     ratio_changed = Signal(int)
     flip_ratio_clicked = Signal()
     angle_changed = Signal(int)
+    auto_level_clicked = Signal()
     guides_changed = Signal(int)
     reset_clicked = Signal()
     cancel_clicked = Signal()
@@ -105,6 +106,13 @@ class CropToolbar(QWidget):
         self.btn_crop_reset_angle.setCursor(Qt.PointingHandCursor)
         self.btn_crop_reset_angle.clicked.connect(lambda: self.slider_crop_angle.setValue(0))
         tb_layout.addWidget(self.btn_crop_reset_angle)
+
+        self.btn_crop_auto_level = QPushButton("Auto-nivelar")
+        self.btn_crop_auto_level.setIcon(get_icon("compass", size=12))
+        self.btn_crop_auto_level.setToolTip("Calcula automáticamente la inclinación del horizonte (usa máscara de cielo o análisis de bordes)")
+        self.btn_crop_auto_level.setCursor(Qt.PointingHandCursor)
+        self.btn_crop_auto_level.clicked.connect(self.auto_level_clicked.emit)
+        tb_layout.addWidget(self.btn_crop_auto_level)
 
         # Separador vertical
         sep2 = QFrame()

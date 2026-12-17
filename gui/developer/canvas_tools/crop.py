@@ -28,7 +28,7 @@ from core.log_hub import log_hub
 from core.i18n import tr, translate_text
 from core.config_manager import load_config
 from core.stacking import load_image_as_float32
-from core.masking import refine_mask_guided
+from core.masking import refine_mask_guided, estimate_horizon_angle
 from core.stretch import apply_ghs_stretch, manual_stretch
 from core.mask_layers import (
     MaskLayer,
@@ -56,6 +56,7 @@ class CropToolMixin:
         self.slider_crop_angle = toolbar.slider_crop_angle
         self.lbl_crop_angle_val = toolbar.lbl_crop_angle_val
         self.btn_crop_reset_angle = toolbar.btn_crop_reset_angle
+        self.btn_crop_auto_level = toolbar.btn_crop_auto_level
         self.combo_crop_guides = toolbar.combo_crop_guides
         self.lbl_crop_dimensions = toolbar.lbl_crop_dimensions
         self.btn_crop_reset = toolbar.btn_crop_reset
@@ -65,6 +66,7 @@ class CropToolMixin:
         toolbar.ratio_changed.connect(self._on_crop_ratio_changed)
         toolbar.flip_ratio_clicked.connect(self._on_crop_flip_ratio)
         toolbar.angle_changed.connect(self._on_crop_angle_changed)
+        toolbar.auto_level_clicked.connect(self._on_auto_level_horizon)
         toolbar.guides_changed.connect(self._on_crop_guides_changed)
         toolbar.reset_clicked.connect(self._reset_crop)
         toolbar.cancel_clicked.connect(self._cancel_crop)
@@ -157,6 +159,29 @@ class CropToolMixin:
         angle = val / 10.0
         self.lbl_crop_angle_val.setText(f"{angle:+.1f}°" if abs(angle) > 1e-2 else "0.0°")
         self.canvas.set_crop_angle(angle)
+
+    def _on_auto_level_horizon(self) -> None:
+        """Estima la inclinación del horizonte y ajusta el deslizador de rotación."""
+        if self.image_32bit is None:
+            return
+        mask_src = getattr(self, "proxy_mask", None)
+        if mask_src is None:
+            mask_src = getattr(self, "current_mask", None)
+        img_src = getattr(self, "preview_proxy", None)
+        if img_src is None:
+            img_src = self.image_32bit
+
+        angle = estimate_horizon_angle(sky_mask=mask_src, image_rgb=img_src)
+        if angle is None:
+            self.log_message("[RECORTE] No se detectó una línea de horizonte clara para auto-nivelar.")
+            if hasattr(self, "show_canvas_notice"):
+                self.show_canvas_notice("No se detectó horizonte para auto-nivelar.")
+            return
+
+        slider_val = int(round(np.clip(angle, -45.0, 45.0) * 10.0))
+        self.slider_crop_angle.setValue(slider_val)
+        applied = slider_val / 10.0
+        self.log_message(f"[RECORTE] Horizonte auto-nivelado a {applied:+.1f}°.")
 
     def _on_crop_guides_changed(self, idx: int) -> None:
         """Alterna las guías de composición."""

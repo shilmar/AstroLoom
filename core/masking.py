@@ -428,4 +428,178 @@ def prepare_horizon_mask(
     return out
 
 
+def _fit_horizon_ransac(
+    xs: np.ndarray,
+    ys: np.ndarray,
+    max_angle_deg: float,
+    tol_px: float,
+    min_inliers: int,
+) -> Optional[float]:
+    """Ajusta la recta dominante (y = m*x + b) con RANSAC determinista y devuelve -atan(m) en grados."""
+    n = len(xs)
+    if n < max(16, min_inliers):
+        return None
+    span_x = float(xs[-1] - xs[0])
+    min_dx = max(4.0, 0.1 * span_x)
+
+    rng = np.random.default_rng(0)
+    idx_a = rng.integers(0, n, size=192)
+    idx_b = rng.integers(0, n, size=192)
+    # Incluir pares deterministas en cuartos para horizontes limpios
+    det_a = np.array([0, n // 8, n // 4, 0], dtype=np.int64)
+    det_b = np.array([n - 1, (7 * n) // 8, (3 * n) // 4, n // 2], dtype=np.int64)
+    idx_a = np.concatenate([det_a, idx_a])
+    idx_b = np.concatenate([det_b, idx_b])
+
+    dx = xs[idx_b] - xs[idx_a]
+    dy = ys[idx_b] - ys[idx_a]
+    valid = np.abs(dx) >= min_dx
+    if not np.any(valid):
+        return None
+
+    slopes = dy[valid] / dx[valid]
+    angles = np.degrees(np.arctan(slopes))
+    ang_ok = np.abs(angles) <= max_angle_deg
+    if not np.any(ang_ok):
+        return None
+
+    slopes = slopes[ang_ok]
+    intercepts = ys[idx_a[valid][ang_ok]] - slopes * xs[idx_a[valid][ang_ok]]
+
+    residuals = np.abs(ys[None, :] - (slopes[:, None] * xs[None, :] + intercepts[:, None]))
+    inlier_mask = residuals <= tol_px
+    counts = inlier_mask.sum(axis=1)
+    best_count = int(counts.max())
+    if best_count < min_inliers:
+        return None
+
+    # Desempatar por menor error medio entre inliers
+    cand_indices = np.flatnonzero(counts == best_count)
+    best_idx = int(cand_indices[np.argmin([residuals[i, inlier_mask[i]].mean() for i in cand_indices])])
+    inliers = inlier_mask[best_idx]
+    slope_refined = float(np.polyfit(xs[inliers], ys[inliers], 1)[0])
+    angle_deg = -float(np.degrees(np.arctan(slope_refined)))
+    if abs(angle_deg) > max_angle_deg:
+        return None
+    return angle_deg
+
+
+def estimate_horizon_angle(
+    sky_mask: Optional[np.ndarray] = None,
+    image_rgb: Optional[np.ndarray] = None,
+    max_angle_deg: float = 25.0,
+) -> Optional[float]:
+    """
+    Estima en pocos milisegundos el ángulo de rotación (convención CropToolbar: + horario)
+    necesario para nivelar el horizonte a partir de `sky_mask` (RANSAC sobre transición 0.5)
+    o, en su defecto, mediante Hough sobre bordes horizontales de `image_rgb`.
+    """
+    if sky_mask is not None:
+        m = sky_mask.to_dense() if hasattr(sky_mask, "to_dense") else np.asarray(sky_mask)
+        if m.ndim == 3:
+            m = m[..., 0]
+        h, w = m.shape[:2]
+        if h >= 16 and w >= 16:
+            scale = min(1.0, 512.0 / float(w))
+            nw = max(32, int(round(w * scale)))
+            nh = max(32, int(round(h * scale)))
+            m_small = cv2.resize(m.astype(np.float32, copy=False), (nw, nh), interpolation=cv2.INTER_AREA) if scale < 1.0 else m.astype(np.float32, copy=False)
+            if float(m_small.max()) > 1.5:
+                m_small = m_small / 255.0
+
+            sky = m_small >= 0.5
+            crossings = sky[:-1, :] & (~sky[1:, :])
+            has_cross = crossings.any(axis=0)
+            xs_idx = np.flatnonzero(has_cross)
+            if len(xs_idx) >= max(16, int(0.25 * nw)):
+                rows = np.argmax(crossings[:, xs_idx], axis=0)
+                v0 = m_small[rows, xs_idx]
+                v1 = m_small[rows + 1, xs_idx]
+                denom = np.maximum(1e-6, v0 - v1)
+                ys = rows.astype(np.float64) + np.clip((v0 - 0.5) / denom, 0.0, 1.0)
+                xs = xs_idx.astype(np.float64)
+                angle = _fit_horizon_ransac(
+                    xs,
+                    ys,
+                    max_angle_deg=max_angle_deg,
+                    tol_px=max(2.0, 0.008 * nh),
+                    min_inliers=max(16, int(0.35 * len(xs))),
+                )
+                if angle is not None:
+                    return angle
+
+    if image_rgb is None:
+        return None
+
+    img = np.asarray(image_rgb)
+    if img.ndim < 2:
+        return None
+    h, w = img.shape[:2]
+    if h < 16 or w < 16:
+        return None
+
+    scale = min(1.0, 512.0 / float(w))
+    nw = max(32, int(round(w * scale)))
+    nh = max(32, int(round(h * scale)))
+    small = cv2.resize(img, (nw, nh), interpolation=cv2.INTER_AREA) if scale < 1.0 else img
+    if small.ndim == 3:
+        gray = cv2.cvtColor(small[..., :3].astype(np.float32, copy=False), cv2.COLOR_RGB2GRAY)
+    else:
+        gray = small.astype(np.float32, copy=False)
+
+    p_lo, p_hi = np.percentile(gray, (1.0, 99.5))
+    if p_hi <= p_lo + 1e-6:
+        return None
+    gray_n = np.clip((gray - p_lo) / (p_hi - p_lo), 0.0, 1.0).astype(np.float32)
+
+    # Atenuar estrellas puntuales antes de extraer bordes horizontales
+    k_star = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+    nostars = cv2.morphologyEx(gray_n, cv2.MORPH_OPEN, k_star)
+    blurred = cv2.GaussianBlur(nostars, (5, 3), 0)
+    gray_8u = (np.clip(blurred, 0.0, 1.0) * 255.0).astype(np.uint8)
+
+    edges = cv2.Canny(gray_8u, 35, 110)
+    lines = cv2.HoughLinesP(
+        edges,
+        rho=1.0,
+        theta=np.pi / 1800.0,
+        threshold=max(28, int(0.08 * nw)),
+        minLineLength=max(24, int(0.12 * nw)),
+        maxLineGap=max(8, int(0.04 * nw)),
+    )
+    if lines is None or len(lines) == 0:
+        return None
+
+    angles_list = []
+    weights_list = []
+    for x1, y1, x2, y2 in lines.reshape(-1, 4):
+        dx = float(x2 - x1)
+        dy = float(y2 - y1)
+        if dx < 0.0:
+            dx, dy = -dx, -dy
+        if dx < 1.0:
+            continue
+        ang = -float(np.degrees(np.arctan2(dy, dx)))
+        if abs(ang) > max_angle_deg:
+            continue
+        angles_list.append(ang)
+        weights_list.append(float(np.hypot(dx, dy)))
+
+    if not angles_list:
+        return None
+
+    angs = np.asarray(angles_list, dtype=np.float64)
+    wts = np.asarray(weights_list, dtype=np.float64)
+    order = np.argsort(angs)
+    angs_s, wts_s = angs[order], wts[order]
+    cum_w = np.cumsum(wts_s)
+    med_ang = float(angs_s[np.searchsorted(cum_w, 0.5 * cum_w[-1])])
+
+    near = np.abs(angs - med_ang) <= 1.5
+    if np.any(near):
+        return float(np.average(angs[near], weights=wts[near]))
+    return med_ang
+
+
+
 
