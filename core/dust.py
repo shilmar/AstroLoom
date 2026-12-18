@@ -94,16 +94,22 @@ def detect_dust_spots(
     long_edge = float(max(w, h))
     luma = _to_luma(img)
 
-    # 1. Background surroundings estimation via Gaussian blur
+    # 1. Background surroundings estimation via O(1) SAT box3 Gaussian approx in Rust
     sigma_around = max(2.0, 0.012 * long_edge)
-    k_around = int(math.ceil(sigma_around * 4.0)) | 1
-    around = cv2.GaussianBlur(luma, (k_around, k_around), sigma_around)
-
-    # 2. Local texture estimation: mean absolute deviation from surroundings
-    detail = np.abs(luma - around)
     sigma_texture = max(3.0, 0.020 * long_edge)
-    k_texture = int(math.ceil(sigma_texture * 4.0)) | 1
-    texture = cv2.GaussianBlur(detail, (k_texture, k_texture), sigma_texture)
+    if HAS_RUST_DUST and hasattr(astroloom_rs, "gaussian_approx_box3_rs"):
+        luma_c = np.ascontiguousarray(luma, dtype=np.float32)
+        around = astroloom_rs.gaussian_approx_box3_rs(luma_c, float(sigma_around))
+        detail = np.ascontiguousarray(np.abs(luma_c - around), dtype=np.float32)
+        texture = astroloom_rs.gaussian_approx_box3_rs(detail, float(sigma_texture))
+    else:
+        k_around = int(math.ceil(sigma_around * 4.0)) | 1
+        around = cv2.GaussianBlur(luma, (k_around, k_around), sigma_around)
+
+        # 2. Local texture estimation: mean absolute deviation from surroundings
+        detail = np.abs(luma - around)
+        k_texture = int(math.ceil(sigma_texture * 4.0)) | 1
+        texture = cv2.GaussianBlur(detail, (k_texture, k_texture), sigma_texture)
 
     # 3. Candidate pixel selection
     sens_norm = np.clip(sensitivity / 100.0, 0.0, 1.0)

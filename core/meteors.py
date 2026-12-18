@@ -190,6 +190,17 @@ def merge_collinear_segments(
     """
     if not segments:
         return []
+    if HAS_RUST and hasattr(astroloom_rs, "merge_collinear_segments_rs"):
+        segs_norm = [
+            ((float(p1[0]), float(p1[1])), (float(p2[0]), float(p2[1])), float(l), float(w))
+            for p1, p2, l, w in segments
+        ]
+        return astroloom_rs.merge_collinear_segments_rs(
+            segs_norm,
+            float(max_gap),
+            float(angle_tol),
+            float(min_seed_len),
+        )
 
     items = []
     for p1, p2, l, w in segments:

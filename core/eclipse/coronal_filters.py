@@ -106,58 +106,18 @@ def compute_inner_limit_map(
 
     theta_deg = (np.degrees(np.arctan2(dy_roi, dx_roi)) + 360.0) % 360.0
 
-    # 1. Borde blanco del limbo (white rim): parábola de ln L en sectores de 2 grados
-    white_rim_roi = np.zeros((rh, rw), dtype=bool)
-    sec2 = np.clip((theta_deg * 0.5).astype(np.int32), 0, 179)
+    # 1 y 3. Borde blanco del limbo + medianas de arco para perlas de Baily en Rust
     rim_thresh = float(np.log(1.0 + max(rim_share, 0.01)))
-    fit_band = domain_roi & (d_roi >= d_fit_lo) & (d_roi <= d_fit_hi) & (lum_roi > 1e-6)
-    inner_band = domain_roi & (d_roi >= 0.0) & (d_roi < d_fit_lo) & (lum_roi > 1e-6)
-    ln_lum = np.log(np.maximum(lum_roi, 1e-7))
-
-    ys_in, xs_in = np.where(inner_band)
-    ys_fit, xs_fit = np.where(fit_band)
-    if ys_in.size > 0 and ys_fit.size > 0:
-        s_fit = sec2[ys_fit, xs_fit]
-        ord_f = np.argsort(s_fit, kind="mergesort")
-        s_f_sorted = s_fit[ord_f]
-        d_f_sorted = d_roi[ys_fit[ord_f], xs_fit[ord_f]]
-        l_f_sorted = ln_lum[ys_fit[ord_f], xs_fit[ord_f]]
-        f_bounds = np.searchsorted(s_f_sorted, np.arange(181))
-
-        s_in = sec2[ys_in, xs_in]
-        ord_i = np.argsort(s_in, kind="mergesort")
-        s_i_sorted = s_in[ord_i]
-        y_i_sorted = ys_in[ord_i]
-        x_i_sorted = xs_in[ord_i]
-        d_i_sorted = d_roi[y_i_sorted, x_i_sorted]
-        l_i_sorted = ln_lum[y_i_sorted, x_i_sorted]
-        i_bounds = np.searchsorted(s_i_sorted, np.arange(181))
-
-        d_start_max = max(2.5, d_fit_lo * 0.25)
-        for s in range(180):
-            fa, fb = int(f_bounds[s]), int(f_bounds[s + 1])
-            ia, ib = int(i_bounds[s]), int(i_bounds[s + 1])
-            n_f = fb - fa
-            if n_f < 4 or ib <= ia:
-                continue
-            df_s = d_f_sorted[fa:fb]
-            lf_s = l_f_sorted[fa:fb]
-            coeffs = np.polyfit(df_s, lf_s, 2 if n_f >= 8 else 1)
-
-            di_s = d_i_sorted[ia:ib]
-            pred = np.polyval(coeffs, di_s)
-            excess = l_i_sorted[ia:ib] - pred
-
-            order = np.argsort(di_s)
-            if di_s[order[0]] > d_start_max:
-                continue
-            y_sub = y_i_sorted[ia:ib]
-            x_sub = x_i_sorted[ia:ib]
-            for k_idx in order:
-                if excess[k_idx] >= rim_thresh:
-                    white_rim_roi[y_sub[k_idx], x_sub[k_idx]] = True
-                elif di_s[k_idx] > 1.5:
-                    break
+    white_rim_roi, arc_med_roi = astroloom_rs.compute_rim_and_bead_medians_rs(
+        np.ascontiguousarray(lum_roi, dtype=np.float32),
+        np.ascontiguousarray(d_roi, dtype=np.float32),
+        np.ascontiguousarray(theta_deg, dtype=np.float32),
+        np.ascontiguousarray(domain_roi, dtype=bool),
+        float(d_fit_lo),
+        float(d_fit_hi),
+        float(d_beads_max),
+        float(rim_thresh),
+    )
 
     # 2. Color de la corona, núcleo de protuberancias/cromosfera y limpieza de neblina H-alfa
     prom_core_roi = np.zeros((rh, rw), dtype=bool)
@@ -233,61 +193,16 @@ def compute_inner_limit_map(
             clean_image[y0:y1, x0:x1, 0] = np.where(cleaned_haze_roi, np.minimum(r_ch, r_cor), r_ch)
             clean_image[y0:y1, x0:x1, 2] = np.where(cleaned_haze_roi, np.minimum(b_ch, b_cor), b_ch)
 
-    # 3. Perlas de Baily: medianas por anillo x sector en 1D (O(N_beads) en lugar de 3600 mascaras 2D)
+    # 3. Perlas de Baily usando las medianas de arco calculadas en Rust
     beads_roi = np.zeros((rh, rw), dtype=bool)
     beads_zone = domain_roi & (d_roi <= d_beads_max)
-    ys_b, xs_b = np.where(beads_zone)
-    if ys_b.size > 0:
-        ring_w = 2.0
-        max_rb = int(np.ceil(d_beads_max / ring_w)) + 1
-        rb_b = np.clip((d_roi[ys_b, xs_b] / ring_w).astype(np.int32), 0, max_rb - 1)
-        ab_b = np.clip((theta_deg[ys_b, xs_b] * 0.5).astype(np.int32), 0, 179)
-        lum_b = lum_roi[ys_b, xs_b]
-
-        # Agrupar por anillo y sector de 2 grados
-        key_b = rb_b * 180 + ab_b
-        ord_b = np.argsort(key_b, kind="mergesort")
-        key_s = key_b[ord_b]
-        lum_s = lum_b[ord_b]
-        cell_bounds = np.searchsorted(key_s, np.arange(max_rb * 180 + 1))
-
-        arc_med_b = np.empty_like(lum_b)
-        for rb in range(max_rb):
-            r_start = int(cell_bounds[rb * 180])
-            r_end = int(cell_bounds[(rb + 1) * 180])
-            if r_end <= r_start:
-                continue
-            ring_med = float(np.median(lum_s[r_start:r_end]))
-            sec_meds = np.full(180, ring_med, dtype=np.float32)
-            for ab in range(180):
-                # Ventana +-8 grados = +-4 sectores de 2 grados con wrap circular
-                parts = []
-                for off in range(-4, 5):
-                    s_idx = rb * 180 + ((ab + off) % 180)
-                    ca, cb = int(cell_bounds[s_idx]), int(cell_bounds[s_idx + 1])
-                    if cb > ca:
-                        parts.append(lum_s[ca:cb])
-                if parts:
-                    cat = np.concatenate(parts) if len(parts) > 1 else parts[0]
-                    if cat.size >= 5:
-                        sec_meds[ab] = float(np.median(cat))
-            # Asignar mediana de arco a cada pixel del anillo
-            for ab in range(180):
-                s_idx = rb * 180 + ab
-                ca, cb = int(cell_bounds[s_idx]), int(cell_bounds[s_idx + 1])
-                if cb > ca:
-                    arc_med_b[ca:cb] = sec_meds[ab]
-
-        # Deshacer ordenación para escribir en coordenadas (ys_b, xs_b)
-        arc_med_unsorted = np.empty_like(arc_med_b)
-        arc_med_unsorted[ord_b] = arc_med_b
-        bead_bright = (lum_b >= 3.0 * np.maximum(arc_med_unsorted, 1e-6)) & (lum_b > 1e-4)
+    if np.any(beads_zone):
+        bead_bright = beads_zone & (lum_roi >= 3.0 * np.maximum(arc_med_roi, 1e-6)) & (lum_roi > 1e-4)
         if is_rgb and ex_bg is not None:
-            bead_blue = ex_bg[ys_b, xs_b] > 5.0 * sigma_bg
-            bead_hit = bead_bright | bead_blue
+            bead_blue = beads_zone & (ex_bg > 5.0 * sigma_bg)
+            beads_roi = bead_bright | bead_blue
         else:
-            bead_hit = bead_bright
-        beads_roi[ys_b[bead_hit], xs_b[bead_hit]] = True
+            beads_roi = bead_bright
 
     white_rim[y0:y1, x0:x1] = white_rim_roi
     prominence_core[y0:y1, x0:x1] = prom_core_roi
@@ -483,101 +398,36 @@ def apply_fnrgf(
     img = np.asarray(image, dtype=np.float32)
     h, w = img.shape[:2]
 
-    # 1. Coordenadas polares
+    # 1. Coordenadas polares para compuerta radial y máscara de disco
     y_coords, x_coords = np.indices((h, w), dtype=np.float32)
     dx = x_coords - float(center_x)
     dy = y_coords - float(center_y)
     r_map = np.sqrt(dx * dx + dy * dy)
-    theta_map = (np.arctan2(dy, dx) + (2.0 * np.pi)) % (2.0 * np.pi)
 
     if img.ndim == 3:
         lum = 0.2126 * img[..., 0] + 0.7152 * img[..., 1] + 0.0722 * img[..., 2]
     else:
         lum = img.copy()
-    lum = lum.astype(np.float32)
+    lum = np.ascontiguousarray(lum, dtype=np.float32)
 
     r_min = max(float(radius_min), 1.0)
     r_max = r_min * max(1.2, float(radius_max_factor))
+    vm_c = np.ascontiguousarray(valid_mask, dtype=bool) if valid_mask is not None else None
     disk_mask = r_map >= r_min
-    if valid_mask is not None:
-        disk_mask = disk_mask & np.asarray(valid_mask, dtype=bool)
+    if vm_c is not None:
+        disk_mask = disk_mask & vm_c
 
-    # 2. Estimación de ruido de cielo exterior
-    sky_mask = (r_map >= r_max)
-    if np.sum(sky_mask) > 100:
-        sky_samples = lum[sky_mask]
-        sky_bg = float(np.median(sky_samples))
-        sky_noise = float(1.4826 * np.median(np.abs(sky_samples - sky_bg)))
-    else:
-        far_r = np.percentile(r_map, 85.0)
-        sky_samples = lum[r_map >= far_r]
-        sky_bg = float(np.median(sky_samples))
-        sky_noise = float(1.4826 * np.median(np.abs(sky_samples - sky_bg)))
-    sky_noise = max(sky_noise, 1e-4)
-
-    # 3. Discretización angular uniforme (M sectores para ortogonalidad exacta anti-rejilla)
-    M = 180  # 180 sectores = paso de 2.0 grados
-    bin_size = max(float(bin_px), 0.5)
-    r_bins = np.clip((r_map / bin_size).astype(np.int32), 0, None)
-    max_bin = int(r_bins.max()) + 1
-    th_bins = np.clip((theta_map / (2.0 * np.pi) * M).astype(np.int32), 0, M - 1)
-
-    cell_idx = r_bins * M + th_bins
-    flat_cells = cell_idx.ravel()
-    flat_lum = lum.ravel()
-    flat_valid = disk_mask.ravel()
-    total_cells = max_bin * M
-
-    cell_counts = np.bincount(flat_cells[flat_valid], minlength=total_cells)
-    cell_sums = np.bincount(flat_cells[flat_valid], weights=flat_lum[flat_valid], minlength=total_cells)
-
-    sec_grid = np.where(cell_counts >= 1, cell_sums / np.maximum(cell_counts, 1), 0.0).reshape(max_bin, M)
-
-    # Rellenar sectores vacíos por interpolación circular para radios con cobertura parcial
-    for b in range(max_bin):
-        valid = cell_counts.reshape(max_bin, M)[b] >= 1
-        if not np.all(valid) and np.any(valid):
-            row = sec_grid[b]
-            angles = np.arange(M)
-            row[~valid] = np.interp(angles[~valid], angles[valid], row[valid], period=M)
-
-    # 4. Transformada de Fourier 1D por fila (armónicos azimutales puros)
-    N = int(np.clip(fourier_order, 1, 8))
-    rfft = np.fft.rfft(sec_grid, axis=1)
-
-    # Filtramos todo armónico superior a N
-    if rfft.shape[1] > (N + 1):
-        rfft[:, (N + 1):] = 0.0
-
-    # Reconstrucción del fondo azimutal suave en la rejilla angular
-    smooth_grid = np.fft.irfft(rfft, n=M, axis=1).astype(np.float32)
-
-    # Suavizado radial gaussiano para asegurar continuidad sin bandas concéntricas
-    if max_bin > 15:
-        smooth_grid = cv2.GaussianBlur(smooth_grid, (1, 25), 6.0)
-
-    # Muestreo del fondo azimutal para cada píxel de la imagen
-    bkg_fourier = smooth_grid[r_bins, th_bins]
-
-    # 5. Extracción de detalle y dispersión local
-    diff = np.where(disk_mask, lum - bkg_fourier, 0.0).astype(np.float32)
-
-    # Estimación de dispersión robusta sigma(r) por anillos
-    flat_r = r_bins.ravel()
-    flat_diff = np.abs(diff).ravel()
-    counts_r = np.bincount(flat_r, minlength=max_bin)
-    sum_diff_sq = np.bincount(flat_r, weights=flat_diff.astype(np.float64) ** 2, minlength=max_bin)
-    var_vals = np.where(counts_r >= 30, sum_diff_sq / np.maximum(counts_r, 1), 0.0)
-    sigma_prof = np.sqrt(np.maximum(var_vals, 1e-8)).astype(np.float32)
-
-    if max_bin > 15:
-        sigma_prof = cv2.GaussianBlur(sigma_prof[:, None], (1, 25), 6.0).ravel()
-
-    min_sigma = max(sky_noise * 1.5, 0.002)
-    sigma_prof = np.maximum(sigma_prof, min_sigma)
-    sigma_map = sigma_prof[r_bins]
-
-    raw_detail = np.where(disk_mask, diff / np.maximum(sigma_map, 1e-5), 0.0).astype(np.float32)
+    # 2-5. Núcleo FNRGF en Rust (sectores angulares, Fourier azimutal, sigma(r) y raw_detail)
+    raw_detail, sigma_map, sky_noise = astroloom_rs.compute_fnrgf_detail_rs(
+        lum,
+        float(center_x),
+        float(center_y),
+        int(fourier_order),
+        float(bin_px),
+        float(r_min),
+        float(radius_max_factor),
+        vm_c,
+    )
     clean_detail = cv2.bilateralFilter(raw_detail, d=7, sigmaColor=0.35, sigmaSpace=4.0)
 
     if use_detail_rings:

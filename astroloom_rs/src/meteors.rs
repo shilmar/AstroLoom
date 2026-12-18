@@ -464,3 +464,119 @@ pub fn blend_meteor_capsule_lighten_rs<'py>(
 
     Ok(out_img)
 }
+
+type SegmentInput = ((f64, f64), (f64, f64), f64, f64);
+type SegmentMerged = ((f64, f64), (f64, f64), f64, f64, Vec<(f64, f64)>);
+
+fn max_diameter_pair(pts: &[(f64, f64)]) -> ((f64, f64), (f64, f64), f64) {
+    let mut best_d2 = -1.0f64;
+    let mut p_start = pts[0];
+    let mut p_end = pts[0];
+    for i in 0..pts.len() {
+        for j in (i + 1)..pts.len() {
+            let dx = pts[j].0 - pts[i].0;
+            let dy = pts[j].1 - pts[i].1;
+            let d2 = dx * dx + dy * dy;
+            if d2 > best_d2 {
+                best_d2 = d2;
+                p_start = pts[i];
+                p_end = pts[j];
+            }
+        }
+    }
+    (p_start, p_end, best_d2.max(0.0).sqrt())
+}
+
+/// 5. merge_collinear_segments_rs:
+/// Fusiona segmentos colineales fragmentados evitando matrices de distancia NxN en Python.
+#[pyfunction]
+#[pyo3(signature = (segments, max_gap=24.0, angle_tol=10.0, min_seed_len=12.0))]
+pub fn merge_collinear_segments_rs(
+    segments: Vec<SegmentInput>,
+    max_gap: f64,
+    angle_tol: f64,
+    min_seed_len: f64,
+) -> Vec<SegmentMerged> {
+    if segments.is_empty() {
+        return Vec::new();
+    }
+
+    struct Item {
+        p1: (f64, f64),
+        p2: (f64, f64),
+        ang: f64,
+        len: f64,
+        w: f64,
+    }
+
+    let items: Vec<Item> = segments
+        .into_iter()
+        .map(|(p1, p2, _l, w)| {
+            let dx = p2.0 - p1.0;
+            let dy = p2.1 - p1.1;
+            let len = dx.hypot(dy);
+            let ang = dy.atan2(dx).to_degrees().rem_euclid(180.0);
+            Item { p1, p2, ang, len, w }
+        })
+        .collect();
+
+    let n = items.len();
+    let mut used = vec![false; n];
+    let mut merged = Vec::new();
+
+    for i in 0..n {
+        if used[i] {
+            continue;
+        }
+        used[i] = true;
+        let mut track_pts = vec![items[i].p1, items[i].p2];
+        let ang_base = items[i].ang;
+        let mut max_w = items[i].w;
+
+        let mut changed = true;
+        while changed {
+            changed = false;
+            let (p_start, p_end, curr_len) = max_diameter_pair(&track_pts);
+
+            for j in 0..n {
+                if used[j] {
+                    continue;
+                }
+                let cand = &items[j];
+                let mut ang_diff = (cand.ang - ang_base).abs();
+                if ang_diff > 90.0 {
+                    ang_diff = 180.0 - ang_diff;
+                }
+                if ang_diff > angle_tol {
+                    continue;
+                }
+
+                let d1 = (cand.p1.0 - p_end.0).hypot(cand.p1.1 - p_end.1);
+                let d2 = (cand.p2.0 - p_end.0).hypot(cand.p2.1 - p_end.1);
+                let d3 = (cand.p1.0 - p_start.0).hypot(cand.p1.1 - p_start.1);
+                let d4 = (cand.p2.0 - p_start.0).hypot(cand.p2.1 - p_start.1);
+                let min_d = d1.min(d2).min(d3).min(d4);
+
+                if min_d > 4.0 && curr_len < min_seed_len && cand.len < min_seed_len {
+                    continue;
+                }
+
+                if min_d <= max_gap {
+                    track_pts.push(cand.p1);
+                    track_pts.push(cand.p2);
+                    used[j] = true;
+                    if cand.w > max_w {
+                        max_w = cand.w;
+                    }
+                    changed = true;
+                    break;
+                }
+            }
+        }
+
+        let (pt_start, pt_end, tot_len) = max_diameter_pair(&track_pts);
+        merged.push((pt_start, pt_end, tot_len, max_w, track_pts));
+    }
+
+    merged
+}

@@ -1081,3 +1081,48 @@ pub fn assemble_starnet_tiles_rs<'py>(
     })?;
     Ok(arr.into_pyarray(py))
 }
+
+/// Aproximación gaussiana O(1) por píxel mediante 3 pasadas de filtro de caja sobre SAT.
+#[pyfunction]
+pub fn gaussian_approx_box3_rs<'py>(
+    py: Python<'py>,
+    input: numpy::PyReadonlyArray2<'py, f32>,
+    sigma: f32,
+) -> PyResult<Bound<'py, numpy::PyArray2<f32>>> {
+    let view = input.as_array();
+    let (h, w) = view.dim();
+    if h == 0 || w == 0 {
+        return Err(pyo3::exceptions::PyValueError::new_err("input cannot be empty"));
+    }
+    let in_slice = input
+        .as_slice()
+        .map_err(|_| pyo3::exceptions::PyValueError::new_err("input must be C-contiguous"))?;
+
+    let out_vec = py.allow_threads(|| {
+        if sigma <= 0.5 {
+            return in_slice.to_vec();
+        }
+        let w_ideal = (4.0 * sigma * sigma + 1.0).sqrt();
+        let mut wl = w_ideal.floor() as usize;
+        if wl % 2 == 0 {
+            wl = wl.saturating_sub(1);
+        }
+        let r = ((wl.max(3)) - 1) / 2;
+        let h_pad = h + 2 * r;
+        let w_pad = w + 2 * r;
+        let inv_area = 1.0f32 / (((2 * r + 1) * (2 * r + 1)) as f32);
+
+        let mut buf_a = in_slice.to_vec();
+        let mut buf_b = vec![0.0f32; h * w];
+        let mut sat = vec![0.0f64; (h_pad + 1) * (w_pad + 1)];
+
+        for _ in 0..3 {
+            build_sat_reflected(&buf_a, h, w, r, h_pad, w_pad, &mut sat);
+            query_box_filter(&sat, w_pad, h, w, r, inv_area, &mut buf_b);
+            std::mem::swap(&mut buf_a, &mut buf_b);
+        }
+        buf_a
+    });
+
+    Ok(numpy::ndarray::Array2::from_shape_vec((h, w), out_vec).unwrap().into_pyarray(py))
+}

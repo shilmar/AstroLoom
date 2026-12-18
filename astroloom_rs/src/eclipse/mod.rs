@@ -19,7 +19,10 @@ pub use mgn::{
     finalize_mgn_lum_rs, local_fit_mean_order2_rs,
 };
 pub use nafe::apply_nafe_rs;
-pub use nrgf::{apply_nrgf_continuous_rs, compute_nrgf_profiles_and_detail_rs};
+pub use nrgf::{
+    apply_nrgf_continuous_rs, compute_fnrgf_detail_rs, compute_nrgf_profiles_and_detail_rs,
+    compute_rim_and_bead_medians_rs,
+};
 pub use wow::{apply_wow_edge_aware_rs, b3_normalized_rs};
 
 // ============================================================================

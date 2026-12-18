@@ -73,10 +73,13 @@ fn astroloom_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(meteors::compute_meteor_capsule_mask_rs, m)?)?;
     m.add_function(wrap_pyfunction!(meteors::estimate_channel_percentile_rs, m)?)?;
     m.add_function(wrap_pyfunction!(meteors::blend_meteor_capsule_lighten_rs, m)?)?;
+    m.add_function(wrap_pyfunction!(meteors::merge_collinear_segments_rs, m)?)?;
 
     // 7. Filtros Coronales de Eclipses HDR - Prioridad 5 (core/eclipse.py)
     m.add_function(wrap_pyfunction!(eclipse::compute_nrgf_profiles_and_detail_rs, m)?)?;
     m.add_function(wrap_pyfunction!(eclipse::apply_nrgf_continuous_rs, m)?)?;
+    m.add_function(wrap_pyfunction!(eclipse::compute_fnrgf_detail_rs, m)?)?;
+    m.add_function(wrap_pyfunction!(eclipse::compute_rim_and_bead_medians_rs, m)?)?;
     m.add_function(wrap_pyfunction!(eclipse::create_lunar_mask_rs, m)?)?;
     m.add_function(wrap_pyfunction!(eclipse::local_fit_mean_order2_rs, m)?)?;
     m.add_function(wrap_pyfunction!(eclipse::compute_mgn_diff_sq_rs, m)?)?;
@@ -172,6 +175,7 @@ fn astroloom_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(ai_preprocessing::extract_starnet_tile_batch_rs, m)?)?;
     m.add_function(wrap_pyfunction!(ai_preprocessing::write_starnet_tile_batch_inplace_rs, m)?)?;
     m.add_function(wrap_pyfunction!(ai_preprocessing::assemble_starnet_tiles_rs, m)?)?;
+    m.add_function(wrap_pyfunction!(ai_preprocessing::gaussian_approx_box3_rs, m)?)?;
 
     // 16. Serialización Paralela de Proyectos .devloom - Prioridad 14 (core/project_io.py)
     m.add_function(wrap_pyfunction!(project_codec::write_devloom_project_rs, m)?)?;
