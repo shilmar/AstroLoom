@@ -503,6 +503,26 @@ class StackerFilesCullingMixin:
     def _sync_row_inclusion_checkbox(self, filepath: str, is_included: bool):
         self.table_widget_lights.set_excluded_files(self.excluded_lights)
 
+    def _is_lens_preview_active(self) -> bool:
+        lens_w = getattr(self, "lens_widget", None)
+        btn = getattr(lens_w, "btn_preview", None) if lens_w is not None else None
+        return bool(btn is not None and btn.isChecked())
+
+    def _display_ref_image(self, raw_ref: np.ndarray) -> None:
+        display_img = raw_ref
+        if self._is_lens_preview_active():
+            cfg = self.lens_widget.build_lens_config() if hasattr(self, "lens_widget") else None
+            if cfg:
+                from core.lens_profiles import apply_lens_correction_to_frame
+                preview = apply_lens_correction_to_frame(raw_ref, cfg)
+                if (preview < 0.0).any():
+                    preview = np.where(preview < 0.0, 0.0, preview)
+                display_img = preview
+        self.canvas.load_image(display_img)
+        if hasattr(self, 'canvas_footer') and display_img is not None:
+            h_img, w_img = display_img.shape[:2]
+            self.canvas_footer.set_image_info(w_img, h_img, "32-bit Float", "RGB")
+
     def load_frame_to_canvas(self, path: str):
         self.current_ref_path = path
         self.log_message(f"Cargando toma de referencia: {os.path.basename(path)}...")
@@ -511,10 +531,10 @@ class StackerFilesCullingMixin:
         try:
             img = load_image_as_float32(path)
             self._ref_canvas_raw = img
-            self.canvas.load_image(img)
-            if hasattr(self, 'canvas_footer') and img is not None:
-                h_img, w_img = img.shape[:2]
-                self.canvas_footer.set_image_info(w_img, h_img, "32-bit Float", "RGB")
+            if img is not None:
+                self._display_ref_image(img)
+            else:
+                self.canvas.load_image(img)
             self.log_message(f"Vista previa activa: {os.path.basename(path)}")
         except Exception as e:
             self.log_message(f"[ERROR] Al cargar {os.path.basename(path)}: {e}")
@@ -526,19 +546,9 @@ class StackerFilesCullingMixin:
         raw_ref = getattr(self, "_ref_canvas_raw", None)
         if raw_ref is None:
             return
-        if not enabled:
-            self.canvas.load_image(raw_ref)
-            return
-        cfg = self.lens_widget.build_lens_config() if hasattr(self, "lens_widget") else None
-        if not cfg:
-            return
-        from core.lens_profiles import apply_lens_correction_to_frame
         self.setCursor(Qt.WaitCursor)
         try:
-            preview = apply_lens_correction_to_frame(raw_ref, cfg)
-            if (preview < 0.0).any():
-                preview = np.where(preview < 0.0, 0.0, preview)
-            self.canvas.load_image(preview)
+            self._display_ref_image(raw_ref)
         finally:
             self.unsetCursor()
 

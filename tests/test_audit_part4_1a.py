@@ -35,8 +35,15 @@ def test_realce_multiescala_ondiculas_wgpu_parity_and_fallback():
     np.testing.assert_allclose(out, cpu_ref, rtol=1e-3, atol=1e-3)
 
     # Si WGPU falla en tiempo de ejecución, debe hacer fallback limpio a CPU
-    with patch.object(astroloom_rs, "atrous_wavelets_enhance_wgpu_rs", side_effect=RuntimeError("mock wgpu fail")):
-        out_fb = realce_multiescala_ondiculas(img, fuerza_estructura=0.4, reduccion_fondo=0.2, sky_mask=mask)
+    from core import gpu_backend as gpu_be
+
+    was_avail = gpu_be.is_wgpu_available()
+    try:
+        with patch.object(astroloom_rs, "atrous_wavelets_enhance_wgpu_rs", side_effect=RuntimeError("mock wgpu fail")):
+            out_fb = realce_multiescala_ondiculas(img, fuerza_estructura=0.4, reduccion_fondo=0.2, sky_mask=mask)
+    finally:
+        if was_avail:
+            gpu_be._init_gpu_backends(force=True)
     np.testing.assert_allclose(out_fb, cpu_ref, rtol=1e-5, atol=1e-5)
 
 

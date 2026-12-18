@@ -21,7 +21,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 import numpy as np
 from PIL import Image, ImageFile, ImageFilter, ImageOps
-from PySide6.QtCore import QObject, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QMetaMethod, QObject, Qt, QThread, QTimer, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -858,27 +858,29 @@ class WebExportDialog(QDialog):
     def _cancel_worker(self, worker: Optional[WebExportWorker]) -> None:
         if not worker:
             return
-        worker.cancel()
         try:
-            worker.finished_render.disconnect()
-        except Exception:
-            pass
-        try:
-            worker.failed_render.disconnect()
-        except Exception:
-            pass
-        if worker.isRunning():
-            # Desvincular del diálogo para que cerrar/destruir el modal nunca aborte un QThread activo
-            worker.setParent(None)
-            _DETACHED_WEB_WORKERS.add(worker)
+            worker.cancel()
+            for sig in (worker.finished_render, worker.failed_render):
+                if worker.isSignalConnected(QMetaMethod.fromSignal(sig)):
+                    sig.disconnect()
+            if worker.isRunning():
+                # Desvincular del diálogo para que cerrar/destruir el modal nunca aborte un QThread activo
+                worker.setParent(None)
+                if worker not in _DETACHED_WEB_WORKERS:
+                    _DETACHED_WEB_WORKERS.add(worker)
 
-            def _cleanup(w: WebExportWorker = worker) -> None:
-                _DETACHED_WEB_WORKERS.discard(w)
-                w.deleteLater()
+                    def _cleanup(w: WebExportWorker = worker) -> None:
+                        _DETACHED_WEB_WORKERS.discard(w)
+                        try:
+                            w.deleteLater()
+                        except RuntimeError:
+                            pass
 
-            worker.finished.connect(_cleanup)
-            if not worker.isRunning():
-                _cleanup()
+                    worker.finished.connect(_cleanup)
+                    if not worker.isRunning():
+                        _cleanup()
+        except RuntimeError:
+            pass
 
     def _cancel_compare_worker(self) -> None:
         self._cancel_worker(self._compare_worker)
@@ -886,7 +888,6 @@ class WebExportDialog(QDialog):
 
     def _shutdown_workers(self) -> None:
         self._cancel_worker(self._worker)
-        self._worker = None
         self._cancel_compare_worker()
 
     def reject(self) -> None:

@@ -468,3 +468,64 @@ def test_lensfun_download_db_extracts_xmls(tmp_path: Path, monkeypatch):
     assert has_lensfun_db(dest) is True
     assert (dest / "slr-nikon.xml").exists()
     assert not (dest / "README.md").exists()
+
+
+def test_stacker_load_frame_reapplies_lens_preview_when_active(monkeypatch, tmp_path: Path):
+    from types import SimpleNamespace
+    from gui.stacker.files_culling import StackerFilesCullingMixin
+    import core.lens_profiles as lp
+
+    raw_a = np.full((12, 16, 3), 0.25, dtype=np.float32)
+    raw_b = np.full((12, 16, 3), 0.50, dtype=np.float32)
+    cropped_b = np.full((8, 10, 3), 0.75, dtype=np.float32)
+
+    loaded_to_canvas = []
+    footer_infos = []
+
+    class _DummyHost(StackerFilesCullingMixin):
+        def __init__(self):
+            self.current_ref_path = None
+            self._ref_canvas_raw = None
+            self.canvas = SimpleNamespace(load_image=lambda img: loaded_to_canvas.append(img))
+            self.canvas_footer = SimpleNamespace(
+                set_image_info=lambda w, h, d, c: footer_infos.append((w, h))
+            )
+            self.lens_widget = SimpleNamespace(
+                btn_preview=SimpleNamespace(isChecked=lambda: self._preview_on),
+                build_lens_config=lambda: {"lens_name": "Samyang 14mm"},
+            )
+            self._preview_on = False
+
+        def log_message(self, _msg):
+            pass
+
+        def setCursor(self, _cur):
+            pass
+
+        def unsetCursor(self):
+            pass
+
+    monkeypatch.setattr(
+        "gui.stacker.files_culling.load_image_as_float32",
+        lambda p: raw_a if str(p).endswith("a.nef") else raw_b,
+    )
+    monkeypatch.setattr(
+        lp,
+        "apply_lens_correction_to_frame",
+        lambda img, cfg: cropped_b if img is raw_b else img,
+    )
+
+    host = _DummyHost()
+    host.load_frame_to_canvas(str(tmp_path / "a.nef"))
+    assert loaded_to_canvas[-1] is raw_a
+    assert footer_infos[-1] == (16, 12)
+
+    host._preview_on = True
+    host.load_frame_to_canvas(str(tmp_path / "b.nef"))
+    assert loaded_to_canvas[-1] is cropped_b
+    assert footer_infos[-1] == (10, 8)
+
+    host._preview_on = False
+    host._on_lens_preview_toggled(False)
+    assert loaded_to_canvas[-1] is raw_b
+    assert footer_infos[-1] == (16, 12)
