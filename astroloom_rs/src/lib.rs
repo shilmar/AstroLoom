@@ -33,6 +33,8 @@ fn astroloom_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(stacking::kappa_sigma_kernel, m)?)?;
     m.add_function(wrap_pyfunction!(stacking::percentile_kernel, m)?)?;
     m.add_function(wrap_pyfunction!(stacking::median_kernel, m)?)?;
+    m.add_function(wrap_pyfunction!(stacking::subframe_bg_offset_inplace_rs, m)?)?;
+    m.add_function(wrap_pyfunction!(stacking::apply_affine_clamp_inplace_rs, m)?)?;
 
     // 2. Motor RBF y Neutralización de Fondo (core/background_extraction.py)
     m.add_function(wrap_pyfunction!(background::fit_and_eval_rbf_proxy, m)?)?;
@@ -176,6 +178,9 @@ fn astroloom_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(ai_preprocessing::write_starnet_tile_batch_inplace_rs, m)?)?;
     m.add_function(wrap_pyfunction!(ai_preprocessing::assemble_starnet_tiles_rs, m)?)?;
     m.add_function(wrap_pyfunction!(ai_preprocessing::gaussian_approx_box3_rs, m)?)?;
+    m.add_function(wrap_pyfunction!(ai_preprocessing::nafnet_pre_mtf_rs, m)?)?;
+    m.add_function(wrap_pyfunction!(ai_preprocessing::nafnet_fuse_ycrcb_inplace_rs, m)?)?;
+    m.add_function(wrap_pyfunction!(ai_preprocessing::nafnet_postprocess_inplace_rs, m)?)?;
 
     // 16. Serialización Paralela de Proyectos .devloom - Prioridad 14 (core/project_io.py)
     m.add_function(wrap_pyfunction!(project_codec::write_devloom_project_rs, m)?)?;

@@ -619,18 +619,27 @@ def preprocess_subframe_lp(
             pedestal = np.percentile(sub_sample, 5, axis=(0, 1))
         del sub_sample
 
-        # 3. Sustracción in-place uniforme en la copia de cielo (el suelo se preserva aparte y se excluye del warp,
-        # por lo que atenuar delta con un blur de máscara dejaría huecos luminosos sin restar entre ramas)
-        for ch in range(c):
-            bg_ch = cv2.resize(bg_low[..., ch], (w, h), interpolation=cv2.INTER_LINEAR)
-            ped_val = float(pedestal[ch])
+        # 3. Sustracción in-place en una sola pasada RGB contigua en Rust (cero planos 2D full-res)
+        if c == 3 and frame_rgb.dtype == np.float32 and frame_rgb.flags["C_CONTIGUOUS"]:
+            astroloom_rs.subframe_bg_offset_inplace_rs(
+                frame_rgb,
+                np.ascontiguousarray(bg_low, dtype=np.float32),
+                [float(pedestal[0]), float(pedestal[1]), float(pedestal[2])],
+                float(-strength),
+                0.0,
+                1.0,
+            )
+        else:
+            for ch in range(c):
+                bg_ch = cv2.resize(bg_low[..., ch], (w, h), interpolation=cv2.INTER_LINEAR)
+                ped_val = float(pedestal[ch])
 
-            delta = (bg_ch - ped_val) * strength
-            del bg_ch
+                delta = (bg_ch - ped_val) * strength
+                del bg_ch
 
-            frame_rgb[..., ch] -= delta
-            del delta
-            np.clip(frame_rgb[..., ch], 0.0, 1.0, out=frame_rgb[..., ch])
+                frame_rgb[..., ch] -= delta
+                del delta
+                np.clip(frame_rgb[..., ch], 0.0, 1.0, out=frame_rgb[..., ch])
 
         del bg_low
         return frame_rgb
@@ -647,11 +656,19 @@ def preprocess_subframe_lp(
         target_median = ref_stats.get('median', curr_median)
         diff = (target_median - curr_median) * strength
 
-        for ch in range(c):
-            d_val = float(diff[ch])
-            if abs(d_val) > 1e-6:
-                frame_rgb[..., ch] += d_val
-                np.clip(frame_rgb[..., ch], 0.0, 1.0, out=frame_rgb[..., ch])
+        if c == 3 and frame_rgb.dtype == np.float32 and frame_rgb.flags["C_CONTIGUOUS"]:
+            if any(abs(float(diff[ch])) > 1e-6 for ch in range(3)):
+                astroloom_rs.apply_affine_clamp_inplace_rs(
+                    frame_rgb,
+                    [1.0, 1.0, 1.0],
+                    [float(diff[0]), float(diff[1]), float(diff[2])],
+                )
+        else:
+            for ch in range(c):
+                d_val = float(diff[ch])
+                if abs(d_val) > 1e-6:
+                    frame_rgb[..., ch] += d_val
+                    np.clip(frame_rgb[..., ch], 0.0, 1.0, out=frame_rgb[..., ch])
 
         return frame_rgb
 
@@ -701,14 +718,22 @@ def apply_linear_fit_normalization(
     offset = (ref_med - scale * curr_med).astype(np.float32)
 
     out = frame if in_place else frame.copy()
-    for ch in range(frame.shape[-1]):
-        a = float(scale[ch])
-        b = float(offset[ch])
-        if abs(a - 1.0) > 1e-4 or abs(b) > 1e-5:
-            ch_view = out[..., ch]
-            np.multiply(ch_view, a, out=ch_view)
-            np.add(ch_view, b, out=ch_view)
-            np.clip(ch_view, 0.0, 1.0, out=ch_view)
+    if out.ndim == 3 and out.shape[2] == 3 and out.dtype == np.float32 and out.flags["C_CONTIGUOUS"]:
+        if any(abs(float(scale[ch]) - 1.0) > 1e-4 or abs(float(offset[ch])) > 1e-5 for ch in range(3)):
+            astroloom_rs.apply_affine_clamp_inplace_rs(
+                out,
+                [float(scale[0]), float(scale[1]), float(scale[2])],
+                [float(offset[0]), float(offset[1]), float(offset[2])],
+            )
+    else:
+        for ch in range(frame.shape[-1]):
+            a = float(scale[ch])
+            b = float(offset[ch])
+            if abs(a - 1.0) > 1e-4 or abs(b) > 1e-5:
+                ch_view = out[..., ch]
+                np.multiply(ch_view, a, out=ch_view)
+                np.add(ch_view, b, out=ch_view)
+                np.clip(ch_view, 0.0, 1.0, out=ch_view)
 
     return out, {"scale": scale, "offset": offset}
 
@@ -1254,6 +1279,17 @@ def apply_sky_gradient_offset(
     restaura el gradiente natural de la toma de referencia tras el apilado.
     """
     h, w, c = frame_rgb.shape
+    if c == 3 and frame_rgb.dtype == np.float32 and frame_rgb.flags["C_CONTIGUOUS"]:
+        astroloom_rs.subframe_bg_offset_inplace_rs(
+            frame_rgb,
+            np.ascontiguousarray(bg_low, dtype=np.float32),
+            [float(anchor[0]), float(anchor[1]), float(anchor[2])],
+            float(sign),
+            float(min_val) if min_val is not None else None,
+            None,
+        )
+        return frame_rgb
+
     for ch in range(c):
         bg_ch = cv2.resize(bg_low[..., ch], (w, h), interpolation=cv2.INTER_LINEAR)
         bg_ch -= float(anchor[ch])

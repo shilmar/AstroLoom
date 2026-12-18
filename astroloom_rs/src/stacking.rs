@@ -1,5 +1,5 @@
 use numpy::ndarray::{Array1, ArrayView2};
-use numpy::{IntoPyArray, PyArray1, PyReadonlyArray1, PyReadonlyArray2};
+use numpy::{IntoPyArray, PyArray1, PyArrayMethods, PyReadonlyArray1, PyReadonlyArray2};
 use pyo3::prelude::*;
 use rayon::prelude::*;
 
@@ -231,6 +231,127 @@ pub fn median_kernel<'py>(
     });
 
     Array1::from_vec(out_vec).into_pyarray(py)
+}
+
+/// Aplica in-place `frame += scale * (upsample_bilinear(bg_low) - anchor)` y opcionalmente acota [min_val, max_val].
+/// Reemplaza múltiples pasadas strided + resizes full-res en preprocess_subframe_lp y apply_sky_gradient_offset.
+#[pyfunction]
+#[pyo3(signature = (frame_rgb, bg_low, anchor, scale, min_val=None, max_val=None))]
+pub fn subframe_bg_offset_inplace_rs<'py>(
+    py: Python<'py>,
+    frame_rgb: Bound<'py, numpy::PyArray3<f32>>,
+    bg_low: numpy::PyReadonlyArray3<'py, f32>,
+    anchor: [f32; 3],
+    scale: f32,
+    min_val: Option<f32>,
+    max_val: Option<f32>,
+) -> PyResult<()> {
+    let mut rw_frame = frame_rgb.readwrite();
+    let (h, w, c) = rw_frame.as_array().dim();
+    let (sh, sw, sc) = bg_low.as_array().dim();
+    if h == 0 || w == 0 || c != 3 || sh == 0 || sw == 0 || sc != 3 {
+        return Err(pyo3::exceptions::PyValueError::new_err(
+            "frame_rgb and bg_low must be non-empty (H, W, 3)",
+        ));
+    }
+    let frame_slice = rw_frame
+        .as_slice_mut()
+        .map_err(|_| pyo3::exceptions::PyValueError::new_err("frame_rgb must be C-contiguous"))?;
+    let bg_slice = bg_low
+        .as_slice()
+        .map_err(|_| pyo3::exceptions::PyValueError::new_err("bg_low must be C-contiguous"))?;
+
+    py.allow_threads(|| {
+        let sy_scale = (sh as f32) / (h as f32);
+        let sx_scale = (sw as f32) / (w as f32);
+        let max_y = (sh - 1) as f32;
+        let max_x = (sw - 1) as f32;
+
+        frame_slice
+            .par_chunks_mut(w * 3)
+            .enumerate()
+            .for_each(|(y, row)| {
+                let fy = (((y as f32) + 0.5) * sy_scale - 0.5).clamp(0.0, max_y);
+                let y0 = fy.floor() as usize;
+                let y1 = (y0 + 1).min(sh - 1);
+                let wy = fy - (y0 as f32);
+                let wy0 = 1.0 - wy;
+                let row0 = y0 * sw * 3;
+                let row1 = y1 * sw * 3;
+
+                for x in 0..w {
+                    let fx = (((x as f32) + 0.5) * sx_scale - 0.5).clamp(0.0, max_x);
+                    let x0 = fx.floor() as usize;
+                    let x1 = (x0 + 1).min(sw - 1);
+                    let wx = fx - (x0 as f32);
+                    let wx0 = 1.0 - wx;
+
+                    let w00 = wy0 * wx0;
+                    let w01 = wy0 * wx;
+                    let w10 = wy * wx0;
+                    let w11 = wy * wx;
+
+                    let i00 = row0 + x0 * 3;
+                    let i01 = row0 + x1 * 3;
+                    let i10 = row1 + x0 * 3;
+                    let i11 = row1 + x1 * 3;
+                    let px = x * 3;
+
+                    for ch in 0..3 {
+                        let bg = bg_slice[i00 + ch] * w00
+                            + bg_slice[i01 + ch] * w01
+                            + bg_slice[i10 + ch] * w10
+                            + bg_slice[i11 + ch] * w11;
+                        let mut v = row[px + ch] + scale * (bg - anchor[ch]);
+                        if let Some(lo) = min_val {
+                            if v < lo {
+                                v = lo;
+                            }
+                        }
+                        if let Some(hi) = max_val {
+                            if v > hi {
+                                v = hi;
+                            }
+                        }
+                        row[px + ch] = v;
+                    }
+                }
+            });
+    });
+
+    Ok(())
+}
+
+/// Aplica in-place `px[c] = (px[c] * scale[c] + offset[c]).clamp(0.0, 1.0)` en una sola pasada RGB contigua.
+#[pyfunction]
+pub fn apply_affine_clamp_inplace_rs<'py>(
+    py: Python<'py>,
+    frame_rgb: Bound<'py, numpy::PyArray3<f32>>,
+    scale: [f32; 3],
+    offset: [f32; 3],
+) -> PyResult<()> {
+    let mut rw_frame = frame_rgb.readwrite();
+    let (h, w, c) = rw_frame.as_array().dim();
+    if h == 0 || w == 0 || c != 3 {
+        return Err(pyo3::exceptions::PyValueError::new_err(
+            "frame_rgb must be non-empty (H, W, 3)",
+        ));
+    }
+    let frame_slice = rw_frame
+        .as_slice_mut()
+        .map_err(|_| pyo3::exceptions::PyValueError::new_err("frame_rgb must be C-contiguous"))?;
+
+    py.allow_threads(|| {
+        frame_slice.par_chunks_mut(w * 3).for_each(|row| {
+            for px in row.chunks_exact_mut(3) {
+                px[0] = (px[0] * scale[0] + offset[0]).clamp(0.0, 1.0);
+                px[1] = (px[1] * scale[1] + offset[1]).clamp(0.0, 1.0);
+                px[2] = (px[2] * scale[2] + offset[2]).clamp(0.0, 1.0);
+            }
+        });
+    });
+
+    Ok(())
 }
 
 

@@ -1126,3 +1126,286 @@ pub fn gaussian_approx_box3_rs<'py>(
 
     Ok(numpy::ndarray::Array2::from_shape_vec((h, w), out_vec).unwrap().into_pyarray(py))
 }
+
+#[inline(always)]
+fn rgb_to_ycrcb_cv(r: f32, g: f32, b: f32) -> (f32, f32, f32) {
+    let y = 0.299 * r + 0.587 * g + 0.114 * b;
+    let cr = (r - y) * 0.713 + 0.5;
+    let cb = (b - y) * 0.564 + 0.5;
+    (y, cr, cb)
+}
+
+#[inline(always)]
+fn ycrcb_to_rgb_cv(y: f32, cr: f32, cb: f32) -> (f32, f32, f32) {
+    let cr_d = cr - 0.5;
+    let cb_d = cb - 0.5;
+    let r = y + 1.403 * cr_d;
+    let g = y - 0.714 * cr_d - 0.344 * cb_d;
+    let b = y + 1.773 * cb_d;
+    (r, g, b)
+}
+
+#[inline(always)]
+fn mtf_forward_scalar(x: f32, m: f32) -> f32 {
+    if (m - 0.5).abs() < 1e-4 {
+        return x;
+    }
+    let mut denom = (2.0 * m - 1.0) * x - m;
+    if denom.abs() < 1e-7 {
+        denom = if denom < 0.0 { -1e-7 } else { 1e-7 };
+    }
+    (((m - 1.0) * x) / denom).clamp(0.0, 1.0)
+}
+
+#[inline(always)]
+fn mtf_inverse_scalar(y: f32, m: f32) -> f32 {
+    if (m - 0.5).abs() < 1e-4 {
+        return y;
+    }
+    let mut denom = (2.0 * m - 1.0) * y - (m - 1.0);
+    if denom.abs() < 1e-7 {
+        denom = if denom < 0.0 { -1e-7 } else { 1e-7 };
+    }
+    ((m * y) / denom).clamp(0.0, 1.0)
+}
+
+/// Pre-normalización + MTF directo en una única pasada paralela (sin buffers temporales intermedios).
+#[pyfunction]
+pub fn nafnet_pre_mtf_rs<'py>(
+    py: Python<'py>,
+    base: PyReadonlyArray3<'py, f32>,
+    s_bp: f32,
+    m_param: f32,
+) -> PyResult<Bound<'py, PyArray3<f32>>> {
+    let view = base.as_array();
+    let (h, w, c) = view.dim();
+    if h == 0 || w == 0 || c != 3 {
+        return Err(pyo3::exceptions::PyValueError::new_err("base must be non-empty (H, W, 3)"));
+    }
+    let src = base
+        .as_slice()
+        .map_err(|_| pyo3::exceptions::PyValueError::new_err("base must be C-contiguous"))?;
+
+    let out_vec = py.allow_threads(|| {
+        let denom = (1.0 - s_bp).max(1e-6);
+        let inv_denom = 1.0 / denom;
+        let mut out = vec![0.0f32; h * w * 3];
+        out.par_chunks_mut(w * 3)
+            .enumerate()
+            .for_each(|(y, dst_row)| {
+                let src_row = &src[y * w * 3..(y + 1) * w * 3];
+                for i in 0..(w * 3) {
+                    let x = ((src_row[i] - s_bp) * inv_denom).clamp(0.0, 1.0);
+                    dst_row[i] = mtf_forward_scalar(x, m_param);
+                }
+            });
+        out
+    });
+
+    let arr = Array3::from_shape_vec((h, w, 3), out_vec).map_err(|e| {
+        pyo3::exceptions::PyRuntimeError::new_err(format!("Error creando Array3: {:?}", e))
+    })?;
+    Ok(arr.into_pyarray(py))
+}
+
+/// Fusión multiescala YCrCb in-place (Y de 1.0x + Cr/Cb bilineales de 0.5x), cero buffers full-res extra.
+#[pyfunction]
+pub fn nafnet_fuse_ycrcb_inplace_rs<'py>(
+    py: Python<'py>,
+    out_1x: Bound<'py, PyArray3<f32>>,
+    out_05x_small: PyReadonlyArray3<'py, f32>,
+    chroma_strength: f32,
+) -> PyResult<()> {
+    let mut rw_1x = out_1x.readwrite();
+    let (h, w, c) = rw_1x.as_array().dim();
+    let (hs, ws, cs) = out_05x_small.as_array().dim();
+    if h == 0 || w == 0 || c != 3 || hs == 0 || ws == 0 || cs != 3 {
+        return Err(pyo3::exceptions::PyValueError::new_err("inputs must be non-empty (H, W, 3)"));
+    }
+    let slice_1x = rw_1x
+        .as_slice_mut()
+        .map_err(|_| pyo3::exceptions::PyValueError::new_err("out_1x must be C-contiguous"))?;
+    let slice_05x = out_05x_small
+        .as_slice()
+        .map_err(|_| pyo3::exceptions::PyValueError::new_err("out_05x_small must be C-contiguous"))?;
+
+    let blend_c = chroma_strength.clamp(0.0, 1.0);
+    let inv_blend_c = 1.0 - blend_c;
+
+    py.allow_threads(|| {
+        let sy_scale = (hs as f32) / (h as f32);
+        let sx_scale = (ws as f32) / (w as f32);
+        let max_y = (hs - 1) as f32;
+        let max_x = (ws - 1) as f32;
+
+        slice_1x
+            .par_chunks_mut(w * 3)
+            .enumerate()
+            .for_each(|(y, row)| {
+                let fy = (((y as f32) + 0.5) * sy_scale - 0.5).clamp(0.0, max_y);
+                let y0 = fy.floor() as usize;
+                let y1 = (y0 + 1).min(hs - 1);
+                let wy = fy - (y0 as f32);
+                let wy0 = 1.0 - wy;
+                let row0 = y0 * ws * 3;
+                let row1 = y1 * ws * 3;
+
+                for x in 0..w {
+                    let fx = (((x as f32) + 0.5) * sx_scale - 0.5).clamp(0.0, max_x);
+                    let x0 = fx.floor() as usize;
+                    let x1 = (x0 + 1).min(ws - 1);
+                    let wx = fx - (x0 as f32);
+                    let wx0 = 1.0 - wx;
+
+                    let w00 = wy0 * wx0;
+                    let w01 = wy0 * wx;
+                    let w10 = wy * wx0;
+                    let w11 = wy * wx;
+
+                    let i00 = row0 + x0 * 3;
+                    let i01 = row0 + x1 * 3;
+                    let i10 = row1 + x0 * 3;
+                    let i11 = row1 + x1 * 3;
+
+                    let r05 = slice_05x[i00] * w00 + slice_05x[i01] * w01 + slice_05x[i10] * w10 + slice_05x[i11] * w11;
+                    let g05 = slice_05x[i00 + 1] * w00 + slice_05x[i01 + 1] * w01 + slice_05x[i10 + 1] * w10 + slice_05x[i11 + 1] * w11;
+                    let b05 = slice_05x[i00 + 2] * w00 + slice_05x[i01 + 2] * w01 + slice_05x[i10 + 2] * w10 + slice_05x[i11 + 2] * w11;
+
+                    let px = x * 3;
+                    let (y1x, cr1x, cb1x) = rgb_to_ycrcb_cv(row[px], row[px + 1], row[px + 2]);
+                    let (_, cr05, cb05) = rgb_to_ycrcb_cv(r05, g05, b05);
+
+                    let cr = cr1x * inv_blend_c + cr05 * blend_c;
+                    let cb = cb1x * inv_blend_c + cb05 * blend_c;
+                    let (ro, go, bo) = ycrcb_to_rgb_cv(y1x, cr, cb);
+                    row[px] = ro;
+                    row[px + 1] = go;
+                    row[px + 2] = bo;
+                }
+            });
+    });
+
+    Ok(())
+}
+
+/// Post-procesado fusionado in-place para NAFNet: mezcla residual + sky_mask + detail_recovery + inv-MTF + restauración de suelo.
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+#[pyo3(signature = (clean_stretched, base_stretched, base=None, sky_mask=None, strength=1.0, gf=0.45, is_mtf_applied=false, s_bp=0.0, m_param=0.5, d_hf_protected=None))]
+pub fn nafnet_postprocess_inplace_rs<'py>(
+    py: Python<'py>,
+    clean_stretched: Bound<'py, PyArray3<f32>>,
+    base_stretched: PyReadonlyArray3<'py, f32>,
+    base: Option<PyReadonlyArray3<'py, f32>>,
+    sky_mask: Option<numpy::PyReadonlyArray2<'py, f32>>,
+    strength: f32,
+    gf: f32,
+    is_mtf_applied: bool,
+    s_bp: f32,
+    m_param: f32,
+    d_hf_protected: Option<numpy::PyReadonlyArray2<'py, f32>>,
+) -> PyResult<()> {
+    let mut rw_clean = clean_stretched.readwrite();
+    let (h, w, c) = rw_clean.as_array().dim();
+    if h == 0 || w == 0 || c != 3 || base_stretched.as_array().dim() != (h, w, 3) {
+        return Err(pyo3::exceptions::PyValueError::new_err("clean_stretched and base_stretched must match (H, W, 3)"));
+    }
+    let clean_slice = rw_clean
+        .as_slice_mut()
+        .map_err(|_| pyo3::exceptions::PyValueError::new_err("clean_stretched must be C-contiguous"))?;
+    let base_s_slice = base_stretched
+        .as_slice()
+        .map_err(|_| pyo3::exceptions::PyValueError::new_err("base_stretched must be C-contiguous"))?;
+
+    let base_slice = match base {
+        Some(ref b) => {
+            if b.as_array().dim() != (h, w, 3) {
+                return Err(pyo3::exceptions::PyValueError::new_err("base shape mismatch"));
+            }
+            Some(b.as_slice().map_err(|_| pyo3::exceptions::PyValueError::new_err("base must be C-contiguous"))?)
+        }
+        None => None,
+    };
+    let mask_slice = match sky_mask {
+        Some(ref m) => {
+            if m.as_array().dim() != (h, w) {
+                return Err(pyo3::exceptions::PyValueError::new_err("sky_mask shape mismatch"));
+            }
+            Some(m.as_slice().map_err(|_| pyo3::exceptions::PyValueError::new_err("sky_mask must be C-contiguous"))?)
+        }
+        None => None,
+    };
+    let hf_slice = match d_hf_protected {
+        Some(ref hf) => {
+            if hf.as_array().dim() != (h, w) {
+                return Err(pyo3::exceptions::PyValueError::new_err("d_hf_protected shape mismatch"));
+            }
+            Some(hf.as_slice().map_err(|_| pyo3::exceptions::PyValueError::new_err("d_hf_protected must be C-contiguous"))?)
+        }
+        None => None,
+    };
+
+    let restore_ground = mask_slice.is_some() && gf <= 1e-4 && base_slice.is_some();
+    let one_minus_bp = 1.0 - s_bp;
+
+    py.allow_threads(|| {
+        clean_slice
+            .par_chunks_mut(w * 3)
+            .enumerate()
+            .for_each(|(y, row)| {
+                let row_px = y * w;
+                let row_rgb = row_px * 3;
+                for x in 0..w {
+                    let px_idx = row_px + x;
+                    let rgb_idx = x * 3;
+
+                    if restore_ground {
+                        let sm = mask_slice.unwrap()[px_idx];
+                        if sm <= 1e-4 {
+                            let b_sl = base_slice.unwrap();
+                            row[rgb_idx] = b_sl[row_rgb + rgb_idx];
+                            row[rgb_idx + 1] = b_sl[row_rgb + rgb_idx + 1];
+                            row[rgb_idx + 2] = b_sl[row_rgb + rgb_idx + 2];
+                            continue;
+                        }
+                    }
+
+                    let eff = match mask_slice {
+                        Some(ms) => strength * (gf + (1.0 - gf) * ms[px_idx]),
+                        None => strength,
+                    };
+
+                    let br = base_s_slice[row_rgb + rgb_idx];
+                    let bg = base_s_slice[row_rgb + rgb_idx + 1];
+                    let bb = base_s_slice[row_rgb + rgb_idx + 2];
+
+                    let mut r = (br - eff * (br - row[rgb_idx])).clamp(0.0, 1.0);
+                    let mut g = (bg - eff * (bg - row[rgb_idx + 1])).clamp(0.0, 1.0);
+                    let mut b = (bb - eff * (bb - row[rgb_idx + 2])).clamp(0.0, 1.0);
+
+                    if let Some(hfs) = hf_slice {
+                        let d_hf = hfs[px_idx];
+                        if d_hf != 0.0 {
+                            let (yv, cr, cb) = rgb_to_ycrcb_cv(r, g, b);
+                            let (r2, g2, b2) = ycrcb_to_rgb_cv((yv + d_hf).clamp(0.0, 1.0), cr, cb);
+                            r = r2;
+                            g = g2;
+                            b = b2;
+                        }
+                    }
+
+                    if is_mtf_applied {
+                        r = (mtf_inverse_scalar(r, m_param) * one_minus_bp + s_bp).clamp(0.0, 1.0);
+                        g = (mtf_inverse_scalar(g, m_param) * one_minus_bp + s_bp).clamp(0.0, 1.0);
+                        b = (mtf_inverse_scalar(b, m_param) * one_minus_bp + s_bp).clamp(0.0, 1.0);
+                    }
+
+                    row[rgb_idx] = r;
+                    row[rgb_idx + 1] = g;
+                    row[rgb_idx + 2] = b;
+                }
+            });
+    });
+
+    Ok(())
+}

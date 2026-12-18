@@ -492,17 +492,18 @@ def run_nafnet_tiled_inference(
             s_bp = max(0.0, float(med - 2.8 * sigma_hat))
             s_bp = min(s_bp, max(0.0, med - 1e-4))
             denom = max(1e-6, 1.0 - s_bp)
-            base_norm = np.clip((base - s_bp) / denom, 0.0, 1.0).astype(np.float32)
             med_norm = float(np.clip((med - s_bp) / denom, 1e-4, 0.9999))
             t_target = 0.22
             denom_m = med_norm * (2.0 * t_target - 1.0) - t_target
             if abs(denom_m) > 1e-7:
                 m_cand = (med_norm * (t_target - 1.0)) / denom_m
                 m_param = float(np.clip(m_cand, 0.001, 0.999))
-                base_stretched = _apply_mtf(base_norm, m_param)
                 is_mtf_applied = True
             else:
-                base_stretched = base_norm
+                m_param = 0.5
+            base_stretched = astroloom_rs.nafnet_pre_mtf_rs(
+                np.ascontiguousarray(base, dtype=np.float32), float(s_bp), float(m_param)
+            )
         else:
             base_stretched = base
     else:
@@ -560,34 +561,24 @@ def run_nafnet_tiled_inference(
             model_path=path,
             active_mask=small_mask,
         )
-        out_05x = cv2.resize(out_05x_small, (orig_w, orig_h), interpolation=cv2.INTER_LINEAR)
-
-        # Fusión en espacio YCrCb: Y de 1.0x + Cr/Cb de 0.5x
-        ycrcb_1x = cv2.cvtColor(out_1x, cv2.COLOR_RGB2YCrCb)
-        ycrcb_05x = cv2.cvtColor(out_05x, cv2.COLOR_RGB2YCrCb)
-        blend_c = float(np.clip(chroma_strength, 0.0, 1.0))
-        ycrcb_fused = np.empty_like(ycrcb_1x)
-        ycrcb_fused[..., 0] = ycrcb_1x[..., 0]
-        ycrcb_fused[..., 1] = ycrcb_1x[..., 1] * (1.0 - blend_c) + ycrcb_05x[..., 1] * blend_c
-        ycrcb_fused[..., 2] = ycrcb_1x[..., 2] * (1.0 - blend_c) + ycrcb_05x[..., 2] * blend_c
-        clean_stretched = cv2.cvtColor(ycrcb_fused, cv2.COLOR_YCrCb2RGB)
+        # Fusión in-place en espacio YCrCb (Y de 1.0x + Cr/Cb bilineales de 0.5x, cero buffers full-res extra)
+        if not out_1x.flags["C_CONTIGUOUS"]:
+            out_1x = np.ascontiguousarray(out_1x, dtype=np.float32)
+        astroloom_rs.nafnet_fuse_ycrcb_inplace_rs(
+            out_1x,
+            np.ascontiguousarray(out_05x_small, dtype=np.float32),
+            float(chroma_strength),
+        )
+        del out_05x_small
+        clean_stretched = out_1x
     else:
         if clean_chroma and chroma_strength > 1e-4:
             clean_stretched = preprocess_chroma_clean(out_1x, color_strength=chroma_strength)
         else:
             clean_stretched = out_1x
 
-    # Modulación residual (strength) y máscara de cielo
-    residual = base_stretched - clean_stretched
-    eff_strength = float(strength)
-
-    if sm_norm is not None:
-        sm_3d = sm_norm[..., np.newaxis]
-        eff_strength = eff_strength * (gf + (1.0 - gf) * sm_3d)
-
-    blended_stretched = np.clip(base_stretched - eff_strength * residual, 0.0, 1.0).astype(np.float32)
-
-    # Recuperación opcional de microdetalle
+    # Recuperación opcional de microdetalle (mapa 2D ligero)
+    d_hf_protected: Optional[np.ndarray] = None
     if detail_recovery > 1e-4:
         y_orig = cv2.cvtColor(base_stretched, cv2.COLOR_RGB2GRAY)
         g1 = cv2.GaussianBlur(y_orig, (0, 0), sigmaX=0.8)
@@ -598,19 +589,22 @@ def run_nafnet_tiled_inference(
         d_hf_protected = d_hf * hf_mask * float(detail_recovery)
         if sm_norm is not None and gf <= 1e-4:
             d_hf_protected = d_hf_protected * sm_norm
+        d_hf_protected = np.ascontiguousarray(d_hf_protected, dtype=np.float32)
 
-        ycrcb_blended = cv2.cvtColor(blended_stretched, cv2.COLOR_RGB2YCrCb)
-        ycrcb_blended[..., 0] = np.clip(ycrcb_blended[..., 0] + d_hf_protected, 0.0, 1.0)
-        blended_stretched = cv2.cvtColor(ycrcb_blended, cv2.COLOR_YCrCb2RGB)
+    # Post-procesado fusionado in-place: mezcla residual + sky_mask + detail_recovery + inv-MTF + suelo
+    if not clean_stretched.flags["C_CONTIGUOUS"]:
+        clean_stretched = np.ascontiguousarray(clean_stretched, dtype=np.float32)
+    astroloom_rs.nafnet_postprocess_inplace_rs(
+        clean_stretched,
+        np.ascontiguousarray(base_stretched, dtype=np.float32),
+        np.ascontiguousarray(base, dtype=np.float32) if (sm_norm is not None and gf <= 1e-4) else None,
+        np.ascontiguousarray(sm_norm, dtype=np.float32) if sm_norm is not None else None,
+        float(strength),
+        float(gf),
+        bool(is_mtf_applied),
+        float(s_bp),
+        float(m_param),
+        d_hf_protected,
+    )
 
-    # Reversión analítica de MTF y des-normalización a fotometría original
-    if is_mtf_applied:
-        inv_mtf = _apply_inv_mtf(blended_stretched, m_param)
-        clean_out = np.clip(inv_mtf * (1.0 - s_bp) + s_bp, 0.0, 1.0).astype(np.float32)
-    else:
-        clean_out = blended_stretched
-
-    if sm_norm is not None and gf <= 1e-4:
-        clean_out = np.where(sm_norm[..., np.newaxis] <= 1e-4, base, clean_out)
-
-    return clean_out
+    return clean_stretched
