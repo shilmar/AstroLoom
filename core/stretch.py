@@ -719,8 +719,31 @@ def realce_multiescala_ondiculas(
                 m = cv2.resize(m, (w, h), interpolation=cv2.INTER_LINEAR)
             m_c = np.ascontiguousarray(m, dtype=np.float32)
         step_mul = max(1, int(step_scale))
+        img_c = np.ascontiguousarray(imagen_rgb, dtype=np.float32)
+
+        if (h * w) >= 262_144 and hasattr(astroloom_rs, "atrous_wavelets_enhance_wgpu_rs"):
+            try:
+                from core.gpu_backend import disable_wgpu_runtime, get_wgpu_info, is_wgpu_available
+
+                if is_wgpu_available():
+                    max_bind = int(get_wgpu_info().get("max_storage_buffer_binding_size", 0))
+                    if (h * w * 3 * 4) <= max_bind:
+                        try:
+                            return astroloom_rs.atrous_wavelets_enhance_wgpu_rs(
+                                img_c,
+                                float(fuerza_estructura),
+                                float(reduccion_fondo),
+                                m_c,
+                                float(global_pedestal) if global_pedestal is not None else None,
+                                step_mul,
+                            )
+                        except Exception as gpu_err:
+                            disable_wgpu_runtime(str(gpu_err))
+            except Exception:
+                pass
+
         return astroloom_rs.atrous_wavelets_enhance_rs(
-            np.ascontiguousarray(imagen_rgb, dtype=np.float32),
+            img_c,
             float(fuerza_estructura),
             float(reduccion_fondo),
             m_c,

@@ -636,18 +636,18 @@ pub fn analyze_frame_quality_3x3_rs<'py>(
                     return None;
                 }
 
-                let mut m00 = 0.0f32;
-                let mut m10 = 0.0f32;
-                let mut m01 = 0.0f32;
+                let mut m00 = 0.0f64;
+                let mut m10 = 0.0f64;
+                let mut m01 = 0.0f64;
 
                 for dy in -r..=r {
                     let py_idx = (iy + dy) as usize;
                     for dx in -r..=r {
                         let px_idx = (ix + dx) as usize;
-                        let val = (unsafe { *gray_view.uget((py_idx, px_idx)) } - bg_median).max(0.0);
+                        let val = ((unsafe { *gray_view.uget((py_idx, px_idx)) } - bg_median).max(0.0)) as f64;
                         m00 += val;
-                        m10 += (dx as f32) * val;
-                        m01 += (dy as f32) * val;
+                        m10 += (dx as f64) * val;
+                        m01 += (dy as f64) * val;
                     }
                 }
 
@@ -659,17 +659,17 @@ pub fn analyze_frame_quality_3x3_rs<'py>(
                 let cx_sub = m10 * inv_m00;
                 let cy_sub = m01 * inv_m00;
 
-                let mut mu20 = 0.0f32;
-                let mut mu02 = 0.0f32;
-                let mut mu11 = 0.0f32;
+                let mut mu20 = 0.0f64;
+                let mut mu02 = 0.0f64;
+                let mut mu11 = 0.0f64;
 
                 for dy in -r..=r {
                     let py_idx = (iy + dy) as usize;
-                    let y_rel = (dy as f32) - cy_sub;
+                    let y_rel = (dy as f64) - cy_sub;
                     for dx in -r..=r {
                         let px_idx = (ix + dx) as usize;
-                        let x_rel = (dx as f32) - cx_sub;
-                        let val = (unsafe { *gray_view.uget((py_idx, px_idx)) } - bg_median).max(0.0);
+                        let x_rel = (dx as f64) - cx_sub;
+                        let val = ((unsafe { *gray_view.uget((py_idx, px_idx)) } - bg_median).max(0.0)) as f64;
                         mu20 += x_rel * x_rel * val;
                         mu02 += y_rel * y_rel * val;
                         mu11 += x_rel * y_rel * val;
@@ -685,9 +685,9 @@ pub fn analyze_frame_quality_3x3_rs<'py>(
                 let lambda2 = (((mu20 + mu02) - delta) * 0.5).max(1e-4);
 
                 let ratio = (lambda2 / lambda1).clamp(0.0, 1.0);
-                let ecc = (1.0 - ratio).sqrt();
-                let sigma_mean = (((lambda1 + lambda2) * 0.5)).sqrt();
-                let fwhm = 2.35482 * sigma_mean;
+                let ecc = (1.0 - ratio).sqrt() as f32;
+                let sigma_mean = ((lambda1 + lambda2) * 0.5).sqrt();
+                let fwhm = (2.35482 * sigma_mean) as f32;
 
                 if fwhm >= 0.5 && fwhm <= 25.0 {
                     Some([cx, cy, fwhm, ecc])

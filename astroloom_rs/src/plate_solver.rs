@@ -410,17 +410,17 @@ pub fn detect_plate_stars_rs<'py>(
                     }
 
                     // Centroide subpíxel + flujo neto + excentricidad en ventana 7x7 (r=3)
-                    let mut m00 = 0.0f32;
-                    let mut m10 = 0.0f32;
-                    let mut m01 = 0.0f32;
+                    let mut m00 = 0.0f64;
+                    let mut m10 = 0.0f64;
+                    let mut m01 = 0.0f64;
                     for dy in -3isize..=3 {
                         let yy = (y as isize + dy) as usize;
                         for dx in -3isize..=3 {
                             let xx = (x as isize + dx) as usize;
-                            let val = (g[[yy, xx]] - bg).max(0.0);
+                            let val = ((g[[yy, xx]] - bg).max(0.0)) as f64;
                             m00 += val;
-                            m10 += (dx as f32) * val;
-                            m01 += (dy as f32) * val;
+                            m10 += (dx as f64) * val;
+                            m01 += (dy as f64) * val;
                         }
                     }
                     if m00 <= 1e-4 {
@@ -430,16 +430,16 @@ pub fn detect_plate_stars_rs<'py>(
                     let dy_c = (m01 / m00).clamp(-1.5, 1.5);
 
                     // Momentos de segundo orden para descartar trazos de satélites/aviones
-                    let mut mu20 = 0.0f32;
-                    let mut mu02 = 0.0f32;
-                    let mut mu11 = 0.0f32;
+                    let mut mu20 = 0.0f64;
+                    let mut mu02 = 0.0f64;
+                    let mut mu11 = 0.0f64;
                     for dy in -3isize..=3 {
                         let yy = (y as isize + dy) as usize;
-                        let ry = dy as f32 - dy_c;
+                        let ry = (dy as f64) - dy_c;
                         for dx in -3isize..=3 {
                             let xx = (x as isize + dx) as usize;
-                            let rx = dx as f32 - dx_c;
-                            let val = (g[[yy, xx]] - bg).max(0.0);
+                            let rx = (dx as f64) - dx_c;
+                            let val = ((g[[yy, xx]] - bg).max(0.0)) as f64;
                             mu20 += rx * rx * val;
                             mu02 += ry * ry * val;
                             mu11 += rx * ry * val;
@@ -456,7 +456,7 @@ pub fn detect_plate_stars_rs<'py>(
                         continue;
                     }
 
-                    row_cands.push([x as f32 + dx_c, y as f32 + dy_c, m00, peak]);
+                    row_cands.push([(x as f64 + dx_c) as f32, (y as f64 + dy_c) as f32, m00 as f32, peak]);
                 }
                 row_cands
             })

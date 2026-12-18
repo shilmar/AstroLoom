@@ -35,71 +35,74 @@ fn convolve2d_reflect(
                 // Fila interior
                 // 1. Frontera izquierda
                 for x in 0..interior_x_start {
-                    let mut sum = 0.0f32;
+                    let mut sum = 0.0f64;
                     let mut k_idx = 0;
                     for ky in -rad..=rad {
                         let ry = (y as isize + ky) as usize;
                         let row_offset = ry * w;
                         for kx in -rad..=rad {
                             let rx = reflect_index(x as isize + kx, w);
-                            sum += src[row_offset + rx] * kernel[k_idx];
+                            sum += (src[row_offset + rx] as f64) * (kernel[k_idx] as f64);
                             k_idx += 1;
                         }
                     }
-                    row_dst[x] = sum;
+                    row_dst[x] = sum as f32;
                 }
 
-                // 2. Interior vectorizado SIMD (SAXPY / FMA directo)
+                // 2. Interior con acumulador f64 por fila
                 if interior_x_end > interior_x_start {
                     let dst_interior = &mut row_dst[interior_x_start..interior_x_end];
-                    dst_interior.fill(0.0);
+                    let mut row_acc = vec![0.0f64; dst_interior.len()];
 
                     for ky in -rad..=rad {
                         let src_row = ((y as isize + ky) as usize) * w;
                         let k_row = ((ky + rad) as usize) * ksize;
                         for kx in -rad..=rad {
-                            let k_val = unsafe { *kernel.get_unchecked(k_row + (kx + rad) as usize) };
+                            let k_val = unsafe { *kernel.get_unchecked(k_row + (kx + rad) as usize) } as f64;
                             let start_src = (interior_x_start as isize + kx) as usize;
                             let src_slice = unsafe {
-                                std::slice::from_raw_parts(src.as_ptr().add(src_row + start_src), dst_interior.len())
+                                std::slice::from_raw_parts(src.as_ptr().add(src_row + start_src), row_acc.len())
                             };
-                            for (d, &s) in dst_interior.iter_mut().zip(src_slice.iter()) {
-                                *d += s * k_val;
+                            for (d, &s) in row_acc.iter_mut().zip(src_slice.iter()) {
+                                *d += (s as f64) * k_val;
                             }
                         }
+                    }
+                    for (d, &acc) in dst_interior.iter_mut().zip(row_acc.iter()) {
+                        *d = acc as f32;
                     }
                 }
 
                 // 3. Frontera derecha
                 for x in interior_x_end..w {
-                    let mut sum = 0.0f32;
+                    let mut sum = 0.0f64;
                     let mut k_idx = 0;
                     for ky in -rad..=rad {
                         let ry = (y as isize + ky) as usize;
                         let row_offset = ry * w;
                         for kx in -rad..=rad {
                             let rx = reflect_index(x as isize + kx, w);
-                            sum += src[row_offset + rx] * kernel[k_idx];
+                            sum += (src[row_offset + rx] as f64) * (kernel[k_idx] as f64);
                             k_idx += 1;
                         }
                     }
-                    row_dst[x] = sum;
+                    row_dst[x] = sum as f32;
                 }
             } else {
                 // Fila completa de frontera superior / inferior
                 for x in 0..w {
-                    let mut sum = 0.0f32;
+                    let mut sum = 0.0f64;
                     let mut k_idx = 0;
                     for ky in -rad..=rad {
                         let ry = reflect_index(y as isize + ky, h);
                         let row_offset = ry * w;
                         for kx in -rad..=rad {
                             let rx = reflect_index(x as isize + kx, w);
-                            sum += src[row_offset + rx] * kernel[k_idx];
+                            sum += (src[row_offset + rx] as f64) * (kernel[k_idx] as f64);
                             k_idx += 1;
                         }
                     }
-                    row_dst[x] = sum;
+                    row_dst[x] = sum as f32;
                 }
             }
         });

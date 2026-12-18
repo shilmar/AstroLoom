@@ -103,18 +103,18 @@ pub fn kappa_sigma_kernel<'py>(
                     }
                 }
 
-                let mut s = 0.0f32;
-                let mut w_sum = 0.0f32;
+                let mut s = 0.0f64;
+                let mut w_sum = 0.0f64;
                 for i in 0..n_frames {
                     let val = unsafe { *data_view.uget((i, p)) };
                     if val > -0.5 && val >= low && val <= high {
-                        let w = unsafe { *weights_slice.get_unchecked(i) };
-                        s += val * w;
+                        let w = unsafe { *weights_slice.get_unchecked(i) } as f64;
+                        s += (val as f64) * w;
                         w_sum += w;
                     }
                 }
 
-                *out_pixel = if w_sum > 0.0 { s / w_sum } else { med };
+                *out_pixel = if w_sum > 0.0 { (s / w_sum) as f32 } else { med };
             });
 
         result
