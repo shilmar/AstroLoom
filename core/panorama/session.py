@@ -376,9 +376,10 @@ def estimate_series_vignetting(paths: List[str]) -> float:
 
     for p in sample_paths:
         try:
+            from core.io_utils import RAW_EXTENSIONS, imread_unicode
             ext = os.path.splitext(p)[1].lower()
             im = None
-            if ext in ('.nef', '.cr2', '.cr3', '.arw', '.dng', '.raw'):
+            if ext in RAW_EXTENSIONS:
                 try:
                     import rawpy
                     with rawpy.imread(p) as r:
@@ -389,7 +390,7 @@ def estimate_series_vignetting(paths: List[str]) -> float:
                     im = None
 
             if im is None:
-                im = cv2.imread(p, cv2.IMREAD_GRAYSCALE)
+                im = imread_unicode(p, cv2.IMREAD_GRAYSCALE)
 
             if im is None:
                 continue

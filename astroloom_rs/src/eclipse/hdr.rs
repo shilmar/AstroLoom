@@ -332,19 +332,7 @@ pub fn balance_coronal_white_balance_rs<'py>(
 // Tarea 3: Optimización subpíxel de centro por flujo circular sin OpenCV
 // ----------------------------------------------------------------------------
 
-#[inline(always)]
-fn border_reflect(p: isize, l: usize) -> usize {
-    if l <= 1 {
-        return 0;
-    }
-    let m = (2 * l) as isize;
-    let r = p.rem_euclid(m) as usize;
-    if r >= l {
-        2 * l - 1 - r
-    } else {
-        r
-    }
-}
+use crate::common::{reflect_border as border_reflect, smoothstep_f32};
 
 #[inline(always)]
 fn interp_bilinear_reflect(gray: &[f32], w: usize, h: usize, x: f32, y: f32) -> f32 {
@@ -591,12 +579,7 @@ pub fn optimize_center_circular_flux_rs<'py>(
 // Tarea 2: Fusión HDR Solar en una sola pasada paralela (core/eclipse.py)
 // ----------------------------------------------------------------------------
 
-#[inline(always)]
-fn smoothstep_f32(x: f32, edge0: f32, edge1: f32) -> f32 {
-    let denom = (edge1 - edge0).max(1e-6);
-    let t = ((x - edge0) / denom).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
+
 
 #[inline(always)]
 pub(super) fn percentile_exact_f32(data: &mut [f32], q: f32) -> f32 {
@@ -782,7 +765,7 @@ pub fn fuse_hdr_bracketing_solar_rs<'py>(
                         let x_f = x as f32;
                         let moon_w = if let Some((mcx, mcy, mr)) = lunar_mask_params {
                             let dist = (x_f - mcx).hypot(y_f - mcy);
-                            smoothstep_f32(dist, mr - 1.0, mr) as f64
+                            smoothstep_f32(mr - 1.0, mr, dist) as f64
                         } else {
                             1.0f64
                         };
@@ -866,8 +849,8 @@ pub fn fuse_hdr_bracketing_solar_rs<'py>(
 
                             let lum = 0.2126 * (in_r as f64) + 0.7152 * (in_g as f64) + 0.0722 * (in_b as f64);
 
-                            let w_low = smoothstep_f32(lum as f32, 0.0, noise_floor * 2.0) as f64;
-                            let w_high = 1.0 - (smoothstep_f32(max_c as f32, sat_lo, sat_hi) as f64);
+                            let w_low = smoothstep_f32(0.0, noise_floor * 2.0, lum as f32) as f64;
+                            let w_high = 1.0 - (smoothstep_f32(sat_lo, sat_hi, max_c as f32) as f64);
                             let mut w = w_low * w_high;
 
                             if gradual_handover {
@@ -941,7 +924,7 @@ pub fn fuse_hdr_bracketing_solar_rs<'py>(
                         let mw = if let Some((mcx, mcy, mr)) = lunar_mask_params {
                             let x_f = x as f32;
                             let dist = (x_f - mcx).hypot(y_f - mcy);
-                            smoothstep_f32(dist, mr - 1.0, mr)
+                            smoothstep_f32(mr - 1.0, mr, dist)
                         } else {
                             1.0
                         };
@@ -1042,7 +1025,7 @@ pub fn fuse_hdr_bracketing_solar_rs<'py>(
                         let x_f = x as f32;
                         let moon_w = if let Some((mcx, mcy, mr)) = lunar_mask_params {
                             let dist = (x_f - mcx).hypot(y_f - mcy);
-                            smoothstep_f32(dist, mr - 1.0, mr) as f64
+                            smoothstep_f32(mr - 1.0, mr, dist) as f64
                         } else {
                             1.0f64
                         };
@@ -1104,8 +1087,8 @@ pub fn fuse_hdr_bracketing_solar_rs<'py>(
                             }
                             let flux = clean_v / eff_t;
 
-                            let w_low = smoothstep_f32(in_v, 0.0, noise_floor * 2.0) as f64;
-                            let w_high = 1.0 - (smoothstep_f32(in_v, sat_lo, sat_hi) as f64);
+                            let w_low = smoothstep_f32(0.0, noise_floor * 2.0, in_v) as f64;
+                            let w_high = 1.0 - (smoothstep_f32(sat_lo, sat_hi, in_v) as f64);
                             let mut w = w_low * w_high;
 
                             if gradual_handover {
@@ -1162,7 +1145,7 @@ pub fn fuse_hdr_bracketing_solar_rs<'py>(
                         let mw = if let Some((mcx, mcy, mr)) = lunar_mask_params {
                             let x_f = x as f32;
                             let dist = (x_f - mcx).hypot(y_f - mcy);
-                            smoothstep_f32(dist, mr - 1.0, mr)
+                            smoothstep_f32(mr - 1.0, mr, dist)
                         } else {
                             1.0
                         };

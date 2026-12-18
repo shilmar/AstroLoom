@@ -531,8 +531,9 @@ def run_rolling_substack(
             video_writer.write(bgr_u8)
 
             if save_frames and frames_dir:
+                from core.io_utils import imwrite_unicode
                 frame_file = os.path.join(frames_dir, f"frame_{written_count:05d}.jpg")
-                cv2.imwrite(frame_file, bgr_u8, [cv2.IMWRITE_JPEG_QUALITY, 95])
+                imwrite_unicode(frame_file, bgr_u8, [cv2.IMWRITE_JPEG_QUALITY, 95])
 
             written_count += 1
 

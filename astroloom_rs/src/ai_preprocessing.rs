@@ -13,21 +13,7 @@ use rayon::prelude::*;
 // 2. Fast Guided Filter: Filtrado guiado O(1) por píxel mediante imágenes integrales.
 // ============================================================================
 
-/// Calcula el mapeo de coordenadas con reflejo simétrico (BORDER_REFLECT_101).
-#[inline(always)]
-fn reflect_101(pos: isize, len: usize) -> usize {
-    if len <= 1 {
-        return 0;
-    }
-    let m = (len - 1) as isize;
-    let mut v = pos.abs();
-    let cycle = 2 * m;
-    v %= cycle;
-    if v > m {
-        v = cycle - v;
-    }
-    v as usize
-}
+use crate::common::{median_f32 as compute_median_slice, reflect_101, reflect_border};
 
 /// Construye una imagen de área sumada (SAT / Integral Image) con extensión BORDER_REFLECT_101.
 fn build_sat_reflected(
@@ -468,40 +454,7 @@ pub fn reconstruct_hann_tiling_rs<'py>(
 // Recomposición con Center-Crop o Hann y reversión analítica MTF con Rayon.
 // ============================================================================
 
-/// Calcula el mapeo de coordenadas con reflejo de bordes idéntico a OpenCV BORDER_REFLECT.
-#[inline(always)]
-fn reflect_border(mut pos: isize, len: usize) -> usize {
-    if len <= 1 {
-        return 0;
-    }
-    let m = len as isize;
-    let cycle = 2 * m;
-    pos = pos.rem_euclid(cycle);
-    if pos >= m {
-        pos = cycle - 1 - pos;
-    }
-    pos as usize
-}
 
-/// Calcula la mediana de un slice mutable mediante selección in-place O(N).
-fn compute_median_slice(v: &mut [f32]) -> f32 {
-    if v.is_empty() {
-        return 0.0;
-    }
-    let n = v.len();
-    let mid = n / 2;
-    v.select_nth_unstable_by(mid, |a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-    let val_mid = v[mid];
-    if n % 2 == 0 {
-        let val_prev = v[..mid]
-            .iter()
-            .copied()
-            .fold(f32::NEG_INFINITY, f32::max);
-        0.5 * (val_mid + val_prev)
-    } else {
-        val_mid
-    }
-}
 
 /// Calcula los parámetros de estirado analítico MTF (bp, m) para un canal.
 fn calc_channel_mtf(sample: &mut [f32], target_bg: f32, shadows_factor: f32) -> (f32, f32) {

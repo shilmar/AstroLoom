@@ -1524,13 +1524,15 @@ class EclipseCollageTab(QWidget):
                     out_img = (np.clip(flat, 0.0, 1.0) * 65535.0 + 0.5).astype(np.uint16)
                 save_tiff_with_icc(filepath, out_img, photometric='rgb')
             elif ext == ".png":
+                from core.io_utils import imwrite_unicode
                 u16 = (np.clip(flat, 0.0, 1.0) * 65535.0 + 0.5).astype(np.uint16)
                 bgr16 = cv2.cvtColor(u16, cv2.COLOR_RGB2BGR)
-                cv2.imwrite(filepath, bgr16, [cv2.IMWRITE_PNG_COMPRESSION, 6])
+                imwrite_unicode(filepath, bgr16, [cv2.IMWRITE_PNG_COMPRESSION, 6])
             else:
+                from core.io_utils import imwrite_unicode
                 u8 = (np.clip(flat, 0.0, 1.0) * 255.0).astype(np.uint8)
                 bgr = cv2.cvtColor(u8, cv2.COLOR_RGB2BGR)
-                cv2.imwrite(filepath, bgr, [cv2.IMWRITE_JPEG_QUALITY, 98])
+                imwrite_unicode(filepath, bgr, [cv2.IMWRITE_JPEG_QUALITY, 98])
 
             self.log_message(f"✓ Imagen de collage guardada: {os.path.basename(filepath)} ({cw}x{ch} px)")
             self.progress_bar.setRange(0, 100)

@@ -14,22 +14,12 @@ import multiprocessing as mp
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from typing import Callable, Optional, List, Tuple, Any
 from core.banding import suppress_cmos_banding
+from core.io_utils import RAW_EXTENSIONS, is_raw_file as _is_raw_file, imread_unicode
 from core.work_gate import get_global_work_gate, estimate_frame_work_bytes
 
 # Aceleración nativa en Rust vía PyO3 / Rayon (obligatoria en AstroLoom)
 import astroloom_rs
 HAS_RUST = True
-
-
-RAW_EXTENSIONS = frozenset({
-    '.nef', '.cr2', '.cr3', '.arw', '.dng', '.raw',
-    '.raf', '.orf', '.rw2', '.pef', '.srw',
-})
-
-
-def _is_raw_file(filepath: str) -> bool:
-    ext = os.path.splitext(filepath)[1].lower()
-    return ext in RAW_EXTENSIONS
 
 
 def scan_raw_batch_metadata(file_paths: list[str]) -> dict[str, dict]:
@@ -50,7 +40,7 @@ def scan_raw_batch_metadata(file_paths: list[str]) -> dict[str, dict]:
         p_str = str(p)
         try:
             ext = os.path.splitext(p_str)[1].lower()
-            if ext in ['.nef', '.cr2', '.cr3', '.arw', '.dng', '.raw']:
+            if ext in RAW_EXTENSIONS:
                 with rawpy.imread(p_str) as raw:
                     raw_h, raw_w = raw.sizes.raw_height, raw.sizes.raw_width
                     h, w = raw.sizes.height, raw.sizes.width
@@ -312,7 +302,7 @@ def load_image_as_float32(
                     res = convert_colorspace(res, src_space=src_cs, dst_space=target_cs)
 
     else:
-        bgr = cv2.imread(filepath, cv2.IMREAD_COLOR)
+        bgr = imread_unicode(filepath, cv2.IMREAD_COLOR)
         if bgr is None:
             raise ValueError(f"No se pudo leer el archivo: {filepath}")
         rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB).astype(np.float32)
@@ -362,7 +352,7 @@ def get_image_dimensions(filepath: str) -> tuple[int, int]:
         except Exception:
             pass
     else:
-        info = cv2.imread(filepath, cv2.IMREAD_UNCHANGED)
+        info = imread_unicode(filepath, cv2.IMREAD_UNCHANGED)
         if info is not None:
             return info.shape[0], info.shape[1]
     

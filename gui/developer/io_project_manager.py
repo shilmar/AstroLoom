@@ -264,18 +264,20 @@ def _execute_export_job(job: Dict[str, Any], emit_progress) -> tuple[str, str, L
             if not ok:
                 raise RuntimeError(desc)
         elif ext in ['.jpg', '.jpeg']:
+            from core.io_utils import imwrite_unicode
             emit_progress(75, "Guardando JPEG...")
             bgr8 = cv2.cvtColor((np.clip(processed, 0.0, 1.0) * 255.0).astype(np.uint8), cv2.COLOR_RGB2BGR)
-            if not cv2.imwrite(tmp_p, bgr8, [cv2.IMWRITE_JPEG_QUALITY, 96]):
-                raise RuntimeError(f"cv2.imwrite falló escribiendo {tmp_p}")
+            if not imwrite_unicode(tmp_p, bgr8, [cv2.IMWRITE_JPEG_QUALITY, 96], ext=".jpg"):
+                raise RuntimeError(f"imwrite_unicode falló escribiendo {tmp_p}")
             desc = "JPEG 8-bit"
         elif ext == '.png' or "PNG" in selected_filter:
+            from core.io_utils import imwrite_unicode
             emit_progress(75, "Guardando PNG 16-bit...")
             u16 = np.empty(processed.shape, dtype=np.uint16)
             np.clip(processed * 65535.0 + 0.5, 0, 65535, out=u16, casting='unsafe')
             bgr16 = cv2.cvtColor(u16, cv2.COLOR_RGB2BGR) if u16.ndim == 3 else u16
-            if not cv2.imwrite(tmp_p, bgr16, [cv2.IMWRITE_PNG_COMPRESSION, 6]):
-                raise RuntimeError(f"cv2.imwrite falló escribiendo {tmp_p}")
+            if not imwrite_unicode(tmp_p, bgr16, [cv2.IMWRITE_PNG_COMPRESSION, 6], ext=".png"):
+                raise RuntimeError(f"imwrite_unicode falló escribiendo {tmp_p}")
             desc = "PNG 16-bit"
         elif "32-bit" in selected_filter:
             emit_progress(75, "Guardando TIFF 32-bit...")

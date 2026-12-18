@@ -196,40 +196,7 @@ pub fn accumulate_startrail_step_rs(
 // 3. Recuperación y Realce de Color Estelar (Star Color Recovery & Boost)
 // ----------------------------------------------------------------------------
 
-#[inline(always)]
-fn median_f32_slice(data: &mut [f32]) -> f32 {
-    let n = data.len();
-    if n == 0 {
-        return 0.0;
-    }
-    let mid = n / 2;
-    data.select_nth_unstable_by(mid, |a, b| a.total_cmp(b));
-    if n % 2 == 1 {
-        data[mid]
-    } else {
-        let val1 = data[mid];
-        let val0 = *data[..mid].iter().max_by(|a, b| a.total_cmp(b)).unwrap_or(&val1);
-        0.5 * (val0 + val1)
-    }
-}
-
-#[inline(always)]
-fn reflect_101(mut idx: isize, len: usize) -> usize {
-    let n = len as isize;
-    if n <= 1 {
-        return 0;
-    }
-    loop {
-        if idx < 0 {
-            idx = -idx;
-        } else if idx >= n {
-            idx = 2 * n - 2 - idx;
-        } else {
-            break;
-        }
-    }
-    idx as usize
-}
+use crate::common::{median_f32 as median_f32_slice, reflect_101};
 
 fn gaussian_blur_separable_2d(
     src: &[f32],

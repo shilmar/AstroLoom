@@ -153,6 +153,7 @@ class ProjectManager:
             ]
             valid_path = next((p for p in potential_paths if p and os.path.exists(p)), None)
             if valid_path:
-                mask_data = _decode_mask_array(cv2.imread(valid_path, cv2.IMREAD_UNCHANGED))
+                from core.io_utils import imread_unicode
+                mask_data = _decode_mask_array(imread_unicode(valid_path, cv2.IMREAD_UNCHANGED))
 
         return self.data, mask_data

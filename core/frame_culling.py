@@ -56,26 +56,19 @@ def load_fast_frame_preview(filepath: str, max_dim: int = 1600) -> Optional[np.n
         return None
 
     ext = os.path.splitext(filepath)[1].lower()
-    raw_exts = {".nef", ".cr2", ".cr3", ".arw", ".dng", ".raw", ".raf", ".orf", ".rw2"}
+    from core.io_utils import RAW_EXTENSIONS, imread_unicode, load_raw_half_size
 
     try:
-        if ext in raw_exts:
+        if ext in RAW_EXTENSIONS:
             try:
-                import rawpy
-                with rawpy.imread(filepath) as raw:
-                    # Half-size es ultra rápido y conserva la geometría y redondez de estrellas
-                    rgb = raw.postprocess(
-                        half_size=True,
-                        no_auto_bright=True,
-                        use_camera_wb=True,
-                        output_bps=8
-                    )
-                    gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
-                    h, w = gray.shape[:2]
-                    if max(h, w) > max_dim:
-                        scale = max_dim / max(h, w)
-                        gray = cv2.resize(gray, (int(w * scale), int(h * scale)), interpolation=cv2.INTER_AREA)
-                    return gray.astype(np.float32) / 255.0
+                # Half-size es ultra rápido y conserva la geometría y redondez de estrellas
+                rgb = load_raw_half_size(filepath, output_bps=8)
+                gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
+                h, w = gray.shape[:2]
+                if max(h, w) > max_dim:
+                    scale = max_dim / max(h, w)
+                    gray = cv2.resize(gray, (int(w * scale), int(h * scale)), interpolation=cv2.INTER_AREA)
+                return gray.astype(np.float32) / 255.0
             except Exception:
                 pass
 
@@ -100,7 +93,7 @@ def load_fast_frame_preview(filepath: str, max_dim: int = 1600) -> Optional[np.n
                 pass
 
         # Formatos estándar (TIFF, PNG, JPG)
-        img = cv2.imread(filepath, cv2.IMREAD_UNCHANGED)
+        img = imread_unicode(filepath, cv2.IMREAD_UNCHANGED)
         if img is None:
             return None
 

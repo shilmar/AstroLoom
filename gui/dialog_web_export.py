@@ -163,6 +163,11 @@ def _format_size_kb(size_kb: float) -> str:
     return f"~{size_kb:.0f} KB"
 
 
+# Mantiene vivos los QThread cancelados hasta que terminen su ejecución nativa
+# para evitar el abort fatal de Qt ("QThread: Destroyed while thread is still running").
+_DETACHED_WEB_WORKERS: set["WebExportWorker"] = set()
+
+
 class WebExportWorker(QThread):
     """Hilo en segundo plano para renderizar la composición a máxima resolución sin bloquear la UI."""
     finished_render = Signal(object)
@@ -851,24 +856,43 @@ class WebExportDialog(QDialog):
             QMessageBox.critical(self, "Error al Exportar", f"No se pudo guardar la imagen:\n{e}")
 
     def _cancel_worker(self, worker: Optional[WebExportWorker]) -> None:
-        if worker and worker.isRunning():
-            worker.cancel()
-            try:
-                worker.finished_render.disconnect()
-                worker.failed_render.disconnect()
-            except Exception:
-                pass
+        if not worker:
+            return
+        worker.cancel()
+        try:
+            worker.finished_render.disconnect()
+        except Exception:
+            pass
+        try:
+            worker.failed_render.disconnect()
+        except Exception:
+            pass
+        if worker.isRunning():
+            # Desvincular del diálogo para que cerrar/destruir el modal nunca aborte un QThread activo
+            worker.setParent(None)
+            _DETACHED_WEB_WORKERS.add(worker)
+
+            def _cleanup(w: WebExportWorker = worker) -> None:
+                _DETACHED_WEB_WORKERS.discard(w)
+                w.deleteLater()
+
+            worker.finished.connect(_cleanup)
+            if not worker.isRunning():
+                _cleanup()
 
     def _cancel_compare_worker(self) -> None:
         self._cancel_worker(self._compare_worker)
         self._compare_worker = None
 
-    def reject(self) -> None:
+    def _shutdown_workers(self) -> None:
         self._cancel_worker(self._worker)
+        self._worker = None
         self._cancel_compare_worker()
+
+    def reject(self) -> None:
+        self._shutdown_workers()
         super().reject()
 
     def closeEvent(self, event) -> None:
-        self._cancel_worker(self._worker)
-        self._cancel_compare_worker()
+        self._shutdown_workers()
         super().closeEvent(event)

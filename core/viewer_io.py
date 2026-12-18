@@ -13,27 +13,24 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 import cv2
 import numpy as np
 
+from core.io_utils import RAW_EXTENSIONS, imread_unicode
+
 VIEWER_IMAGE_EXTENSIONS = (
     ".jpg", ".jpeg", ".png", ".bmp", ".webp",
     ".tif", ".tiff",
     ".fits", ".fit", ".fts",
     ".xisf",
-    ".nef", ".cr2", ".cr3", ".arw", ".dng", ".raw", ".orf", ".rw2",
+    *sorted(RAW_EXTENSIONS),
     ".devloom",
 )
 
-RAW_EXTENSIONS = {".nef", ".cr2", ".cr3", ".arw", ".dng", ".raw", ".orf", ".rw2"}
 FITS_EXTENSIONS = {".fits", ".fit", ".fts"}
 TIFF_EXTENSIONS = {".tif", ".tiff"}
 
 
 def _safe_cv2_imdecode(filepath: str) -> Optional[np.ndarray]:
     """Lee una imagen con OpenCV soportando rutas Unicode en Windows."""
-    try:
-        buf = np.fromfile(filepath, dtype=np.uint8)
-        return cv2.imdecode(buf, cv2.IMREAD_UNCHANGED)
-    except Exception:
-        return cv2.imread(filepath, cv2.IMREAD_UNCHANGED)
+    return imread_unicode(filepath, cv2.IMREAD_UNCHANGED)
 
 
 def _format_file_size(size_bytes: int) -> str:

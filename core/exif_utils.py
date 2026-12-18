@@ -17,11 +17,10 @@ import os
 import threading
 from typing import Any, Dict, Iterable, Optional, Tuple
 
+from core.io_utils import RAW_EXTENSIONS as _RAW_EXTS
+
 _TIFF_RAW_EXTS = frozenset({
     ".tif", ".tiff", ".nef", ".cr2", ".dng", ".arw", ".orf", ".rw2", ".pef", ".srw", ".raw"
-})
-_RAW_EXTS = frozenset({
-    ".nef", ".cr2", ".cr3", ".arw", ".dng", ".raw", ".raf", ".orf", ".rw2", ".pef", ".srw"
 })
 _FITS_EXTS = frozenset({".fits", ".fit", ".fts"})
 _NON_EXIF_EXTS = frozenset({".cr3", ".raf", ".fits", ".fit", ".fts", ".xisf", ".devloom", ".astrometeor"})

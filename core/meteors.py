@@ -117,24 +117,17 @@ def load_fast_meteor_frame(filepath: str, max_dim: int = 2400) -> Tuple[np.ndarr
     proporcionando una aceleración de 5x a 10x respecto a la interpolación AHD completa.
     Devuelve la imagen RGB float32 [0.0, 1.0] y el factor de escala respecto a resolución nativa.
     """
+    from core.io_utils import RAW_EXTENSIONS, load_raw_half_size
     ext = os.path.splitext(filepath)[1].lower()
-    raw_exts = {".nef", ".cr2", ".cr3", ".arw", ".dng", ".raw", ".raf", ".orf", ".rw2"}
 
-    if ext in raw_exts:
+    if ext in RAW_EXTENSIONS:
         try:
-            import rawpy
-            with rawpy.imread(filepath) as raw:
-                # Con half_size=True, rawpy decodifica en un factor 2:1 exacto en ambos ejes
-                # tras aplicar la orientación EXIF (flip), garantizando consistencia absoluta de escala.
-                rgb = raw.postprocess(
-                    half_size=True,
-                    no_auto_bright=True,
-                    use_camera_wb=True,
-                    output_bps=8
-                )
-                scale_factor = 2.0
-                img_f32 = rgb.astype(np.float32) / 255.0
-                return img_f32, scale_factor
+            # Con half_size=True, rawpy decodifica en un factor 2:1 exacto en ambos ejes
+            # tras aplicar la orientación EXIF (flip), garantizando consistencia absoluta de escala.
+            rgb = load_raw_half_size(filepath, output_bps=8)
+            scale_factor = 2.0
+            img_f32 = rgb.astype(np.float32) / 255.0
+            return img_f32, scale_factor
         except Exception:
             pass
 
@@ -2127,13 +2120,14 @@ def export_meteor_layered_psd(
             except Exception:
                 continue
 
-        astroloom_rs.write_psd_file(
+        from core.psd_export import write_psd_layers
+        write_psd_layers(
             output_path,
             w,
             h,
             16,
             comp_contiguous,
-            layers
+            layers,
         )
         return True
     except Exception as e:
@@ -2211,7 +2205,8 @@ def _load_bw_mask_png(path: str) -> Optional[np.ndarray]:
     """Carga un PNG de máscara (8 o 16 bits) normalizado a float32 [0, 1]."""
     if not path or not os.path.exists(path):
         return None
-    return _decode_bw_mask_png(cv2.imread(path, cv2.IMREAD_UNCHANGED))
+    from core.io_utils import imread_unicode
+    return _decode_bw_mask_png(imread_unicode(path, cv2.IMREAD_UNCHANGED))
 
 
 def _load_bw_mask_png_bytes(data: bytes) -> Optional[np.ndarray]:

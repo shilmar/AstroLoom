@@ -399,6 +399,8 @@ class CanvasFooterBar(QWidget):
         """Muestra y actualiza el valor y texto de la barra de progreso compacta."""
         if not self.progress_bar.isVisible():
             self.progress_bar.setVisible(True)
+        if self.progress_bar.maximum() == 0:
+            self.progress_bar.setRange(0, 100)
         val = max(0, min(100, int(percent)))
         self.progress_bar.setValue(val)
         if text:
@@ -421,6 +423,7 @@ class CanvasFooterBar(QWidget):
 
     def hide_progress(self) -> None:
         """Oculta y reinicia la barra de progreso compacta."""
+        self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(0)
         self.progress_bar.setVisible(False)
         QCoreApplication.processEvents()

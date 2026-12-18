@@ -756,7 +756,8 @@ class MaskToolsMixin:
             return
 
         try:
-            raw = cv2.imread(filepath, cv2.IMREAD_UNCHANGED)
+            from core.io_utils import imread_unicode
+            raw = imread_unicode(filepath, cv2.IMREAD_UNCHANGED)
             if raw is None:
                 raw = load_image_as_float32(filepath)
                 if raw is not None and raw.ndim == 3:

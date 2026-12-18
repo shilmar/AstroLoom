@@ -35,11 +35,8 @@ from gui.icons import get_icon
 
 def _safe_cv2_read(filepath: str) -> Optional[np.ndarray]:
     """Lee una imagen con OpenCV soportando rutas con caracteres especiales en Windows."""
-    try:
-        data = np.fromfile(filepath, dtype=np.uint8)
-        return cv2.imdecode(data, cv2.IMREAD_COLOR)
-    except Exception:
-        return cv2.imread(filepath, cv2.IMREAD_COLOR)
+    from core.io_utils import imread_unicode
+    return imread_unicode(filepath, cv2.IMREAD_COLOR)
 
 
 def _fast_load_and_stretch(filepath: str, auto_stretch: bool = True, max_dim: int = 1280) -> Optional[np.ndarray]:
@@ -47,17 +44,16 @@ def _fast_load_and_stretch(filepath: str, auto_stretch: bool = True, max_dim: in
     if not os.path.exists(filepath):
         return None
 
+    from core.io_utils import RAW_EXTENSIONS, load_raw_half_size
     ext = os.path.splitext(filepath)[1].lower()
     img_rgb = None
 
     try:
         # Carga acelerada según tipo de archivo
-        if ext in ['.cr2', '.cr3', '.nef', '.arw', '.dng', '.raw']:
-            import rawpy
-            with rawpy.imread(filepath) as raw:
-                # half_size=True hace el debayer 4x más rápido para previsualización blink
-                rgb = raw.postprocess(half_size=True, use_camera_wb=True)
-                img_rgb = rgb.astype(np.float32) / 255.0
+        if ext in RAW_EXTENSIONS:
+            # half_size=True hace el debayer 4x más rápido para previsualización blink
+            rgb = load_raw_half_size(filepath, output_bps=8, no_auto_bright=False)
+            img_rgb = rgb.astype(np.float32) / 255.0
         elif ext in ['.fits', '.fit', '.fts']:
             try:
                 from core.fits_io import read_fits
@@ -839,19 +835,20 @@ class BlinkDialog(QDialog):
         row_ctrl.setSpacing(8)
 
         # Transporte
-        self.btn_prev = QPushButton("◀ Anterior (A)")
+        self.btn_prev = QPushButton("Anterior (A)")
         self.btn_prev.setIcon(get_icon("chevron-left", size=13))
         self.btn_prev.clicked.connect(self.prev_frame)
         row_ctrl.addWidget(self.btn_prev)
 
-        self.btn_play = QPushButton("▶ Reproducir (Espacio)")
+        self.btn_play = QPushButton("Reproducir (Espacio)")
         self.btn_play.setIcon(get_icon("play", size=13))
         self.btn_play.setStyleSheet(f"font-weight: bold; color: {STATUS_INFO};")
         self.btn_play.clicked.connect(self.toggle_play)
         row_ctrl.addWidget(self.btn_play)
 
-        self.btn_next = QPushButton("Siguiente (D) ▶")
+        self.btn_next = QPushButton("Siguiente (D)")
         self.btn_next.setIcon(get_icon("chevron-right", size=13))
+        self.btn_next.setLayoutDirection(Qt.RightToLeft)
         self.btn_next.clicked.connect(self.next_frame)
         row_ctrl.addWidget(self.btn_next)
 
@@ -872,29 +869,31 @@ class BlinkDialog(QDialog):
 
         # Navegación rápida de Meteoros (Modo meteors)
         if self.mode == "meteors":
-            self.btn_prev_meteor = QPushButton("◄ Meteoro")
+            self.btn_prev_meteor = QPushButton("Meteoro")
             self.btn_prev_meteor.setIcon(get_icon("chevron-left", size=11))
             self.btn_prev_meteor.setToolTip("Saltar al fotograma anterior con meteoro conservado")
             self.btn_prev_meteor.setStyleSheet(f"font-weight: bold; color: {STATUS_SUCCESS}; border: 1px solid {STATUS_SUCCESS}; border-radius: 4px; padding: 4px 8px;")
             self.btn_prev_meteor.clicked.connect(self._on_jump_prev_meteor)
             row_ctrl.addWidget(self.btn_prev_meteor)
 
-            self.btn_next_meteor = QPushButton("Meteoro ▶")
+            self.btn_next_meteor = QPushButton("Meteoro")
             self.btn_next_meteor.setIcon(get_icon("chevron-right", size=11))
+            self.btn_next_meteor.setLayoutDirection(Qt.RightToLeft)
             self.btn_next_meteor.setToolTip("Saltar al siguiente fotograma con meteoro conservado")
             self.btn_next_meteor.setStyleSheet(f"font-weight: bold; color: {STATUS_SUCCESS}; border: 1px solid {STATUS_SUCCESS}; border-radius: 4px; padding: 4px 8px;")
             self.btn_next_meteor.clicked.connect(self._on_jump_next_meteor)
             row_ctrl.addWidget(self.btn_next_meteor)
 
         # Navegación entre discontinuidades (Gaps)
-        self.btn_prev_gap = QPushButton("◀ Gap")
+        self.btn_prev_gap = QPushButton("Gap")
         self.btn_prev_gap.setIcon(get_icon("chevron-left", size=11))
         self.btn_prev_gap.setToolTip("Saltar a la discontinuidad temporal anterior")
         self.btn_prev_gap.clicked.connect(self._on_jump_prev_gap)
         row_ctrl.addWidget(self.btn_prev_gap)
 
-        self.btn_next_gap = QPushButton("Gap ▶")
+        self.btn_next_gap = QPushButton("Gap")
         self.btn_next_gap.setIcon(get_icon("chevron-right", size=11))
+        self.btn_next_gap.setLayoutDirection(Qt.RightToLeft)
         self.btn_next_gap.setToolTip("Saltar a la siguiente discontinuidad temporal (falta de fotos)")
         self.btn_next_gap.clicked.connect(self._on_jump_next_gap)
         row_ctrl.addWidget(self.btn_next_gap)
@@ -1019,14 +1018,14 @@ class BlinkDialog(QDialog):
     def toggle_play(self):
         if self._timer.isActive():
             self._timer.stop()
-            self.btn_play.setText(translate_text("▶ Reproducir (Espacio)"))
+            self.btn_play.setText(translate_text("Reproducir (Espacio)"))
             self.btn_play.setIcon(get_icon("play", size=13))
             self.btn_play.setStyleSheet(f"font-weight: bold; color: {STATUS_INFO};")
         else:
             fps_map = {0: 1, 1: 2, 2: 3, 3: 4, 4: 5}
             fps = fps_map.get(self.combo_fps.currentIndex(), 1)
             self._timer.start(int(1000.0 / fps))
-            self.btn_play.setText(translate_text("⏸ Pausar (Espacio)"))
+            self.btn_play.setText(translate_text("Pausar (Espacio)"))
             self.btn_play.setIcon(get_icon("pause", size=13))
             self.btn_play.setStyleSheet(f"font-weight: bold; color: {STATUS_WARNING};")
 

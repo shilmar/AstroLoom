@@ -12,21 +12,7 @@ use std::sync::Arc;
 // DECONVOLUCIÓN ÓPTICA REGULARIZADA Y MODELADO PSF (core/deconvolution.py)
 // ============================================================================
 
-#[inline(always)]
-fn reflect_index(mut idx: isize, max_len: usize) -> usize {
-    let m = max_len as isize;
-    if m <= 1 {
-        return 0;
-    }
-    while idx < 0 || idx >= m {
-        if idx < 0 {
-            idx = -idx - 1;
-        } else if idx >= m {
-            idx = 2 * m - 1 - idx;
-        }
-    }
-    idx as usize
-}
+use crate::common::reflect_border as reflect_index;
 
 fn convolve2d_reflect(
     src: &[f32],

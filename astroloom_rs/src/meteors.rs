@@ -7,22 +7,7 @@ use rayon::prelude::*;
 // DETECCIÓN Y FUSIÓN FOTOMÉTRICA DE LLUVIAS DE METEOROS (core/meteors.py)
 // ============================================================================
 
-#[inline(always)]
-fn median_f32(data: &mut [f32]) -> f32 {
-    if data.is_empty() {
-        return 0.0;
-    }
-    let n = data.len();
-    let mid = n / 2;
-    data.select_nth_unstable_by(mid, |a, b| a.total_cmp(b));
-    if n % 2 == 1 {
-        data[mid]
-    } else {
-        let val1 = data[mid];
-        let val0 = *data[..mid].iter().max_by(|a, b| a.total_cmp(b)).unwrap_or(&val1);
-        0.5 * (val0 + val1)
-    }
-}
+use crate::common::median_f32;
 
 #[inline(always)]
 fn sample_bilinear_2d(img: &[f32], w: usize, h: usize, x: f32, y: f32) -> f32 {

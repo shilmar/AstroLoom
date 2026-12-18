@@ -1147,12 +1147,7 @@ pub fn compute_radial_gradient_rs<'py>(
 // GENERADORES NATIVOS DE MÁSCARAS ANALÍTICAS (Fase 3: Luminancia y Rango Color)
 // ============================================================================
 
-#[inline(always)]
-fn smoothstep_f32(edge0: f32, edge1: f32, x: f32) -> f32 {
-    let diff = (edge1 - edge0).max(1e-6);
-    let t = ((x - edge0) / diff).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
+use crate::common::smoothstep_f32;
 
 #[inline(always)]
 fn rgb_to_hue_sat(r: f32, g: f32, b: f32) -> (f32, f32) {

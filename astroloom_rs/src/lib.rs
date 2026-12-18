@@ -2,6 +2,7 @@ pub mod ai_preprocessing;
 pub mod astrometry;
 pub mod background;
 pub mod blend;
+pub mod common;
 pub mod deconv;
 pub mod developer;
 pub mod eclipse;

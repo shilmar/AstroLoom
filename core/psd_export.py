@@ -27,6 +27,76 @@ except Exception:
 # Alias de compatibilidad interna para módulos que consultaban este indicador
 HAS_PYTOSHOP = HAS_PSD_ENGINE
 
+_PSD_BLEND_MODE_MAP = {
+    "norm": "norm", "normal": "norm",
+    "mul ": "mul ", "mul": "mul ", "multiply": "mul ",
+    "scrn": "scrn", "screen": "scrn",
+    "over": "over", "overlay": "over",
+    "sLit": "sLit", "slit": "sLit", "sftl": "sLit", "sftL": "sLit", "soft_light": "sLit", "softlight": "sLit",
+    "hLit": "hLit", "hlit": "hLit", "hard_light": "hLit", "hardlight": "hLit",
+    "lite": "lite", "lighten": "lite",
+    "dark": "dark", "darken": "dark",
+    "lddg": "lddg", "add": "lddg", "linear_dodge": "lddg",
+    "div ": "div ", "div": "div ", "color_dodge": "div ",
+    "idiv": "idiv", "color_burn": "idiv",
+    "diff": "diff", "difference": "diff",
+    "lum ": "lum ", "lum": "lum ", "luminosity": "lum ",
+    "colr": "colr", "color": "colr",
+}
+
+
+def normalize_psd_blend_mode(mode: Optional[str]) -> str:
+    """Normaliza un modo de fusión al código 4CC estándar de Adobe PSD (siempre 4 bytes)."""
+    if not mode:
+        return "norm"
+    if mode in _PSD_BLEND_MODE_MAP:
+        return _PSD_BLEND_MODE_MAP[mode]
+    low = mode.strip().lower()
+    if low in _PSD_BLEND_MODE_MAP:
+        return _PSD_BLEND_MODE_MAP[low]
+    return "norm"
+
+
+def write_psd_layers(
+    filepath: str,
+    width: int,
+    height: int,
+    depth: int,
+    composite_rgb: np.ndarray,
+    layers: List[dict],
+    icc_profile_bytes: Optional[bytes] = None,
+) -> None:
+    """
+    Punto único de escritura PSD en disco vía `astroloom_rs.write_psd_file`.
+    Normaliza modos de fusión 4CC, contiguidad float32 y creación del directorio destino.
+    """
+    parent = os.path.dirname(os.path.abspath(filepath))
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+
+    comp_c = np.ascontiguousarray(np.clip(composite_rgb, 0.0, 1.0), dtype=np.float32)
+    norm_layers: List[dict] = []
+    for lyr in layers:
+        entry = dict(lyr)
+        entry["blend_mode"] = normalize_psd_blend_mode(entry.get("blend_mode", "norm"))
+        if entry.get("rgb") is not None:
+            entry["rgb"] = np.ascontiguousarray(entry["rgb"], dtype=np.float32)
+        if entry.get("alpha") is not None:
+            entry["alpha"] = np.ascontiguousarray(entry["alpha"], dtype=np.float32)
+        if entry.get("mask") is not None:
+            entry["mask"] = np.ascontiguousarray(entry["mask"], dtype=np.float32)
+        norm_layers.append(entry)
+
+    astroloom_rs.write_psd_file(
+        filepath,
+        int(width),
+        int(height),
+        int(depth),
+        comp_c,
+        norm_layers,
+        icc_profile_bytes,
+    )
+
 
 def export_developer_psd(
     filepath: str,
@@ -424,18 +494,15 @@ def export_developer_psd(
     _log(f"[PSD] Escribiendo archivo en disco ({total_layers} capas generadas con máscaras nativas)...")
     _progress(88, f"Escribiendo {total_layers} capas...")
 
-    dir_name = os.path.dirname(os.path.abspath(filepath))
-    os.makedirs(dir_name, exist_ok=True)
-
     comp_contiguous = _format_rgb(composite_image)
-    astroloom_rs.write_psd_file(
+    write_psd_layers(
         filepath,
         w,
         h,
         depth,
         comp_contiguous,
         layer_records,
-        icc_profile_bytes
+        icc_profile_bytes=icc_profile_bytes,
     )
 
     file_size_mb = os.path.getsize(filepath) / (1024.0 * 1024.0)

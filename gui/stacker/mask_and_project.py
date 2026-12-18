@@ -500,7 +500,8 @@ class StackerMaskProjectMixin:
 
         p, _ = QFileDialog.getSaveFileName(self, "Exportar Máscara PNG", default_path, "PNG (*.png)")
         if p:
-            cv2.imwrite(p, (target * 65535.0).astype(np.uint16))
+            from core.io_utils import imwrite_unicode
+            imwrite_unicode(p, (target * 65535.0).astype(np.uint16))
             self.log_message(f"Máscara exportada en: {os.path.basename(p)}")
 
     def load_mask(self):
@@ -513,7 +514,8 @@ class StackerMaskProjectMixin:
         p, _ = QFileDialog.getOpenFileName(self, "Cargar Máscara PNG", default_dir, "Imágenes (*.png *.tif *.tiff)")
         if not p:
             return
-        raw = cv2.imread(p, cv2.IMREAD_UNCHANGED)
+        from core.io_utils import imread_unicode
+        raw = imread_unicode(p, cv2.IMREAD_UNCHANGED)
         if raw.ndim == 3:
             raw = raw[..., 0]
         h, w = self.canvas.orig_rgb.shape[:2]

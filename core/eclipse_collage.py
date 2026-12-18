@@ -328,29 +328,26 @@ def _refine_and_classify_frame(
     scale_factor = 1.0
     ext = os.path.splitext(meta.filepath)[1].lower()
 
+    from core.io_utils import RAW_EXTENSIONS, imread_unicode, load_raw_half_size
+
     try:
-        if ext in ['.nef', '.cr2', '.cr3', '.arw', '.dng', '.raw']:
-            import rawpy
-            with rawpy.imread(meta.filepath) as raw:
-                if fast_mode:
-                    rgb_u8 = raw.postprocess(
-                        half_size=True,
-                        use_camera_wb=True,
-                        no_auto_bright=True,
-                        output_bps=8
-                    )
-                    scale_factor = 2.0
-                else:
+        if ext in RAW_EXTENSIONS:
+            if fast_mode:
+                rgb_u8 = load_raw_half_size(meta.filepath, output_bps=8)
+                scale_factor = 2.0
+            else:
+                import rawpy
+                with rawpy.imread(meta.filepath) as raw:
                     rgb_u8 = raw.postprocess(
                         half_size=False,
                         use_camera_wb=True,
                         no_auto_bright=True,
                         output_bps=8
                     )
-                    scale_factor = 1.0
-                gray = cv2.cvtColor(rgb_u8, cv2.COLOR_RGB2GRAY).astype(np.float32) / 255.0
+                scale_factor = 1.0
+            gray = cv2.cvtColor(rgb_u8, cv2.COLOR_RGB2GRAY).astype(np.float32) / 255.0
         else:
-            img_bgr = cv2.imread(meta.filepath)
+            img_bgr = imread_unicode(meta.filepath)
             if img_bgr is None:
                 from core.stacking import load_image_as_float32
                 raw_f32 = load_image_as_float32(meta.filepath)
@@ -418,34 +415,30 @@ def analyze_eclipse_frame(
     scale_factor = 1.0
     ext = os.path.splitext(filepath)[1].lower()
 
-    if ext in ['.nef', '.cr2', '.cr3', '.arw', '.dng', '.raw']:
+    from core.io_utils import RAW_EXTENSIONS, imread_unicode, load_raw_half_size
+    if ext in RAW_EXTENSIONS:
         try:
-            import rawpy
-            with rawpy.imread(filepath) as raw:
-                if fast_mode:
-                    rgb_u8 = raw.postprocess(
-                        half_size=True,
-                        use_camera_wb=True,
-                        no_auto_bright=True,
-                        output_bps=8
-                    )
-                    scale_factor = 2.0
-                else:
+            if fast_mode:
+                rgb_u8 = load_raw_half_size(filepath, output_bps=8)
+                scale_factor = 2.0
+            else:
+                import rawpy
+                with rawpy.imread(filepath) as raw:
                     rgb_u8 = raw.postprocess(
                         half_size=False,
                         use_camera_wb=True,
                         no_auto_bright=True,
                         output_bps=8
                     )
-                    scale_factor = 1.0
-                gray = cv2.cvtColor(rgb_u8, cv2.COLOR_RGB2GRAY).astype(np.float32) / 255.0
+                scale_factor = 1.0
+            gray = cv2.cvtColor(rgb_u8, cv2.COLOR_RGB2GRAY).astype(np.float32) / 255.0
         except Exception:
             from core.stacking import load_image_as_float32
             raw_f32 = load_image_as_float32(filepath)
             gray = cv2.cvtColor(raw_f32, cv2.COLOR_RGB2GRAY)
             scale_factor = 1.0
     else:
-        img_bgr = cv2.imread(filepath)
+        img_bgr = imread_unicode(filepath)
         if img_bgr is None:
             from core.stacking import load_image_as_float32
             raw_f32 = load_image_as_float32(filepath)
@@ -958,22 +951,19 @@ def _extract_single_tile_item(item):
         alpha = np.zeros((dim, dim), dtype=np.float32)
         return idx, (f, blank, alpha, scale_mod), cache_key
 
+    from core.io_utils import RAW_EXTENSIONS, load_raw_half_size
     ext = os.path.splitext(f.filepath)[1].lower()
-    if fast_preview and ext in ['.nef', '.cr2', '.cr3', '.arw', '.dng', '.raw']:
+    if fast_preview and ext in RAW_EXTENSIONS:
         try:
-            import rawpy
-            with rawpy.imread(f.filepath) as raw:
-                rgb_u8 = raw.postprocess(
-                    half_size=True,
-                    gamma=(2.222, 4.5),
-                    no_auto_bright=True,
-                    use_camera_wb=True,
-                    output_bps=8
-                )
-                img_rgb = rgb_u8.astype(np.float32) / 255.0
-                cx = f.center_x / 2.0
-                cy = f.center_y / 2.0
-                rad = f.radius / 2.0
+            rgb_u8 = load_raw_half_size(
+                f.filepath,
+                output_bps=8,
+                gamma=(2.222, 4.5),
+            )
+            img_rgb = rgb_u8.astype(np.float32) / 255.0
+            cx = f.center_x / 2.0
+            cy = f.center_y / 2.0
+            rad = f.radius / 2.0
         except Exception:
             from core.stacking import load_image_as_float32
             img_rgb = load_image_as_float32(f.filepath)
@@ -1421,13 +1411,14 @@ def export_layered_psd(
             a3 = src_a[..., np.newaxis]
             merged_rgb[t:b, l:r] = np.clip(dst * (1.0 - a3) + src_rgb, 0.0, 1.0)
 
-    astroloom_rs.write_psd_file(
+    from core.psd_export import write_psd_layers
+    write_psd_layers(
         filepath,
         canvas_w,
         canvas_h,
         depth,
-        np.ascontiguousarray(merged_rgb, dtype=np.float32),
-        layers
+        merged_rgb,
+        layers,
     )
 
     return True

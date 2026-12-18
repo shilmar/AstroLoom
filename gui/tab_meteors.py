@@ -2520,7 +2520,8 @@ class MeteorTab(QWidget):
         if not path:
             return
         try:
-            m = cv2.imread(path, cv2.IMREAD_UNCHANGED)
+            from core.io_utils import imread_unicode
+            m = imread_unicode(path, cv2.IMREAD_UNCHANGED)
             if m is None:
                 raise ValueError("No se pudo decodificar el archivo de imagen.")
             if m.ndim == 3:

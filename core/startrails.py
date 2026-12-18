@@ -831,8 +831,9 @@ def generate_startrail(
         video_writer.write(bgr_u8)
 
         if save_frames and frames_dir:
+            from core.io_utils import imwrite_unicode
             frame_path = os.path.join(frames_dir, f"frame_{idx:05d}.jpg")
-            cv2.imwrite(frame_path, bgr_u8, [cv2.IMWRITE_JPEG_QUALITY, 95])
+            imwrite_unicode(frame_path, bgr_u8, [cv2.IMWRITE_JPEG_QUALITY, 95])
 
     # 6. Acumulación progresiva streaming con precarga concurrente multihilo
     sky_acc = None

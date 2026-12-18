@@ -1341,7 +1341,8 @@ class StartrailsTab(QWidget):
         )
         if f:
             try:
-                mask_data = cv2.imread(f, cv2.IMREAD_GRAYSCALE)
+                from core.io_utils import imread_unicode
+                mask_data = imread_unicode(f, cv2.IMREAD_GRAYSCALE)
                 if mask_data is None:
                     # Intento con tifffile si es float o 16-bit
                     mask_data = tifffile.imread(f)

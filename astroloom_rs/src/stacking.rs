@@ -6,24 +6,7 @@ use rayon::prelude::*;
 /// Tamaño máximo de sub-tomas en pila (Stack L1) sin asignar memoria en Heap.
 pub const STACK_BUF_CAP: usize = 128;
 
-#[inline(always)]
-pub fn compute_median_in_place(slice: &mut [f32]) -> f32 {
-    let n = slice.len();
-    if n == 0 {
-        return 0.0;
-    }
-    let mid = n / 2;
-    let (_, &mut med_hi, _) = slice.select_nth_unstable_by(mid, |a, b| a.total_cmp(b));
-    if n % 2 == 1 {
-        med_hi
-    } else {
-        let max_lo = slice[..mid]
-            .iter()
-            .copied()
-            .fold(f32::NEG_INFINITY, f32::max);
-        0.5 * (max_lo + med_hi)
-    }
-}
+pub use crate::common::median_f32 as compute_median_in_place;
 
 // ============================================================================
 // KERNELS DE APILADO (core/stacking.py)

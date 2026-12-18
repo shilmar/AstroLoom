@@ -106,15 +106,17 @@ def save_flat_image(path: str, img: np.ndarray, fmt: str) -> str:
     photometric = "minisblack" if img.ndim == 2 else "rgb"
 
     if fmt == "jpg":
+        from core.io_utils import imwrite_unicode
         u8 = np.clip(img * 255.0 + 0.5, 0.0, 255.0).astype(np.uint8)
         bgr = cv2.cvtColor(u8, cv2.COLOR_RGB2BGR) if u8.ndim == 3 else cv2.cvtColor(u8, cv2.COLOR_GRAY2BGR)
-        cv2.imwrite(path, bgr, [cv2.IMWRITE_JPEG_QUALITY, 96])
+        imwrite_unicode(path, bgr, [cv2.IMWRITE_JPEG_QUALITY, 96])
         return "JPEG 8-bit (Calidad 96)"
 
     if fmt == "png":
+        from core.io_utils import imwrite_unicode
         u16 = np.ascontiguousarray(np.clip(img * 65535.0 + 0.5, 0.0, 65535.0), dtype=np.uint16)
         bgr16 = cv2.cvtColor(u16, cv2.COLOR_RGB2BGR) if img.ndim == 3 else u16
-        cv2.imwrite(path, bgr16, [cv2.IMWRITE_PNG_COMPRESSION, 6])
+        imwrite_unicode(path, bgr16, [cv2.IMWRITE_PNG_COMPRESSION, 6])
         return "PNG 16-bit"
 
     if fmt == "tiff32":

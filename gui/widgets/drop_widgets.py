@@ -11,11 +11,11 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QListWidget, QTableWidget
 from PySide6.QtGui import QDragEnterEvent, QDragMoveEvent, QDragLeaveEvent, QDropEvent
 
+from core.io_utils import RAW_EXTENSIONS
 from gui.theme import ACCENT_COBALT, BG_CARD
 
 
-SUPPORTED_IMAGE_EXTENSIONS: Set[str] = {
-    ".nef", ".cr2", ".cr3", ".arw", ".dng", ".raw", ".raf", ".orf", ".rw2",
+SUPPORTED_IMAGE_EXTENSIONS: Set[str] = set(RAW_EXTENSIONS) | {
     ".tif", ".tiff", ".fits", ".fit", ".fts", ".xisf", ".jpg", ".jpeg", ".png",
     ".devloom", ".loom"
 }

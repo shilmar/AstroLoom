@@ -26,36 +26,11 @@ pub use wow::{apply_wow_edge_aware_rs, b3_normalized_rs};
 // FILTROS CORONALES DE ECLIPSES HDR (core/eclipse.py) — PRIORIDAD 5
 // ============================================================================
 
-#[inline(always)]
-pub(super) fn median_f32(data: &mut [f32]) -> f32 {
-    if data.is_empty() {
-        return 0.0;
-    }
-    let n = data.len();
-    let mid = n / 2;
-    data.select_nth_unstable_by(mid, |a, b| a.total_cmp(b));
-    if n % 2 == 1 {
-        data[mid]
-    } else {
-        let val1 = data[mid];
-        let val0 = *data[..mid].iter().max_by(|a, b| a.total_cmp(b)).unwrap_or(&val1);
-        0.5 * (val0 + val1)
-    }
-}
+pub(super) use crate::common::median_f32;
 
 #[inline(always)]
-pub(super) fn reflect101(mut idx: isize, len: isize) -> usize {
-    if len <= 1 {
-        return 0;
-    }
-    while idx < 0 || idx >= len {
-        if idx < 0 {
-            idx = -idx;
-        } else if idx >= len {
-            idx = 2 * len - 2 - idx;
-        }
-    }
-    idx as usize
+pub(super) fn reflect101(idx: isize, len: isize) -> usize {
+    if len <= 1 { 0 } else { crate::common::reflect_101(idx, len as usize) }
 }
 
 pub(super) fn gaussian_blur_1d(src: &[f32], dst: &mut [f32], ksize: usize, sigma: f32) {

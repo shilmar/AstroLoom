@@ -231,17 +231,16 @@ def export_coronal_layers_psd(
     })
 
     _log(f"[PSD CORONAL] Guardando {len(layer_records)} capas en disco...")
-    os.makedirs(os.path.dirname(os.path.abspath(filepath)), exist_ok=True)
-
+    from core.psd_export import write_psd_layers
     comp_contiguous = _prep_rgb(comp_img)
-    astroloom_rs.write_psd_file(
+    write_psd_layers(
         filepath,
         w,
         h,
         depth,
         comp_contiguous,
         layer_records,
-        None
+        icc_profile_bytes=None,
     )
 
     file_size_mb = os.path.getsize(filepath) / (1024.0 * 1024.0)

@@ -79,40 +79,12 @@ pub fn find_max_inscribed_rect_rs<'py>(
 
 #[inline(always)]
 fn compute_median_f64(slice: &mut [f64]) -> f64 {
-    let n = slice.len();
-    if n == 0 {
-        return f64::NAN;
-    }
-    let mid = n / 2;
-    let (_, &mut med_hi, _) = slice.select_nth_unstable_by(mid, |a, b| a.total_cmp(b));
-    if n % 2 == 1 {
-        med_hi
-    } else {
-        let max_lo = slice[..mid]
-            .iter()
-            .copied()
-            .fold(f64::NEG_INFINITY, f64::max);
-        0.5 * (max_lo + med_hi)
-    }
+    if slice.is_empty() { f64::NAN } else { crate::common::median_f64(slice) }
 }
 
 #[inline(always)]
 fn compute_median_f32(slice: &mut [f32]) -> f32 {
-    let n = slice.len();
-    if n == 0 {
-        return f32::NAN;
-    }
-    let mid = n / 2;
-    let (_, &mut med_hi, _) = slice.select_nth_unstable_by(mid, |a, b| a.total_cmp(b));
-    if n % 2 == 1 {
-        med_hi
-    } else {
-        let max_lo = slice[..mid]
-            .iter()
-            .copied()
-            .fold(f32::NEG_INFINITY, f32::max);
-        0.5 * (max_lo + med_hi)
-    }
+    if slice.is_empty() { f32::NAN } else { crate::common::median_f32(slice) }
 }
 
 #[inline(always)]

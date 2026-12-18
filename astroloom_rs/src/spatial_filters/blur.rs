@@ -1,22 +1,11 @@
 use crate::scratch;
 use rayon::prelude::*;
 
-#[inline(always)]
-pub(super) fn median_f32_slice(data: &mut [f32]) -> f32 {
-    let n = data.len();
-    if n == 0 {
-        return 0.0;
-    }
-    let mid = n / 2;
-    data.select_nth_unstable_by(mid, |a, b| a.total_cmp(b));
-    if n % 2 == 1 {
-        data[mid]
-    } else {
-        let val1 = data[mid];
-        let val0 = *data[..mid].iter().max_by(|a, b| a.total_cmp(b)).unwrap_or(&val1);
-        0.5 * (val0 + val1)
-    }
-}
+pub(super) use crate::common::{
+    median_f32 as median_f32_slice,
+    reflect_101 as reflect_idx,
+    smoothstep_f32,
+};
 
 
 // ----------------------------------------------------------------------------
@@ -48,25 +37,7 @@ pub(super) fn gaussian_blur_3x3(src: &[f32], h: usize, w: usize) -> Vec<f32> {
 }
 
 
-#[inline(always)]
-pub(super) fn reflect_idx(pos: isize, len: usize) -> usize {
-    if len <= 1 {
-        return 0;
-    }
-    let m = (len - 1) as isize;
-    let mut v = pos;
-    if v < 0 {
-        v = -v;
-    }
-    if v > m {
-        let cycle = 2 * m;
-        v %= cycle;
-        if v > m {
-            v = cycle - v;
-        }
-    }
-    v as usize
-}
+
 
 /// 1D horizontal sliding-window box blur (O(1) per pixel regardless of radius), Rayon parallelized.
 pub(super) fn box_blur_h(src: &[f32], dst: &mut [f32], _h: usize, w: usize, r: usize) {
@@ -263,11 +234,7 @@ pub(super) fn upsample_bilinear_2d(src: &[f32], sh: usize, sw: usize, h: usize, 
 }
 
 
-#[inline]
-pub(super) fn smoothstep_f32(edge0: f32, edge1: f32, x: f32) -> f32 {
-    let t = ((x - edge0) / (edge1 - edge0).max(1e-6)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
+
 
 /// Bilinear single-channel resampler aligned with GPU pixel centers so CPU/GPU downsampling
 /// and Guided Upsampling match within floating-point rounding.

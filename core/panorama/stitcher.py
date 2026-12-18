@@ -118,23 +118,21 @@ def stitch_nightscape_panorama(
         if abort_flag and abort_flag():
             raise InterruptedError("Operación cancelada por el usuario.")
 
+        from core.io_utils import RAW_EXTENSIONS, load_raw_half_size
         ext = os.path.splitext(path)[1].lower()
-        if ext in ['.nef', '.cr2', '.cr3', '.arw', '.dng', '.raw']:
+        if ext in RAW_EXTENSIONS:
             try:
-                import rawpy
                 from core.config_manager import get_config_val
                 from core.icc_manager import get_rawpy_colorspace
                 raw_cs = get_rawpy_colorspace(get_config_val("icc_profile", "srgb"))
-                with rawpy.imread(path) as r:
-                    # Mismos parámetros fotométricos que load_image_as_float32 para igualar borrador y alta resolución
-                    rgb_half = r.postprocess(
-                        half_size=True,
-                        gamma=(2.222, 4.5),
-                        no_auto_bright=True,
-                        use_camera_wb=True,
-                        output_color=raw_cs,
-                        adjust_maximum_thr=0.0,
-                    )
+                # Mismos parámetros fotométricos que load_image_as_float32 para igualar borrador y alta resolución
+                rgb_half = load_raw_half_size(
+                    path,
+                    output_bps=8,
+                    gamma=(2.222, 4.5),
+                    output_color=raw_cs,
+                    adjust_maximum_thr=0.0,
+                )
                 small = cv2.resize(rgb_half, (rgb_half.shape[1] // 2, rgb_half.shape[0] // 2), interpolation=cv2.INTER_AREA)
                 del rgb_half
             except Exception:
