@@ -157,7 +157,7 @@ impl ComputeEngine {
                 }
                 in_chunk = 0;
                 if done < iterations {
-                    self.ctx.device.poll(wgpu::Maintain::Wait);
+                    self.poll_wait().map_err(to_py_err)?;
                     self.ensure_healthy().map_err(to_py_err)?;
                 }
             }

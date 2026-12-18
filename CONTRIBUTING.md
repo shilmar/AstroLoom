@@ -82,7 +82,7 @@ En Windows (PowerShell):
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
-pip install -r requirements.txt
+pip install -r requirements.txt -c constraints.txt
 pip install maturin pytest
 ```
 
@@ -91,7 +91,7 @@ En Linux / macOS:
 python3 -m venv .venv
 source .venv/bin/activate
 pip install --upgrade pip
-pip install -r requirements.txt
+pip install -r requirements.txt -c constraints.txt
 pip install maturin pytest
 ```
 

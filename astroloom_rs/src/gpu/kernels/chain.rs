@@ -804,7 +804,7 @@ impl ComputeEngine {
 
                 let chunk_out = self.readback_f32(cur_buf.buffer(), ch * cw * 3)?;
                 write_chunk_interior(&mut out_rgb, &chunk_out, w, cw, ix1, iy1, ix2, iy2, ox1, oy1);
-                self.ctx.device.poll(wgpu::Maintain::Poll);
+                let _ = self.ctx.device.poll(wgpu::PollType::Poll);
             }
         }
 

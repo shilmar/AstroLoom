@@ -97,24 +97,19 @@ Para arranque rápido tras clonar el repositorio, usa `astroloom.bat` en Windows
 
 2. **Instalar dependencias de Python:**
    ```bash
-   pip install -r requirements.txt
+   pip install -r requirements.txt -c constraints.txt
    ```
 
-3. **Compilar el motor nativo en Rust (recomendado):**
+3. **Compilar el motor nativo en Rust (`astroloom_rs`, obligatorio):**
    ```bash
    pip install maturin
    cd astroloom_rs
    maturin develop --release
    cd ..
    ```
-   > Si no se compila `astroloom_rs`, AstroLoom activa automáticamente su respaldo en Python/NumPy para mantener la compatibilidad.
+   > La aceleración GPU (`wgpu` sobre Vulkan/DX12/Metal) viene integrada en `astroloom_rs` y no requiere instalar CUDA ni CuPy.
 
-4. **Aceleración adicional con NVIDIA CUDA (opcional):**
-   ```bash
-   pip install cupy-cuda12x
-   ```
-
-5. **Iniciar la aplicación:**
+4. **Iniciar la aplicación:**
    ```bash
    python run_app.py
    ```

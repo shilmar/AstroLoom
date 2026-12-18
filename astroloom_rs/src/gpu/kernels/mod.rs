@@ -179,7 +179,7 @@ impl<'a> BatchSubmitter<'a> {
             });
             let done = std::mem::replace(&mut self.encoder, next);
             self.engine.ctx.queue.submit(Some(done.finish()));
-            self.engine.ctx.device.poll(wgpu::Maintain::Poll);
+            let _ = self.engine.ctx.device.poll(wgpu::PollType::Poll);
             self.passes = 0;
         }
     }

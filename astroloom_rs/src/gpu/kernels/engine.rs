@@ -61,7 +61,7 @@ impl ComputeEngine {
             label: Some("proxy_pipe"),
             layout: Some(&proxy_pl),
             module: &proxy_shader,
-            entry_point: "main",
+            entry_point: Some("main"),
             compilation_options: Default::default(),
             cache: None,
         });
@@ -92,7 +92,7 @@ impl ComputeEngine {
                 label: Some(entry),
                 layout: Some(&atrous_pl),
                 module: &atrous_shader,
-                entry_point: entry,
+                entry_point: Some(entry),
                 compilation_options: Default::default(),
                 cache: None,
             })
@@ -127,7 +127,7 @@ impl ComputeEngine {
                 label: Some(entry),
                 layout: Some(&clarity_pl),
                 module: &clarity_shader,
-                entry_point: entry,
+                entry_point: Some(entry),
                 compilation_options: Default::default(),
                 cache: None,
             })
@@ -159,7 +159,7 @@ impl ComputeEngine {
             label: Some("manual_stretch"),
             layout: Some(&sr_pl),
             module: &sr_shader,
-            entry_point: "manual_stretch",
+            entry_point: Some("manual_stretch"),
             compilation_options: Default::default(),
             cache: None,
         });
@@ -167,7 +167,7 @@ impl ComputeEngine {
             label: Some("resample_bilinear"),
             layout: Some(&sr_pl),
             module: &sr_shader,
-            entry_point: "resample_bilinear",
+            entry_point: Some("resample_bilinear"),
             compilation_options: Default::default(),
             cache: None,
         });
@@ -175,7 +175,7 @@ impl ComputeEngine {
             label: Some("resample_1ch_bilinear"),
             layout: Some(&sr_pl),
             module: &sr_shader,
-            entry_point: "resample_1ch_bilinear",
+            entry_point: Some("resample_1ch_bilinear"),
             compilation_options: Default::default(),
             cache: None,
         });
@@ -206,7 +206,7 @@ impl ComputeEngine {
             label: Some("rl_forward_ratio"),
             layout: Some(&rl_pl),
             module: &rl_shader,
-            entry_point: "rl_forward_ratio",
+            entry_point: Some("rl_forward_ratio"),
             compilation_options: Default::default(),
             cache: None,
         });
@@ -214,7 +214,7 @@ impl ComputeEngine {
             label: Some("rl_backproj_update"),
             layout: Some(&rl_pl),
             module: &rl_shader,
-            entry_point: "rl_backproj_update",
+            entry_point: Some("rl_backproj_update"),
             compilation_options: Default::default(),
             cache: None,
         });
@@ -247,7 +247,7 @@ impl ComputeEngine {
                 label: Some(entry),
                 layout: Some(&denoise_pl),
                 module: &denoise_shader,
-                entry_point: entry,
+                entry_point: Some(entry),
                 compilation_options: Default::default(),
                 cache: None,
             })
@@ -288,7 +288,7 @@ impl ComputeEngine {
             label: Some("hist_sample_2d"),
             layout: Some(&quantile_pl),
             module: &quantile_shader,
-            entry_point: "hist_sample_2d",
+            entry_point: Some("hist_sample_2d"),
             compilation_options: Default::default(),
             cache: None,
         });
@@ -296,7 +296,7 @@ impl ComputeEngine {
             label: Some("hist_sample_rgb_masked"),
             layout: Some(&quantile_pl),
             module: &quantile_shader,
-            entry_point: "hist_sample_rgb_masked",
+            entry_point: Some("hist_sample_rgb_masked"),
             compilation_options: Default::default(),
             cache: None,
         });
@@ -304,7 +304,7 @@ impl ComputeEngine {
             label: Some("resolve_quantile"),
             layout: Some(&quantile_pl),
             module: &quantile_shader,
-            entry_point: "resolve_quantile",
+            entry_point: Some("resolve_quantile"),
             compilation_options: Default::default(),
             cache: None,
         });
@@ -337,7 +337,7 @@ impl ComputeEngine {
                 label: Some(entry),
                 layout: Some(&tone_pl),
                 module: &tone_shader,
-                entry_point: entry,
+                entry_point: Some(entry),
                 compilation_options: Default::default(),
                 cache: None,
             })
@@ -374,7 +374,7 @@ impl ComputeEngine {
                 label: Some(entry),
                 layout: Some(&fx_pl),
                 module: &fx_shader,
-                entry_point: entry,
+                entry_point: Some(entry),
                 compilation_options: Default::default(),
                 cache: None,
             })
@@ -427,7 +427,7 @@ impl ComputeEngine {
             label: Some("compose_layer_fused"),
             layout: Some(&compose_pl),
             module: &compose_shader,
-            entry_point: "compose_layer_fused",
+            entry_point: Some("compose_layer_fused"),
             compilation_options: Default::default(),
             cache: None,
         });
@@ -511,6 +511,17 @@ impl ComputeEngine {
         })
     }
 
+    pub(super) fn poll_wait(&self) -> Result<(), String> {
+        self.ctx
+            .device
+            .poll(wgpu::PollType::Wait)
+            .map(|_| ())
+            .map_err(|e| {
+                self.ctx.device_faulted.store(true, Ordering::Release);
+                format!("wgpu poll(Wait) failed: {e:?}")
+            })
+    }
+
     pub fn with_error_scopes<F, R>(&self, f: F) -> Result<R, String>
     where
         F: FnOnce() -> Result<R, String>,
@@ -521,13 +532,14 @@ impl ComputeEngine {
         self.ctx.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         self.ctx.device.push_error_scope(wgpu::ErrorFilter::Internal);
         let res = f();
-        self.ctx.device.poll(wgpu::Maintain::Wait);
+        let poll_res = self.poll_wait();
         let err_int = gpu_context::block_on(self.ctx.device.pop_error_scope());
         let err_oom = gpu_context::block_on(self.ctx.device.pop_error_scope());
         let err_val = gpu_context::block_on(self.ctx.device.pop_error_scope());
         if let Some(e) = err_val.or(err_oom).or(err_int) {
             return Err(format!("wgpu error scope caught: {e:?}"));
         }
+        poll_res?;
         res
     }
 
@@ -622,7 +634,7 @@ impl ComputeEngine {
         slice.map_async(wgpu::MapMode::Read, move |res| {
             let _ = tx.send(res);
         });
-        self.ctx.device.poll(wgpu::Maintain::Wait);
+        self.poll_wait()?;
         self.ensure_healthy()?;
         rx.recv()
             .map_err(|e| format!("Map channel recv error: {e}"))?

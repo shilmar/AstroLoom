@@ -82,7 +82,7 @@ impl GpuContext {
             _ => Backends::VULKAN | Backends::DX12 | Backends::METAL,
         };
 
-        let instance = Instance::new(wgpu::InstanceDescriptor {
+        let instance = Instance::new(&wgpu::InstanceDescriptor {
             backends,
             ..Default::default()
         });
@@ -104,7 +104,7 @@ impl GpuContext {
                 compatible_surface: None,
                 force_fallback_adapter: false,
             }))
-            .ok_or_else(|| format!("No compatible wgpu hardware adapter found for {:?}", backends))?
+            .map_err(|e| format!("No compatible wgpu hardware adapter found for {:?}: {e:?}", backends))?
         };
 
         let raw_info = adapter.get_info();
@@ -125,15 +125,13 @@ impl GpuContext {
         req_limits.max_compute_workgroups_per_dimension =
             adapter_limits.max_compute_workgroups_per_dimension;
 
-        let (device, queue) = block_on(adapter.request_device(
-            &wgpu::DeviceDescriptor {
-                label: Some("astroloom_wgpu"),
-                required_features: wgpu::Features::empty(),
-                required_limits: req_limits.clone(),
-                memory_hints: wgpu::MemoryHints::Performance,
-            },
-            None,
-        ))
+        let (device, queue) = block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("astroloom_wgpu"),
+            required_features: wgpu::Features::empty(),
+            required_limits: req_limits.clone(),
+            memory_hints: wgpu::MemoryHints::Performance,
+            trace: wgpu::Trace::Off,
+        }))
         .map_err(|e| format!("Failed to create wgpu device: {e:?}"))?;
 
         let faulted = Arc::new(AtomicBool::new(false));
@@ -169,7 +167,7 @@ impl GpuContext {
     }
 
     pub fn enumerate_adapters() -> Vec<AdapterSummary> {
-        let instance = Instance::new(wgpu::InstanceDescriptor {
+        let instance = Instance::new(&wgpu::InstanceDescriptor {
             backends: Backends::VULKAN | Backends::DX12 | Backends::METAL,
             ..Default::default()
         });

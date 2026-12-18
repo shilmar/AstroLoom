@@ -176,6 +176,124 @@ def test_reproducibility_constraints_and_ci_python_alignment():
     cargo_toml = Path("astroloom_rs/Cargo.toml").read_text(encoding="utf-8")
     assert 'pyo3 = { version = "0.24"' in cargo_toml
     assert 'numpy = "0.24"' in cargo_toml
+    assert 'wgpu = "25.0.2"' in cargo_toml
+    assert 'naga = { version = "25.0.1"' in cargo_toml
+
+
+def test_wgpu_full_pipeline_parity_on_active_hardware_backend(tmp_path: Path):
+    """Verifica paridad GPU vs CPU de todos los kernels wgpu 25 en el backend hardware activo."""
+    import os
+    import subprocess
+    import sys
+
+    adapters = astroloom_rs.probe_wgpu_adapters_rs()
+    has_hw = any(a.get("device_type") != "Cpu" for a in adapters)
+    if not has_hw:
+        pytest.skip("Sin adaptador hardware wgpu disponible en este entorno")
+
+    worker_code = r"""
+import sys
+import numpy as np
+import astroloom_rs
+import core.gpu_backend as gpu_be
+from core.deconvolution import generate_moffat_psf, richardson_lucy_deconvolve
+from core.denoise import apply_astro_denoise
+from core.mask_layers import MaskLayer, MASK_TYPE_SKY, apply_all_mask_layers
+from core.mask_layers.composer import compose_layers_gpu_if_eligible
+
+assert gpu_be.is_wgpu_available(), "wgpu not available on hardware adapter"
+info = gpu_be.get_wgpu_info()
+assert info.get("name") and info.get("max_storage_buffer_binding_size", 0) > 0
+
+rng = np.random.default_rng(4301)
+img = rng.uniform(0.05, 0.85, (520, 520, 3)).astype(np.float32)
+mask = np.linspace(0.0, 1.0, 520 * 520, dtype=np.float32).reshape(520, 520)
+
+# 1. Atrous wavelets
+w_gpu = astroloom_rs.atrous_wavelets_enhance_wgpu_rs(
+    img, fuerza_estructura=0.55, reduccion_fondo=0.18, sky_mask=mask, global_pedestal=0.03, step_scale=2
+)
+w_cpu = astroloom_rs.atrous_wavelets_enhance_rs(
+    img, fuerza_estructura=0.55, reduccion_fondo=0.18, sky_mask=mask, global_pedestal=0.03, step_scale=2
+)
+assert float(np.max(np.abs(w_gpu - w_cpu))) < 1e-4
+
+# 2. Astro denoise
+dn_gpu = apply_astro_denoise(img, strength=0.6, color_strength=0.4, masking=0.5, sky_mask=mask, use_gpu=True)
+dn_cpu = apply_astro_denoise(img, strength=0.6, color_strength=0.4, masking=0.5, sky_mask=mask, use_gpu=False)
+assert float(np.max(np.abs(dn_gpu - dn_cpu))) < 3e-3
+
+# 3. Richardson-Lucy deconvolution
+psf = generate_moffat_psf(fwhm=2.8)
+rl_gpu = richardson_lucy_deconvolve(img, psf, iterations=5, deringing=0.02, damping=0.2, luminance_only=True, use_gpu=True)
+rl_cpu = richardson_lucy_deconvolve(img, psf, iterations=5, deringing=0.02, damping=0.2, luminance_only=True, use_gpu=False)
+assert float(np.max(np.abs(rl_gpu - rl_cpu))) < 1e-4
+
+# 4. Resident chain (preview + full)
+sess = gpu_be.get_wgpu_session()
+assert sess is not None
+img_id = sess.upload_rgb(img, mask)
+try:
+    chain_full = sess.run_developer_chain(
+        img_id,
+        temp_val=0.08,
+        tint_val=-0.04,
+        sat_sky=1.15,
+        black_point=0.015,
+        midtone=0.22,
+        clarity_strength=0.35,
+        atrous_structure=0.45,
+        atrous_step_scale=2,
+        preview_max_dim=None,
+    )
+    chain_prev = sess.run_developer_chain(
+        img_id,
+        temp_val=0.08,
+        tint_val=-0.04,
+        sat_sky=1.15,
+        black_point=0.015,
+        midtone=0.22,
+        clarity_strength=0.35,
+        atrous_structure=0.45,
+        atrous_step_scale=2,
+        preview_max_dim=260,
+    )
+finally:
+    assert sess.release_image(img_id)
+
+assert chain_full.shape == img.shape and np.isfinite(chain_full).all()
+assert max(chain_prev.shape[:2]) == 260 and np.isfinite(chain_prev).all()
+# Paridad con línea base wgpu 22.1 (mean ~0.63785)
+assert abs(float(chain_full.mean()) - 0.6378548) < 1e-4
+
+# 5. Compose layers GPU vs CPU
+layer = MaskLayer(
+    name="GPU Test Layer",
+    mask_type=MASK_TYPE_SKY,
+    exposure=0.35,
+    contrast=0.15,
+    saturation=1.2,
+    opacity=0.85,
+)
+comp_gpu = compose_layers_gpu_if_eligible(img, [layer], master_sky_mask=mask)
+assert comp_gpu is not None
+gpu_be.disable_wgpu_runtime("cpu_ref")
+comp_cpu = apply_all_mask_layers(img, [layer], master_sky_mask=mask, use_cache=False)
+assert comp_cpu is not None
+assert float(np.max(np.abs(comp_gpu - comp_cpu))) < 2e-3
+"""
+
+    env = os.environ.copy()
+    env.pop("ASTROLOOM_DISABLE_WGPU", None)
+    env.pop("ASTROLOOM_WGPU_BACKEND", None)
+    proc = subprocess.run(
+        [sys.executable, "-c", worker_code],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=90,
+    )
+    assert proc.returncode == 0, f"WGPU hardware parity failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
 
 
 def test_pyo3_numpy_inplace_and_wgpu_wavelets_contract():

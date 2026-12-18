@@ -17,11 +17,11 @@ png = "0.18.1"
 realfft = "3.4"
 rustfft = "6.4"
 num-complex = "0.4"
-wgpu = "22.1.0"
+wgpu = "25.0.2"
 bytemuck = { version = "1.25", features = ["derive"] }
 
 [dev-dependencies]
-naga = { version = "22.1.0", features = ["wgsl-in"] }
+naga = { version = "25.0.1", features = ["wgsl-in"] }
 
 [profile.release]
 opt-level = 3
