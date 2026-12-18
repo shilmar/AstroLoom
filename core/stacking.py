@@ -216,13 +216,12 @@ def load_image_as_float32(
             return img_f32
 
     elif ext in ['.fits', '.fit', '.fts']:
-        from core.fits_io import read_fits, get_fits_bitpix
-        data = read_fits(filepath)
+        from core.fits_io import read_fits_with_bitpix
+        data, bitpix = read_fits_with_bitpix(filepath)
         if data.ndim == 2:
             data = np.stack([data] * 3, axis=-1)
         elif data.ndim == 3 and data.shape[0] in [3, 4]:
             data = np.transpose(data[:3], (1, 2, 0))
-        bitpix = get_fits_bitpix(filepath)
         if bitpix == 8:
             data = data / 255.0
         elif bitpix == 16:
@@ -264,7 +263,13 @@ def load_image_as_float32(
         res = np.clip(data, 0.0, 1.0)
 
     elif ext in ['.tif', '.tiff']:
-        raw_tiff = tifffile.imread(filepath)
+        embedded_icc = None
+        with tifffile.TiffFile(filepath) as tif:
+            raw_tiff = tif.asarray()
+            if color_space is not None and tif.pages:
+                tag = tif.pages[0].tags.get(34675)  # Tag 34675: InterColorProfile
+                if tag is not None and tag.value:
+                    embedded_icc = bytes(tag.value)
         orig_dtype = raw_tiff.dtype
         data = raw_tiff.astype(np.float32)
         del raw_tiff
@@ -287,19 +292,16 @@ def load_image_as_float32(
             res = np.clip(data, 0.0, 1.0)
 
         # Si se solicita un espacio de color destino y el TIFF tiene perfil ICC incrustado, convertir
-        if color_space is not None:
+        if color_space is not None and embedded_icc:
             from core.icc_manager import (
-                extract_icc_profile,
                 identify_colorspace_from_icc,
                 convert_colorspace,
                 normalize_colorspace_name
             )
-            embedded_icc = extract_icc_profile(filepath)
-            if embedded_icc:
-                src_cs = identify_colorspace_from_icc(embedded_icc)
-                target_cs = normalize_colorspace_name(color_space)
-                if src_cs != target_cs:
-                    res = convert_colorspace(res, src_space=src_cs, dst_space=target_cs)
+            src_cs = identify_colorspace_from_icc(embedded_icc)
+            target_cs = normalize_colorspace_name(color_space)
+            if src_cs != target_cs:
+                res = convert_colorspace(res, src_space=src_cs, dst_space=target_cs)
 
     else:
         bgr = imread_unicode(filepath, cv2.IMREAD_COLOR)

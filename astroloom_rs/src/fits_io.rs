@@ -192,8 +192,7 @@ pub fn get_fits_bitpix_rs(filepath: &str) -> PyResult<i32> {
     Ok(hdu.bitpix)
 }
 
-#[pyfunction]
-pub fn read_fits_f32<'py>(py: Python<'py>, filepath: &str) -> PyResult<Bound<'py, PyAny>> {
+fn read_fits_f32_internal<'py>(py: Python<'py>, filepath: &str) -> PyResult<(Bound<'py, PyAny>, i32)> {
     let (mut file, hdu) = locate_image_hdu(filepath)
         .map_err(|e| PyValueError::new_err(e))?;
 
@@ -281,12 +280,23 @@ pub fn read_fits_f32<'py>(py: Python<'py>, filepath: &str) -> PyResult<Bound<'py
     if hdu.naxis >= 3 && c > 1 {
         let arr = Array3::from_shape_vec((c, h, w), decoded_f32)
             .map_err(|e| PyValueError::new_err(format!("Shape inválido: {}", e)))?;
-        Ok(arr.into_pyarray(py).into_any())
+        Ok((arr.into_pyarray(py).into_any(), bitpix))
     } else {
         let arr = Array2::from_shape_vec((h, w), decoded_f32)
             .map_err(|e| PyValueError::new_err(format!("Shape inválido: {}", e)))?;
-        Ok(arr.into_pyarray(py).into_any())
+        Ok((arr.into_pyarray(py).into_any(), bitpix))
     }
+}
+
+#[pyfunction]
+pub fn read_fits_f32<'py>(py: Python<'py>, filepath: &str) -> PyResult<Bound<'py, PyAny>> {
+    let (arr, _) = read_fits_f32_internal(py, filepath)?;
+    Ok(arr)
+}
+
+#[pyfunction]
+pub fn read_fits_with_bitpix_rs<'py>(py: Python<'py>, filepath: &str) -> PyResult<(Bound<'py, PyAny>, i32)> {
+    read_fits_f32_internal(py, filepath)
 }
 
 #[cfg(test)]

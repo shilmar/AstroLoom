@@ -11,7 +11,7 @@
 | **Bloque 1 (P0)** | Bugs críticos, precisión matemática, PSD, guardias Rust y OOB WGSL | ✅ **Completado** *(2026-12-17)* | `cargo test --lib` 18/18, `maturin develop --release`, `pytest` 10/10 nuevos ([test_audit_block1_p0.py](../tests/test_audit_block1_p0.py)) + 128/128 relacionados |
 | **Bloque 2 (P1)** | RAM, liberación por pestaña, cachés, `shutdown()` Qt, velocidad I/O | ⏳ Pendiente | — |
 | **Bloque 3 (P2)** | Limpieza de basura, código muerto e unificación de utilidades | ✅ **Completado** *(2026-12-18)* | `cargo test --lib` 21/21 (0 warnings), `maturin develop --release`, 159/159 módulos importados, `pytest` 755/755 pasados (1 skipped; [test_lote5_unified_utils.py](../tests/test_lote5_unified_utils.py)) |
-| **Bloque 4 (P3)** | Refactorizaciones estructurales (Core/Rust y GUI por separado) | 🔄 **En progreso** *(4.1 ✅ 2026-12-18)* | `cargo test --lib` 21/21 (0 warnings), `maturin develop --release`, `pytest` 52 + 91 + 45 + 34 pasados ([4.1a](../tests/test_audit_part4_1a.py), [4.1b](../tests/test_audit_part4_1b.py), [4.1c](../tests/test_audit_part4_1c.py), [4.1d](../tests/test_audit_part4_1d.py)) |
+| **Bloque 4 (P3)** | Refactorizaciones estructurales (Core/Rust y GUI por separado) | 🔄 **En progreso** *(4.1 ✅, 4.2a/4.2b ✅ 2026-12-18)* | `cargo test --lib` 21/21 (0 warnings), `maturin develop --release`, `pytest` 52 + 91 + 45 + 34 + 7 pasados ([4.1a](../tests/test_audit_part4_1a.py), [4.1b](../tests/test_audit_part4_1b.py), [4.1c](../tests/test_audit_part4_1c.py), [4.1d](../tests/test_audit_part4_1d.py), [4.2](../tests/test_audit_part4_2.py)) |
 
 ---
 
@@ -120,7 +120,7 @@ flowchart LR
 | # | Ubicación | Cuello de botella / Pico de RAM verificado | Impacto (24–45 MP) | Solución mínima |
 |---:|---|---|---|---|
 | **16** | [lens_profiles.py](../core/lens_profiles.py#L920-L1055) + `lens_correction.rs` | `_GRID_CACHE` guarda hasta 32 `LensRemapGrid` (363 MB–1.27 GB c/u en heap Rust) sin tope en bytes ni `clear()`. | **Hasta 10+ GB** retenidos invisiblemente. | Limitar por presupuesto de bytes (ej. 1.5 GB o máximo 2–3 entradas LRU) + `clear_lens_grid_cache()`. |
-| **17** | [viewer_io.py](../core/viewer_io.py#L152-L155) | `extract_file_metadata` llama `read_devloom_project_rs`, que **decodifica todos los PNG 16-bit** del `.devloom` solo para descartarlos (`_`). | **Cientos de MB – 2 GB** y segundos por inspección. | Leer solo `project.json` del ZIP con `zipfile.ZipFile` (<1 ms, 0 MB). |
+| **17** | [viewer_io.py](../core/viewer_io.py#L149-L168) | ✅ *(2026-12-18)* `extract_file_metadata` ya lee solo `project.json` del ZIP `.devloom` con `zipfile.ZipFile` sin decodificar PNG 16-bit (`read_devloom_project_rs` eliminado de metadatos). | <1 ms, 0 MB (antes cientos de MB – 2 GB). | Completado en Parte 4.2a ([test_audit_part4_2.py](../tests/test_audit_part4_2.py)). |
 | **18** | [main_window.py](../gui/main_window.py#L268-L328) + pestañas | Precarga forzada de las 9 pestañas a los 250 ms y **ningún hook de liberación** al cambiar de pestaña (`EclipseTab` retiene hasta **3 GB**, `MeteorTab` 5 arrays full-res, `PanoramaTab` >1 GB, `ViewerTab._active_tasks` fuga infinita). | **4–7 GB** fijados en RAM + 7 tirones al arrancar. | Instanciar pestañas 2..8 solo al hacer clic; añadir `on_tab_deactivated()` / botón liberar caché y purgar `ViewerTab._active_tasks`. |
 | **19** | [tab_developer.py](../gui/tab_developer.py#L154) + [history_presets.py](../gui/developer/history_presets.py#L998-L1170) | `MAX_UNDO_STEPS = 50` sin presupuesto de RAM: cada crop/DBE/lens_correction clona hasta **7 arrays full-res**. Además `ai_workers_controller.py` nunca limpia `sn_worker`/`ai_denoise_worker` (retienen `img_rgb`), y `_invalidate_pipeline_caches` olvida `_cache_starless_pre_img`. | **2–5 GB por paso** de Undo + fugas de 500 MB–1.5 GB tras IA. | Poner presupuesto de bytes al Undo (ej. 1–2 GB o volcar snapshots pesados a disco), poner `worker = None` + `deleteLater()` al terminar, y limpiar `_cache_starless_pre_img`. |
 | **20** | [stacking.py](../core/stacking.py#L172-L173), [stacking.py](../core/stacking.py#L1537-L1713) | Recalcula `np.median(master_dark/bias)` full-res en **cada Light**; `stream_stack_auto` lanza 4 hilos Python (`~4 GB` de `sub_stack`) sobresuscribiendo a **Rayon** + asigna un `chunk_result` de relleno que tira en la línea siguiente; `focus_stack_ground_frames` nunca borra `fstack_*.bin`. | **2–4× más lento** y **~4 GB** pico + GB huérfanos en disco. | Precalcular medianas de master dark/bias una vez; ejecutar `stream_stack_auto` en 1 hilo que alimente chunks a Rayon (o prefetch I/O de 1 chunk); borrar `fstack_*.bin` en `finally`. |
@@ -184,16 +184,16 @@ Ya tienes ~30 000 líneas en Rust muy bien enfocadas. **No hace falta portar tod
 
 - ✅ **Precisión matemática dentro de `astroloom_rs` (Parte A, commit `ff564e1`):** subidos acumuladores de `f32` → `f64` en [stacking.rs](../astroloom_rs/src/stacking.rs#L106-L118) (`kappa_sigma_kernel`), [plate_solver.rs](../astroloom_rs/src/plate_solver.rs#L413-L459), [astrometry.rs](../astroloom_rs/src/astrometry.rs#L639-L695) (momentos de centroide/FWHM) y [deconv.rs](../astroloom_rs/src/deconv.rs#L37-L106) (convolución espacial).
 
-### 4.2 Mejoras de funciones y librerías (estilo *exiftool → tifffile*)
-1. **Unificar EXIF/FITS/RAW I/O**:
-   - En [viewer_io.py](../core/viewer_io.py#L193-L214), dejar de abrir cada RAW con `rawpy.imread` + `PIL.Image.open` solo para metadatos y usar `read_fast_exif` / Rust `streaming_io`.
-   - En [exif_utils.py](../core/exif_utils.py#L313-L331), no abrir dos veces `rawpy.imread` para `extract_thumb()` y `raw.other`.
-   - En [stacking.py](../core/stacking.py#L228-L312), leer cabecera+píxeles en una sola apertura (hoy abre FITS 2 veces y TIFF 2 veces para ICC).
-   - Sustituir `cv2.imread`/`cv2.imwrite` directos (`stacking.py`, `frame_culling.py`, `project_manager.py`, `substacking.py`, `eclipse_collage.py`) por un único helper Unicode-safe (`tifffile` para TIFF/16-bit, `np.fromfile` + `cv2.imdecode` para PNG/JPG) — hoy `cv2.imread` falla en Windows con rutas con tildes/ñ (`Vía Láctea`).
-   - En [eclipse_collage.py](../core/eclipse_collage.py#L353-L448), [meteors.py](../core/meteors.py#L120-L139) y [stitcher.py](../core/panorama/stitcher.py#L114-L142), consolidar las 5 copias de carga RAW `half_size=True` en un único helper.
-2. **Sistema `i18n` ([i18n.py](../core/i18n.py#L224-L237) + [ui_translator.py](../gui/ui_translator.py#L162-L187))**:
-   - No ejecutar `retranslate_widget_tree(self)` en el arranque cuando el idioma activo es `"es"` (el idioma nativo de los literales).
-   - Reemplazar el bucle lineal de **155 regex `re.DOTALL`** en cada miss por un índice de prefijo o claves explícitas `tr(...)` (eliminando las 1 629 claves anónimas `ui.u_xxxx` gradualmente).
+### 4.2 Mejoras de funciones y librerías (estilo *exiftool → tifffile*) *(4.2a y 4.2b ✅ 2026-12-18)*
+1. ✅ **Unificar EXIF/FITS/RAW I/O (4.2a — verificado en [test_audit_part4_2.py](../tests/test_audit_part4_2.py))**:
+   - ✅ En [viewer_io.py](../core/viewer_io.py#L149-L250), `.devloom` lee solo `project.json` con `zipfile.ZipFile`, y RAW consulta primero `astroloom_rs.scan_raw_metadata_rs` (sin `PIL.Image.open`, cayendo a `rawpy.imread` solo si faltan dimensiones en RAWs no-TIFF).
+   - ✅ En [exif_utils.py](../core/exif_utils.py#L293-L344), fusionadas las etapas `thumb` y `raw_other` en una única apertura de `rawpy.imread`.
+   - ✅ En [stacking.py](../core/stacking.py#L218-L306) + [fits_io.rs](../astroloom_rs/src/fits_io.rs#L195-L299) + [core/fits_io.py](../core/fits_io.py#L42-L49), FITS usa `read_fits_with_bitpix_rs` y TIFF abre `tifffile.TiffFile` una sola vez para píxeles y tag ICC `34675`.
+   - ✅ *(Bloque 3 / Lote 5)* Sustituidas las llamadas directas a `cv2.imread`/`cv2.imwrite` por helpers Unicode-safe en [core/io_utils.py](../core/io_utils.py).
+   - ✅ *(Bloque 3 / Lote 5)* Consolidada la carga RAW `half_size=True` en [core/io_utils.py](../core/io_utils.py).
+2. ✅ **Sistema `i18n` (4.2b — [i18n.py](../core/i18n.py#L187-L246) + [main_window.py](../gui/main_window.py#L71-L73))**:
+   - ✅ `MainWindow.__init__` omite `self._retranslate_ui()` en el arranque cuando el idioma activo es `"es"` (manteniendo la restauración completa al cambiar `en → es`).
+   - ✅ Índice `_pattern_index` por prefijo y ancla literal para las 155 reglas `ui_patterns.*` (evita evaluar regex `re.DOTALL` en cada *miss*; paridad 100% verificada en [test_audit_part4_2.py](../tests/test_audit_part4_2.py)). *(Migración gradual de las 1 629 claves `ui.u_xxxx` pendiente si se aborda en el futuro).*
 3. **Evaluación del Stack Técnico actual (`requirements.txt` + `Cargo.toml`)**:
    - **Mantener:** `PySide6`, `numpy`, `opencv-python-headless`, `rawpy`, `tifffile`+`imagecodecs`, `xisf`, `onnxruntime(-directml)`, `PyO3`+`rayon`+`nalgebra`+`wgpu`. Es un stack **muy bien elegido** (sin `scipy`, `astropy`, `scikit-image`, `torch` ni `psutil`).
    - **Simplificar / Revisar:**

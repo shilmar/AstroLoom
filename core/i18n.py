@@ -51,6 +51,7 @@ class I18nManager(QObject):
         self._fallback_translations: Dict[str, Any] = {}
         self._text_map: Dict[str, str] = {}
         self._pattern_rules: List[Tuple[re.Pattern, str]] = []
+        self._pattern_index: List[Tuple[str, str, re.Pattern, str]] = []
 
         # 1. Cargar siempre el idioma base para fallback
         self._load_fallback()
@@ -187,13 +188,14 @@ class I18nManager(QObject):
     def _rebuild_text_index(self) -> None:
         self._text_map = {}
         self._pattern_rules = []
+        self._pattern_index = []
         if self._current_lang == DEFAULT_LANGUAGE:
             return
 
         es_flat = self._flatten_strings(self._fallback_translations)
         tgt_flat = self._flatten_strings(self._translations)
 
-        patterns_tmp: List[Tuple[int, re.Pattern, str]] = []
+        patterns_tmp: List[Tuple[int, str, str, re.Pattern, str]] = []
         for key, es_val in es_flat.items():
             tgt_val = tgt_flat.get(key)
             if not tgt_val or not es_val:
@@ -201,8 +203,11 @@ class I18nManager(QObject):
             if key.startswith("ui_patterns."):
                 pat = self._compile_pattern(es_val)
                 if pat is not None:
-                    lit_len = len(re.sub(r"\{\d+\}", "", es_val))
-                    patterns_tmp.append((lit_len, pat, tgt_val))
+                    lit_parts = re.split(r"\{\d+\}", es_val)
+                    prefix = lit_parts[0]
+                    anchor = max(lit_parts, key=len) if lit_parts else ""
+                    lit_len = sum(len(p) for p in lit_parts)
+                    patterns_tmp.append((lit_len, prefix, anchor, pat, tgt_val))
             elif es_val != tgt_val:
                 self._text_map.setdefault(es_val, tgt_val)
                 stripped = es_val.strip()
@@ -210,7 +215,8 @@ class I18nManager(QObject):
                     self._text_map.setdefault(stripped, tgt_val.strip())
 
         patterns_tmp.sort(key=lambda item: item[0], reverse=True)
-        self._pattern_rules = [(pat, tgt) for _, pat, tgt in patterns_tmp]
+        self._pattern_rules = [(pat, tgt) for _, _, _, pat, tgt in patterns_tmp]
+        self._pattern_index = [(prefix, anchor, pat, tgt) for _, prefix, anchor, pat, tgt in patterns_tmp]
 
     def translate_text(self, text: Optional[str]) -> str:
         """Traduce un texto literal de UI (o patrón dinámico) al idioma activo."""
@@ -229,7 +235,9 @@ class I18nManager(QObject):
                 if hit_core is not None:
                     return f"{lead}{hit_core}{trail}"
 
-        for pat, tgt_tpl in self._pattern_rules:
+        for prefix, anchor, pat, tgt_tpl in self._pattern_index:
+            if (prefix and not text.startswith(prefix)) or (anchor and anchor not in text):
+                continue
             pm = pat.match(text)
             if pm is not None:
                 groups = pm.groupdict()

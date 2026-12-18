@@ -69,7 +69,8 @@ class MainWindow(QMainWindow):
         # Conectar cambio reactivo de idioma global y traductor UI
         install_global_ui_translator(QApplication.instance())
         get_i18n().language_changed.connect(lambda _: self._retranslate_ui())
-        self._retranslate_ui()
+        if get_i18n().get_current_language() != "es":
+            self._retranslate_ui()
 
     def _on_gpu_fallback(self, reason: str) -> None:
         """Muestra la píldora naranja de aviso en la cabecera superior al degradar de GPU a CPU."""

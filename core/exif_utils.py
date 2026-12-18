@@ -290,65 +290,58 @@ def read_fast_exif(
     if allow_fits and "fits" not in done_stages and ext in _FITS_EXTS:
         done_stages.add("fits")
 
-    # 3. Miniatura JPEG embebida vía rawpy (útil para .CR3/.RAF con ópticas/EXIF completo)
-    if (
-        allow_raw_thumb
-        and "thumb" not in done_stages
-        and ext in _RAW_EXTS
-        and _needs_any(data, require)
-    ):
+    # 3-4. Apertura única de rawpy para miniatura JPEG embebida y/o rawpy.other
+    need_thumb = allow_raw_thumb and "thumb" not in done_stages and ext in _RAW_EXTS and _needs_any(data, require)
+    need_other = allow_raw_other and "raw_other" not in done_stages and ext in _RAW_EXTS and _needs_any(data, require)
+    if need_thumb or need_other:
         try:
             import rawpy
-            from PIL import Image
             with rawpy.imread(filepath) as raw:
-                thumb = raw.extract_thumb()
-                if thumb.format == rawpy.ThumbFormat.JPEG:
-                    with Image.open(io.BytesIO(thumb.data)) as img:
-                        _read_pil_exif_into(img, data)
-        except Exception:
-            pass
-        done_stages.add("thumb")
+                if need_thumb:
+                    try:
+                        from PIL import Image
+                        thumb = raw.extract_thumb()
+                        if thumb.format == rawpy.ThumbFormat.JPEG:
+                            with Image.open(io.BytesIO(thumb.data)) as img:
+                                _read_pil_exif_into(img, data)
+                    except Exception:
+                        pass
+                    done_stages.add("thumb")
 
-    # 4. Metadatos rawpy.other (último recurso para RAWs no-TIFF como .CR3/.RAF)
-    if (
-        allow_raw_other
-        and "raw_other" not in done_stages
-        and ext in _RAW_EXTS
-        and _needs_any(data, require)
-    ):
-        try:
-            import rawpy
-            with rawpy.imread(filepath) as raw:
-                other = getattr(raw, "other", None)
-                if other:
-                    if data.get("exp") is None:
-                        s = getattr(other, "shutter_speed", None) or getattr(other, "shutter", None)
-                        sv = _to_float(s)
-                        if sv and sv > 0.0:
-                            data["exp"] = sv
-                    if data.get("iso") is None:
-                        iv = _to_int(getattr(other, "iso_speed", None) or getattr(other, "iso", None))
-                        if iv and iv > 0:
-                            data["iso"] = iv
-                    if data.get("aperture") is None:
-                        av = _to_float(getattr(other, "aperture", None))
-                        if av and av > 0.0:
-                            data["aperture"] = av
-                    if data.get("focal_length_mm") is None:
-                        fl = _to_float(getattr(other, "focal_len", None))
-                        if fl and fl > 0.0:
-                            data["focal_length_mm"] = fl
-                    if data.get("timestamp") is None:
-                        t = getattr(other, "timestamp", None)
-                        if isinstance(t, datetime.datetime):
-                            data["timestamp"] = float(t.timestamp())
-                        else:
-                            tv = _to_float(t)
-                            if tv and tv > 0.0:
-                                data["timestamp"] = tv
+                if need_other and _needs_any(data, require):
+                    other = getattr(raw, "other", None)
+                    if other:
+                        if data.get("exp") is None:
+                            s = getattr(other, "shutter_speed", None) or getattr(other, "shutter", None)
+                            sv = _to_float(s)
+                            if sv and sv > 0.0:
+                                data["exp"] = sv
+                        if data.get("iso") is None:
+                            iv = _to_int(getattr(other, "iso_speed", None) or getattr(other, "iso", None))
+                            if iv and iv > 0:
+                                data["iso"] = iv
+                        if data.get("aperture") is None:
+                            av = _to_float(getattr(other, "aperture", None))
+                            if av and av > 0.0:
+                                data["aperture"] = av
+                        if data.get("focal_length_mm") is None:
+                            fl = _to_float(getattr(other, "focal_len", None))
+                            if fl and fl > 0.0:
+                                data["focal_length_mm"] = fl
+                        if data.get("timestamp") is None:
+                            t = getattr(other, "timestamp", None)
+                            if isinstance(t, datetime.datetime):
+                                data["timestamp"] = float(t.timestamp())
+                            else:
+                                tv = _to_float(t)
+                                if tv and tv > 0.0:
+                                    data["timestamp"] = tv
+                    done_stages.add("raw_other")
         except Exception:
-            pass
-        done_stages.add("raw_other")
+            if need_thumb:
+                done_stages.add("thumb")
+            if need_other:
+                done_stages.add("raw_other")
 
     to_cache = dict(data)
     to_cache["_stages"] = tuple(sorted(done_stages))

@@ -159,6 +159,7 @@ fn astroloom_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // 13. Poda de Librerías: FITS I/O, Escritor PSD Multicapa y Monitor de RAM - Prioridad 11
     m.add_function(wrap_pyfunction!(system_info::get_system_memory, m)?)?;
     m.add_function(wrap_pyfunction!(fits_io::read_fits_f32, m)?)?;
+    m.add_function(wrap_pyfunction!(fits_io::read_fits_with_bitpix_rs, m)?)?;
     m.add_function(wrap_pyfunction!(fits_io::get_fits_dimensions_rs, m)?)?;
     m.add_function(wrap_pyfunction!(fits_io::get_fits_bitpix_rs, m)?)?;
     m.add_function(wrap_pyfunction!(psd_writer::write_psd_file, m)?)?;

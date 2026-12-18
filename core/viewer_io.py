@@ -147,9 +147,9 @@ def extract_file_metadata(filepath: str) -> List[Tuple[str, str, str]]:
             rows.extend(_read_fits_header_cards(filepath))
 
         elif ext == ".devloom":
-            import astroloom_rs
-            manifest_str, _ = astroloom_rs.read_devloom_project_rs(os.path.abspath(filepath))
-            manifest = json.loads(manifest_str)
+            import zipfile
+            with zipfile.ZipFile(filepath, "r") as zf:
+                manifest = json.loads(zf.read("project.json").decode("utf-8"))
             src = manifest.get("source_image") or {}
             rows.append(("Proyecto .devloom", "Imagen origen", str(src.get("filename") or "—")))
             rows.append(("Proyecto .devloom", "Ruta origen", str(src.get("absolute_path") or src.get("relative_path") or "—")))
@@ -188,27 +188,59 @@ def extract_file_metadata(filepath: str) -> List[Tuple[str, str, str]]:
                         rows.append(("TIFF", str(tag.name), str(tag.value)[:300]))
 
         elif ext in RAW_EXTENSIONS:
-            import rawpy
-            with rawpy.imread(filepath) as raw:
-                rows.append(("RAW", "Dimensiones sensor", f"{raw.sizes.width} x {raw.sizes.height}"))
-                rows.append(("RAW", "Patrón Bayer", raw.color_desc.decode("ascii", errors="ignore")))
-                other = getattr(raw, "other", None)
-                if other:
-                    shutter = getattr(other, "shutter", None) or getattr(other, "shutter_speed", None)
-                    if shutter:
-                        rows.append(("EXIF (RAW)", "Exposición", f"1/{round(1.0 / shutter)}s" if 0 < shutter < 0.5 else f"{shutter:.2f}s"))
-                    if getattr(other, "iso_speed", None):
-                        rows.append(("EXIF (RAW)", "ISO", str(int(other.iso_speed))))
-                    if getattr(other, "aperture", None):
-                        rows.append(("EXIF (RAW)", "Apertura", f"f/{other.aperture:.1f}"))
-                    if getattr(other, "focal_len", None):
-                        rows.append(("EXIF (RAW)", "Focal", f"{other.focal_len:.0f} mm"))
-                    if getattr(other, "timestamp", None):
-                        rows.append(("EXIF (RAW)", "Fecha", datetime.datetime.fromtimestamp(other.timestamp).strftime("%Y-%m-%d %H:%M:%S")))
+            got_dims = False
             try:
-                rows.extend(_extract_pillow_exif(filepath))
+                import astroloom_rs
+                if hasattr(astroloom_rs, "scan_raw_metadata_rs"):
+                    rmeta = astroloom_rs.scan_raw_metadata_rs(filepath)
+                    if rmeta.get("is_valid"):
+                        w = int(rmeta.get("width") or rmeta.get("raw_width") or 0)
+                        h = int(rmeta.get("height") or rmeta.get("raw_height") or 0)
+                        if w > 0 and h > 0:
+                            rows.append(("RAW", "Dimensiones sensor", f"{w} x {h}"))
+                            got_dims = True
+                        if rmeta.get("make"):
+                            rows.append(("EXIF (RAW)", "Marca", str(rmeta["make"])))
+                        if rmeta.get("model"):
+                            rows.append(("EXIF (RAW)", "Cámara", str(rmeta["model"])))
+                        if rmeta.get("lens_model"):
+                            rows.append(("EXIF (RAW)", "Lente", str(rmeta["lens_model"])))
+                        shutter = float(rmeta.get("exposure_time") or 0.0)
+                        if shutter > 0.0:
+                            rows.append(("EXIF (RAW)", "Exposición", f"1/{round(1.0 / shutter)}s" if shutter < 0.5 else f"{shutter:.2f}s"))
+                        iso = int(rmeta.get("iso") or 0)
+                        if iso > 0:
+                            rows.append(("EXIF (RAW)", "ISO", str(iso)))
+                        fnum = float(rmeta.get("f_number") or 0.0)
+                        if fnum > 0.0:
+                            rows.append(("EXIF (RAW)", "Apertura", f"f/{fnum:.1f}"))
+                        focal = float(rmeta.get("focal_length") or 0.0)
+                        if focal > 0.0:
+                            rows.append(("EXIF (RAW)", "Focal", f"{focal:.0f} mm"))
+                        if rmeta.get("datetime"):
+                            rows.append(("EXIF (RAW)", "Fecha", str(rmeta["datetime"])))
             except Exception:
                 pass
+
+            if not got_dims:
+                # Fallback para formatos RAW no-TIFF (.CR3/.RAF) o si falta cabecera
+                import rawpy
+                with rawpy.imread(filepath) as raw:
+                    rows.append(("RAW", "Dimensiones sensor", f"{raw.sizes.width} x {raw.sizes.height}"))
+                    rows.append(("RAW", "Patrón Bayer", raw.color_desc.decode("ascii", errors="ignore")))
+                    other = getattr(raw, "other", None)
+                    if other:
+                        shutter = getattr(other, "shutter", None) or getattr(other, "shutter_speed", None)
+                        if shutter:
+                            rows.append(("EXIF (RAW)", "Exposición", f"1/{round(1.0 / shutter)}s" if 0 < shutter < 0.5 else f"{shutter:.2f}s"))
+                        if getattr(other, "iso_speed", None):
+                            rows.append(("EXIF (RAW)", "ISO", str(int(other.iso_speed))))
+                        if getattr(other, "aperture", None):
+                            rows.append(("EXIF (RAW)", "Apertura", f"f/{other.aperture:.1f}"))
+                        if getattr(other, "focal_len", None):
+                            rows.append(("EXIF (RAW)", "Focal", f"{other.focal_len:.0f} mm"))
+                        if getattr(other, "timestamp", None):
+                            rows.append(("EXIF (RAW)", "Fecha", datetime.datetime.fromtimestamp(other.timestamp).strftime("%Y-%m-%d %H:%M:%S")))
 
         else:
             rows.extend(_extract_pillow_exif(filepath))
