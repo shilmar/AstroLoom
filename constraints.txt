@@ -1,0 +1,24 @@
+# Versiones fijadas y verificadas para Python 3.13 (Windows x64 + Linux Ubuntu 22.04).
+# Uso: pip install -r requirements.txt -c constraints.txt
+
+# PySide6 >= 6.10 exige glibc >= 2.39 (manylinux_2_39); Ubuntu 22.04 usa glibc 2.35 -> 6.9.3 en Linux.
+PySide6==6.12.0; sys_platform == 'win32'
+PySide6==6.9.3; sys_platform != 'win32'
+
+numpy==2.5.5
+opencv-python-headless==5.1.0.95
+rawpy==0.28.0
+tifffile==2026.11.16
+imagecodecs==2026.11.11
+Pillow==13.0.0
+xisf==1.0.1
+lz4==4.4.5
+zstandard==0.25.0
+
+onnxruntime-directml==1.24.4; sys_platform == 'win32'
+onnxruntime==1.24.4; sys_platform != 'win32'
+
+# Herramientas de compilación, empaquetado y test
+maturin==1.16.0
+pyinstaller==6.22.3
+pytest==9.2.0

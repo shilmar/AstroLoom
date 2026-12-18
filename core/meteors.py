@@ -25,7 +25,6 @@ from dataclasses import dataclass, field, asdict
 import cv2
 import numpy as np
 import tifffile
-from PIL import Image, ExifTags
 
 import astroloom_rs
 

@@ -5,11 +5,10 @@ garantizando compatibilidad colorimétrica total.
 """
 
 import os
-import io
+import struct
 import tifffile
 import numpy as np
 import rawpy
-from PIL import ImageCms
 
 # Aceleración nativa en Rust vía PyO3 / Rayon
 try:
@@ -44,30 +43,17 @@ def get_rawpy_colorspace(color_space: str = "srgb") -> rawpy.ColorSpace:
 def get_icc_profile_bytes(color_space: str = "srgb") -> bytes:
     """
     Obtiene los bytes en crudo del perfil de color ICC especificado ('srgb', 'adobe', 'prophoto').
-    Incluye fallback dinámico a generación mediante LittleCMS si el archivo físico no estuviese disponible.
     """
     key = str(color_space).lower().strip() if color_space else "srgb"
     filename = PROFILE_MAP.get(key, "sRGB.icc")
     profile_path = os.path.join(ICC_PROFILES_DIR, filename)
 
-    if os.path.exists(profile_path):
-        try:
-            with open(profile_path, "rb") as f:
-                return f.read()
-        except Exception as e:
-            print(f"[ICC Manager] Advertencia: Error leyendo {profile_path}: {e}")
-    elif key != "srgb":
+    if not os.path.exists(profile_path):
         raise FileNotFoundError(
             f"Perfil ICC requerido no encontrado: {profile_path} (color_space={key!r})"
         )
-
-    # Fallback dinámico con LittleCMS para sRGB
-    try:
-        cms_prof = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB"))
-        return cms_prof.tobytes()
-    except Exception as e:
-        print(f"[ICC Manager] Error en fallback de perfil sRGB: {e}")
-        return b""
+    with open(profile_path, "rb") as f:
+        return f.read()
 
 
 def extract_icc_profile(filepath: str) -> bytes | None:
@@ -103,15 +89,58 @@ def normalize_colorspace_name(color_space: str | None) -> str:
     return "srgb"
 
 
+def _decode_icc_desc_tag(payload: bytes) -> str | None:
+    if len(payload) < 12:
+        return None
+    type_sig = payload[:4]
+    if type_sig == b"desc":
+        (ascii_len,) = struct.unpack_from(">I", payload, 8)
+        raw = payload[12 : 12 + min(ascii_len, len(payload) - 12)]
+        return raw.split(b"\x00", 1)[0].decode("latin-1", errors="replace").strip()
+    if type_sig == b"mluc" and len(payload) >= 16:
+        num_rec, rec_size = struct.unpack_from(">II", payload, 8)
+        if rec_size < 12 or num_rec == 0:
+            return None
+        max_rec = min(num_rec, (len(payload) - 16) // rec_size)
+        chosen: tuple[int, int] | None = None
+        for idx in range(max_rec):
+            base = 16 + idx * rec_size
+            lang = payload[base : base + 2]
+            str_len, str_off = struct.unpack_from(">II", payload, base + 4)
+            if str_off + str_len <= len(payload):
+                if chosen is None or lang == b"en":
+                    chosen = (str_off, str_len)
+                if lang == b"en":
+                    break
+        if chosen is not None:
+            off, ln = chosen
+            return payload[off : off + ln].decode("utf-16-be", errors="replace").strip("\x00").strip()
+        return None
+    if type_sig == b"text":
+        return payload[8:].split(b"\x00", 1)[0].decode("latin-1", errors="replace").strip()
+    return None
+
+
 def get_profile_description(icc_bytes: bytes) -> str:
-    """Devuelve la descripción legible del perfil ICC a partir de sus bytes."""
+    """Devuelve la descripción legible del perfil ICC leyendo su tabla binaria (ICC v2/v4)."""
     if not icc_bytes:
         return "Sin perfil incrustado"
-    try:
-        prof = ImageCms.ImageCmsProfile(io.BytesIO(icc_bytes))
-        return prof.profile.profile_description or "Perfil ICC Personalizado"
-    except Exception:
+    buf = bytes(icc_bytes)
+    if len(buf) < 132 or buf[36:40] != b"acsp":
         return "Perfil ICC Binario"
+    (tag_count,) = struct.unpack_from(">I", buf, 128)
+    if tag_count > (len(buf) - 132) // 12:
+        return "Perfil ICC Binario"
+    for i in range(tag_count):
+        sig, offset, size = struct.unpack_from(">4sII", buf, 132 + i * 12)
+        if sig in (b"desc", b"dscm"):
+            if offset < 128 or offset + size > len(buf):
+                return "Perfil ICC Binario"
+            text = _decode_icc_desc_tag(buf[offset : offset + size])
+            if text is None:
+                return "Perfil ICC Binario"
+            return text or "Perfil ICC Personalizado"
+    return "Perfil ICC Personalizado"
 
 
 def identify_colorspace_from_icc(icc_bytes: bytes) -> str:

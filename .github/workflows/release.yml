@@ -21,8 +21,11 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v7
         with:
-          python-version: '3.11'
+          python-version: '3.13'
           cache: 'pip'
+          cache-dependency-path: |
+            requirements.txt
+            constraints.txt
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
@@ -30,12 +33,12 @@ jobs:
       - name: Install Python dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt
-          pip install maturin pyinstaller
+          pip install -r requirements.txt -c constraints.txt
+          pip install -c constraints.txt maturin pyinstaller
 
       - name: Compile Rust native engine (astroloom_rs)
         run: |
-          pip install ./astroloom_rs
+          pip install --no-build-isolation ./astroloom_rs
 
       - name: Build Executable with PyInstaller (one-dir)
         run: |
@@ -92,8 +95,11 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v7
         with:
-          python-version: '3.11'
+          python-version: '3.13'
           cache: 'pip'
+          cache-dependency-path: |
+            requirements.txt
+            constraints.txt
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
@@ -101,12 +107,12 @@ jobs:
       - name: Install Python dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt
-          pip install maturin pyinstaller
+          pip install -r requirements.txt -c constraints.txt
+          pip install -c constraints.txt maturin pyinstaller
 
       - name: Compile Rust native engine (astroloom_rs)
         run: |
-          pip install ./astroloom_rs
+          pip install --no-build-isolation ./astroloom_rs
 
       - name: Build Executable with PyInstaller (one-dir)
         run: |

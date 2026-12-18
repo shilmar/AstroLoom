@@ -11,7 +11,7 @@
 | **Bloque 1 (P0)** | Bugs críticos, precisión matemática, PSD, guardias Rust y OOB WGSL | ✅ **Completado** *(2026-12-17)* | `cargo test --lib` 18/18, `maturin develop --release`, `pytest` 10/10 nuevos ([test_audit_block1_p0.py](../tests/test_audit_block1_p0.py)) + 128/128 relacionados |
 | **Bloque 2 (P1)** | RAM, liberación por pestaña, cachés, `shutdown()` Qt, velocidad I/O | ⏳ Pendiente | — |
 | **Bloque 3 (P2)** | Limpieza de basura, código muerto e unificación de utilidades | ✅ **Completado** *(2026-12-18)* | `cargo test --lib` 21/21 (0 warnings), `maturin develop --release`, 159/159 módulos importados, `pytest` 755/755 pasados (1 skipped; [test_lote5_unified_utils.py](../tests/test_lote5_unified_utils.py)) |
-| **Bloque 4 (P3)** | Refactorizaciones estructurales (Core/Rust y GUI por separado) | 🔄 **En progreso** *(4.1 ✅, 4.2a/4.2b ✅ 2026-12-18)* | `cargo test --lib` 21/21 (0 warnings), `maturin develop --release`, `pytest` 52 + 91 + 45 + 34 + 7 pasados ([4.1a](../tests/test_audit_part4_1a.py), [4.1b](../tests/test_audit_part4_1b.py), [4.1c](../tests/test_audit_part4_1c.py), [4.1d](../tests/test_audit_part4_1d.py), [4.2](../tests/test_audit_part4_2.py)) |
+| **Bloque 4 (P3)** | Refactorizaciones estructurales (Core/Rust y GUI por separado) | 🔄 **En progreso** *(4.1 ✅, 4.2a/4.2b ✅, 4.3a/4.3b/4.3c ✅ 2026-12-18)* | `cargo test --lib` 21/21 (0 warnings), `maturin develop --release`, `verify_ci.py` OK, `pytest` 820/820 pasados (1 skipped; [4.1a](../tests/test_audit_part4_1a.py), [4.1b](../tests/test_audit_part4_1b.py), [4.1c](../tests/test_audit_part4_1c.py), [4.1d](../tests/test_audit_part4_1d.py), [4.2](../tests/test_audit_part4_2.py), [4.3](../tests/test_audit_part4_3.py)) |
 
 ---
 
@@ -194,12 +194,12 @@ Ya tienes ~30 000 líneas en Rust muy bien enfocadas. **No hace falta portar tod
 2. ✅ **Sistema `i18n` (4.2b — [i18n.py](../core/i18n.py#L187-L246) + [main_window.py](../gui/main_window.py#L71-L73))**:
    - ✅ `MainWindow.__init__` omite `self._retranslate_ui()` en el arranque cuando el idioma activo es `"es"` (manteniendo la restauración completa al cambiar `en → es`).
    - ✅ Índice `_pattern_index` por prefijo y ancla literal para las 155 reglas `ui_patterns.*` (evita evaluar regex `re.DOTALL` en cada *miss*; paridad 100% verificada en [test_audit_part4_2.py](../tests/test_audit_part4_2.py)). *(Migración gradual de las 1 629 claves `ui.u_xxxx` pendiente si se aborda en el futuro).*
-3. **Evaluación del Stack Técnico actual (`requirements.txt` + `Cargo.toml`)**:
+3. 🟡 **Evaluación del Stack Técnico actual (`requirements.txt` + `Cargo.toml`)** *(4.3a, 4.3b y 4.3c ✅ 2026-12-18 — verificado en [test_audit_part4_3.py](../tests/test_audit_part4_3.py))*:
    - **Mantener:** `PySide6`, `numpy`, `opencv-python-headless`, `rawpy`, `tifffile`+`imagecodecs`, `xisf`, `onnxruntime(-directml)`, `PyO3`+`rayon`+`nalgebra`+`wgpu`. Es un stack **muy bien elegido** (sin `scipy`, `astropy`, `scikit-image`, `torch` ni `psutil`).
    - **Simplificar / Revisar:**
-     - **¿Hace falta `Pillow`?** Hoy solo se usa en ~15 sitios (export Web JPEG/WebP/PNG, `ImageCms` para leer 3 nombres de perfil ICC y fuentes en anotaciones/collage). En `WebExportDialog` sí aporta valor (WebP/ICC/optimize) y es ligero, así que conviene mantenerlo solo ahí y dejar de usarlo para EXIF (`viewer_io.py`) o lectura de nombres ICC (`icc_manager.py`).
-     - **Actualizar `wgpu` 22.1 → 24/25 y `PyO3` 0.23 → 0.24+** cuando hagas ciclo de mantenimiento de `astroloom_rs` (mejor estabilidad DX12/Vulkan y `py.detach`).
-     - **Reproducibilidad:** añadir un `requirements.lock` (o `uv.lock`) y alinear versión de Python en CI (3.11 vs 3.13 local).
+     - ✅ **Acotado de `Pillow` y eliminación de `PIL.ImageCms` (4.3a):** [icc_manager.py](../core/icc_manager.py#L94-L148) lee directamente los tags binarios ICC v2 (`desc`/`text`) y v4 (`mluc`) con `struct` sin `LittleCMS2`, eliminado el import muerto de Pillow en [meteors.py](../core/meteors.py), acotado `_extract_pillow_exif` en [viewer_io.py](../core/viewer_io.py#L29) solo a extensiones ráster (`.jpg/.jpeg/.png/.bmp/.webp`) y excluido `PIL._imagingcms` en [Astroloom.spec](../Astroloom.spec).
+     - 🟡 **Actualización `PyO3` y `wgpu` (4.3c ✅ / 4.3d ⏳):** actualizados `pyo3` (`0.23 → 0.24.2`) y `numpy` (`0.23 → 0.24.0`) en [Cargo.toml](../astroloom_rs/Cargo.toml#L11-L12) con soporte oficial para Python 3.13 y 0 warnings. *(Pendiente en lote aislado 4.3d: `wgpu` `22.1 → 24/25` y migración futura a `pyo3 0.25+` `py.detach`).*
+     - ✅ **Reproducibilidad (4.3b):** añadido [constraints.txt](../constraints.txt) multiplataforma verificado contra PyPI para Windows x64 y Linux Ubuntu 22.04 (`glibc 2.35`), y alineada la versión de Python a `3.13` con `-c constraints.txt` en [ci.yml](../.github/workflows/ci.yml), [release.yml](../.github/workflows/release.yml) y [build_exe.bat](../build_exe.bat).
 
 ---
 

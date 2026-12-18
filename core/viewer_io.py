@@ -26,6 +26,7 @@ VIEWER_IMAGE_EXTENSIONS = (
 
 FITS_EXTENSIONS = {".fits", ".fit", ".fts"}
 TIFF_EXTENSIONS = {".tif", ".tiff"}
+PILLOW_RASTER_EXTENSIONS = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
 
 
 def _safe_cv2_imdecode(filepath: str) -> Optional[np.ndarray]:
@@ -242,7 +243,7 @@ def extract_file_metadata(filepath: str) -> List[Tuple[str, str, str]]:
                         if getattr(other, "timestamp", None):
                             rows.append(("EXIF (RAW)", "Fecha", datetime.datetime.fromtimestamp(other.timestamp).strftime("%Y-%m-%d %H:%M:%S")))
 
-        else:
+        elif ext in PILLOW_RASTER_EXTENSIONS:
             rows.extend(_extract_pillow_exif(filepath))
     except Exception as exc:
         rows.append(("Metadatos", "Aviso", f"Lectura parcial ({exc})"))

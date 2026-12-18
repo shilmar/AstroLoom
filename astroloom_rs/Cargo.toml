@@ -8,8 +8,8 @@ name = "astroloom_rs"
 crate-type = ["cdylib"]
 
 [dependencies]
-pyo3 = { version = "0.23", features = ["extension-module"] }
-numpy = "0.23"
+pyo3 = { version = "0.24", features = ["extension-module"] }
+numpy = "0.24"
 rayon = "1.10"
 nalgebra = "0.33"
 zip = { version = "9.5.0", default-features = false, features = ["deflate-flate2"] }

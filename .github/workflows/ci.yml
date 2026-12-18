@@ -34,8 +34,11 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v7
         with:
-          python-version: '3.11'
+          python-version: '3.13'
           cache: 'pip'
+          cache-dependency-path: |
+            requirements.txt
+            constraints.txt
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
@@ -50,9 +53,9 @@ jobs:
       - name: Install Python dependencies & build astroloom_rs
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt
-          pip install maturin pytest
-          pip install ./astroloom_rs
+          pip install -r requirements.txt -c constraints.txt
+          pip install -c constraints.txt maturin pytest
+          pip install --no-build-isolation ./astroloom_rs
 
       - name: Run Python syntax & smoke verification
         env:

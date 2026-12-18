@@ -14,7 +14,7 @@ if errorlevel 1 goto :error
 echo [2/4] Instalando dependencias...
 python -m pip install --upgrade pip
 if errorlevel 1 goto :error
-pip install -r requirements.txt maturin pyinstaller
+pip install -r requirements.txt -c constraints.txt maturin pyinstaller
 if errorlevel 1 goto :error
 
 echo [3/4] Compilando motor Rust (astroloom_rs)...
