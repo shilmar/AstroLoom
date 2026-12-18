@@ -29,49 +29,12 @@ pub use wow::{apply_wow_edge_aware_rs, b3_normalized_rs};
 // FILTROS CORONALES DE ECLIPSES HDR (core/eclipse.py) — PRIORIDAD 5
 // ============================================================================
 
-pub(super) use crate::common::median_f32;
+pub(super) use crate::common::{
+    gaussian_blur_1d_reflect as gaussian_blur_1d, median_f32,
+};
 
 #[inline(always)]
 pub(super) fn reflect101(idx: isize, len: isize) -> usize {
     if len <= 1 { 0 } else { crate::common::reflect_101(idx, len as usize) }
-}
-
-pub(super) fn gaussian_blur_1d(src: &[f32], dst: &mut [f32], ksize: usize, sigma: f32) {
-    let n = src.len();
-    if n == 0 {
-        return;
-    }
-    if n == 1 || ksize <= 1 || sigma <= 0.0 {
-        dst.copy_from_slice(src);
-        return;
-    }
-
-    let r = (ksize / 2) as isize;
-    let two_sig_sq = 2.0 * sigma * sigma;
-
-    // Precomputar pesos gaussianos normalizados
-    let mut kernel = vec![0.0f32; ksize];
-    let mut k_sum = 0.0f32;
-    for i in 0..ksize {
-        let d = (i as isize - r) as f32;
-        let w = (-d * d / two_sig_sq).exp();
-        kernel[i] = w;
-        k_sum += w;
-    }
-    let inv_sum = 1.0 / k_sum;
-    for w in kernel.iter_mut() {
-        *w *= inv_sum;
-    }
-
-    let len_isize = n as isize;
-    for i in 0..n {
-        let mut sum = 0.0f32;
-        for (k_idx, &w) in kernel.iter().enumerate() {
-            let offset = k_idx as isize - r;
-            let pos = reflect101(i as isize + offset, len_isize);
-            sum += src[pos] * w;
-        }
-        dst[i] = sum;
-    }
 }
 

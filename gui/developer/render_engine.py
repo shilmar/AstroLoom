@@ -1453,106 +1453,20 @@ class RenderMixin:
                     self._wgpu_resident_id = sess.upload_rgb(img_c, m_c)
                     self._wgpu_resident_key = res_key
 
-            use_ghs = getattr(state, "stretch_mode", "mtf") == "ghs"
-            ghs_lut = None
-            ghs_luma_mode = getattr(state, "ghs_color_mode", "luma") == "luma"
-            if use_ghs:
-                from core.ghs import compute_ghs_lut
-                ghs_lut = np.ascontiguousarray(
-                    compute_ghs_lut(
-                        sp=float(getattr(state, "ghs_sp_val", 0.02)),
-                        d=float(getattr(state, "ghs_d_val", 5.0)),
-                        b=float(getattr(state, "ghs_b_val", 2.0)),
-                        hp=float(getattr(state, "ghs_hp_val", 0.0)),
-                        lp=float(getattr(state, "ghs_lp_val", 0.0)),
-                        bp=float(getattr(state, "ghs_bp_val", 0.0)),
-                        lut_size=65536,
-                    ),
-                    dtype=np.float32,
-                )
-
-            c_rgb = np.ascontiguousarray(curve_luts["rgb"], dtype=np.float32) if (curve_luts and curve_luts.get("rgb") is not None) else None
-            c_hue = np.ascontiguousarray(curve_luts["hue_sat"], dtype=np.float32) if (curve_luts and curve_luts.get("hue_sat") is not None) else None
-            c_lum = np.ascontiguousarray(curve_luts["luma_sat"], dtype=np.float32) if (curve_luts and curve_luts.get("luma_sat") is not None) else None
-
-            orton_str = float(getattr(state, "orton_strength", 0)) / 100.0
-            orton_tint_tuple = (1.0, 0.925, 0.775)
-            if orton_str > 1e-4:
-                from core.orton import ORTON_PRESET_TINTS
-                t_names = ["warm_gold", "neutral", "cool_blue", "halpha"]
-                t_idx = int(getattr(state, "orton_tint_idx", 0))
-                t_key = t_names[t_idx] if 0 <= t_idx < len(t_names) else "warm_gold"
-                t_arr = np.array(ORTON_PRESET_TINTS.get(t_key, (1.0, 0.85, 0.55)), dtype=np.float32)
-                t_norm = t_arr / max(1e-4, float(np.max(t_arr)))
-                c_eff = 0.5 + 0.5 * t_norm
-                c_eff /= max(1e-4, float(np.max(c_eff)))
-                orton_tint_tuple = (float(c_eff[0]), float(c_eff[1]), float(c_eff[2]))
-
-            sd_mode_map = [1, 0, 2]
-            sd_idx = int(getattr(state, "star_diff_mode_idx", 0))
-            sd_mode = sd_mode_map[sd_idx] if 0 <= sd_idx < len(sd_mode_map) else 1
-
+            from gui.developer.pipeline_stages import build_wgpu_chain_config
             fit_scale = max(1.0, float(max(img.shape[:2])) / 1600.0) if preview_max_dim is None else 1.0
-            step_scale = max(1, min(3, int(round(fit_scale))))
             ref_min_dim = int(min(1600, min(img.shape[:2])))
-            scope_idx = int(getattr(state, "sharp_scope_idx", 0))
-            chain_kwargs = dict(
-                temp_val=float(state.temp_val / 1000.0),
-                tint_val=float(state.tint_val / 1000.0),
-                scnr_amount=float(getattr(state, "scnr_green_val", 0) / 100.0),
-                unpurple_amount=float(getattr(state, "unpurple_val", 0) / 100.0),
-                sat_sky=float(state.sat_sky_val / 100.0),
-                sat_gnd=float(state.sat_gnd_val / 100.0),
-                vibrance=float(state.vibrance_val / 100.0),
-                black_point=float(state.bp_val),
-                midtone=float(state.mtf_val),
-                highlight_protection=float(getattr(state, "mtf_hp_val", 0.0)),
-                clarity_strength=0.0,
-                atrous_structure=float(getattr(state, "ond_est_val", 0)) / 100.0,
-                atrous_step_scale=int(step_scale),
-                gnd_ev=float(getattr(state, "gnd_ev_val", 0)) / 100.0,
-                gnd_sh=float(getattr(state, "gnd_sh_val", 0)) / 100.0,
-                gnd_bp=-(float(getattr(state, "gnd_bp_val", 0)) / 1000.0),
-                use_ghs=bool(use_ghs),
-                ghs_luma_mode=bool(ghs_luma_mode),
-                ghs_lut=ghs_lut,
-                curve_rgb_lut=c_rgb,
-                curve_hue_lut=c_hue,
-                curve_luma_lut=c_lum,
-                contrast_starless=float(getattr(state, "contrast_starless_val", 0)) / 100.0,
-                contrast_global=float(getattr(state, "contrast_val", 0)) / 100.0,
-                orton_strength=orton_str,
-                orton_radius=float(getattr(state, "orton_radius", 24.0)),
-                orton_threshold=float(getattr(state, "orton_threshold", 5)) / 100.0,
-                orton_tint=orton_tint_tuple,
-                orton_blend_mode=int(getattr(state, "orton_mode_idx", 0)),
-                star_diff_strength=float(getattr(state, "star_diff_strength", 0)) / 100.0,
-                star_diff_radius=float(getattr(state, "star_diff_radius", 16.0)),
-                star_diff_threshold=float(getattr(state, "star_diff_threshold", 45)) / 100.0,
-                star_diff_color=float(getattr(state, "star_diff_color", 50)) / 100.0,
-                star_diff_mode=int(sd_mode),
-                sharp_amount=float(getattr(state, "sharp_amount", 0)),
-                sharp_radius=float(getattr(state, "sharp_radius", 10)) / 10.0,
-                sharp_masking=float(getattr(state, "sharp_masking", 0)),
-                sharp_detail=float(getattr(state, "sharp_detail", 25)),
-                sharp_scope=int(scope_idx),
-                sharp_mask_preview=bool(getattr(state, "sharp_mask_preview", False)),
-                atrous_bg=float(getattr(state, "ond_bg_val", 0)) / 100.0,
-                atrous_scope=int(scope_idx),
-                clarity_log=float(getattr(state, "clarity_log_val", 0)) / 100.0,
-                texture_log=float(getattr(state, "texture_log_val", 0)) / 100.0,
-                clarity_log_scope=int(scope_idx),
-                fit_scale=float(fit_scale),
+            cfg = build_wgpu_chain_config(
+                state,
+                curve_luts,
+                fit_scale=fit_scale,
                 ref_min_dim=ref_min_dim,
+                preview_max_dim=preview_max_dim,
             )
             if need_chunked:
                 img_c = np.ascontiguousarray(img, dtype=np.float32)
-                return sess.run_chunked_developer_chain(img_c, m_c, **chain_kwargs)
-            return sess.run_developer_chain(
-                self._wgpu_resident_id,
-                preview_max_dim=preview_max_dim,
-                **chain_kwargs,
-            )
+                return sess.run_chunked_developer_chain(img_c, m_c, config=cfg)
+            return sess.run_developer_chain(self._wgpu_resident_id, config=cfg)
         except Exception as gpu_err:
             from core.gpu_backend import disable_wgpu_runtime
             disable_wgpu_runtime(str(gpu_err))

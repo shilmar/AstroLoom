@@ -3,10 +3,9 @@ use numpy::ndarray::{ArrayD, IxDyn};
 use numpy::{IntoPyArray, PyArrayDyn, PyReadonlyArrayDyn, PyUntypedArrayMethods};
 use pyo3::prelude::*;
 use rayon::prelude::*;
-use realfft::RealFftPlanner;
-use rustfft::FftPlanner;
-use std::sync::Arc;
 
+use crate::common::{next_fast_len_235, RealFft2dPlan};
+use crate::scratch;
 use super::hdr::percentile_exact_f32;
 use super::median_f32;
 
@@ -59,142 +58,24 @@ fn nafe_neighbourhood_raw(n: usize) -> Vec<f32> {
     kernel
 }
 
-fn next_fast_len(target: usize) -> usize {
-    let mut n = target;
-    loop {
-        let mut m = n;
-        while m % 2 == 0 {
-            m /= 2;
-        }
-        while m % 3 == 0 {
-            m /= 3;
-        }
-        while m % 5 == 0 {
-            m /= 5;
-        }
-        if m == 1 {
-            return n;
-        }
-        n += 1;
-    }
-}
-
-fn transpose_complex(
-    in_mat: &[Complex<f32>],
-    out_t: &mut [Complex<f32>],
-    rows: usize,
-    cols: usize,
-) {
-    out_t
-        .par_chunks_exact_mut(rows)
-        .enumerate()
-        .for_each(|(c, col_out)| {
-            for r in 0..rows {
-                col_out[r] = in_mat[r * cols + c];
-            }
-        });
-}
-
 pub struct RealFft2DHelper {
-    pub ph: usize,
-    pub pw: usize,
+    plan: RealFft2dPlan,
     pub spec_w: usize,
-    pub r2c: Arc<dyn realfft::RealToComplex<f32>>,
-    pub c2r: Arc<dyn realfft::ComplexToReal<f32>>,
-    pub c2c_fwd: Arc<dyn rustfft::Fft<f32>>,
-    pub c2c_inv: Arc<dyn rustfft::Fft<f32>>,
 }
 
 impl RealFft2DHelper {
     pub fn new(ph: usize, pw: usize) -> Self {
-        let mut r_planner = RealFftPlanner::<f32>::new();
-        let r2c = r_planner.plan_fft_forward(pw);
-        let c2r = r_planner.plan_fft_inverse(pw);
-
-        let mut c_planner = FftPlanner::<f32>::new();
-        let c2c_fwd = c_planner.plan_fft_forward(ph);
-        let c2c_inv = c_planner.plan_fft_inverse(ph);
-
-        let spec_w = pw / 2 + 1;
-        Self {
-            ph,
-            pw,
-            spec_w,
-            r2c,
-            c2r,
-            c2c_fwd,
-            c2c_inv,
-        }
+        let plan = RealFft2dPlan::new(ph, pw);
+        let spec_w = plan.spec_w;
+        Self { plan, spec_w }
     }
 
     pub fn forward_2d(&self, in_real: &[f32], out_spec: &mut [Complex<f32>]) {
-        let ph = self.ph;
-        let pw = self.pw;
-        let spec_w = self.spec_w;
-
-        let mut row_spec = vec![Complex::new(0.0f32, 0.0f32); ph * spec_w];
-        row_spec
-            .par_chunks_exact_mut(spec_w)
-            .enumerate()
-            .for_each(|(y, r_spec)| {
-                let row_real = &in_real[y * pw..(y + 1) * pw];
-                let mut r_in = row_real.to_vec();
-                let mut scratch = vec![Complex::new(0.0f32, 0.0f32); self.r2c.get_scratch_len()];
-                let _ = self.r2c.process_with_scratch(&mut r_in, r_spec, &mut scratch);
-            });
-
-        let mut spec_t = vec![Complex::new(0.0f32, 0.0f32); spec_w * ph];
-        transpose_complex(&row_spec, &mut spec_t, ph, spec_w);
-
-        spec_t
-            .par_chunks_exact_mut(ph)
-            .for_each(|col| {
-                let mut scratch = vec![Complex::new(0.0f32, 0.0f32); self.c2c_fwd.get_inplace_scratch_len()];
-                self.c2c_fwd.process_with_scratch(col, &mut scratch);
-            });
-
-        transpose_complex(&spec_t, out_spec, spec_w, ph);
+        self.plan.forward_2d(in_real, out_spec);
     }
 
     pub fn inverse_2d(&self, in_spec: &[Complex<f32>], out_real: &mut [f32]) {
-        let ph = self.ph;
-        let pw = self.pw;
-        let spec_w = self.spec_w;
-
-        let mut spec_t = vec![Complex::new(0.0f32, 0.0f32); spec_w * ph];
-        transpose_complex(in_spec, &mut spec_t, ph, spec_w);
-
-        spec_t
-            .par_chunks_exact_mut(ph)
-            .for_each(|col| {
-                let mut scratch = vec![Complex::new(0.0f32, 0.0f32); self.c2c_inv.get_inplace_scratch_len()];
-                self.c2c_inv.process_with_scratch(col, &mut scratch);
-            });
-
-        let mut row_spec = vec![Complex::new(0.0f32, 0.0f32); ph * spec_w];
-        transpose_complex(&spec_t, &mut row_spec, spec_w, ph);
-
-        let inv_norm = 1.0f32 / ((ph * pw) as f32);
-        out_real
-            .par_chunks_exact_mut(pw)
-            .enumerate()
-            .for_each(|(y, r_real)| {
-                let r_spec = &row_spec[y * spec_w..(y + 1) * spec_w];
-                let mut s_in = r_spec.to_vec();
-                // realfft C2R requiere parte imaginaria exactamente 0 en DC (y Nyquist si pw es par)
-                s_in[0].im = 0.0;
-                if pw % 2 == 0 {
-                    s_in[spec_w - 1].im = 0.0;
-                }
-                let mut scratch = vec![Complex::new(0.0f32, 0.0f32); self.c2r.get_scratch_len()];
-                if self.c2r.process_with_scratch(&mut s_in, r_real, &mut scratch).is_err() {
-                    r_real.fill(0.0);
-                    return;
-                }
-                for v in r_real.iter_mut() {
-                    *v *= inv_norm;
-                }
-            });
+        self.plan.inverse_2d(in_spec, out_real);
     }
 
     pub fn convolve_with_kernel(
@@ -206,24 +87,24 @@ impl RealFft2DHelper {
         kf: &[Complex<f32>],
         out_cropped: &mut [f32],
     ) {
-        let ph = self.ph;
-        let pw = self.pw;
+        let ph = self.plan.ph;
+        let pw = self.plan.pw;
         let spec_w = self.spec_w;
         let half = n / 2;
 
-        let mut padded_x = vec![0.0f32; ph * pw];
+        let mut padded_x = scratch::take_zeroed::<f32>(ph * pw);
         for y in 0..h {
             padded_x[y * pw..y * pw + w].copy_from_slice(&x[y * w..(y + 1) * w]);
         }
 
-        let mut spec_x = vec![Complex::new(0.0f32, 0.0f32); ph * spec_w];
+        let mut spec_x = scratch::take_zeroed::<Complex<f32>>(ph * spec_w);
         self.forward_2d(&padded_x, &mut spec_x);
 
         spec_x.par_iter_mut().zip(kf.par_iter()).for_each(|(sx, k)| {
-            *sx = *sx * *k;
+            *sx *= *k;
         });
 
-        let mut out_padded = vec![0.0f32; ph * pw];
+        let mut out_padded = scratch::take_zeroed::<f32>(ph * pw);
         self.inverse_2d(&spec_x, &mut out_padded);
 
         out_cropped
@@ -297,7 +178,7 @@ pub fn apply_nafe_rs<'py>(
 
     let out_vec = py.allow_threads(|| {
         let n_pixels = h * w;
-        let mut lum = vec![0.0f32; n_pixels];
+        let mut lum = scratch::take_zeroed::<f32>(n_pixels);
         if is_3d {
             lum.par_chunks_exact_mut(w)
                 .enumerate()
@@ -320,7 +201,7 @@ pub fn apply_nafe_rs<'py>(
         let min_r = (radius_min - 2.5).max(0.0);
         let min_r_sq = min_r * min_r;
         let mut m = vec![false; n_pixels];
-        let mut dist = vec![0.0f32; n_pixels];
+        let mut dist = scratch::take_zeroed::<f32>(n_pixels);
 
         dist.par_chunks_exact_mut(w)
             .zip(m.par_chunks_exact_mut(w))
@@ -341,7 +222,7 @@ pub fn apply_nafe_rs<'py>(
             return if is_3d {
                 img_slice.to_vec()
             } else {
-                lum
+                lum.into_vec()
             };
         }
 
@@ -375,8 +256,8 @@ pub fn apply_nafe_rs<'py>(
             }
         };
 
-        let mut a0 = vec![0.0f32; n_pixels];
-        let mut mf = vec![0.0f32; n_pixels];
+        let mut a0 = scratch::take_zeroed::<f32>(n_pixels);
+        let mut mf = scratch::take_zeroed::<f32>(n_pixels);
         for i in 0..n_pixels {
             if m[i] {
                 a0[i] = lum[i];
@@ -384,19 +265,19 @@ pub fn apply_nafe_rs<'py>(
             }
         }
 
-        let ph = next_fast_len(h + n - 1);
-        let pw = next_fast_len(w + n - 1);
+        let ph = next_fast_len_235(h + n - 1, false);
+        let pw = next_fast_len_235(w + n - 1, false);
         let fft_helper = RealFft2DHelper::new(ph, pw);
 
         let kernel_spatial = nafe_neighbourhood_raw(n);
-        let mut padded_k = vec![0.0f32; ph * pw];
+        let mut padded_k = scratch::take_zeroed::<f32>(ph * pw);
         for y in 0..n {
             padded_k[y * pw..y * pw + n].copy_from_slice(&kernel_spatial[y * n..(y + 1) * n]);
         }
-        let mut kf = vec![Complex::new(0.0f32, 0.0f32); ph * fft_helper.spec_w];
+        let mut kf = scratch::take_zeroed::<Complex<f32>>(ph * fft_helper.spec_w);
         fft_helper.forward_2d(&padded_k, &mut kf);
 
-        let mut norm = vec![0.0f32; n_pixels];
+        let mut norm = scratch::take_zeroed::<f32>(n_pixels);
         fft_helper.convolve_with_kernel(&mf, h, w, n, &kf, &mut norm);
         for v in norm.iter_mut() {
             *v = v.max(1e-12);
@@ -445,7 +326,7 @@ pub fn apply_nafe_rs<'py>(
             .into_par_iter()
             .map(|j| {
                 let tj = t[j] as f32;
-                let mut tmp = vec![0.0f32; n_pixels];
+                let mut tmp = scratch::take_zeroed::<f32>(n_pixels);
                 for i in 0..n_pixels {
                     if m[i] {
                         let z = (tj - a0[i]) / sigma_val;

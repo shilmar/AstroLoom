@@ -15,20 +15,7 @@ fn gaussian_filter_1d(profile: &[f32], sigma: f32) -> Vec<f32> {
     }
     let s = sigma.max(1.0);
     let radius = (4.0 * s + 0.5) as usize;
-    let k_size = 2 * radius + 1;
-
-    let mut kernel = Vec::with_capacity(k_size);
-    let mut sum = 0.0f32;
-    for i in 0..k_size {
-        let x = (i as i32 - radius as i32) as f32;
-        let w = (-0.5 * (x / s).powi(2)).exp();
-        kernel.push(w);
-        sum += w;
-    }
-    let inv_sum = 1.0 / sum;
-    for w in &mut kernel {
-        *w *= inv_sum;
-    }
+    let kernel = crate::common::gaussian_kernel_1d(2 * radius + 1, s);
 
     let mut out = vec![0.0f32; n];
     for i in 0..n {

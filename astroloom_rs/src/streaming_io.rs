@@ -197,62 +197,7 @@ pub fn accumulate_startrail_step_rs(
 // 3. Recuperación y Realce de Color Estelar (Star Color Recovery & Boost)
 // ----------------------------------------------------------------------------
 
-use crate::common::{median_f32 as median_f32_slice, reflect_101};
-
-fn gaussian_blur_separable_2d(
-    src: &[f32],
-    w: usize,
-    h: usize,
-    k_size: usize,
-    sigma: f32,
-) -> Vec<f32> {
-    let radius = (k_size / 2) as isize;
-    let mut kernel = Vec::with_capacity(k_size);
-    let mut sum = 0.0f32;
-    for i in 0..k_size {
-        let x = (i as isize - radius) as f32;
-        let weight = (-0.5 * (x / sigma).powi(2)).exp();
-        kernel.push(weight);
-        sum += weight;
-    }
-    let inv_sum = 1.0 / sum;
-    for kw in &mut kernel {
-        *kw *= inv_sum;
-    }
-
-    // Pase Horizontal
-    let mut temp = vec![0.0f32; w * h];
-    temp.par_chunks_mut(w)
-        .enumerate()
-        .for_each(|(r, row_out)| {
-            let row_in_offset = r * w;
-            for c in 0..w {
-                let mut acc = 0.0f32;
-                for (k, &kw) in kernel.iter().enumerate() {
-                    let sc = reflect_101(c as isize + (k as isize - radius), w);
-                    acc += src[row_in_offset + sc] * kw;
-                }
-                row_out[c] = acc;
-            }
-        });
-
-    // Pase Vertical
-    let mut out = vec![0.0f32; w * h];
-    out.par_chunks_mut(w)
-        .enumerate()
-        .for_each(|(r, row_out)| {
-            for c in 0..w {
-                let mut acc = 0.0f32;
-                for (k, &kw) in kernel.iter().enumerate() {
-                    let sr = reflect_101(r as isize + (k as isize - radius), h);
-                    acc += temp[sr * w + c] * kw;
-                }
-                row_out[c] = acc;
-            }
-        });
-
-    out
-}
+use crate::common::{gaussian_blur_2d_separable, median_f32 as median_f32_slice};
 
 #[pyfunction]
 #[pyo3(signature = (img_rgb, saturation_boost=1.5, core_recovery=0.5, sky_mask=None, bg_protect=true))]
@@ -436,9 +381,9 @@ pub fn recover_star_trail_colors_rs<'py>(
             }
             let sigma = k_size as f32 / 2.5;
 
-            let u_diffused = gaussian_blur_separable_2d(&u_src, w, h, k_size, sigma);
-            let v_diffused = gaussian_blur_separable_2d(&v_src, w, h, k_size, sigma);
-            let norm_diffused = gaussian_blur_separable_2d(&norm_src, w, h, k_size, sigma);
+            let u_diffused = gaussian_blur_2d_separable(&u_src, h, w, k_size, sigma);
+            let v_diffused = gaussian_blur_2d_separable(&v_src, h, w, k_size, sigma);
+            let norm_diffused = gaussian_blur_2d_separable(&norm_src, h, w, k_size, sigma);
 
             h_chan
                 .par_iter_mut()

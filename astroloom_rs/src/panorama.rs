@@ -775,7 +775,7 @@ fn clamp_idx(i: isize, len: usize) -> usize {
 fn pyr_down_f32<const C: usize>(src: &[f32], h: usize, w: usize) -> (Vec<f32>, usize, usize) {
     let h_out = h.div_ceil(2);
     let w_out = w.div_ceil(2);
-    let mut tmp = vec![0.0f32; h * w_out * C];
+    let mut tmp = crate::scratch::take::<f32>(h * w_out * C);
 
     tmp.par_chunks_exact_mut(w_out * C)
         .enumerate()
@@ -827,7 +827,7 @@ fn pyr_up_f32<const C: usize>(
     h_hi: usize,
     w_hi: usize,
 ) -> Vec<f32> {
-    let mut tmp = vec![0.0f32; h_low * w_hi * C];
+    let mut tmp = crate::scratch::take::<f32>(h_low * w_hi * C);
 
     tmp.par_chunks_exact_mut(w_hi * C)
         .enumerate()

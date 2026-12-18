@@ -12,7 +12,7 @@ pub(super) use crate::common::{
 // 2D Gaussian Blur (3x3)
 // ----------------------------------------------------------------------------
 pub(super) fn gaussian_blur_3x3(src: &[f32], h: usize, w: usize) -> Vec<f32> {
-    let mut temp = vec![0.0f32; h * w];
+    let mut temp = scratch::take::<f32>(h * w);
     let mut out = vec![0.0f32; h * w];
 
     temp.par_chunks_mut(w).enumerate().for_each(|(y, row_slice)| {
@@ -273,47 +273,7 @@ pub(super) fn resample_1ch_bilinear(src: &[f32], sh: usize, sw: usize, dh: usize
 
 pub(super) fn gaussian_1ch_2d_exact(src: &[f32], h: usize, w: usize, sigma: f32) -> scratch::Buf<f32> {
     let r = ((sigma * 2.8).ceil() as usize).clamp(1, 8);
-    let inv2s2 = 0.5 / (sigma * sigma).max(1e-4);
-    let mut k = Vec::with_capacity(2 * r + 1);
-    let mut wsum = 0.0f32;
-    for d in -(r as isize)..=(r as isize) {
-        let df = d as f32;
-        let wt = (-df * df * inv2s2).exp();
-        k.push(wt);
-        wsum += wt;
-    }
-    let inv_w = 1.0 / wsum;
-    for v in k.iter_mut() {
-        *v *= inv_w;
-    }
-
-    let mut tmp = scratch::take::<f32>(h * w);
-    let ri = r as isize;
-    tmp.par_chunks_exact_mut(w).enumerate().for_each(|(y, out_row)| {
-        let in_row = &src[y * w..(y + 1) * w];
-        for x in 0..w {
-            let mut acc = 0.0f32;
-            for (idx, wt) in k.iter().enumerate() {
-                let dx = idx as isize - ri;
-                acc += in_row[reflect_idx(x as isize + dx, w)] * (*wt);
-            }
-            out_row[x] = acc;
-        }
-    });
-
-    let mut dst = scratch::take::<f32>(h * w);
-    dst.par_chunks_exact_mut(w).enumerate().for_each(|(y, out_row)| {
-        for x in 0..w {
-            let mut acc = 0.0f32;
-            for (idx, wt) in k.iter().enumerate() {
-                let dy = idx as isize - ri;
-                let gy = reflect_idx(y as isize + dy, h);
-                acc += tmp[gy * w + x] * (*wt);
-            }
-            out_row[x] = acc;
-        }
-    });
-    dst
+    crate::common::gaussian_blur_2d_separable(src, h, w, 2 * r + 1, sigma.max(1e-2))
 }
 
 pub(super) fn box_blur_2d_scratch(src: &[f32], h: usize, w: usize, r: usize) -> scratch::Buf<f32> {

@@ -1,3 +1,4 @@
+use crate::scratch;
 use numpy::ndarray::{Array2, ArrayD, IxDyn};
 use numpy::{IntoPyArray, PyArray2, PyArrayDyn, PyReadonlyArray2, PyReadonlyArrayDyn, PyUntypedArrayMethods};
 use pyo3::prelude::*;
@@ -178,8 +179,8 @@ pub(crate) fn b3_normalized_raw(
     let h_i = h as isize;
     let w_i = w as isize;
 
-    let conv_b3 = |src: &[f32]| -> Vec<f32> {
-        let mut tmp = vec![0.0f32; h * w];
+    let conv_b3 = |src: &[f32]| -> scratch::Buf<f32> {
+        let mut tmp = scratch::take_zeroed::<f32>(h * w);
         tmp.par_chunks_exact_mut(w)
             .enumerate()
             .for_each(|(y, tmp_row)| {
@@ -196,7 +197,7 @@ pub(crate) fn b3_normalized_raw(
                 }
             });
 
-        let mut res = vec![0.0f32; h * w];
+        let mut res = scratch::take_zeroed::<f32>(h * w);
         res.par_chunks_exact_mut(w)
             .zip(tmp.par_chunks_exact(w))
             .for_each(|(out_row, tmp_row)| {
@@ -217,8 +218,8 @@ pub(crate) fn b3_normalized_raw(
         res
     };
 
-    let mut masked_a = vec![0.0f32; h * w];
-    let mut m_f32 = vec![0.0f32; h * w];
+    let mut masked_a = scratch::take_zeroed::<f32>(h * w);
+    let mut m_f32 = scratch::take_zeroed::<f32>(h * w);
     for i in 0..(h * w) {
         if m_slice[i] {
             masked_a[i] = a_slice[i];
@@ -411,7 +412,7 @@ pub fn apply_wow_edge_aware_rs<'py>(
 
     let out_vec = py.allow_threads(|| {
         let n_pixels = h * w;
-        let mut lum = vec![0.0f32; n_pixels];
+        let mut lum = scratch::take_zeroed::<f32>(n_pixels);
         if is_3d {
             lum.par_chunks_exact_mut(w)
                 .enumerate()
@@ -443,34 +444,34 @@ pub fn apply_wow_edge_aware_rs<'py>(
                 }
             });
 
-        let mut c = vec![0.0f32; n_pixels];
+        let mut c = scratch::take_zeroed::<f32>(n_pixels);
         for i in 0..n_pixels {
             if valid_mask[i] {
                 c[i] = lum[i];
             }
         }
-        let mut out = vec![0.0f32; n_pixels];
+        let mut out = scratch::take_zeroed::<f32>(n_pixels);
 
-        let mut nxt = vec![0.0f32; n_pixels];
-        let mut compl = vec![0.0f32; n_pixels];
+        let mut nxt = scratch::take_zeroed::<f32>(n_pixels);
+        let mut compl = scratch::take_zeroed::<f32>(n_pixels);
         let mut pair = vec![false; n_pixels];
-        let mut guide_buf = vec![0.0f32; n_pixels];
-        let mut guide_compl = vec![0.0f32; n_pixels];
+        let mut guide_buf = scratch::take_zeroed::<f32>(n_pixels);
+        let mut guide_compl = scratch::take_zeroed::<f32>(n_pixels);
         let mut guide_pair = vec![false; n_pixels];
-        let mut wave_sq = vec![0.0f32; n_pixels];
-        let mut wave = vec![0.0f32; n_pixels];
-        let mut local_power = vec![0.0f32; n_pixels];
-        let mut g = vec![0.0f32; n_pixels];
-        let mut weight = vec![0.0f32; n_pixels];
+        let mut wave_sq = scratch::take_zeroed::<f32>(n_pixels);
+        let mut wave = scratch::take_zeroed::<f32>(n_pixels);
+        let mut local_power = scratch::take_zeroed::<f32>(n_pixels);
+        let mut g = scratch::take_zeroed::<f32>(n_pixels);
+        let mut weight = scratch::take_zeroed::<f32>(n_pixels);
 
-        let mut inp_num = vec![0.0f32; n_pixels];
-        let mut inp_den = vec![0.0f32; n_pixels];
-        let mut bg_num = vec![0.0f32; n_pixels];
-        let mut bg_den = vec![0.0f32; n_pixels];
+        let mut inp_num = scratch::take_zeroed::<f32>(n_pixels);
+        let mut inp_den = scratch::take_zeroed::<f32>(n_pixels);
+        let mut bg_num = scratch::take_zeroed::<f32>(n_pixels);
+        let mut bg_den = scratch::take_zeroed::<f32>(n_pixels);
 
-        let mut tmp_buf = vec![0.0f32; n_pixels];
-        let mut trans_in = vec![0.0f32; n_pixels];
-        let mut trans_out = vec![0.0f32; n_pixels];
+        let mut tmp_buf = scratch::take_zeroed::<f32>(n_pixels);
+        let mut trans_in = scratch::take_zeroed::<f32>(n_pixels);
+        let mut trans_out = scratch::take_zeroed::<f32>(n_pixels);
 
         for s in 0..n_scales {
             let step = 1 << s;
@@ -488,7 +489,7 @@ pub fn apply_wow_edge_aware_rs<'py>(
                     &mut guide_compl,
                     &mut guide_pair,
                 );
-                Some(guide_buf.as_slice())
+                Some(&*guide_buf)
             } else {
                 None
             };

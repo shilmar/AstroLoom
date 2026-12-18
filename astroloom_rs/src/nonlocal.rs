@@ -22,7 +22,7 @@ fn solve_poisson_membrane_rgb(
 
     // Precompute guide Laplacian (rhs) for interior hole pixels and initialize u = guide inside hole
     let mut hole_coords: Vec<(usize, usize)> = Vec::new();
-    let mut rhs = vec![0.0f32; npix * 3];
+    let mut rhs = crate::scratch::take_zeroed::<f32>(npix * 3);
     for y in 1..h.saturating_sub(1) {
         let row = y * w;
         for x in 1..w.saturating_sub(1) {
@@ -97,7 +97,7 @@ fn xorshift32(state: &mut u32) -> u32 {
 /// Computes texture feature channels `(luma, |dx|, |dy|)` for gradient-aware PatchMatch.
 fn build_texture_features(rgb: &[f32], h: usize, w: usize) -> Vec<[f32; 3]> {
     let npix = h * w;
-    let mut luma = vec![0.0f32; npix];
+    let mut luma = crate::scratch::take::<f32>(npix);
     for p in 0..npix {
         let i = p * 3;
         luma[p] = 0.2126 * rgb[i] + 0.7152 * rgb[i + 1] + 0.0722 * rgb[i + 2];

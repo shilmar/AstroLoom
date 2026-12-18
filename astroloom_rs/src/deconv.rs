@@ -1,18 +1,16 @@
+use crate::common::{
+    next_fast_len_235, reflect_border as reflect_index, transpose_complex_blocked, RealFft2dPlan,
+};
 use crate::scratch;
 use num_complex::Complex;
 use numpy::ndarray::{Array2, Array3, ArrayView2};
 use numpy::{IntoPyArray, PyArray2, PyArray3, PyReadonlyArray2, PyReadonlyArray3};
 use pyo3::prelude::*;
 use rayon::prelude::*;
-use realfft::RealFftPlanner;
-use rustfft::FftPlanner;
-use std::sync::Arc;
 
 // ============================================================================
 // DECONVOLUCIÓN ÓPTICA REGULARIZADA Y MODELADO PSF (core/deconvolution.py)
 // ============================================================================
-
-use crate::common::reflect_border as reflect_index;
 
 fn convolve2d_reflect(
     src: &[f32],
@@ -108,57 +106,11 @@ fn convolve2d_reflect(
         });
 }
 
-fn next_fast_len_235(target: usize, require_even: bool) -> usize {
-    let mut n = target.max(2);
-    if require_even && !n.is_multiple_of(2) {
-        n += 1;
-    }
-    loop {
-        let mut x = n;
-        for &p in &[2usize, 3, 5] {
-            while x.is_multiple_of(p) {
-                x /= p;
-            }
-        }
-        if x == 1 {
-            return n;
-        }
-        n += if require_even { 2 } else { 1 };
-    }
-}
-
-fn transpose_complex_blocked(
-    src: &[Complex<f32>],
-    dst: &mut [Complex<f32>],
-    rows: usize,
-    cols: usize,
-) {
-    const BLK: usize = 32;
-    dst.par_chunks_mut(rows)
-        .enumerate()
-        .for_each(|(c, dst_col)| {
-            let mut r = 0;
-            while r < rows {
-                let r_end = (r + BLK).min(rows);
-                for rr in r..r_end {
-                    dst_col[rr] = src[rr * cols + c];
-                }
-                r = r_end;
-            }
-        });
-}
-
 struct Fft2dConvolver {
     h: usize,
     w: usize,
     pad: usize,
-    ph: usize,
-    pw: usize,
-    pw_c: usize,
-    r2c: Arc<dyn realfft::RealToComplex<f32>>,
-    c2r: Arc<dyn realfft::ComplexToReal<f32>>,
-    fft_col: Arc<dyn rustfft::Fft<f32>>,
-    ifft_col: Arc<dyn rustfft::Fft<f32>>,
+    plan: RealFft2dPlan,
     psf_spec: scratch::Buf<Complex<f32>>,
     real_buf: scratch::Buf<f32>,
     freq_row: scratch::Buf<Complex<f32>>,
@@ -170,15 +122,8 @@ impl Fft2dConvolver {
         let pad = ksize / 2;
         let ph = next_fast_len_235(h + 2 * pad, false);
         let pw = next_fast_len_235(w + 2 * pad, true);
-        let pw_c = pw / 2 + 1;
-
-        let mut r_planner = RealFftPlanner::<f32>::new();
-        let r2c = r_planner.plan_fft_forward(pw);
-        let c2r = r_planner.plan_fft_inverse(pw);
-
-        let mut c_planner = FftPlanner::<f32>::new();
-        let fft_col = c_planner.plan_fft_forward(ph);
-        let ifft_col = c_planner.plan_fft_inverse(ph);
+        let plan = RealFft2dPlan::new(ph, pw);
+        let pw_c = plan.spec_w;
 
         // Construir PSF en formato wrap-around centrada en (0, 0) y pre-escalar por 1/(ph*pw)
         let mut psf_pad = scratch::take_zeroed::<f32>(ph * pw);
@@ -196,31 +141,31 @@ impl Fft2dConvolver {
         let mut psf_spec = scratch::take_zeroed::<Complex<f32>>(pw_c * ph);
 
         // R2C por filas
+        let r2c = &plan.r2c;
         freq_row
             .par_chunks_mut(pw_c)
             .zip(psf_pad.par_chunks_mut(pw))
-            .for_each(|(out_r, in_r)| {
-                let mut scratch = r2c.make_scratch_vec();
-                let _ = r2c.process_with_scratch(in_r, out_r, &mut scratch);
+            .for_each_init(|| r2c.make_scratch_vec(), |scratch, (out_r, in_r)| {
+                let _ = r2c.process_with_scratch(in_r, out_r, scratch);
             });
         // Transponer (ph, pw_c) -> (pw_c, ph) y FFT por columnas
         transpose_complex_blocked(&freq_row, &mut psf_spec, ph, pw_c);
-        psf_spec.par_chunks_mut(ph).for_each(|col| {
-            let mut scratch = vec![Complex::new(0.0f32, 0.0f32); fft_col.get_inplace_scratch_len()];
-            fft_col.process_with_scratch(col, &mut scratch);
-        });
+        let fft_col = &plan.c2c_fwd;
+        let col_scratch_len = fft_col.get_inplace_scratch_len();
+        psf_spec
+            .par_chunks_mut(ph)
+            .for_each_init(
+                || vec![Complex::new(0.0f32, 0.0f32); col_scratch_len],
+                |scratch, col| {
+                    fft_col.process_with_scratch(col, scratch);
+                },
+            );
 
         Self {
             h,
             w,
             pad,
-            ph,
-            pw,
-            pw_c,
-            r2c,
-            c2r,
-            fft_col,
-            ifft_col,
+            plan,
             psf_spec,
             real_buf: scratch::take_zeroed::<f32>(ph * pw),
             freq_row,
@@ -233,9 +178,9 @@ impl Fft2dConvolver {
         let w = self.w;
         let pad = self.pad;
         let pad_i = pad as isize;
-        let ph = self.ph;
-        let pw = self.pw;
-        let pw_c = self.pw_c;
+        let ph = self.plan.ph;
+        let pw = self.plan.pw;
+        let pw_c = self.plan.spec_w;
 
         // 1. Rellenar buffer real con frontera reflectiva (idéntica a convolve2d_reflect)
         self.real_buf
@@ -262,7 +207,7 @@ impl Fft2dConvolver {
             });
 
         // 2. R2C por filas
-        let r2c = &self.r2c;
+        let r2c = &self.plan.r2c;
         self.freq_row
             .par_chunks_mut(pw_c)
             .zip(self.real_buf.par_chunks_mut(pw))
@@ -272,8 +217,8 @@ impl Fft2dConvolver {
 
         // 3. Transponer (ph, pw_c) -> (pw_c, ph), FFT columnas, producto espectral, IFFT columnas
         transpose_complex_blocked(&self.freq_row, &mut self.freq_col, ph, pw_c);
-        let fft_col = &self.fft_col;
-        let ifft_col = &self.ifft_col;
+        let fft_col = &self.plan.c2c_fwd;
+        let ifft_col = &self.plan.c2c_inv;
         let col_scratch_len = fft_col
             .get_inplace_scratch_len()
             .max(ifft_col.get_inplace_scratch_len());
@@ -299,13 +244,15 @@ impl Fft2dConvolver {
 
         // 4. Transponer (pw_c, ph) -> (ph, pw_c) y C2R por filas (forzando parte imaginaria 0 en DC/Nyquist)
         transpose_complex_blocked(&self.freq_col, &mut self.freq_row, pw_c, ph);
-        let c2r = &self.c2r;
+        let c2r = &self.plan.c2r;
         self.freq_row
             .par_chunks_mut(pw_c)
             .zip(self.real_buf.par_chunks_mut(pw))
             .for_each_init(|| c2r.make_scratch_vec(), |scratch, (in_r, out_r)| {
                 in_r[0].im = 0.0;
-                in_r[pw_c - 1].im = 0.0;
+                if pw.is_multiple_of(2) {
+                    in_r[pw_c - 1].im = 0.0;
+                }
                 let _ = c2r.process_with_scratch(in_r, out_r, scratch);
             });
 
