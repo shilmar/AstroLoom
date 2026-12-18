@@ -1,5 +1,6 @@
+use std::cell::RefCell;
 use std::fs::File;
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
 use numpy::ndarray::{Array3, ArrayD, IxDyn};
 use numpy::{
     IntoPyArray, PyArray3, PyArrayDyn, PyReadonlyArray2, PyReadonlyArray3, PyReadonlyArrayDyn,
@@ -884,7 +885,7 @@ pub fn convert_colorspace_u8_bradford_rs<'py>(
 // (core/stacking.py y core/startrails.py)
 // ============================================================================
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct RawFileMetadata {
     pub filepath: String,
     pub is_valid: bool,
@@ -901,6 +902,14 @@ pub struct RawFileMetadata {
     pub iso: Option<u32>,
     pub exposure_time: Option<f64>,
     pub orientation: u16,
+    pub focal_length: Option<f64>,
+    pub focal_length_35mm: Option<u32>,
+    pub f_number: Option<f64>,
+    pub lens_model: String,
+    pub datetime: String,
+    pub fits_bitpix: Option<i32>,
+    pub fits_bscale: Option<f64>,
+    pub fits_bzero: Option<f64>,
     pub error: Option<String>,
 }
 
@@ -924,46 +933,60 @@ fn is_raw_extension(path: &str) -> bool {
 struct TiffReader<'a> {
     data: &'a [u8],
     is_le: bool,
+    file: Option<RefCell<&'a mut File>>,
 }
 
 impl<'a> TiffReader<'a> {
     #[inline(always)]
-    fn new(data: &'a [u8], is_le: bool) -> Self {
-        Self { data, is_le }
+    fn new(data: &'a [u8], is_le: bool, file: Option<&'a mut File>) -> Self {
+        Self {
+            data,
+            is_le,
+            file: file.map(RefCell::new),
+        }
+    }
+
+    #[inline(always)]
+    fn read_bytes(&self, off: usize, dst: &mut [u8]) -> bool {
+        if let Some(end) = off.checked_add(dst.len()) {
+            if end <= self.data.len() {
+                dst.copy_from_slice(&self.data[off..end]);
+                return true;
+            }
+        }
+        if let Some(ref f_cell) = self.file {
+            let mut f = f_cell.borrow_mut();
+            if f.seek(SeekFrom::Start(off as u64)).is_ok() && f.read_exact(dst).is_ok() {
+                return true;
+            }
+        }
+        false
     }
 
     #[inline(always)]
     fn u16(&self, off: usize) -> Option<u16> {
-        if off + 2 > self.data.len() {
+        let mut b = [0u8; 2];
+        if !self.read_bytes(off, &mut b) {
             return None;
         }
-        if self.is_le {
-            Some(u16::from_le_bytes([self.data[off], self.data[off + 1]]))
+        Some(if self.is_le {
+            u16::from_le_bytes(b)
         } else {
-            Some(u16::from_be_bytes([self.data[off], self.data[off + 1]]))
-        }
+            u16::from_be_bytes(b)
+        })
     }
 
     #[inline(always)]
     fn u32(&self, off: usize) -> Option<u32> {
-        if off + 4 > self.data.len() {
+        let mut b = [0u8; 4];
+        if !self.read_bytes(off, &mut b) {
             return None;
         }
-        if self.is_le {
-            Some(u32::from_le_bytes([
-                self.data[off],
-                self.data[off + 1],
-                self.data[off + 2],
-                self.data[off + 3],
-            ]))
+        Some(if self.is_le {
+            u32::from_le_bytes(b)
         } else {
-            Some(u32::from_be_bytes([
-                self.data[off],
-                self.data[off + 1],
-                self.data[off + 2],
-                self.data[off + 3],
-            ]))
-        }
+            u32::from_be_bytes(b)
+        })
     }
 
     #[inline(always)]
@@ -977,17 +1000,47 @@ impl<'a> TiffReader<'a> {
     }
 
     fn ascii(&self, off: usize, count: usize) -> String {
-        if off >= self.data.len() {
+        let len = count.min(256);
+        if len == 0 {
             return String::new();
         }
-        let max_len = count.min(self.data.len() - off);
-        let slice = &self.data[off..off + max_len];
-        let end = slice.iter().position(|&b| b == 0).unwrap_or(slice.len());
-        String::from_utf8_lossy(&slice[..end]).trim().to_string()
+        let mut buf = vec![0u8; len];
+        if let Some(end) = off.checked_add(len) {
+            if end <= self.data.len() {
+                buf.copy_from_slice(&self.data[off..end]);
+            } else if let Some(ref f_cell) = self.file {
+                let mut f = f_cell.borrow_mut();
+                if f.seek(SeekFrom::Start(off as u64)).is_err() {
+                    return String::new();
+                }
+                let n = f.read(&mut buf).unwrap_or(0);
+                buf.truncate(n);
+            } else {
+                let avail = self.data.len().saturating_sub(off);
+                if avail == 0 {
+                    return String::new();
+                }
+                buf.truncate(avail);
+                buf.copy_from_slice(&self.data[off..off + avail]);
+            }
+        } else {
+            return String::new();
+        }
+        let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+        String::from_utf8_lossy(&buf[..end]).trim().to_string()
     }
 }
 
+#[allow(dead_code)]
 fn parse_tiff_metadata(buf: &[u8], is_raw_ext: bool) -> Option<RawFileMetadata> {
+    parse_tiff_metadata_with_file(buf, None, is_raw_ext)
+}
+
+fn parse_tiff_metadata_with_file(
+    buf: &[u8],
+    file: Option<&mut File>,
+    is_raw_ext: bool,
+) -> Option<RawFileMetadata> {
     if buf.len() < 16 {
         return None;
     }
@@ -1005,23 +1058,20 @@ fn parse_tiff_metadata(buf: &[u8], is_raw_ext: bool) -> Option<RawFileMetadata> 
         }
     };
 
-    let reader = TiffReader::new(buf, is_le);
+    let reader = TiffReader::new(buf, is_le, file);
     let version = reader.u16(2).unwrap_or(0);
     if version != 42 && version != 0x55 && version != 0x4F52 && &buf[0..4] != b"IIRO" && &buf[0..4] != b"MMOR" {
         return None;
     }
 
     let ifd0_off = reader.u32(4)? as usize;
-    if ifd0_off + 2 > buf.len() {
-        return None;
-    }
-
     let n_entries = reader.u16(ifd0_off)? as usize;
     let mut w0 = 0usize;
     let mut h0 = 0usize;
     let mut make = String::new();
     let mut model = String::new();
     let mut orientation = 1u16;
+    let mut datetime = String::new();
     let mut subifd_offsets = Vec::new();
     let mut exif_offset: Option<usize> = None;
     let mut dng_black_level: Option<f64> = None;
@@ -1029,10 +1079,9 @@ fn parse_tiff_metadata(buf: &[u8], is_raw_ext: bool) -> Option<RawFileMetadata> 
 
     for i in 0..n_entries {
         let entry_off = ifd0_off + 2 + i * 12;
-        if entry_off + 12 > buf.len() {
+        let Some(tag) = reader.u16(entry_off) else {
             break;
-        }
-        let tag = reader.u16(entry_off).unwrap_or(0);
+        };
         let typ = reader.u16(entry_off + 2).unwrap_or(0);
         let cnt = reader.u32(entry_off + 4).unwrap_or(0) as usize;
         let val_or_off = reader.u32(entry_off + 8).unwrap_or(0);
@@ -1060,6 +1109,11 @@ fn parse_tiff_metadata(buf: &[u8], is_raw_ext: bool) -> Option<RawFileMetadata> 
             }
             0x0112 => {
                 orientation = reader.u16(entry_off + 8).unwrap_or(1);
+            }
+            0x0132 => {
+                if datetime.is_empty() {
+                    datetime = reader.ascii(val_or_off as usize, cnt);
+                }
             }
             0x014A => {
                 if cnt == 1 {
@@ -1112,29 +1166,26 @@ fn parse_tiff_metadata(buf: &[u8], is_raw_ext: bool) -> Option<RawFileMetadata> 
     if buf.len() >= 16 && &buf[8..12] == b"CR\x02\x00" {
         if let Some(cr2_raw_off) = reader.u32(12) {
             let cr2_off = cr2_raw_off as usize;
-            if cr2_off + 2 <= buf.len() {
-                if let Some(n_cr2) = reader.u16(cr2_off) {
-                    for i in 0..(n_cr2 as usize) {
-                        let off = cr2_off + 2 + i * 12;
-                        if off + 12 > buf.len() {
-                            break;
-                        }
-                        let tag = reader.u16(off).unwrap_or(0);
-                        let typ = reader.u16(off + 2).unwrap_or(0);
-                        let val_or_off = reader.u32(off + 8).unwrap_or(0);
-                        if tag == 0x0100 {
-                            raw_w = if typ == 3 {
-                                reader.u16(off + 8).unwrap_or(0) as usize
-                            } else {
-                                val_or_off as usize
-                            };
-                        } else if tag == 0x0101 {
-                            raw_h = if typ == 3 {
-                                reader.u16(off + 8).unwrap_or(0) as usize
-                            } else {
-                                val_or_off as usize
-                            };
-                        }
+            if let Some(n_cr2) = reader.u16(cr2_off) {
+                for i in 0..(n_cr2 as usize) {
+                    let off = cr2_off + 2 + i * 12;
+                    let Some(tag) = reader.u16(off) else {
+                        break;
+                    };
+                    let typ = reader.u16(off + 2).unwrap_or(0);
+                    let val_or_off = reader.u32(off + 8).unwrap_or(0);
+                    if tag == 0x0100 {
+                        raw_w = if typ == 3 {
+                            reader.u16(off + 8).unwrap_or(0) as usize
+                        } else {
+                            val_or_off as usize
+                        };
+                    } else if tag == 0x0101 {
+                        raw_h = if typ == 3 {
+                            reader.u16(off + 8).unwrap_or(0) as usize
+                        } else {
+                            val_or_off as usize
+                        };
                     }
                 }
             }
@@ -1144,18 +1195,14 @@ fn parse_tiff_metadata(buf: &[u8], is_raw_ext: bool) -> Option<RawFileMetadata> 
     // Check SubIFDs for full sensor dimensions (Nikon NEF, Sony ARW, DNG)
     for sub_off in subifd_offsets.iter() {
         let off_val = *sub_off;
-        if off_val + 2 > buf.len() {
-            continue;
-        }
         if let Some(n_sub) = reader.u16(off_val) {
             let mut sw = 0usize;
             let mut sh = 0usize;
             for i in 0..(n_sub as usize) {
                 let off = off_val + 2 + i * 12;
-                if off + 12 > buf.len() {
+                let Some(tag) = reader.u16(off) else {
                     break;
-                }
-                let tag = reader.u16(off).unwrap_or(0);
+                };
                 let typ = reader.u16(off + 2).unwrap_or(0);
                 let val_or_off = reader.u32(off + 8).unwrap_or(0);
                 if tag == 0x0100 {
@@ -1187,63 +1234,83 @@ fn parse_tiff_metadata(buf: &[u8], is_raw_ext: bool) -> Option<RawFileMetadata> 
         }
     }
 
-    // Exif tags: ISO, ExposureTime, MakerNote
+    // Exif tags: ISO, ExposureTime, FNumber, FocalLength, FocalLength35mm, LensModel, DateTimeOriginal, MakerNote
     let mut iso: Option<u32> = None;
     let mut exposure_time: Option<f64> = None;
+    let mut focal_length: Option<f64> = None;
+    let mut focal_length_35mm: Option<u32> = None;
+    let mut f_number: Option<f64> = None;
+    let mut lens_model = String::new();
     let mut wb = dng_wb.unwrap_or([2.0, 1.0, 1.5]);
 
     if let Some(exif_off) = exif_offset {
-        if exif_off + 2 <= buf.len() {
-            if let Some(n_exif) = reader.u16(exif_off) {
-                let mut mkn_offset: Option<usize> = None;
-                for i in 0..(n_exif as usize) {
-                    let off = exif_off + 2 + i * 12;
-                    if off + 12 > buf.len() {
-                        break;
+        if let Some(n_exif) = reader.u16(exif_off) {
+            let mut mkn_offset: Option<usize> = None;
+            for i in 0..(n_exif as usize) {
+                let off = exif_off + 2 + i * 12;
+                let Some(tag) = reader.u16(off) else {
+                    break;
+                };
+                let cnt = reader.u32(off + 4).unwrap_or(0) as usize;
+                let val_or_off = reader.u32(off + 8).unwrap_or(0);
+                match tag {
+                    0x829A => {
+                        exposure_time = reader.rational(val_or_off as usize);
                     }
-                    let tag = reader.u16(off).unwrap_or(0);
-                    let val_or_off = reader.u32(off + 8).unwrap_or(0);
-                    match tag {
-                        0x829A => {
-                            exposure_time = reader.rational(val_or_off as usize);
-                        }
-                        0x8827 => {
-                            iso = Some(reader.u16(off + 8).unwrap_or(val_or_off as u16) as u32);
-                        }
-                        0x927C => {
-                            mkn_offset = Some(val_or_off as usize);
-                        }
-                        _ => {}
+                    0x829D => {
+                        f_number = reader.rational(val_or_off as usize);
                     }
+                    0x8827 => {
+                        iso = Some(reader.u16(off + 8).unwrap_or(val_or_off as u16) as u32);
+                    }
+                    0x9003 => {
+                        let dt = reader.ascii(val_or_off as usize, cnt);
+                        if !dt.is_empty() {
+                            datetime = dt;
+                        }
+                    }
+                    0x920A => {
+                        focal_length = reader.rational(val_or_off as usize);
+                    }
+                    0xA405 => {
+                        let f35 = reader.u16(off + 8).unwrap_or(val_or_off as u16) as u32;
+                        if f35 > 0 {
+                            focal_length_35mm = Some(f35);
+                        }
+                    }
+                    0xA434 => {
+                        lens_model = reader.ascii(val_or_off as usize, cnt);
+                    }
+                    0x927C => {
+                        mkn_offset = Some(val_or_off as usize);
+                    }
+                    _ => {}
                 }
+            }
 
-                if let Some(mkn_off) = mkn_offset {
-                    if mkn_off + 20 <= buf.len() && &buf[mkn_off..mkn_off + 6] == b"Nikon\0" {
-                        let mkn_base = mkn_off + 10;
-                        if mkn_base + 10 <= buf.len() {
-                            let n_mkn = reader.u16(mkn_base + 8).unwrap_or(0) as usize;
-                            for i in 0..n_mkn {
-                                let off = mkn_base + 10 + i * 12;
-                                if off + 12 > buf.len() {
-                                    break;
-                                }
-                                let tag = reader.u16(off).unwrap_or(0);
-                                let val_or_off = reader.u32(off + 8).unwrap_or(0);
-                                if tag == 0x000C {
-                                    let wb_off = mkn_base + val_or_off as usize;
-                                    if wb_off + 32 <= buf.len() {
-                                        if let (Some(r), Some(b), Some(g)) = (
-                                            reader.rational(wb_off),
-                                            reader.rational(wb_off + 8),
-                                            reader.rational(wb_off + 16),
-                                        ) {
-                                            if g > 1e-6 {
-                                                wb = [r / g, 1.0, b / g];
-                                            }
-                                        }
+            if let Some(mkn_off) = mkn_offset {
+                let mut mkn_hdr = [0u8; 6];
+                if reader.read_bytes(mkn_off, &mut mkn_hdr) && &mkn_hdr == b"Nikon\0" {
+                    let mkn_base = mkn_off + 10;
+                    if let Some(n_mkn) = reader.u16(mkn_base + 8) {
+                        for i in 0..(n_mkn as usize) {
+                            let off = mkn_base + 10 + i * 12;
+                            let Some(tag) = reader.u16(off) else {
+                                break;
+                            };
+                            let val_or_off = reader.u32(off + 8).unwrap_or(0);
+                            if tag == 0x000C {
+                                let wb_off = mkn_base + val_or_off as usize;
+                                if let (Some(r), Some(b), Some(g)) = (
+                                    reader.rational(wb_off),
+                                    reader.rational(wb_off + 8),
+                                    reader.rational(wb_off + 16),
+                                ) {
+                                    if g > 1e-6 {
+                                        wb = [r / g, 1.0, b / g];
                                     }
-                                    break;
                                 }
+                                break;
                             }
                         }
                     }
@@ -1304,15 +1371,25 @@ fn parse_tiff_metadata(buf: &[u8], is_raw_ext: bool) -> Option<RawFileMetadata> 
         iso,
         exposure_time,
         orientation,
-        error: None,
+        focal_length,
+        focal_length_35mm,
+        f_number,
+        lens_model,
+        datetime,
+        ..Default::default()
     })
 }
 
+#[allow(dead_code)]
 fn parse_fits_metadata(buf: &[u8]) -> Option<RawFileMetadata> {
+    parse_fits_metadata_with_file(buf, None)
+}
+
+fn parse_fits_metadata_with_file(buf: &[u8], mut file: Option<&mut File>) -> Option<RawFileMetadata> {
     if buf.len() < 80 {
         return None;
     }
-    let header_str = String::from_utf8_lossy(buf);
+    let header_str = String::from_utf8_lossy(&buf[..80.min(buf.len())]);
     if !header_str.starts_with("SIMPLE  ") && !header_str.starts_with("XTENSION") {
         return None;
     }
@@ -1320,36 +1397,67 @@ fn parse_fits_metadata(buf: &[u8]) -> Option<RawFileMetadata> {
     let mut w = 0usize;
     let mut h = 0usize;
     let mut exp_time: Option<f64> = None;
+    let mut bitpix: Option<i32> = None;
+    let mut bscale: Option<f64> = None;
+    let mut bzero: Option<f64> = None;
     let mut instr = String::new();
     let mut tele = String::new();
+    let mut date_obs = String::new();
+    let mut found_end = false;
 
-    for chunk in buf.chunks_exact(80) {
-        let card = String::from_utf8_lossy(chunk);
-        if card.starts_with("END ") {
-            break;
+    let mut process_block = |block: &[u8]| -> bool {
+        for chunk in block.chunks_exact(80) {
+            let card = String::from_utf8_lossy(chunk);
+            if card.starts_with("END ") || card == "END".repeat(1) || card.trim_end() == "END" {
+                return true;
+            }
+            if let Some(val_str) = card.split('=').nth(1) {
+                let clean = val_str.split('/').next().unwrap_or("").trim();
+                if card.starts_with("NAXIS1  =") {
+                    w = clean.parse().unwrap_or(w);
+                } else if card.starts_with("NAXIS2  =") {
+                    h = clean.parse().unwrap_or(h);
+                } else if card.starts_with("BITPIX  =") {
+                    bitpix = clean.parse().ok();
+                } else if card.starts_with("BSCALE  =") {
+                    bscale = clean.parse().ok();
+                } else if card.starts_with("BZERO   =") {
+                    bzero = clean.parse().ok();
+                } else if card.starts_with("EXPTIME =") || card.starts_with("EXPOSURE=") {
+                    if exp_time.is_none() {
+                        exp_time = clean.parse().ok();
+                    }
+                } else if card.starts_with("INSTRUME=") {
+                    instr = clean.replace('\'', "").trim().to_string();
+                } else if card.starts_with("TELESCOP=") {
+                    tele = clean.replace('\'', "").trim().to_string();
+                } else if card.starts_with("DATE-OBS=") {
+                    date_obs = clean.replace('\'', "").trim().to_string();
+                }
+            }
         }
-        if card.starts_with("NAXIS1  =") {
-            if let Some(val_str) = card.split('=').nth(1) {
-                let clean = val_str.split('/').next().unwrap_or("").trim();
-                w = clean.parse().unwrap_or(0);
-            }
-        } else if card.starts_with("NAXIS2  =") {
-            if let Some(val_str) = card.split('=').nth(1) {
-                let clean = val_str.split('/').next().unwrap_or("").trim();
-                h = clean.parse().unwrap_or(0);
-            }
-        } else if card.starts_with("EXPTIME =") {
-            if let Some(val_str) = card.split('=').nth(1) {
-                let clean = val_str.split('/').next().unwrap_or("").trim();
-                exp_time = clean.parse().ok();
-            }
-        } else if card.starts_with("INSTRUME=") {
-            if let Some(val_str) = card.split('=').nth(1) {
-                instr = val_str.replace('\'', "").trim().to_string();
-            }
-        } else if card.starts_with("TELESCOP=") {
-            if let Some(val_str) = card.split('=').nth(1) {
-                tele = val_str.replace('\'', "").trim().to_string();
+        false
+    };
+
+    if process_block(buf) {
+        found_end = true;
+    }
+
+    // Si la cabecera FITS supera los 256 KB iniciales, continuar leyendo bloques de 2880 bytes con Seek
+    if !found_end {
+        if let Some(ref mut f) = file {
+            if f.seek(SeekFrom::Start(buf.len() as u64)).is_ok() {
+                let mut blk = [0u8; 2880];
+                for _ in 0..700 {
+                    match f.read_exact(&mut blk) {
+                        Ok(_) => {
+                            if process_block(&blk) {
+                                break;
+                            }
+                        }
+                        Err(_) => break,
+                    }
+                }
             }
         }
     }
@@ -1359,22 +1467,22 @@ fn parse_fits_metadata(buf: &[u8]) -> Option<RawFileMetadata> {
     }
 
     Some(RawFileMetadata {
-        filepath: String::new(),
         is_valid: true,
-        is_raw: false,
         width: w,
         height: h,
         raw_width: w,
         raw_height: h,
-        black_level: 0.0,
         white_balance: [1.0, 1.0, 1.0],
         color_temp: 5500,
         make: tele,
         model: instr,
-        iso: None,
         exposure_time: exp_time,
         orientation: 1,
-        error: None,
+        datetime: date_obs,
+        fits_bitpix: bitpix,
+        fits_bscale: bscale,
+        fits_bzero: bzero,
+        ..Default::default()
     })
 }
 
@@ -1389,22 +1497,15 @@ fn parse_png_metadata(buf: &[u8]) -> Option<RawFileMetadata> {
     let h = u32::from_be_bytes([buf[20], buf[21], buf[22], buf[23]]) as usize;
 
     Some(RawFileMetadata {
-        filepath: String::new(),
         is_valid: w > 0 && h > 0,
-        is_raw: false,
         width: w,
         height: h,
         raw_width: w,
         raw_height: h,
-        black_level: 0.0,
         white_balance: [1.0, 1.0, 1.0],
         color_temp: 5500,
-        make: String::new(),
-        model: String::new(),
-        iso: None,
-        exposure_time: None,
         orientation: 1,
-        error: None,
+        ..Default::default()
     })
 }
 
@@ -1441,22 +1542,15 @@ fn parse_jpeg_metadata(buf: &[u8]) -> Option<RawFileMetadata> {
     }
 
     Some(RawFileMetadata {
-        filepath: String::new(),
         is_valid: true,
-        is_raw: false,
         width: w,
         height: h,
         raw_width: w,
         raw_height: h,
-        black_level: 0.0,
         white_balance: [1.0, 1.0, 1.0],
         color_temp: 5500,
-        make: String::new(),
-        model: String::new(),
-        iso: None,
-        exposure_time: None,
         orientation: 1,
-        error: None,
+        ..Default::default()
     })
 }
 
@@ -1467,21 +1561,12 @@ pub fn parse_file_metadata(path_str: &str) -> RawFileMetadata {
         Err(e) => {
             return RawFileMetadata {
                 filepath: path_str.to_string(),
-                is_valid: false,
                 is_raw: is_raw_ext,
-                width: 0,
-                height: 0,
-                raw_width: 0,
-                raw_height: 0,
-                black_level: 0.0,
                 white_balance: [1.0, 1.0, 1.0],
                 color_temp: 5500,
-                make: String::new(),
-                model: String::new(),
-                iso: None,
-                exposure_time: None,
                 orientation: 1,
                 error: Some(format!("No se pudo abrir el archivo: {}", e)),
+                ..Default::default()
             };
         }
     };
@@ -1492,55 +1577,67 @@ pub fn parse_file_metadata(path_str: &str) -> RawFileMetadata {
         Err(e) => {
             return RawFileMetadata {
                 filepath: path_str.to_string(),
-                is_valid: false,
                 is_raw: is_raw_ext,
-                width: 0,
-                height: 0,
-                raw_width: 0,
-                raw_height: 0,
-                black_level: 0.0,
                 white_balance: [1.0, 1.0, 1.0],
                 color_temp: 5500,
-                make: String::new(),
-                model: String::new(),
-                iso: None,
-                exposure_time: None,
                 orientation: 1,
                 error: Some(format!("Error leyendo cabecera: {}", e)),
+                ..Default::default()
             };
         }
     };
     buf.truncate(n);
 
-    let mut meta = parse_tiff_metadata(&buf, is_raw_ext)
-        .or_else(|| parse_fits_metadata(&buf))
+    let mut meta = parse_tiff_metadata_with_file(&buf, Some(&mut file), is_raw_ext)
+        .or_else(|| parse_fits_metadata_with_file(&buf, Some(&mut file)))
         .or_else(|| parse_png_metadata(&buf))
         .or_else(|| parse_jpeg_metadata(&buf))
         .unwrap_or_else(|| RawFileMetadata {
             filepath: path_str.to_string(),
             is_valid: is_raw_ext,
             is_raw: is_raw_ext,
-            width: 0,
-            height: 0,
-            raw_width: 0,
-            raw_height: 0,
-            black_level: 0.0,
             white_balance: [1.0, 1.0, 1.0],
             color_temp: 5500,
-            make: String::new(),
-            model: String::new(),
-            iso: None,
-            exposure_time: None,
             orientation: 1,
             error: if is_raw_ext {
                 None
             } else {
                 Some("Formato de archivo no soportado o desconocido".to_string())
             },
+            ..Default::default()
         });
 
     meta.filepath = path_str.to_string();
     meta
+}
+
+fn metadata_to_pydict<'py>(py: Python<'py>, meta: &RawFileMetadata) -> PyResult<Bound<'py, PyDict>> {
+    let item = PyDict::new(py);
+    item.set_item("filepath", &meta.filepath)?;
+    item.set_item("is_valid", meta.is_valid)?;
+    item.set_item("is_raw", meta.is_raw)?;
+    item.set_item("width", meta.width)?;
+    item.set_item("height", meta.height)?;
+    item.set_item("raw_width", meta.raw_width)?;
+    item.set_item("raw_height", meta.raw_height)?;
+    item.set_item("black_level", meta.black_level)?;
+    item.set_item("white_balance", meta.white_balance.to_vec())?;
+    item.set_item("color_temp", meta.color_temp)?;
+    item.set_item("make", &meta.make)?;
+    item.set_item("model", &meta.model)?;
+    item.set_item("iso", meta.iso)?;
+    item.set_item("exposure_time", meta.exposure_time)?;
+    item.set_item("orientation", meta.orientation)?;
+    item.set_item("focal_length", meta.focal_length)?;
+    item.set_item("focal_length_35mm", meta.focal_length_35mm)?;
+    item.set_item("f_number", meta.f_number)?;
+    item.set_item("lens_model", &meta.lens_model)?;
+    item.set_item("datetime", &meta.datetime)?;
+    item.set_item("fits_bitpix", meta.fits_bitpix)?;
+    item.set_item("fits_bscale", meta.fits_bscale)?;
+    item.set_item("fits_bzero", meta.fits_bzero)?;
+    item.set_item("error", &meta.error)?;
+    Ok(item)
 }
 
 #[pyfunction]
@@ -1561,23 +1658,7 @@ pub fn scan_raw_batch_metadata_rs(
 
     let py_dict = PyDict::new(py);
     for (path, meta) in results {
-        let item = PyDict::new(py);
-        item.set_item("filepath", &meta.filepath)?;
-        item.set_item("is_valid", meta.is_valid)?;
-        item.set_item("is_raw", meta.is_raw)?;
-        item.set_item("width", meta.width)?;
-        item.set_item("height", meta.height)?;
-        item.set_item("raw_width", meta.raw_width)?;
-        item.set_item("raw_height", meta.raw_height)?;
-        item.set_item("black_level", meta.black_level)?;
-        item.set_item("white_balance", meta.white_balance.to_vec())?;
-        item.set_item("color_temp", meta.color_temp)?;
-        item.set_item("make", &meta.make)?;
-        item.set_item("model", &meta.model)?;
-        item.set_item("iso", meta.iso)?;
-        item.set_item("exposure_time", meta.exposure_time)?;
-        item.set_item("orientation", meta.orientation)?;
-        item.set_item("error", meta.error)?;
+        let item = metadata_to_pydict(py, &meta)?;
         py_dict.set_item(path, item)?;
     }
 
@@ -1591,23 +1672,7 @@ pub fn scan_raw_metadata_rs(
     file_path: String,
 ) -> PyResult<PyObject> {
     let meta = py.allow_threads(|| parse_file_metadata(&file_path));
-    let item = PyDict::new(py);
-    item.set_item("filepath", &meta.filepath)?;
-    item.set_item("is_valid", meta.is_valid)?;
-    item.set_item("is_raw", meta.is_raw)?;
-    item.set_item("width", meta.width)?;
-    item.set_item("height", meta.height)?;
-    item.set_item("raw_width", meta.raw_width)?;
-    item.set_item("raw_height", meta.raw_height)?;
-    item.set_item("black_level", meta.black_level)?;
-    item.set_item("white_balance", meta.white_balance.to_vec())?;
-    item.set_item("color_temp", meta.color_temp)?;
-    item.set_item("make", &meta.make)?;
-    item.set_item("model", &meta.model)?;
-    item.set_item("iso", meta.iso)?;
-    item.set_item("exposure_time", meta.exposure_time)?;
-    item.set_item("orientation", meta.orientation)?;
-    item.set_item("error", meta.error)?;
+    let item = metadata_to_pydict(py, &meta)?;
     Ok(item.into())
 }
 

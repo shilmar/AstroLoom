@@ -371,6 +371,30 @@ def _refine_astro_camera_rig(
         return R_norm, float(f_init), float(k1_init), 0.0, 0.0, 0.0
 
     try:
+        try:
+            import astroloom_rs
+            if hasattr(astroloom_rs, "refine_astro_camera_rig_rs"):
+                r_stack = np.ascontiguousarray(np.asarray(R_norm, dtype=np.float64))
+                r_out_arr, f_out, k1_out, k2_out, dcx_out, dcy_out = astroloom_rs.refine_astro_camera_rig_rs(
+                    r_stack,
+                    np.ascontiguousarray(p_i, dtype=np.int32),
+                    np.ascontiguousarray(p_j, dtype=np.int32),
+                    np.ascontiguousarray(xa, dtype=np.float64),
+                    np.ascontiguousarray(ya, dtype=np.float64),
+                    np.ascontiguousarray(xb, dtype=np.float64),
+                    np.ascontiguousarray(yb, dtype=np.float64),
+                    np.ascontiguousarray(sqrt_w, dtype=np.float64),
+                    float(full_w),
+                    float(full_h),
+                    float(f_init),
+                    float(k1_init),
+                    int(anchor_idx),
+                    bool(lock_radial_distortion),
+                )
+                return [r_out_arr[k].copy() for k in range(n)], float(f_out), float(k1_out), float(k2_out), float(dcx_out), float(dcy_out)
+        except Exception:
+            pass
+
         rot_indices = [idx for idx in range(n) if idx != anchor_idx]
         fit_intrinsics = len(xa) >= 18
 

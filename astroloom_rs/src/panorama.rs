@@ -1167,3 +1167,242 @@ impl MultiBandBlenderRs {
         Ok(out_arr.into_pyarray(py))
     }
 }
+
+#[inline]
+fn unproject_radtan_ray(
+    px: f64,
+    py: f64,
+    inv_f: f64,
+    k1: f64,
+    k2: f64,
+    cx: f64,
+    cy: f64,
+) -> nalgebra::Vector3<f64> {
+    let dx = (px - cx) * inv_f;
+    let dy = (py - cy) * inv_f;
+    let rd = dx.hypot(dy);
+    let mut ru = rd;
+    for _ in 0..4 {
+        let r2 = ru * ru;
+        let r4 = r2 * r2;
+        let f_val = ru * (1.0 + k1 * r2 + k2 * r4) - rd;
+        let df = (1.0 + 3.0 * k1 * r2 + 5.0 * k2 * r4).max(1e-6);
+        ru -= f_val / df;
+    }
+    let scale = if rd > 1e-9 { ru / rd.max(1e-9) } else { 1.0 };
+    let vx = dx * scale;
+    let vy = dy * scale;
+    let inv_norm = 1.0 / (vx * vx + vy * vy + 1.0).sqrt();
+    nalgebra::Vector3::new(vx * inv_norm, vy * inv_norm, inv_norm)
+}
+
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+pub fn refine_astro_camera_rig_rs<'py>(
+    py: Python<'py>,
+    r_norm: PyReadonlyArray3<'py, f64>,
+    p_i: numpy::PyReadonlyArray1<'py, i32>,
+    p_j: numpy::PyReadonlyArray1<'py, i32>,
+    xa: numpy::PyReadonlyArray1<'py, f64>,
+    ya: numpy::PyReadonlyArray1<'py, f64>,
+    xb: numpy::PyReadonlyArray1<'py, f64>,
+    yb: numpy::PyReadonlyArray1<'py, f64>,
+    sqrt_w: numpy::PyReadonlyArray1<'py, f64>,
+    full_w: f64,
+    full_h: f64,
+    f_init: f64,
+    k1_init: f64,
+    anchor_idx: usize,
+    lock_radial_distortion: bool,
+) -> PyResult<(Bound<'py, PyArray3<f64>>, f64, f64, f64, f64, f64)> {
+    let r_view = r_norm.as_array();
+    let (n, r_rows, r_cols) = r_view.dim();
+    if n == 0 || r_rows != 3 || r_cols != 3 || anchor_idx >= n {
+        return Err(pyo3::exceptions::PyValueError::new_err("Invalid R_norm shape or anchor_idx"));
+    }
+    let pi_s = p_i.as_slice().map_err(|_| pyo3::exceptions::PyValueError::new_err("p_i must be contiguous"))?;
+    let pj_s = p_j.as_slice().map_err(|_| pyo3::exceptions::PyValueError::new_err("p_j must be contiguous"))?;
+    let xa_s = xa.as_slice().map_err(|_| pyo3::exceptions::PyValueError::new_err("xa must be contiguous"))?;
+    let ya_s = ya.as_slice().map_err(|_| pyo3::exceptions::PyValueError::new_err("ya must be contiguous"))?;
+    let xb_s = xb.as_slice().map_err(|_| pyo3::exceptions::PyValueError::new_err("xb must be contiguous"))?;
+    let yb_s = yb.as_slice().map_err(|_| pyo3::exceptions::PyValueError::new_err("yb must be contiguous"))?;
+    let sw_s = sqrt_w.as_slice().map_err(|_| pyo3::exceptions::PyValueError::new_err("sqrt_w must be contiguous"))?;
+
+    let m = xa_s.len();
+    if pi_s.len() != m || pj_s.len() != m || ya_s.len() != m || xb_s.len() != m || yb_s.len() != m || sw_s.len() != m {
+        return Err(pyo3::exceptions::PyValueError::new_err("Observation array lengths mismatch"));
+    }
+
+    let r_init_mats: Vec<nalgebra::Matrix3<f64>> = (0..n)
+        .map(|k| {
+            nalgebra::Matrix3::new(
+                r_view[[k, 0, 0]], r_view[[k, 0, 1]], r_view[[k, 0, 2]],
+                r_view[[k, 1, 0]], r_view[[k, 1, 1]], r_view[[k, 1, 2]],
+                r_view[[k, 2, 0]], r_view[[k, 2, 1]], r_view[[k, 2, 2]],
+            )
+        })
+        .collect();
+
+    let (r_out_mats, f_out, k1_out, k2_out, dcx_out, dcy_out) = py.allow_threads(|| {
+        let rot_indices: Vec<usize> = (0..n).filter(|&idx| idx != anchor_idx).collect();
+        let fit_intrinsics = m >= 18;
+        let base_off = if fit_intrinsics { 5 } else { 0 };
+
+        let mut x0 = Vec::new();
+        let mut lo = Vec::new();
+        let mut hi = Vec::new();
+        if fit_intrinsics {
+            if lock_radial_distortion {
+                x0.extend_from_slice(&[f_init, 0.0, 0.0, 0.0, 0.0]);
+                lo.extend_from_slice(&[f_init * 0.82, -1e-9, -1e-9, -full_w * 0.04, -full_h * 0.04]);
+                hi.extend_from_slice(&[f_init * 1.18, 1e-9, 1e-9, full_w * 0.04, full_h * 0.04]);
+            } else {
+                x0.extend_from_slice(&[f_init, k1_init, 0.0, 0.0, 0.0]);
+                lo.extend_from_slice(&[f_init * 0.82, -0.35, -0.25, -full_w * 0.04, -full_h * 0.04]);
+                hi.extend_from_slice(&[f_init * 1.18, 0.25, 0.25, full_w * 0.04, full_h * 0.04]);
+            }
+        }
+        for &idx in &rot_indices {
+            let rv = nalgebra::Rotation3::from_matrix_unchecked(r_init_mats[idx]).scaled_axis();
+            x0.extend_from_slice(&[rv.x, rv.y, rv.z]);
+            lo.extend_from_slice(&[f64::NEG_INFINITY; 3]);
+            hi.extend_from_slice(&[f64::INFINITY; 3]);
+        }
+
+        let n_p = x0.len();
+        let n_res = m * 3;
+        let cx_base = full_w * 0.5;
+        let cy_base = full_h * 0.5;
+
+        let eval_res = |params: &[f64], out_r: &mut [f64]| {
+            let (f_v, k1_v, k2_v, dcx_v, dcy_v) = if fit_intrinsics {
+                (params[0], params[1], params[2], params[3], params[4])
+            } else {
+                (f_init, k1_init, 0.0, 0.0, 0.0)
+            };
+            let inv_f = 1.0 / f_v;
+            let cx = cx_base + dcx_v;
+            let cy = cy_base + dcy_v;
+
+            let mut rs = vec![nalgebra::Matrix3::<f64>::identity(); n];
+            for (k_idx, &pan_idx) in rot_indices.iter().enumerate() {
+                let off = base_off + 3 * k_idx;
+                let axis = nalgebra::Vector3::new(params[off], params[off + 1], params[off + 2]);
+                rs[pan_idx] = *nalgebra::Rotation3::new(axis).matrix();
+            }
+
+            for obs in 0..m {
+                let ia = pi_s[obs] as usize;
+                let ib = pj_s[obs] as usize;
+                let va = unproject_radtan_ray(xa_s[obs], ya_s[obs], inv_f, k1_v, k2_v, cx, cy);
+                let vb = unproject_radtan_ray(xb_s[obs], yb_s[obs], inv_f, k1_v, k2_v, cx, cy);
+                let diff = (rs[ia] * va - rs[ib] * vb) * (f_v * sw_s[obs]);
+                out_r[obs * 3] = diff.x;
+                out_r[obs * 3 + 1] = diff.y;
+                out_r[obs * 3 + 2] = diff.z;
+            }
+        };
+
+        let f_scale = 1.5f64;
+        let inv_fsq = 1.0 / (f_scale * f_scale);
+        let soft_l1_cost = |rv: &[f64]| -> f64 {
+            let sum: f64 = rv.iter().map(|&r| (1.0 + r * r * inv_fsq).sqrt() - 1.0).sum();
+            (f_scale * f_scale) * sum
+        };
+
+        let mut x_cur: Vec<f64> = (0..n_p).map(|k| x0[k].clamp(lo[k], hi[k])).collect();
+        let mut r_cur = vec![0.0f64; n_res];
+        eval_res(&x_cur, &mut r_cur);
+        let mut cost_cur = soft_l1_cost(&r_cur);
+        let mut lam = 1e-3f64;
+        let eps_jac = 1e-6f64;
+
+        let mut jac = nalgebra::DMatrix::<f64>::zeros(n_res, n_p);
+        let mut jw = nalgebra::DMatrix::<f64>::zeros(n_res, n_p);
+        let mut r_tmp = vec![0.0f64; n_res];
+        let mut x_tmp = x_cur.clone();
+
+        for _ in 0..35 {
+            for j_col in 0..n_p {
+                let mut step = eps_jac * x_cur[j_col].abs().max(1.0);
+                if x_cur[j_col] + step > hi[j_col] {
+                    step = -step;
+                }
+                x_tmp.copy_from_slice(&x_cur);
+                x_tmp[j_col] += step;
+                eval_res(&x_tmp, &mut r_tmp);
+                let inv_step = 1.0 / step;
+                for row in 0..n_res {
+                    let j_val = (r_tmp[row] - r_cur[row]) * inv_step;
+                    let w_irls = 1.0 / (1.0 + r_cur[row] * r_cur[row] * inv_fsq).sqrt();
+                    jac[(row, j_col)] = j_val;
+                    jw[(row, j_col)] = j_val * w_irls;
+                }
+            }
+
+            let h_mat = jw.transpose() * &jac;
+            let r_vec = nalgebra::DVector::from_column_slice(&r_cur);
+            let g_vec = jw.transpose() * r_vec;
+
+            let mut accepted = false;
+            for _ in 0..10 {
+                let mut a_mat = h_mat.clone();
+                for k in 0..n_p {
+                    let d = h_mat[(k, k)].max(1e-6);
+                    a_mat[(k, k)] += lam * d;
+                }
+                let dx_opt = a_mat.clone().lu().solve(&(-&g_vec)).or_else(|| {
+                    a_mat.svd(true, true).solve(&(-&g_vec), 1e-12).ok()
+                });
+                if let Some(dx) = dx_opt {
+                    for k in 0..n_p {
+                        x_tmp[k] = (x_cur[k] + dx[k]).clamp(lo[k], hi[k]);
+                    }
+                    eval_res(&x_tmp, &mut r_tmp);
+                    let cost_new = soft_l1_cost(&r_tmp);
+                    if cost_new < cost_cur {
+                        let improvement = cost_cur - cost_new;
+                        x_cur.copy_from_slice(&x_tmp);
+                        r_cur.copy_from_slice(&r_tmp);
+                        cost_cur = cost_new;
+                        lam = (lam * 0.3).max(1e-9);
+                        accepted = true;
+                        if improvement < 1e-9 * cost_cur.max(1.0) {
+                            lam = 0.0;
+                        }
+                        break;
+                    }
+                }
+                lam = (lam * 5.0).min(1e9);
+            }
+            if !accepted || lam == 0.0 {
+                break;
+            }
+        }
+
+        let (f_out, k1_out, k2_out, dcx_out, dcy_out) = if fit_intrinsics {
+            (x_cur[0], x_cur[1], x_cur[2], x_cur[3], x_cur[4])
+        } else {
+            (f_init, k1_init, 0.0, 0.0, 0.0)
+        };
+
+        let mut r_out = vec![nalgebra::Matrix3::<f64>::identity(); n];
+        for (k_idx, &pan_idx) in rot_indices.iter().enumerate() {
+            let off = base_off + 3 * k_idx;
+            let axis = nalgebra::Vector3::new(x_cur[off], x_cur[off + 1], x_cur[off + 2]);
+            r_out[pan_idx] = *nalgebra::Rotation3::new(axis).matrix();
+        }
+        (r_out, f_out, k1_out, k2_out, dcx_out, dcy_out)
+    });
+
+    let mut out_flat = Vec::with_capacity(n * 9);
+    for mat in &r_out_mats {
+        for r in 0..3 {
+            for c in 0..3 {
+                out_flat.push(mat[(r, c)]);
+            }
+        }
+    }
+    let arr = Array3::from_shape_vec((n, 3, 3), out_flat).unwrap();
+    Ok((arr.into_pyarray(py), f_out, k1_out, k2_out, dcx_out, dcy_out))
+}

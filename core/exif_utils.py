@@ -240,12 +240,7 @@ def read_fast_exif(
             except Exception:
                 pass
 
-        if ext in _RAW_EXTS and (
-            data.get("exp") is None
-            or data.get("iso") is None
-            or not data.get("make")
-            or not data.get("model")
-        ):
+        if ext in _RAW_EXTS and _needs_any(data, require):
             try:
                 import astroloom_rs
                 if hasattr(astroloom_rs, "scan_raw_metadata_rs"):
@@ -267,6 +262,26 @@ def read_fast_exif(
                             md = _clean_str(rmeta.get("model"))
                             if md:
                                 data["model"] = md
+                        if data.get("focal_mm") is None:
+                            fl = _to_float(rmeta.get("focal_length"))
+                            if fl and fl > 0.0:
+                                data["focal_mm"] = fl
+                        if data.get("focal_35mm") is None:
+                            f35 = _to_int(rmeta.get("focal_length_35mm"))
+                            if f35 and f35 > 0:
+                                data["focal_35mm"] = f35
+                        if data.get("f_num") is None:
+                            fn = _to_float(rmeta.get("f_number"))
+                            if fn and fn > 0.0:
+                                data["f_num"] = fn
+                        if not data.get("lens"):
+                            lm = _clean_str(rmeta.get("lens_model"))
+                            if lm:
+                                data["lens"] = lm
+                        if not data.get("dt_str"):
+                            dt = _clean_str(rmeta.get("datetime"))
+                            if dt:
+                                data["dt_str"] = dt
             except Exception:
                 pass
         done_stages.add("fast")
