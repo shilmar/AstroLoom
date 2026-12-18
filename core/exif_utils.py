@@ -272,32 +272,8 @@ def read_fast_exif(
                 pass
         done_stages.add("fast")
 
-    # 2. FITS (bajo demanda)
+    # 2. FITS (cabecera ya cubierta por streaming_io en paso 1; etapa marcada sin astropy)
     if allow_fits and "fits" not in done_stages and ext in _FITS_EXTS:
-        try:
-            from astropy.io import fits
-            with fits.open(filepath) as hdul:
-                hdr = hdul[0].header
-                if data.get("exp") is None:
-                    e = _to_float(hdr.get("EXPTIME", hdr.get("EXPOSURE")))
-                    if e and e > 0.0:
-                        data["exp"] = e
-                if data.get("iso") is None and "ISO" in hdr:
-                    iv = _to_int(hdr.get("ISO"))
-                    if iv and iv > 0:
-                        data["iso"] = iv
-                if data.get("focal_length_mm") is None:
-                    fl = _to_float(hdr.get("FOCALLEN"))
-                    if fl and fl > 0.0:
-                        data["focal_length_mm"] = fl
-                if data.get("timestamp") is None:
-                    d_obs = hdr.get("DATE-OBS") or hdr.get("DATE")
-                    if d_obs:
-                        ts = _parse_exif_datetime(d_obs)
-                        if ts and ts > 0.0:
-                            data["timestamp"] = ts
-        except Exception:
-            pass
         done_stages.add("fits")
 
     # 3. Miniatura JPEG embebida vía rawpy (útil para .CR3/.RAF con ópticas/EXIF completo)

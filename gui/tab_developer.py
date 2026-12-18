@@ -53,8 +53,6 @@ from core.stretch import (
     adjust_contrast, 
     apply_dehaze,
     apply_curve_lut,
-    apply_hue_vs_sat_curve,
-    apply_luma_vs_sat_curve,
     realce_multiescala_ondiculas
 )
 from core.light_pollution import (
@@ -353,7 +351,6 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
         self._setup_ui()
         self._apply_styles()
         self._connect_undo_triggers()
-        self._populate_presets_combo()
 
         # Conectar actualización reactiva de idioma
         get_i18n().language_changed.connect(lambda _: self.retranslate_ui())
@@ -476,17 +473,9 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
         # --- SECCIÓN 1: Estilos y Presets de Revelado (Módulo gui.developer.panels.PresetsPanel) ---
         self.panel_presets = PresetsPanel()
         self.sec_presets = self.panel_presets.sec_presets
-        self.combo_presets = getattr(self.panel_presets, 'combo_presets', None)
-        self.lbl_preset_desc = getattr(self.panel_presets, 'lbl_preset_desc', None)
-        self.combo_preset_scope = getattr(self.panel_presets, 'combo_preset_scope', None)
-        self.btn_apply_preset = getattr(self.panel_presets, 'btn_apply_preset', None)
         self.btn_save_preset = self.panel_presets.btn_save_preset
         self.btn_manage_presets = self.panel_presets.btn_manage_presets
 
-        if hasattr(self.panel_presets, 'preset_changed'):
-            self.panel_presets.preset_changed.connect(self._on_preset_combo_changed)
-        if hasattr(self.panel_presets, 'apply_requested'):
-            self.panel_presets.apply_requested.connect(self.apply_selected_preset)
         self.panel_presets.save_requested.connect(self.open_save_preset_dialog)
         self.panel_presets.manage_requested.connect(self.open_preset_manager_dialog)
 

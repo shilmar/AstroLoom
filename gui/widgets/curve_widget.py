@@ -218,7 +218,11 @@ class CurveWidget(QWidget):
             return
 
         sample = img_rgb[::4, ::4]
-        if sample.dtype != np.float32:
+        if sample.dtype == np.uint8:
+            sample = sample.astype(np.float32) * (1.0 / 255.0)
+        elif sample.dtype == np.uint16:
+            sample = sample.astype(np.float32) * (1.0 / 65535.0)
+        elif sample.dtype != np.float32:
             sample = sample.astype(np.float32)
 
         if sample.ndim == 2:

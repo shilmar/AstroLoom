@@ -44,9 +44,6 @@ jobs:
       - name: Compress Windows Portable Archive
         shell: pwsh
         run: |
-          if (Test-Path presets) {
-            Copy-Item -Path presets -Destination dist\AstroLoom\presets -Recurse -Force
-          }
           New-Item -ItemType File -Path dist\AstroLoom\portable.flag -Force | Out-Null
           $zipOut = "dist\AstroLoom-windows-x64-portable.zip"
           Remove-Item -Path $zipOut -Force -ErrorAction SilentlyContinue
@@ -117,7 +114,6 @@ jobs:
 
       - name: Compress Linux Release Archive
         run: |
-          if [ -d presets ]; then cp -r presets dist/AstroLoom/presets; fi
           touch dist/AstroLoom/portable.flag
           chmod +x dist/AstroLoom/AstroLoom
           tar -czvf dist/AstroLoom-linux-x86_64.tar.gz -C dist AstroLoom

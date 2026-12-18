@@ -16,30 +16,22 @@ Diseñado específicamente para fotografía de paisaje nocturno y astrofotograf�
 """
 
 import os
-import gc
 import json
-import time
 import logging
-import tempfile
-import shutil
 from typing import Optional, List, Tuple, Dict, Any, Callable
-from dataclasses import dataclass, field
 
 import cv2
 import numpy as np
-import tifffile
-from PIL import Image, ExifTags
 
 logger = logging.getLogger("AstroLoom.Panorámicas")
 
-import astroloom_rs
 
 HAS_RUST = True
 
-from core.stacking import load_image_as_float32, get_image_dimensions
+from core.stacking import load_image_as_float32
 
 
-from core.panorama.models import PanoramaPanelMetadata, PanoramaSettings, extract_panel_metadata
+from core.panorama.models import extract_panel_metadata
 
 def save_panorama_session(filepath: str, data: Dict[str, Any]) -> bool:
     """Guarda la sesión del proyecto de panorámica (.panoloom)."""

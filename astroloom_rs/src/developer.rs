@@ -268,6 +268,9 @@ pub fn apply_curve_lut_f32_rs<'py>(
     let out_vec = py.allow_threads(|| {
         let row_stride = w * c;
         let mut buf = vec![0.0f32; h * row_stride];
+        if h == 0 || row_stride == 0 {
+            return buf;
+        }
         buf.par_chunks_mut(row_stride)
             .enumerate()
             .for_each(|(y, row_slice)| {
@@ -609,6 +612,7 @@ pub fn compute_ghs_lut_rs<'py>(
     bp: f32,
     lut_size: usize,
 ) -> Bound<'py, PyArray1<f32>> {
+    let lut_size = lut_size.max(2);
     let mut lut = vec![0.0f32; lut_size];
     let max_idx = (lut_size - 1) as f64;
 
@@ -1522,6 +1526,12 @@ pub fn stamp_brush_stroke_rs<'py>(
     })?;
 
     let mut buf_slice_opt = if let Some(ref mut sb) = stroke_buf {
+        if sb.as_array().dim() != (h, w) {
+            return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                "stroke_buf shape {:?} must match mask shape ({}, {})",
+                sb.as_array().dim(), h, w
+            )));
+        }
         Some(sb.as_slice_mut().map_err(|e| {
             pyo3::exceptions::PyValueError::new_err(format!("stroke_buf must be C-contiguous: {:?}", e))
         })?)
@@ -1530,6 +1540,12 @@ pub fn stamp_brush_stroke_rs<'py>(
     };
 
     let orig_slice_opt = if let Some(ref so) = stroke_orig {
+        if so.as_array().dim() != (h, w) {
+            return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                "stroke_orig shape {:?} must match mask shape ({}, {})",
+                so.as_array().dim(), h, w
+            )));
+        }
         Some(so.as_slice().map_err(|e| {
             pyo3::exceptions::PyValueError::new_err(format!("stroke_orig must be C-contiguous: {:?}", e))
         })?)

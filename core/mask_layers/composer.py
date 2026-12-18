@@ -312,7 +312,7 @@ def apply_all_mask_layers(
                 eff_m = np.clip(gnd_m * layer.opacity, 0.0, 1.0)
                 # Si el suelo está encima de las estrellas, restaura el suelo limpio sin estrellas debajo
                 canvas = apply_blend_mode(canvas, composite_image, BLEND_MODE_NORMAL, eff_m, blend_if=layer.blend_if_tuple())
-                canvas = apply_local_adjustments_to_image(canvas, eff_m, layer, fast_draft=fast_draft)
+                canvas = apply_local_adjustments_to_image(canvas, gnd_m, layer, fast_draft=fast_draft)
 
         elif layer.mask_type == MASK_TYPE_IMAGE_STARS:
             # Capa ⭐ Estrellas (ajustes locales preservan balance B-V espectral sin mutar layer)

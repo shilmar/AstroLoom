@@ -27,8 +27,6 @@ from core.stretch import (
     adjust_contrast,
     apply_dehaze,
     apply_curve_lut,
-    apply_hue_vs_sat_curve,
-    apply_luma_vs_sat_curve,
     realce_multiescala_ondiculas
 )
 from core.light_pollution import (
@@ -766,9 +764,20 @@ class RenderMixin:
 
         # Hito 0a: Parámetros Pre-Polución (Polvo, Dual-Band, Corrección Estelar, PCC, Balance de blancos, Saturación, Vibrance)
         col_st = self.panel_color_wb.get_state() if hasattr(self, 'panel_color_wb') else {}
+        dev_st = getattr(self, "developer_state", None)
+        active_dust_spots = (
+            getattr(dev_st, "dust_spots", None)
+            if dev_st is not None
+            else getattr(self, "dust_spots", None)
+        )
+        active_dust_mode = (
+            getattr(dev_st, "dust_mode", "heal")
+            if dev_st is not None
+            else getattr(self, "dust_mode", "heal")
+        )
         dust_spots_key = tuple(
             (round(float(s.get("x", 0.0)), 5), round(float(s.get("y", 0.0)), 5), round(float(s.get("radius", 0.015)), 5))
-            for s in (getattr(self, "dust_spots", None) or ())
+            for s in (active_dust_spots or ())
         )
         key_pre_lp = (
             base_key,
@@ -777,7 +786,7 @@ class RenderMixin:
             is_zoomed,
             crop_rect,
             dust_spots_key,
-            getattr(self, "dust_mode", "heal"),
+            active_dust_mode,
             int(getattr(self, "gnd_edge_shift_val", 0)),
             int(getattr(self, "gnd_feather_val", 0)),
             col_st.get("dualband_mode", "none"),

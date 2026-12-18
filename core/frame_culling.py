@@ -256,7 +256,7 @@ def extract_star_metrics(
     opt_diag = None
 
     # Aceleración nativa en Rust: cálculo de momentos estelares y diagnóstico 3x3 multihilo
-    if HAS_RUST and hasattr(astroloom_rs, "analyze_frame_quality_3x3_rs") and len(sample_stars) > 0:
+    if len(sample_stars) > 0:
         cents = np.ascontiguousarray([[s[0], s[1]] for s in sample_stars], dtype=np.float32)
         gray_f32 = np.ascontiguousarray(gray_img, dtype=np.float32)
         profiles_arr, opt_diag = astroloom_rs.analyze_frame_quality_3x3_rs(
@@ -276,55 +276,6 @@ def extract_star_metrics(
                 center_eccs.append(ecc)
             else:
                 corner_eccs.append(ecc)
-    else:
-        for cx, cy, _, _, r_norm in sample_stars:
-            ix, iy = int(round(cx)), int(round(cy))
-            patch = gray_img[iy - patch_radius : iy + patch_radius + 1, ix - patch_radius : ix + patch_radius + 1]
-            if patch.shape != (2 * patch_radius + 1, 2 * patch_radius + 1):
-                continue
-
-            # Restar nivel de fondo local para calcular momentos puros de la estrella
-            patch_clean = np.clip(patch - bg_median, 0.0, None)
-            m00 = np.sum(patch_clean)
-            if m00 <= 1e-4:
-                continue
-
-            # Coordenadas relativas al centro del patch
-            y_grid, x_grid = np.mgrid[-patch_radius : patch_radius + 1, -patch_radius : patch_radius + 1]
-            
-            # Momentos de primer orden (subpíxel centroid)
-            m10 = np.sum(x_grid * patch_clean)
-            m01 = np.sum(y_grid * patch_clean)
-            cx_sub = m10 / m00
-            cy_sub = m01 / m00
-
-            # Momentos centrales de segundo orden
-            mu20 = np.sum(((x_grid - cx_sub) ** 2) * patch_clean) / m00
-            mu02 = np.sum(((y_grid - cy_sub) ** 2) * patch_clean) / m00
-            mu11 = np.sum(((x_grid - cx_sub) * (y_grid - cy_sub)) * patch_clean) / m00
-
-            # Autovalores del tensor de inercia
-            delta = math.sqrt(max(0.0, (mu20 - mu02) ** 2 + 4.0 * (mu11 ** 2)))
-            lambda1 = max(1e-4, ((mu20 + mu02) + delta) / 2.0)
-            lambda2 = max(1e-4, ((mu20 + mu02) - delta) / 2.0)
-
-            # Excentricidad geométrica: e = sqrt(1 - lambda2 / lambda1)
-            ratio = min(1.0, max(0.0, lambda2 / lambda1))
-            ecc = math.sqrt(1.0 - ratio)
-
-            # FWHM = 2.355 * sigma_medio
-            sigma_mean = math.sqrt((lambda1 + lambda2) / 2.0)
-            fwhm = 2.35482 * sigma_mean
-
-            if 0.5 <= fwhm <= 25.0:
-                all_fwhms.append(fwhm)
-                all_eccs.append(ecc)
-                star_profiles.append((cx, cy, fwhm, ecc))
-                if r_norm < 0.60:
-                    center_fwhms.append(fwhm)
-                    center_eccs.append(ecc)
-                else:
-                    corner_eccs.append(ecc)
 
     if not all_fwhms:
         if return_optical_grid:
@@ -406,7 +357,30 @@ def analyze_single_frame(
             optical_diagnosis_msg=opt_diag.get("diagnosis_msg", "")
         )
 
-    # Trepidación severa en el centro (indica movimiento global de cámara)
+    # Trepidación severa en el centro (indica movimiento global de cámara) o métricas no finitas
+    if not (np.isfinite(ecc) and np.isfinite(c_ecc)):
+        return FrameQualityResult(
+            filepath=filepath,
+            filename=filename,
+            fwhm=fwhm,
+            eccentricity=ecc,
+            star_count=stars,
+            score=15.0,
+            status="DEFECTIVE",
+            status_label="🔴 Sin perfil estelar válido",
+            defect_reason="Métricas estelares no finitas (NaN/Inf)",
+            is_recommended=False,
+            bg_noise=bg_noise,
+            center_ecc=c_ecc,
+            corner_ecc=cor_ecc,
+            grid_3x3_fwhm=opt_diag.get("grid_fwhm"),
+            grid_3x3_ecc=opt_diag.get("grid_ecc"),
+            optical_tilt_ratio=opt_diag.get("total_tilt", 0.0),
+            optical_curvature_ratio=opt_diag.get("curvature_ratio", 0.0),
+            optical_defect=opt_diag.get("defect_type", "INSUFFICIENT_DATA"),
+            optical_diagnosis_msg=opt_diag.get("diagnosis_msg", "")
+        )
+
     if c_ecc >= 0.75:
         return FrameQualityResult(
             filepath=filepath,

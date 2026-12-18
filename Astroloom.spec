@@ -4,6 +4,7 @@ from PyInstaller.utils.hooks import collect_all, collect_data_files
 datas = [
     ('locales', 'locales'),
     ('core/data', 'core/data'),
+    ('core/icc_profiles', 'core/icc_profiles'),
     ('gui/assets', 'gui/assets'),
     ('config.default.json', '.'),
     ('presets', 'presets'),
@@ -62,6 +63,9 @@ a = Analysis(
         'scipy',
         'numba',
         'llvmlite',
+        'torch',
+        'cupy',
+        'astropy',
         'tkinter',
         'test',
         'matplotlib',
@@ -92,6 +96,9 @@ a = Analysis(
         'pytest',
         'numba',
         'llvmlite',
+        'torch',
+        'cupy',
+        'astropy',
     ],
     noarchive=False,
     optimize=0,
@@ -115,6 +122,8 @@ _KEPT_QT_TRANSLATIONS = {'qtbase_es.qm', 'qtbase_en.qm', 'qt_es.qm', 'qt_en.qm'}
 
 def _keep_pyside6_entry(entry):
     norm = entry[0].replace('\\', '/').lower()
+    if norm.endswith('.bak'):
+        return False
     parts = norm.split('/')
     if parts[0] != 'pyside6':
         return True

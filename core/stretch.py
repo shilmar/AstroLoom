@@ -542,27 +542,12 @@ def compute_log_luma_detail(img_rgb: np.ndarray, ref_min_dim: int | None = None)
     Usa el kernel Rayon `astroloom_rs.compute_log_luma_detail_rs` cuando está disponible.
     """
     img_c = np.ascontiguousarray(img_rgb, dtype=np.float32)
-    if HAS_RUST and hasattr(astroloom_rs, "compute_log_luma_detail_rs"):
-        return np.asarray(
-            astroloom_rs.compute_log_luma_detail_rs(
-                img_c, int(ref_min_dim) if ref_min_dim is not None else None
-            ),
-            dtype=np.float32,
-        )
-
-    h, w = img_c.shape[:2]
-    lum = np.maximum(
-        1e-5,
-        0.2126 * img_c[..., 0] + 0.7152 * img_c[..., 1] + 0.0722 * img_c[..., 2],
-    ).astype(np.float32)
-    log_l = np.log(lum)
-    base_dim = int(ref_min_dim) if ref_min_dim is not None else min(h, w)
-    r = max(9, (base_dim // 35) | 1)
-    if r % 2 == 0:
-        r += 1
-    sigma = float(r) / 3.0
-    log_blur = cv2.GaussianBlur(log_l, (0, 0), sigmaX=sigma, borderType=cv2.BORDER_REPLICATE)
-    return (log_l - log_blur).astype(np.float32)
+    return np.asarray(
+        astroloom_rs.compute_log_luma_detail_rs(
+            img_c, int(ref_min_dim) if ref_min_dim is not None else None
+        ),
+        dtype=np.float32,
+    )
 
 
 def apply_log_luma_detail(
@@ -582,19 +567,10 @@ def apply_log_luma_detail(
     det_c = np.ascontiguousarray(detail_log, dtype=np.float32)
     mask_c = np.ascontiguousarray(mask, dtype=np.float32) if mask is not None else None
 
-    if HAS_RUST and hasattr(astroloom_rs, "apply_log_luma_detail_rs"):
-        return np.asarray(
-            astroloom_rs.apply_log_luma_detail_rs(img_c, det_c, float(strength), mask_c),
-            dtype=np.float32,
-        )
-
-    factor = float(strength) * 0.85
-    gain = np.exp(np.clip(det_c * factor, -2.0, 2.0))[..., np.newaxis]
-    adj = np.clip(img_c * gain, 0.0, 1.0).astype(np.float32)
-    if mask_c is not None:
-        w_m = np.clip(mask_c, 0.0, 1.0)[..., np.newaxis]
-        return np.clip(img_c * (1.0 - w_m) + adj * w_m, 0.0, 1.0).astype(np.float32)
-    return adj
+    return np.asarray(
+        astroloom_rs.apply_log_luma_detail_rs(img_c, det_c, float(strength), mask_c),
+        dtype=np.float32,
+    )
 
 
 def get_cached_log_luma_detail(
@@ -793,57 +769,6 @@ def realce_multiescala_ondiculas(
     else:
         return np.clip(work_lum + delta, 0.0, 1.0).astype(np.float32)
 
-
-
-def apply_hue_vs_sat_curve(img_rgb: np.ndarray, lut_hue_sat: np.ndarray) -> np.ndarray:
-    """
-    Aplica una curva selectiva de saturación en función del tono (Hue vs Saturation).
-    - lut_hue_sat: array float32 de 256 elementos donde:
-      * 0.5 representa factor neutro (1.0x)
-      * < 0.5 reduce saturación hacia 0.0x
-      * > 0.5 amplifica saturación hasta 2.0x
-    """
-    if lut_hue_sat is None or len(lut_hue_sat) != 256:
-        return img_rgb
-    if np.all(np.abs(lut_hue_sat - 0.5) < 1e-3):
-        return img_rgb
-
-    clamped = np.clip(img_rgb, 0.0, 1.0).astype(np.float32)
-    hsv = cv2.cvtColor(clamped, cv2.COLOR_RGB2HSV)
-
-    # El canal H en OpenCV float32 está en grados [0.0, 360.0)
-    h_channel = hsv[..., 0]
-    h_idx = np.clip((h_channel / 360.0) * 255.0, 0, 255).astype(np.int32)
-
-    # Multiplicador: valor de LUT * 2.0 (0.5 -> 1.0x, 1.0 -> 2.0x, 0.0 -> 0.0x)
-    mult = lut_hue_sat[h_idx] * 2.0
-    hsv[..., 1] = np.clip(hsv[..., 1] * mult, 0.0, 1.0)
-
-    return cv2.cvtColor(hsv, cv2.COLOR_HSV2RGB)
-
-
-def apply_luma_vs_sat_curve(img_rgb: np.ndarray, lut_luma_sat: np.ndarray) -> np.ndarray:
-    """
-    Aplica una curva selectiva de saturación en función de la luminancia (Luma vs Saturation).
-    Permite desaturar sombras para eliminar ruido de crominancia o realzar nebulosas en tonos medios.
-    - lut_luma_sat: array float32 de 256 elementos donde 0.5 representa 1.0x (neutro).
-    """
-    if lut_luma_sat is None or len(lut_luma_sat) != 256:
-        return img_rgb
-    if np.all(np.abs(lut_luma_sat - 0.5) < 1e-3):
-        return img_rgb
-
-    clamped = np.clip(img_rgb, 0.0, 1.0).astype(np.float32)
-    hsv = cv2.cvtColor(clamped, cv2.COLOR_RGB2HSV)
-
-    # Luminancia perceptual BT.709
-    luma = 0.2126 * clamped[..., 0] + 0.7152 * clamped[..., 1] + 0.0722 * clamped[..., 2]
-    l_idx = np.clip(luma * 255.0, 0, 255).astype(np.int32)
-
-    mult = lut_luma_sat[l_idx] * 2.0
-    hsv[..., 1] = np.clip(hsv[..., 1] * mult, 0.0, 1.0)
-
-    return cv2.cvtColor(hsv, cv2.COLOR_HSV2RGB)
 
 
 def apply_hue_luma_curves_fused(

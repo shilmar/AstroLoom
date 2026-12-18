@@ -217,7 +217,7 @@ def richardson_lucy_deconvolve(
             ref_2d = work_channel if work_channel.ndim == 2 else (
                 0.2126 * work_channel[:, :, 0] + 0.7152 * work_channel[:, :, 1] + 0.0722 * work_channel[:, :, 2]
             )
-            med_smooth = cv2.medianBlur((ref_2d * 255.0).astype(np.uint8), 3).astype(np.float32) / 255.0
+            med_smooth = cv2.medianBlur(np.ascontiguousarray(ref_2d, dtype=np.float32), 3)
             high_freq = np.abs(ref_2d - med_smooth)
             hf_sample = high_freq[::4, ::4] if high_freq.size >= 16384 else high_freq
             sigma_noise = float(1.4826 * np.median(hf_sample))

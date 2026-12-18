@@ -75,6 +75,10 @@ exportaciones/*
 samples/
 fotos_prueba/
 scratch/
+bias/
+darks/
+flats/
+bkgnd/
 
 # Modelos de inferencia IA y catálogos astrométricos (pesados)
 models/*.onnx

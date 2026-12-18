@@ -1,41 +1,52 @@
 # gui/tab_stacker.py
 import os
-import cv2
-import numpy as np
-import time
 from typing import Optional
 
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLabel,
-    QFileDialog, QTabWidget, QListWidget, QListWidgetItem, QProgressBar,
-    QMessageBox, QGroupBox, QRadioButton, QButtonGroup, QSlider, QDoubleSpinBox,
-    QComboBox, QSplitter, QSizePolicy, QCheckBox, QSpinBox,
-    QScrollArea, QProgressDialog, QFrame
+    QWidget,
+    QVBoxLayout,
+    QHBoxLayout,
+    QPushButton,
+    QLabel,
+    QTabWidget,
+    QButtonGroup,
+    QSlider,
+    QComboBox,
+    QSplitter,
+    QSpinBox,
+    QScrollArea,
+    QFrame,
 )
-from PySide6.QtCore import Qt, Signal, QCoreApplication
-from PySide6.QtGui import QCursor, QShortcut, QKeySequence
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QShortcut, QKeySequence
 
-from core.log_hub import log_hub
 
-from core.project_manager import ProjectManager
-from core.masking import refine_mask_guided, apply_direct_brush_to_mask
-from core.stacking import load_image_as_float32, scan_raw_batch_metadata
 from gui.canvas import MaskCanvas
 from gui.widgets.viewer_toolbar import (
     ViewerToolbar, CanvasFooterBar,
     bind_collapsible_left_panel, toggle_collapsible_left_panel
 )
 from gui.widgets.series_table_widget import SeriesFilesTableWidget
-from gui.worker import StackingWorker, SubstackingWorker, QualityCullingWorker, AIHorizonWorker, ModelDownloadWorker
-from core.gpu_backend import is_gpu_enabled
-from core.config_manager import load_config
 from gui.theme import (
-    ACCENT_COBALT, ACCENT_RED, BG_CANVAS, BG_CARD, BG_CARD_ALT, BG_INPUT, BG_PANEL, BORDER_BASE, BORDER_HOVER, ON_PRIMARY, OVERLAY_WARN, STATUS_ERROR, STATUS_SUCCESS, STYLE_RUN_ACTIVE, STYLE_RUN_CANCELLING, STYLE_RUN_IDLE, STYLE_SECONDARY_BTN, STYLE_SPECIAL_ACTION_BTN, TEXT_PRIMARY, TEXT_SECONDARY
+    ACCENT_COBALT,
+    ACCENT_RED,
+    BG_CANVAS,
+    BG_CARD,
+    BG_INPUT,
+    BG_PANEL,
+    BORDER_BASE,
+    ON_PRIMARY,
+    STATUS_ERROR,
+    STATUS_SUCCESS,
+    STYLE_RUN_IDLE,
+    STYLE_SECONDARY_BTN,
+    STYLE_SPECIAL_ACTION_BTN,
+    TEXT_PRIMARY,
+    TEXT_SECONDARY,
 )
-from gui.icons import get_icon, ICON_COLOR_DEFAULT, ICON_COLOR_ACTIVE, ICON_COLOR_MUTED
+from gui.icons import get_icon
 from gui.widgets.collapsible_section import CollapsibleSection
 from gui.widgets.lens_profile_widget import LensProfileWidget
-from gui.widgets.precision_slider import PrecisionSliderRow
 
 
 

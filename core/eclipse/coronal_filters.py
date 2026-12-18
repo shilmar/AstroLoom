@@ -1,12 +1,15 @@
 """Filtros coronales multiescala y radiales (NRGF, FNRGF, MGN, Steerable G2, Larson-Sekanina, SWAP, WOW, NAFE)."""
-import os
-import datetime
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import (
+    Any,
+    Dict,
+    Optional,
+    Tuple,
+    Union,
+)
 
 import astroloom_rs
 import cv2
 import numpy as np
-from PIL import ExifTags, Image
 
 HAS_RUST = True
 from core.eclipse.hdr import _smoothstep

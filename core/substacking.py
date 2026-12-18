@@ -154,7 +154,7 @@ def compute_adjacent_homographies(
                 try:
                     if len(prev_kps) >= 10 and len(curr_kps) >= 10:
                         matches = bf.knnMatch(prev_desc, curr_desc, k=2)
-                        good = [m for m, n in matches if len((m, n)) == 2 and m.distance < 0.82 * n.distance]
+                        good = [pair[0] for pair in matches if len(pair) == 2 and pair[0].distance < 0.82 * pair[1].distance]
                         if len(good) >= 8:
                             ref_pts = np.float32([prev_kps[m.queryIdx].pt for m in good]).reshape(-1, 1, 2)
                             curr_pts = np.float32([curr_kps[m.trainIdx].pt for m in good]).reshape(-1, 1, 2)

@@ -92,13 +92,14 @@ def get_psf_for_state(state: DeveloperState) -> np.ndarray:
     fwhm = state.deconv_fwhm / 10.0
     aspect = state.deconv_aspect / 100.0
     angle = float(state.deconv_angle)
-    models = ["gaussian", "moffat"]
-    model = models[state.deconv_model_idx] if 0 <= state.deconv_model_idx < len(models) else "gaussian"
+    models = ["moffat", "gaussian"]
+    model = models[state.deconv_model_idx] if 0 <= state.deconv_model_idx < len(models) else "moffat"
 
     if model == "gaussian":
         return generate_gaussian_psf(fwhm=fwhm, aspect_ratio=aspect, angle_deg=angle)
     else:
-        return generate_moffat_psf(fwhm=fwhm, beta=4.0, aspect_ratio=aspect, angle_deg=angle)
+        beta = float(getattr(state, "deconv_beta", 4.5))
+        return generate_moffat_psf(fwhm=fwhm, beta=beta, aspect_ratio=aspect, angle_deg=angle)
 
 
 def apply_developer_pipeline(

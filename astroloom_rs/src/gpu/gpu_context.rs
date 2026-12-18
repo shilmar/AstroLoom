@@ -1,7 +1,7 @@
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::Arc;
 use std::task::{Context, Poll, Wake, Waker};
 use std::thread::{self, Thread};
 
@@ -195,40 +195,4 @@ impl GpuContext {
             })
             .collect()
     }
-}
-
-static GLOBAL_CTX: OnceLock<Mutex<Option<Arc<GpuContext>>>> = OnceLock::new();
-
-pub fn get_cached_context() -> Option<Arc<GpuContext>> {
-    GLOBAL_CTX
-        .get()
-        .and_then(|m| m.lock().ok())
-        .and_then(|g| g.clone())
-}
-
-pub fn reset_cached_context() {
-    if let Some(lock) = GLOBAL_CTX.get() {
-        if let Ok(mut g) = lock.lock() {
-            *g = None;
-        }
-    }
-}
-
-pub fn get_or_init_context(backend_pref: Option<&str>) -> Result<Arc<GpuContext>, String> {
-    let lock = GLOBAL_CTX.get_or_init(|| Mutex::new(None));
-    let mut guard = lock.lock().map_err(|e| format!("Context mutex poisoned: {e}"))?;
-    if let Some(ref existing) = *guard {
-        if !existing.device_faulted.load(Ordering::Acquire) {
-            if let Some(pref) = backend_pref {
-                if existing.info.backend.eq_ignore_ascii_case(pref) {
-                    return Ok(existing.clone());
-                }
-            } else {
-                return Ok(existing.clone());
-            }
-        }
-    }
-    let ctx = Arc::new(GpuContext::new(backend_pref)?);
-    *guard = Some(ctx.clone());
-    Ok(ctx)
 }

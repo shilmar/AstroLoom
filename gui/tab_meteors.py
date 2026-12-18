@@ -2645,7 +2645,7 @@ class MeteorTab(QWidget):
         transfer_path = os.path.join(export_dir, "meteoros_transferencia_dev.tif")
 
         try:
-            save_tiff_with_icc(transfer_path, img.astype(np.float32), bit_depth=32, target_icc="sRGB")
+            save_tiff_with_icc(transfer_path, img.astype(np.float32), color_space="srgb")
             self.export_to_developer.emit(transfer_path)
             self.log(f"Compuesto de meteoros transferido al Revelador / Editor ({transfer_path}).")
         except Exception as e:

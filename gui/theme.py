@@ -168,15 +168,15 @@ STYLE_SPLIT_RUN_BTN = f"""
         background-color: rgba(0, 0, 0, 0.25);
     }}
     QToolButton::menu-arrow {{
-        image: url({CHEVRON_DOWN_PATH});
+        image: url("{CHEVRON_DOWN_PATH}");
         width: 8px;
         height: 8px;
     }}
     QToolButton::menu-arrow:hover {{
-        image: url({CHEVRON_DOWN_HOVER_PATH});
+        image: url("{CHEVRON_DOWN_HOVER_PATH}");
     }}
     QToolButton::menu-arrow:disabled {{
-        image: url({CHEVRON_DOWN_DISABLED_PATH});
+        image: url("{CHEVRON_DOWN_DISABLED_PATH}");
     }}
 """
 
@@ -218,15 +218,15 @@ STYLE_SPLIT_SECONDARY_BTN = f"""
         background-color: rgba(0, 0, 0, 0.2);
     }}
     QToolButton::menu-arrow {{
-        image: url({CHEVRON_DOWN_PATH});
+        image: url("{CHEVRON_DOWN_PATH}");
         width: 8px;
         height: 8px;
     }}
     QToolButton::menu-arrow:hover {{
-        image: url({CHEVRON_DOWN_HOVER_PATH});
+        image: url("{CHEVRON_DOWN_HOVER_PATH}");
     }}
     QToolButton::menu-arrow:disabled {{
-        image: url({CHEVRON_DOWN_DISABLED_PATH});
+        image: url("{CHEVRON_DOWN_DISABLED_PATH}");
     }}
 """
 
@@ -508,20 +508,20 @@ def get_application_stylesheet() -> str:
             border-color: #242429;
         }}
         QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {{
-            image: url({CHEVRON_UP_PATH});
+            image: url("{CHEVRON_UP_PATH}");
             width: 8px;
             height: 8px;
         }}
         QSpinBox::up-arrow:disabled, QDoubleSpinBox::up-arrow:disabled {{
-            image: url({CHEVRON_UP_DISABLED_PATH});
+            image: url("{CHEVRON_UP_DISABLED_PATH}");
         }}
         QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {{
-            image: url({CHEVRON_DOWN_PATH});
+            image: url("{CHEVRON_DOWN_PATH}");
             width: 8px;
             height: 8px;
         }}
         QSpinBox::down-arrow:disabled, QDoubleSpinBox::down-arrow:disabled {{
-            image: url({CHEVRON_DOWN_DISABLED_PATH});
+            image: url("{CHEVRON_DOWN_DISABLED_PATH}");
         }}
 
         /* --- DESPLEGABLES (QComboBox) --- */
@@ -557,18 +557,18 @@ def get_application_stylesheet() -> str:
             border-bottom-right-radius: 4px;
         }}
         QComboBox::down-arrow {{
-            image: url({CHEVRON_DOWN_PATH});
+            image: url("{CHEVRON_DOWN_PATH}");
             width: 10px;
             height: 10px;
         }}
         QComboBox::down-arrow:hover {{
-            image: url({CHEVRON_DOWN_HOVER_PATH});
+            image: url("{CHEVRON_DOWN_HOVER_PATH}");
         }}
         QComboBox::down-arrow:on {{
-            image: url({CHEVRON_DOWN_HOVER_PATH});
+            image: url("{CHEVRON_DOWN_HOVER_PATH}");
         }}
         QComboBox::down-arrow:disabled {{
-            image: url({CHEVRON_DOWN_DISABLED_PATH});
+            image: url("{CHEVRON_DOWN_DISABLED_PATH}");
         }}
         QComboBox QAbstractItemView {{
             background-color: {BG_CARD};
@@ -672,7 +672,7 @@ def get_application_stylesheet() -> str:
             background-color: #26262D;
         }}
         QCheckBox::indicator:checked {{
-            image: url({CHECK_WHITE_PATH});
+            image: url("{CHECK_WHITE_PATH}");
             background-color: {ACCENT_COBALT};
             border: 1.5px solid {ACCENT_COBALT};
         }}
@@ -685,7 +685,7 @@ def get_application_stylesheet() -> str:
             border: 1.5px solid #383842;
         }}
         QCheckBox::indicator:checked:disabled {{
-            image: url({CHECK_DISABLED_PATH});
+            image: url("{CHECK_DISABLED_PATH}");
             background-color: #222938;
             border: 1.5px solid #2D3748;
         }}

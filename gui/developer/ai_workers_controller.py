@@ -327,12 +327,7 @@ class AIWorkersMixin:
         self._run_ground_nafnet_inference()
 
     def _get_stretched_base_for_ai(self) -> np.ndarray:
-        """Retorna la imagen base desarrollada/estirada para alimentar NAFNet en rango visible sRGB."""
-        if not getattr(self, 'is_zoomed_100', False):
-            if hasattr(self, '_cache_ms_stretch_img') and self._cache_ms_stretch_img is not None:
-                return self._cache_ms_stretch_img.copy()
-            if hasattr(self, '_cached_base_stretched') and self._cached_base_stretched is not None:
-                return self._cached_base_stretched.copy()
+        """Retorna la imagen base estirada a resolución completa para alimentar NAFNet en rango sRGB."""
         from core.stretch import manual_stretch, apply_ghs_stretch
         st_params = self.panel_stretch.get_state() if hasattr(self, 'panel_stretch') else {}
         st_mode = st_params.get("stretch_mode", "mtf")

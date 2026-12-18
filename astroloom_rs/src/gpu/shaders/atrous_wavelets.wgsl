@@ -96,7 +96,10 @@ fn atrous_bg_reduce(@builtin(global_invocation_id) gid: vec3<u32>) {
         return;
     }
     let p = gid.y * params.w + gid.x;
-    let ped = select(params.pedestal, sky_mask[4097u], params.apply_bg == 2u);
+    var ped = params.pedestal;
+    if (params.apply_bg == 2u) {
+        ped = sky_mask[4097u];
+    }
     out_b[p] = out_b[p] - (buf_a[p] - ped) * params.bg_scale;
 }
 

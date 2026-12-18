@@ -341,7 +341,10 @@ fn sd_build_uv(@builtin(global_invocation_id) gid: vec3<u32>) {
         return;
     }
     let p = gid.y * fx.w + gid.x;
-    let m = select(1.0, clamp(buf_c[p], 0.0, 1.0), fx.has_mask != 0u);
+    var m: f32 = 1.0;
+    if (fx.has_mask != 0u) {
+        m = clamp(buf_c[p], 0.0, 1.0);
+    }
     let luma = buf_a[p];
     let diff = buf_b[p];
     let pk = clamp(luma - diff, 0.0, 1.0) * m;
@@ -464,7 +467,10 @@ fn fx_blend_bloom(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     let p = gid.y * fx.w + gid.x;
     let i = p * 3u;
-    let m_val = select(1.0, buf_c[p], fx.has_mask != 0u);
+    var m_val: f32 = 1.0;
+    if (fx.has_mask != 0u) {
+        m_val = buf_c[p];
+    }
     let tint = vec3<f32>(fx.tint_r, fx.tint_g, fx.tint_b);
 
     let b1 = vec3<f32>(buf_b[i], buf_b[i + 1u], buf_b[i + 2u]);

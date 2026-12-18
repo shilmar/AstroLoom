@@ -15,66 +15,43 @@ Permite:
 8. Realce de filamentos finos mediante filtro tangencial / bilateral enmascarado.
 9. Transferencia directa de la imagen 32-bit al Revelador / Editor.
 """
-import os
-import tempfile
-from typing import Tuple, List, Optional
+from typing import Optional
 import numpy as np
-import cv2
-import tifffile
 
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLabel,
-    QFileDialog, QTableWidget, QTableWidgetItem, QHeaderView,
-    QProgressBar, QMessageBox, QGroupBox, QRadioButton, QSlider,
-    QDoubleSpinBox, QSpinBox, QSplitter, QScrollArea, QCheckBox,
-    QSizePolicy, QAbstractItemView, QApplication, QButtonGroup, QComboBox, QDialog,
-    QLineEdit, QTextEdit, QPlainTextEdit
+    QWidget,
+    QHBoxLayout,
+    QPushButton,
+    QSizePolicy,
+    QButtonGroup,
 )
-from PySide6.QtCore import Qt, Signal, QThread, QPoint, QPointF, QRectF
-from PySide6.QtGui import QPainter, QPen, QColor, QPixmap, QImage, QCursor, QFont, QBrush, QKeySequence, QShortcut
+from PySide6.QtCore import Qt, Signal, QPoint, QRectF
+from PySide6.QtGui import (
+    QPainter,
+    QPen,
+    QColor,
+    QPixmap,
+    QImage,
+    QFont,
+    QBrush,
+)
 
-from core.log_hub import log_hub
 from core.i18n import translate_text
 
-from gui.dialog_coronal_stack import CoronalStackDialog
-from gui.widgets.viewer_toolbar import ViewerToolbar, CanvasFooterBar
 from gui.widgets.split_view_helper import SplitViewHelper
 
-from core.eclipse import (
-    extract_exposure_info,
-    detect_eclipse_disk,
-    refine_disk_subpixel,
-    register_frame_to_center,
-    crop_frame_roi,
-    align_eclipse_bracketing,
-    fuse_hdr_bracketing,
-    apply_asinh_stretch,
-    apply_nrgf,
-    apply_mgn,
-    apply_coronal_highpass,
-    display_detail_rings,
-    apply_steerable_g2,
-    apply_larson_sekanina,
-    apply_swap_filter,
-    compute_red_excess_mask,
-    apply_nafe,
-    apply_wow_edge_aware,
-    apply_fnrgf,
-    apply_dark_structure_enhancement,
-    export_coronal_layers_psd
-)
-from core.stacking import load_image_as_float32
-from core.icc_manager import save_tiff_with_icc
-from core.config_manager import get_config_val
-from concurrent.futures import ThreadPoolExecutor, as_completed
-from gui.widgets.drop_widgets import DropTableWidget, collect_image_files_from_mime
+from gui.widgets.drop_widgets import collect_image_files_from_mime
 from gui.theme import (
-    ACCENT_COBALT, BG_CARD, BG_HOVER, BG_INPUT, BG_PANEL, BORDER_BASE, BORDER_HOVER, ON_PRIMARY, OVERLAY_WARN, STATUS_INFO, STYLE_RUN_IDLE, STYLE_SECONDARY_BTN, STYLE_SPECIAL_ACTION_BTN, STYLE_TRANSFER_BTN, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY, apply_compact_table_style
+    ACCENT_COBALT,
+    BG_CARD,
+    BG_PANEL,
+    BORDER_BASE,
+    ON_PRIMARY,
+    TEXT_MUTED,
+    TEXT_PRIMARY,
+    TEXT_SECONDARY,
 )
-from gui.icons import get_icon, get_svg_pixmap, ICON_COLOR_DEFAULT, ICON_COLOR_ACTIVE, ICON_COLOR_ACCENT
-from gui.widgets.collapsible_section import CollapsibleSection
-from gui.widgets.precision_slider import PrecisionSliderRow
-from gui.widgets.export_button import ExportSplitButton
+from gui.icons import get_icon
 
 
 

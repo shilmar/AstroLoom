@@ -429,7 +429,9 @@ def clean_frame_streaks(
                         if elongation >= min_elongation_m and length >= min_length_m:
                             if use_half_scale:
                                 box = cv2.boxPoints(rect)
-                                box_full = (box * 2).astype(np.int32)
+                                box[:, 0] += x
+                                box[:, 1] += y
+                                box_full = np.round(box * 2.0).astype(np.int32)
                                 cv2.fillPoly(mask_morph, [box_full], 255)
                             else:
                                 mask_morph[y:y+ch_m, x:x+cw_m][patch_lbl == lbl] = 255

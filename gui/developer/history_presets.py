@@ -1301,7 +1301,7 @@ class HistoryPresetsMixin:
             self.panel_ground_sky.set_state(state)
             self.gnd_ev_val = self.panel_ground_sky.slider_gnd_ev.value() / 100.0
             self.gnd_shadows_val = self.panel_ground_sky.slider_gnd_sh.value() / 100.0
-            self.gnd_bp_val = self.panel_ground_sky.slider_gnd_bp.value() / 1000.0
+            self.gnd_bp_val = -(self.panel_ground_sky.slider_gnd_bp.value() / 1000.0)
             if hasattr(self.panel_ground_sky, 'slider_gnd_dn'):
                 self.gnd_denoise_val = self.panel_ground_sky.slider_gnd_dn.value() / 100.0
                 if hasattr(self, 'mask_layers_widget'):
@@ -1478,89 +1478,6 @@ class HistoryPresetsMixin:
     # -------------------------------------------------------------
     # GESTOR DE PRESETS DE REVELADO (AJUSTES PREESTABLECIDOS)
     # -------------------------------------------------------------
-    def _populate_presets_combo(self, select_preset_id: Optional[str] = None):
-        """Carga y categoriza los presets en el desplegable con separadores elegantes."""
-        if not getattr(self, "combo_presets", None):
-            return
-        self.combo_presets.blockSignals(True)
-        self.combo_presets.clear()
-
-        builtins = get_builtin_presets()
-        user_presets = load_user_presets()
-
-        # Agrupar por categoría
-        categories_dict: Dict[str, List[DeveloperPreset]] = {}
-        for p in builtins:
-            categories_dict.setdefault(p.category, []).append(p)
-        for p in user_presets:
-            categories_dict.setdefault(p.category, []).append(p)
-
-        cat_order = ["Básicos", "Vía Láctea", "Paisaje Nocturno", "Cielo Profundo", "Corrección", "Estrellas", "Usuario"]
-        sorted_cats = [c for c in cat_order if c in categories_dict] + [c for c in categories_dict if c not in cat_order]
-
-        model = self.combo_presets.model()
-        target_index = -1
-
-        for cat in sorted_cats:
-            # Cabecera de categoría visual no seleccionable
-            self.combo_presets.addItem(f"── {cat.upper()} ──", None)
-            hdr_idx = self.combo_presets.count() - 1
-            if model:
-                hdr_item = model.item(hdr_idx)
-                if hdr_item:
-                    hdr_item.setEnabled(False)
-                    hdr_item.setForeground(QColor(OVERLAY_GUIDE))
-                    font = hdr_item.font()
-                    font.setBold(True)
-                    hdr_item.setFont(font)
-
-            for p in categories_dict[cat]:
-                self.combo_presets.addItem(f"  {p.name}", p)
-                self.combo_presets.setItemIcon(self.combo_presets.count() - 1, get_icon("sliders" if p.is_builtin else "file", color=STATUS_INFO if p.is_builtin else STATUS_WARNING, size=13))
-                if select_preset_id and p.id == select_preset_id:
-                    target_index = self.combo_presets.count() - 1
-
-        self.combo_presets.blockSignals(False)
-
-        if target_index >= 0:
-            self.combo_presets.setCurrentIndex(target_index)
-        else:
-            # Seleccionar el primer preset seleccionable real (saltando la primera cabecera)
-            for i in range(self.combo_presets.count()):
-                if self.combo_presets.itemData(i, Qt.UserRole) is not None:
-                    self.combo_presets.setCurrentIndex(i)
-                    break
-
-        self._on_preset_combo_changed(self.combo_presets.currentIndex())
-
-    def _on_preset_combo_changed(self, index: int):
-        """Actualiza la descripción al cambiar de preset en el desplegable."""
-        if not getattr(self, "combo_presets", None):
-            return
-        preset = self.combo_presets.itemData(index, Qt.UserRole)
-        if isinstance(preset, DeveloperPreset):
-            if self.lbl_preset_desc:
-                self.lbl_preset_desc.setText(preset.description or "")
-            if self.btn_apply_preset:
-                self.btn_apply_preset.setEnabled(True)
-        else:
-            if self.lbl_preset_desc:
-                self.lbl_preset_desc.setText("")
-            if self.btn_apply_preset:
-                self.btn_apply_preset.setEnabled(False)
-
-    def apply_selected_preset(self):
-        """Aplica el preset actualmente seleccionado en el desplegable."""
-        if not getattr(self, "combo_presets", None):
-            return
-        preset = self.combo_presets.currentData(Qt.UserRole)
-        if not isinstance(preset, DeveloperPreset):
-            return
-        scope = self.combo_preset_scope.currentData() if self.combo_preset_scope else SCOPE_ALL
-        intensity = getattr(self.panel_presets, 'spin_intensity', None)
-        intensity_val = float(intensity.value()) if intensity is not None else 100.0
-        self.apply_preset(preset, scope=scope, intensity_pct=intensity_val)
-
     def apply_preset(
         self,
         preset: DeveloperPreset,
@@ -1772,8 +1689,6 @@ class HistoryPresetsMixin:
             has_starnet=(self.image_starless is not None),
         )
         if dlg.exec() == QDialog.Accepted and dlg.created_preset:
-            if hasattr(self, '_populate_presets_combo'):
-                self._populate_presets_combo(select_preset_id=dlg.created_preset.id)
             self.log_message(f"[PRESET] Nuevo preset guardado con éxito: '{dlg.created_preset.name}' ({dlg.created_preset.category})")
 
     def open_preset_manager_dialog(self):
@@ -1805,11 +1720,6 @@ class HistoryPresetsMixin:
             self._badge_before_preset_dialog = None
             if hasattr(self, '_undo_debounce_timer'):
                 self._undo_debounce_timer.stop()
-
-        if hasattr(self, "combo_presets") and self.combo_presets is not None:
-            curr_preset = self.combo_presets.currentData(Qt.UserRole)
-            curr_id = curr_preset.id if isinstance(curr_preset, DeveloperPreset) else None
-            self._populate_presets_combo(select_preset_id=curr_id)
 
     def _on_preset_dialog_preview(self, preset: DeveloperPreset, scope: str, intensity_pct: float):
         """Previsualiza un preset temporalmente en el lienzo principal sin guardarlo en el historial."""

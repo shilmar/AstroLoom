@@ -1025,8 +1025,6 @@ class MaskLayersWidget(QWidget):
         if hasattr(self, 'grp_transform') and self.grp_transform.btn_toggle_move.isChecked():
             self.grp_transform.btn_toggle_move.setChecked(False)
         row = self.list_layers.currentRow()
-        if hasattr(layer, "release_heavy_data"):
-            layer.release_heavy_data()
         self.layers = [l for l in self.layers if l.id != layer.id]
         clear_subcomposite_cache()
 
@@ -1881,9 +1879,6 @@ class MaskLayersWidget(QWidget):
         self.ground_slider_released.emit()
 
     def clear_all_layers(self) -> None:
-        for layer in self.layers:
-            if hasattr(layer, "release_heavy_data"):
-                layer.release_heavy_data()
         self.layers.clear()
         clear_subcomposite_cache()
         self._rebuild_list_items(None)

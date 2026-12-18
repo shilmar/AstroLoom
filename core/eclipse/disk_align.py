@@ -6,10 +6,8 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 import astroloom_rs
 import cv2
 import numpy as np
-from PIL import ExifTags, Image
 
 HAS_RUST = True
-from core.stacking import load_image_as_float32
 
 
 def extract_exposure_info(filepath: str) -> Dict[str, Any]:

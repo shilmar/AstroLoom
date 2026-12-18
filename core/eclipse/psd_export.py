@@ -1,12 +1,10 @@
 """Exportación multicapa coronal a PSD de 16 bits."""
 import os
-import datetime
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, Optional, Tuple
 
 import astroloom_rs
 import cv2
 import numpy as np
-from PIL import ExifTags, Image
 
 HAS_RUST = True
 from core.eclipse.coronal_filters import (
@@ -175,7 +173,7 @@ def export_coronal_layers_psd(
         layer_records.append({
             "name": "08b - Estructuras Oscuras (Cavidades)",
             "top": 0, "left": 0, "bottom": h, "right": w,
-            "blend_mode": "mul",
+            "blend_mode": "mul ",
             "opacity": 102,  # 40%
             "visible": False,
             "rgb": _prep_rgb(data["dark_structure"])

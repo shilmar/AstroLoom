@@ -780,34 +780,36 @@ impl ComputeEngine {
         global_pedestal: Option<f32>,
         step_scale: usize,
     ) -> Result<Vec<f32>, String> {
-        let src_buf = self.upload_f32(img_rgb, BufferUsages::empty(), "atrous_src")?;
-        let mask_buf = match mask {
-            Some(m) => Some(self.upload_f32(m, BufferUsages::empty(), "atrous_mask")?),
-            None => None,
-        };
-        let out_bytes = (h * w * c * std::mem::size_of::<f32>()) as u64;
-        let dst_buf = self.alloc_storage(out_bytes, BufferUsages::STORAGE | BufferUsages::COPY_SRC, "atrous_dst");
+        self.with_error_scopes(|| {
+            let src_buf = self.upload_f32(img_rgb, BufferUsages::empty(), "atrous_src")?;
+            let mask_buf = match mask {
+                Some(m) => Some(self.upload_f32(m, BufferUsages::empty(), "atrous_mask")?),
+                None => None,
+            };
+            let out_bytes = (h * w * c * std::mem::size_of::<f32>()) as u64;
+            let dst_buf = self.alloc_storage(out_bytes, BufferUsages::STORAGE | BufferUsages::COPY_SRC, "atrous_dst");
 
-        let mut keep_alive = Vec::new();
-        let mut encoder = self.ctx.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("atrous_oneshot"),
-        });
-        self.encode_atrous_wavelets(
-            &mut encoder,
-            src_buf.buffer(),
-            mask_buf.as_ref().map(|b| b.buffer()),
-            dst_buf.buffer(),
-            h,
-            w,
-            fuerza_estructura,
-            reduccion_fondo,
-            global_pedestal,
-            step_scale,
-            1,
-            &mut keep_alive,
-        );
-        self.ctx.queue.submit(Some(encoder.finish()));
-        self.readback_f32(dst_buf.buffer(), h * w * c)
+            let mut keep_alive = Vec::new();
+            let mut encoder = self.ctx.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("atrous_oneshot"),
+            });
+            self.encode_atrous_wavelets(
+                &mut encoder,
+                src_buf.buffer(),
+                mask_buf.as_ref().map(|b| b.buffer()),
+                dst_buf.buffer(),
+                h,
+                w,
+                fuerza_estructura,
+                reduccion_fondo,
+                global_pedestal,
+                step_scale,
+                1,
+                &mut keep_alive,
+            );
+            self.ctx.queue.submit(Some(encoder.finish()));
+            self.readback_f32(dst_buf.buffer(), h * w * c)
+        })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1197,34 +1199,36 @@ impl ComputeEngine {
         is_draft: bool,
         is_full_res: bool,
     ) -> Result<Vec<f32>, String> {
-        let src_buf = self.upload_f32(img_rgb, BufferUsages::empty(), "dn_src")?;
-        let mask_buf = match mask {
-            Some(m) => Some(self.upload_f32(m, BufferUsages::empty(), "dn_mask")?),
-            None => None,
-        };
-        let out_bytes = (h * w * c * std::mem::size_of::<f32>()) as u64;
-        let dst_buf = self.alloc_storage(out_bytes, BufferUsages::STORAGE | BufferUsages::COPY_SRC, "dn_dst");
+        self.with_error_scopes(|| {
+            let src_buf = self.upload_f32(img_rgb, BufferUsages::empty(), "dn_src")?;
+            let mask_buf = match mask {
+                Some(m) => Some(self.upload_f32(m, BufferUsages::empty(), "dn_mask")?),
+                None => None,
+            };
+            let out_bytes = (h * w * c * std::mem::size_of::<f32>()) as u64;
+            let dst_buf = self.alloc_storage(out_bytes, BufferUsages::STORAGE | BufferUsages::COPY_SRC, "dn_dst");
 
-        let mut keep_alive = Vec::new();
-        let mut encoder = self.ctx.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("astro_denoise_oneshot"),
-        });
-        self.encode_astro_denoise(
-            &mut encoder,
-            src_buf.buffer(),
-            mask_buf.as_ref().map(|b| b.buffer()),
-            dst_buf.buffer(),
-            h,
-            w,
-            strength,
-            color_strength,
-            masking,
-            is_draft,
-            is_full_res,
-            &mut keep_alive,
-        );
-        self.ctx.queue.submit(Some(encoder.finish()));
-        self.readback_f32(dst_buf.buffer(), h * w * c)
+            let mut keep_alive = Vec::new();
+            let mut encoder = self.ctx.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("astro_denoise_oneshot"),
+            });
+            self.encode_astro_denoise(
+                &mut encoder,
+                src_buf.buffer(),
+                mask_buf.as_ref().map(|b| b.buffer()),
+                dst_buf.buffer(),
+                h,
+                w,
+                strength,
+                color_strength,
+                masking,
+                is_draft,
+                is_full_res,
+                &mut keep_alive,
+            );
+            self.ctx.queue.submit(Some(encoder.finish()));
+            self.readback_f32(dst_buf.buffer(), h * w * c)
+        })
     }
 
     pub fn encode_resample_1ch_bilinear(

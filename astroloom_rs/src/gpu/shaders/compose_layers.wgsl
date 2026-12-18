@@ -154,7 +154,10 @@ fn compose_layer_fused(@builtin(global_invocation_id) gid: vec3<u32>) {
     let i = p * 3u;
 
     let cv = vec3<f32>(canvas[i], canvas[i + 1u], canvas[i + 2u]);
-    let mv = select(1.0, mask_2d[p], lp.has_mask != 0u);
+    var mv: f32 = 1.0;
+    if (lp.has_mask != 0u) {
+        mv = mask_2d[p];
+    }
     let base_w = clamp(mv * lp.opacity, 0.0, 1.0);
     if (base_w <= 1e-6) {
         dst_rgb[i] = cv.x;
@@ -163,7 +166,10 @@ fn compose_layer_fused(@builtin(global_invocation_id) gid: vec3<u32>) {
         return;
     }
 
-    var fv = select(cv, vec3<f32>(top_rgb[i], top_rgb[i + 1u], top_rgb[i + 2u]), lp.has_top != 0u);
+    var fv = cv;
+    if (lp.has_top != 0u) {
+        fv = vec3<f32>(top_rgb[i], top_rgb[i + 1u], top_rgb[i + 2u]);
+    }
 
     // 1. Saturation & Vibrance
     if (abs(lp.saturation - 1.0) > 1e-3 || abs(lp.vibrance) > 1e-3) {

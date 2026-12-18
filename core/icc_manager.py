@@ -56,6 +56,10 @@ def get_icc_profile_bytes(color_space: str = "srgb") -> bytes:
                 return f.read()
         except Exception as e:
             print(f"[ICC Manager] Advertencia: Error leyendo {profile_path}: {e}")
+    elif key != "srgb":
+        raise FileNotFoundError(
+            f"Perfil ICC requerido no encontrado: {profile_path} (color_space={key!r})"
+        )
 
     # Fallback dinámico con LittleCMS para sRGB
     try:
@@ -146,69 +150,13 @@ M_Adobe_to_ProPhoto /= M_Adobe_to_ProPhoto.sum(axis=1, keepdims=True)
 M_ProPhoto_to_Adobe = np.linalg.inv(M_Adobe_to_ProPhoto).astype(np.float32)
 
 
-# =============================================================================
-# CURVAS TONALES Y DECODIFICACIÓN / CODIFICACIÓN LINEAL
-# =============================================================================
-
-def srgb_to_linear(s: np.ndarray) -> np.ndarray:
-    """Lineariza valores sRGB según estándar IEC 61966-2-1."""
-    s = np.clip(s, 0.0, 1.0)
-    mask = s <= 0.04045
-    lin = np.empty_like(s)
-    lin[mask] = s[mask] / 12.92
-    lin[~mask] = ((s[~mask] + 0.055) / 1.055) ** 2.4
-    return lin
-
-
-def linear_to_srgb(lin: np.ndarray) -> np.ndarray:
-    """Aplica curva de codificación sRGB estándar."""
-    lin = np.clip(lin, 0.0, 1.0)
-    mask = lin <= 0.0031308
-    out = np.empty_like(lin)
-    out[mask] = lin[mask] * 12.92
-    out[~mask] = 1.055 * (lin[~mask] ** (1.0 / 2.4)) - 0.055
-    return np.clip(out, 0.0, 1.0)
-
-
-def adobe_to_linear(a: np.ndarray) -> np.ndarray:
-    """Lineariza Adobe RGB (1998) con exponente 2.19921875 (~gamma 2.2)."""
-    a = np.clip(a, 0.0, 1.0)
-    return a ** 2.19921875
-
-
-def linear_to_adobe(lin: np.ndarray) -> np.ndarray:
-    """Aplica curva de codificación Adobe RGB (1998)."""
-    lin = np.clip(lin, 0.0, 1.0)
-    return lin ** (1.0 / 2.19921875)
-
-
-def prophoto_to_linear(p: np.ndarray) -> np.ndarray:
-    """Lineariza ProPhoto RGB (ROMM RGB, ISO 22028-2) con tramo lineal y gamma 1.8."""
-    p = np.clip(p, 0.0, 1.0)
-    mask = p < 0.031248  # 16.0 * 0.001953
-    lin = np.empty_like(p)
-    lin[mask] = p[mask] / 16.0
-    lin[~mask] = p[~mask] ** 1.8
-    return lin
-
-
-def linear_to_prophoto(lin: np.ndarray) -> np.ndarray:
-    """Aplica curva de codificación ProPhoto RGB (ROMM RGB)."""
-    lin = np.clip(lin, 0.0, 1.0)
-    mask = lin < 0.001953
-    out = np.empty_like(lin)
-    out[mask] = 16.0 * lin[mask]
-    out[~mask] = lin[~mask] ** (1.0 / 1.8)
-    return np.clip(out, 0.0, 1.0)
-
-
-COLOR_TRANSFORMS = {
-    ("srgb", "adobe"): (srgb_to_linear, M_sRGB_to_Adobe, linear_to_adobe),
-    ("adobe", "srgb"): (adobe_to_linear, M_Adobe_to_sRGB, linear_to_srgb),
-    ("srgb", "prophoto"): (srgb_to_linear, M_sRGB_to_ProPhoto, linear_to_prophoto),
-    ("prophoto", "srgb"): (prophoto_to_linear, M_ProPhoto_to_sRGB, linear_to_srgb),
-    ("adobe", "prophoto"): (adobe_to_linear, M_Adobe_to_ProPhoto, linear_to_prophoto),
-    ("prophoto", "adobe"): (prophoto_to_linear, M_ProPhoto_to_Adobe, linear_to_adobe),
+COLOR_MATRICES = {
+    ("srgb", "adobe"): M_sRGB_to_Adobe,
+    ("adobe", "srgb"): M_Adobe_to_sRGB,
+    ("srgb", "prophoto"): M_sRGB_to_ProPhoto,
+    ("prophoto", "srgb"): M_ProPhoto_to_sRGB,
+    ("adobe", "prophoto"): M_Adobe_to_ProPhoto,
+    ("prophoto", "adobe"): M_ProPhoto_to_Adobe,
 }
 
 
@@ -232,10 +180,10 @@ def convert_colorspace(
         return img_data
 
     pair = (src_k, dst_k)
-    if pair not in COLOR_TRANSFORMS:
+    if pair not in COLOR_MATRICES:
         return img_data
 
-    _, mat, _ = COLOR_TRANSFORMS[pair]
+    mat = COLOR_MATRICES[pair]
     orig_dtype = img_data.dtype
     mat_f32 = np.ascontiguousarray(mat, dtype=np.float32)
 
@@ -274,7 +222,7 @@ def save_tiff_with_icc(
     photometric: str = "rgb",
     source_color_space: str = "srgb",
     convert_color: bool = True,
-    **kwargs
+    profile_name: str = None,
 ) -> None:
     """
     Guarda una imagen en formato TIFF (flotante de 32 bits o entero de 16 bits)
@@ -284,8 +232,8 @@ def save_tiff_with_icc(
     os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
 
     # 1. Determinar el perfil de destino canónico
-    if color_space is None and "profile_name" in kwargs:
-        color_space = kwargs["profile_name"]
+    if color_space is None and profile_name is not None:
+        color_space = profile_name
 
     if color_space is None:
         if icc_bytes is not None and len(icc_bytes) > 0:

@@ -497,7 +497,8 @@ def compute_effective_layer_mask(
     elif layer.target_scope == SCOPE_TARGET_STARS and stars_image is not None:
         st = stars_image
         star_luma = np.mean(st, axis=2) if st.ndim == 3 else st
-        star_gate = _smoothstep(0.02, 0.15, star_luma)
+        t = np.clip((star_luma - 0.02) / (0.15 - 0.02), 0.0, 1.0)
+        star_gate = (t * t * (3.0 - 2.0 * t)).astype(np.float32)
         if star_gate.shape[:2] != (img_h, img_w):
             star_gate = cv2.resize(star_gate, (img_w, img_h), interpolation=cv2.INTER_LINEAR)
         return np.clip(m_base * star_gate, 0.0, 1.0).astype(np.float32)

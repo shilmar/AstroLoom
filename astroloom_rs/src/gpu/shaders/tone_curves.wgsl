@@ -162,7 +162,10 @@ fn curves_and_contrast(@builtin(global_invocation_id) gid: vec3<u32>) {
     var g = src_rgb[i + 1u];
     var b = src_rgb[i + 2u];
     let has_m = params.has_mask != 0u;
-    let m = select(1.0, clamp(mask_buf[p], 0.0, 1.0), has_m);
+    var m: f32 = 1.0;
+    if (has_m) {
+        m = clamp(mask_buf[p], 0.0, 1.0);
+    }
 
     // 1. RGB curve LUT (interpolated f32), masked if sky_mask exists
     if ((params.flags & 1u) != 0u) {
@@ -215,7 +218,10 @@ fn curves_and_contrast(@builtin(global_invocation_id) gid: vec3<u32>) {
 
     // 3. Starless contrast (pivot from sky median)
     if (abs(params.contrast_starless) > 1e-4) {
-        let pivot_raw = select(0.20, bitcast<f32>(q_u32[4097u]), params.use_q_pivot != 0u);
+        var pivot_raw: f32 = 0.20;
+        if (params.use_q_pivot != 0u) {
+            pivot_raw = bitcast<f32>(q_u32[4097u]);
+        }
         let pivot = clamp(pivot_raw, 0.10, 0.70);
         let sr = clamp(adjust_contrast_val(r, params.contrast_starless, pivot), 0.0, 1.0);
         let sg = clamp(adjust_contrast_val(g, params.contrast_starless, pivot), 0.0, 1.0);

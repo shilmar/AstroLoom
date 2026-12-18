@@ -711,6 +711,12 @@ pub fn convert_colorspace_bradford_rs<'py>(
 
     let mat = if let Some(ref m) = matrix {
         let ma = m.as_array();
+        if ma.dim() != (3, 3) {
+            return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                "matrix must have shape (3, 3), got {:?}",
+                ma.dim()
+            )));
+        }
         [
             [ma[[0, 0]], ma[[0, 1]], ma[[0, 2]]],
             [ma[[1, 0]], ma[[1, 1]], ma[[1, 2]]],
@@ -724,6 +730,12 @@ pub fn convert_colorspace_bradford_rs<'py>(
 
     if ndim == 3 {
         let c = shape[2];
+        if c < 3 {
+            return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                "3D img_data must have at least 3 channels, got {}",
+                c
+            )));
+        }
         let in_slice = arr.as_slice().ok_or_else(|| {
             pyo3::exceptions::PyValueError::new_err("img_data must be C-contiguous")
         })?;
@@ -792,6 +804,12 @@ where
 
     let mat = if let Some(ref m) = matrix {
         let ma = m.as_array();
+        if ma.dim() != (3, 3) {
+            return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                "matrix must have shape (3, 3), got {:?}",
+                ma.dim()
+            )));
+        }
         [
             [ma[[0, 0]], ma[[0, 1]], ma[[0, 2]]],
             [ma[[1, 0]], ma[[1, 1]], ma[[1, 2]]],
@@ -809,6 +827,12 @@ where
 
     if ndim == 3 {
         let c = shape[2];
+        if c < 3 {
+            return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                "3D img_data must have at least 3 channels, got {}",
+                c
+            )));
+        }
         let in_slice = arr.as_slice().ok_or_else(|| {
             pyo3::exceptions::PyValueError::new_err("img_data must be C-contiguous")
         })?;

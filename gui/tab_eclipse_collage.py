@@ -1575,7 +1575,8 @@ class EclipseCollageTab(QWidget):
             temp_dir = get_config_val("export_dir", tempfile.gettempdir())
             os.makedirs(temp_dir, exist_ok=True)
             temp_path = os.path.join(temp_dir, "eclipse_collage_temp_developer.tif")
-            save_tiff_with_icc(temp_path, flat, bit_depth=16, profile_name="sRGB")
+            flat_u16 = np.round(np.clip(flat, 0.0, 1.0) * 65535.0).astype(np.uint16)
+            save_tiff_with_icc(temp_path, flat_u16, color_space="srgb")
 
             self.log_message("✓ Collage transferido al Revelador con éxito.")
             self.export_to_developer.emit(temp_path)

@@ -517,7 +517,7 @@ def run_spatial_stage(
                 in_deconv,
                 psf_kernel=active_psf,
                 iterations=deconv_iters,
-                deringing=state.deconv_deringing / 100.0,
+                deringing=state.deconv_deringing / 1000.0,
                 damping=state.deconv_damping / 100.0,
                 luminance_only=state.deconv_luma_only,
                 star_mask=star_mask,

@@ -1,22 +1,32 @@
 """Submódulo overlays de MaskCanvas."""
-from typing import Optional, Tuple, Dict, Any, List, Union
-import math
-import cv2
-import numpy as np
-from core.tiled_mask import TiledMask256
-from core.i18n import translate_text
-from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QBrush, QColor, QCursor, QFont, QImage, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
-from PySide6.QtWidgets import QSizePolicy, QVBoxLayout, QWidget
-from gui.canvas_viewport import (
-    CpuViewportSurface,
-    GpuViewportSurface,
-    resolve_use_gpu_viewport,
+from typing import (
+    Optional,
+    Tuple,
+    Dict,
+    Any,
+    List,
 )
-from gui.widgets.drop_widgets import collect_image_files_from_mime
+import math
+import numpy as np
+from core.i18n import translate_text
+from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtGui import (
+    QBrush,
+    QColor,
+    QFont,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QPolygonF,
+)
 from gui.theme import (
-    ACCENT_COBALT, BG_CANVAS, BG_PANEL, ON_PRIMARY, OVERLAY_ACTIVE, OVERLAY_GUIDE,
-    OVERLAY_MAGENTA, OVERLAY_PURPLE, OVERLAY_WARN, STATUS_INFO, TEXT_PRIMARY
+    ACCENT_COBALT,
+    ON_PRIMARY,
+    OVERLAY_GUIDE,
+    OVERLAY_MAGENTA,
+    OVERLAY_PURPLE,
+    OVERLAY_WARN,
+    STATUS_INFO,
 )
 
 try:

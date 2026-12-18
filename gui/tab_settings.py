@@ -1069,7 +1069,9 @@ class SettingsTab(QWidget):
         self.cfg["presets_dir"] = self.txt_presets.text().strip()
         self.cfg["masks_dir"] = os.path.join(self.cfg["sessions_dir"], "mascaras")
 
-        self.cfg["default_kappa"] = float(self.spin_kappa.value()) if hasattr(self.spin_kappa, "value") else 2.2
+        kappa_val = float(self.spin_kappa.value()) if hasattr(self.spin_kappa, "value") else 2.2
+        self.cfg["default_kappa"] = kappa_val
+        self.cfg["kappa"] = kappa_val
         self.cfg["preview_max_dim"] = int(self.spin_proxy.value())
         self.cfg["cpu_workers"] = int(self.spin_cpu_workers.value())
         self.cfg["storage_strategy"] = self.combo_storage.currentData()

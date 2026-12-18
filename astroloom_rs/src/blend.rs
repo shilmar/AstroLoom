@@ -228,6 +228,9 @@ pub fn blend_images_parallel(
     let (h, w, c) = canvas_view.dim();
     let row_stride = w * c;
     let mut buf = vec![0.0f32; h * row_stride];
+    if h == 0 || row_stride == 0 {
+        return buf;
+    }
 
     buf.par_chunks_mut(row_stride)
         .enumerate()

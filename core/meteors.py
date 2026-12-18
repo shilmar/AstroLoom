@@ -327,20 +327,11 @@ def detect_streaks_in_frame(
         gray_bg = cv2.resize(gray_bg, (gray_curr.shape[1], gray_curr.shape[0]), interpolation=cv2.INTER_LINEAR)
 
     # 2. Estimación robusta del ruido del cielo (inmune a estrellas desplazadas por rotación terrestre)
-    if HAS_RUST and hasattr(astroloom_rs, "meteor_positive_diff_and_stats_rs"):
-        c_contig = np.ascontiguousarray(gray_curr, dtype=np.float32)
-        b_contig = np.ascontiguousarray(gray_bg, dtype=np.float32)
-        diff, _, _, med, mad = astroloom_rs.meteor_positive_diff_and_stats_rs(c_contig, b_contig)
-        sigma_robust = float(1.4826 * mad)
-        thresh_val = med + (sensitivity_sigma * 0.72) * max(sigma_robust, 0.0025)
-    else:
-        raw_diff = gray_curr - gray_bg
-        sample = raw_diff[::4, ::4]
-        med = float(np.median(sample))
-        mad = float(np.median(np.abs(sample - med)))
-        sigma_robust = float(1.4826 * mad)
-        thresh_val = med + (sensitivity_sigma * 0.72) * max(sigma_robust, 0.0025)
-        diff = np.maximum(0.0, raw_diff)
+    c_contig = np.ascontiguousarray(gray_curr, dtype=np.float32)
+    b_contig = np.ascontiguousarray(gray_bg, dtype=np.float32)
+    diff, _, _, med, mad = astroloom_rs.meteor_positive_diff_and_stats_rs(c_contig, b_contig)
+    sigma_robust = float(1.4826 * mad)
+    thresh_val = med + (sensitivity_sigma * 0.72) * max(sigma_robust, 0.0025)
 
     # 3. Procesar máscara de exclusión de suelo / horizonte
     sky_mask_u8 = extract_sky_mask(ground_mask, (h, w), erode_px=15)
@@ -1629,24 +1620,14 @@ def _extract_meteor_net_patch(
     p_end = (int(round(cand.end_pt[0] * coord_scale - x1_p)), int(round(cand.end_pt[1] * coord_scale - y1_p)))
     thick = max(4 if coord_scale < 0.99 else 6, int(round(cand.thickness_px * coord_scale * 1.5)) + (2 if coord_scale < 0.99 else 4))
 
-    if HAS_RUST and hasattr(astroloom_rs, "compute_meteor_capsule_mask_rs"):
-        mask_capsule_f = astroloom_rs.compute_meteor_capsule_mask_rs(
-            patch.shape[0], patch.shape[1],
-            (float(p_start[0]), float(p_start[1])),
-            (float(p_end[0]), float(p_end[1])),
-            float(thick),
-            float(f_px),
-        )
-        mask_capsule = (mask_capsule_f > 0.5).astype(np.uint8)
-    else:
-        mask_capsule = np.zeros((patch.shape[0], patch.shape[1]), dtype=np.uint8)
-        cv2.line(mask_capsule, p_start, p_end, 255, thick)
-        cv2.circle(mask_capsule, p_start, thick // 2, 255, -1)
-        cv2.circle(mask_capsule, p_end, thick // 2, 255, -1)
-        k_blur_cap = max(3, (thick // 2) * 2 + 1)
-        mask_capsule_f = cv2.GaussianBlur(
-            mask_capsule.astype(np.float32) / 255.0, (k_blur_cap, k_blur_cap), thick / 3.0
-        )
+    mask_capsule_f = astroloom_rs.compute_meteor_capsule_mask_rs(
+        patch.shape[0], patch.shape[1],
+        (float(p_start[0]), float(p_start[1])),
+        (float(p_end[0]), float(p_end[1])),
+        float(thick),
+        float(f_px),
+    )
+    mask_capsule = (mask_capsule_f > 0.5).astype(np.uint8)
 
     is_sky = (mask_capsule == 0)
     if HAS_RUST and hasattr(astroloom_rs, "estimate_channel_percentile_rs") and patch.ndim == 3:

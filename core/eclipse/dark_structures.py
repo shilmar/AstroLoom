@@ -1,15 +1,10 @@
 """Detección y realce de estructuras oscuras y cavidades coronales."""
-import os
-import datetime
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Optional
 
 import astroloom_rs
-import cv2
 import numpy as np
-from PIL import ExifTags, Image
 
 HAS_RUST = True
-from core.eclipse.coronal_filters import compute_red_excess_mask, display_detail_rings
 from core.eclipse.hdr import _smoothstep
 
 

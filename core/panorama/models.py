@@ -16,19 +16,12 @@ Diseñado específicamente para fotografía de paisaje nocturno y astrofotograf�
 """
 
 import os
-import gc
-import json
 import time
 import logging
-import tempfile
-import shutil
-from typing import Optional, List, Tuple, Dict, Any, Callable
-from dataclasses import dataclass, field
+from typing import Optional, Tuple, Dict, Any
+from dataclasses import dataclass
 
-import cv2
 import numpy as np
-import tifffile
-from PIL import Image, ExifTags
 
 logger = logging.getLogger("AstroLoom.Panorámicas")
 
@@ -36,7 +29,7 @@ import astroloom_rs
 
 HAS_RUST = True
 
-from core.stacking import load_image_as_float32, get_image_dimensions
+from core.stacking import get_image_dimensions
 
 
 

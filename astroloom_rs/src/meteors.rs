@@ -101,6 +101,9 @@ pub fn meteor_positive_diff_and_stats_rs<'py>(
         let out_slice = out_diff.as_slice_mut().unwrap();
 
         let total_pixels = (h * w) as f64;
+        if h == 0 || w == 0 {
+            return (0.0, 0.0, 0.0, 0.0);
+        }
         let (sum_diff, sum_sq): (f64, f64) = out_slice
             .par_chunks_mut(w)
             .zip(curr_slice.par_chunks(w))
@@ -182,6 +185,9 @@ pub fn compute_meteor_capsule_mask_rs<'py>(
         let r1 = r0 + feather_px.max(1.0);
         let r_diff = r1 - r0;
 
+        if height == 0 || width == 0 {
+            return;
+        }
         mask_slice
             .par_chunks_mut(width)
             .enumerate()

@@ -228,10 +228,19 @@ def save_config(config: dict) -> None:
     with _CONFIG_LOCK:
         ensure_workspace_directories(config)
         prev = _CACHED_CONFIG
+        if "default_kappa" in config:
+            if prev is None or config.get("default_kappa") != prev.get("default_kappa"):
+                config["kappa"] = config["default_kappa"]
+            elif "kappa" in config and config.get("kappa") != prev.get("kappa"):
+                config["default_kappa"] = config["kappa"]
         disk_payload = _serialize_config_for_disk(config)
         try:
-            with open(CONFIG_FILE, "w", encoding="utf-8") as f:
+            cfg_dir = os.path.dirname(os.path.abspath(CONFIG_FILE)) or "."
+            tmp_path = os.path.join(cfg_dir, f".config.{os.getpid()}.{threading.get_ident()}.tmp")
+            with open(tmp_path, "w", encoding="utf-8") as f:
                 json.dump(disk_payload, f, indent=4, ensure_ascii=False)
+                f.flush()
+            os.replace(tmp_path, CONFIG_FILE)
             _CACHED_CONFIG = config.copy()
         except Exception as e:
             logger.error(f"Error guardando '{CONFIG_FILE}': {e}")
@@ -258,9 +267,10 @@ def get_config_val(key: str, default=None):
 
 def set_config_val(key: str, value) -> None:
     """Actualiza y persiste un valor individual en config.json."""
-    cfg = load_config()
-    cfg[key] = value
-    save_config(cfg)
+    with _CONFIG_LOCK:
+        cfg = load_config()
+        cfg[key] = value
+        save_config(cfg)
 
 
 def _copy_missing_tree(src_dir: str, dst_dir: str) -> int:

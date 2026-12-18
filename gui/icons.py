@@ -394,6 +394,24 @@ SVG_REGISTRY: Dict[str, str] = {
         <path d="M3 3v5h5"/>
         <path d="M12 7v5l3 2"/>
     </svg>""",
+
+    "chevron-left": """<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <polyline points="15 18 9 12 15 6"/>
+    </svg>""",
+
+    "chevron-right": """<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <polyline points="9 18 15 12 9 6"/>
+    </svg>""",
+
+    "pause": """<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="6" y="4" width="4" height="16" rx="1"/>
+        <rect x="14" y="4" width="4" height="16" rx="1"/>
+    </svg>""",
+
+    "sidebar": """<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="3" width="18" height="18" rx="2"/>
+        <line x1="9" y1="3" x2="9" y2="21"/>
+    </svg>""",
 }
 
 # Caché en memoria para no re-renderizar SVGs idénticos
@@ -409,10 +427,16 @@ def get_svg_pixmap(
     """
     Renderiza un icono SVG vectorial a QPixmap con la resolución y color deseados.
     """
-    if QApplication.instance() is None:
+    app = QApplication.instance()
+    if app is None:
         return QPixmap()
 
-    cache_key = (name, color, size)
+    screen = app.primaryScreen()
+    dpr = float(screen.devicePixelRatio()) if screen is not None else 1.0
+    if dpr < 1.0:
+        dpr = 1.0
+
+    cache_key = (name, color, size, round(dpr, 2))
     if cache_key in _PIXMAP_CACHE:
         return _PIXMAP_CACHE[cache_key]
 
@@ -424,7 +448,8 @@ def get_svg_pixmap(
     svg_data = raw_svg.replace("currentColor", color)
     renderer = QSvgRenderer(QByteArray(svg_data.encode("utf-8")))
 
-    pixmap = QPixmap(size, size)
+    phys_size = max(1, int(round(size * dpr)))
+    pixmap = QPixmap(phys_size, phys_size)
     pixmap.fill(Qt.transparent)
 
     painter = QPainter(pixmap)
@@ -432,6 +457,9 @@ def get_svg_pixmap(
     painter.setRenderHint(QPainter.SmoothPixmapTransform)
     renderer.render(painter)
     painter.end()
+
+    if dpr > 1.0:
+        pixmap.setDevicePixelRatio(dpr)
 
     _PIXMAP_CACHE[cache_key] = pixmap
     return pixmap

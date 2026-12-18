@@ -1,15 +1,11 @@
 """Fusión HDR lineal, estirado Asinh, balance coronal y gradiente crepuscular."""
-import os
-import datetime
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import List, Optional, Tuple
 
 import astroloom_rs
 import cv2
 import numpy as np
-from PIL import ExifTags, Image
 
 HAS_RUST = True
-from core.eclipse.disk_align import align_eclipse_bracketing
 
 
 def _smoothstep(x: np.ndarray, edge0: float, edge1: float) -> np.ndarray:

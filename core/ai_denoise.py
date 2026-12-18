@@ -183,34 +183,13 @@ def compute_hann_2d_window(height: int, width: int) -> np.ndarray:
     w(y, x) = sin²(pi * (y+0.5) / H) * sin²(pi * (x+0.5) / W)
     Garantiza continuidad analítica en el solapamiento sin divisiones por cero.
     """
-    if HAS_RUST_AI and hasattr(astroloom_rs, 'compute_hann_2d_window_rs'):
-        try:
-            return astroloom_rs.compute_hann_2d_window_rs(height, width)
-        except Exception:
-            pass
-    y_w = np.sin(np.pi * (np.arange(height, dtype=np.float32) + 0.5) / height) ** 2
-    x_w = np.sin(np.pi * (np.arange(width, dtype=np.float32) + 0.5) / width) ** 2
-    return np.outer(y_w, x_w).astype(np.float32)[..., np.newaxis]
+    return astroloom_rs.compute_hann_2d_window_rs(height, width)
 
 
 def _get_tile_coords(length: int, tile_size: int, overlap: int) -> List[int]:
     """Genera las coordenadas de inicio de los bloques cubriendo la longitud completa."""
     stride = tile_size - overlap
-    if HAS_RUST_AI and hasattr(astroloom_rs, 'get_tile_coords_rs'):
-        try:
-            return astroloom_rs.get_tile_coords_rs(length, tile_size, stride)
-        except Exception:
-            pass
-    if length <= tile_size:
-        return [0]
-    step = tile_size - overlap
-    coords = []
-    pos = 0
-    while pos + tile_size < length:
-        coords.append(pos)
-        pos += step
-    coords.append(length - tile_size)
-    return sorted(list(set(coords)))
+    return astroloom_rs.get_tile_coords_rs(length, tile_size, stride)
 
 
 from core.onnx_runtime import (
@@ -230,12 +209,21 @@ def _compute_image_stats(img: np.ndarray) -> Tuple[float, float, float]:
     Calcula estadísticas globales (mediana, MAD, sigma_hat) usando una muestra regular
     de máximo ~200k píxeles para velocidad instantánea sin pérdida de representatividad.
     """
-    total_pix = img.shape[0] * img.shape[1]
-    if total_pix > 200_000:
-        step = int(np.ceil(np.sqrt(total_pix / 200_000)))
-        sample = img[::step, ::step]
+    if img.ndim == 2 and img.shape[1] == 3:
+        # Muestra filtrada por máscara: (N_pix, 3) -> submuestrear solo eje 0 preservando RGB
+        n_pix = img.shape[0]
+        if n_pix > 200_000:
+            step = max(1, int(np.ceil(n_pix / 200_000)))
+            sample = img[::step, :]
+        else:
+            sample = img
     else:
-        sample = img
+        total_pix = img.shape[0] * img.shape[1]
+        if total_pix > 200_000:
+            step = int(np.ceil(np.sqrt(total_pix / 200_000)))
+            sample = img[::step, ::step]
+        else:
+            sample = img
 
     med = float(np.median(sample))
     mad = float(np.median(np.abs(sample - med)))
@@ -325,14 +313,9 @@ def _run_single_scale_tiled(
     for by, bx in all_coords:
         if padded_mask is not None and float(np.max(padded_mask[by:by + tile_size, bx:bx + tile_size])) <= 1e-4:
             passthru_tile = np.ascontiguousarray(padded_img[by:by + tile_size, bx:bx + tile_size], dtype=np.float32)
-            if HAS_RUST_AI and hasattr(astroloom_rs, 'accumulate_tile_hann_inplace_rs'):
-                astroloom_rs.accumulate_tile_hann_inplace_rs(
-                    accumulator_img, accumulator_weights, passthru_tile, hann_win, by, bx
-                )
-            else:
-                w2 = hann_win[..., np.newaxis]
-                accumulator_img[by:by + tile_size, bx:bx + tile_size] += passthru_tile * w2
-                accumulator_weights[by:by + tile_size, bx:bx + tile_size] += w2
+            astroloom_rs.accumulate_tile_hann_inplace_rs(
+                accumulator_img, accumulator_weights, passthru_tile, hann_win, by, bx
+            )
             skipped_tiles += 1
         else:
             coords_list.append((by, bx))
@@ -420,18 +403,9 @@ def _run_single_scale_tiled(
         if pending_acc is not None:
             pending_acc.result()
 
-    if HAS_RUST_AI and hasattr(astroloom_rs, 'reconstruct_hann_tiling_rs'):
-        clean_out = astroloom_rs.reconstruct_hann_tiling_rs(
-            accumulator_img, accumulator_weights, orig_h, orig_w
-        )
-    else:
-        clean_padded = np.divide(
-            accumulator_img,
-            accumulator_weights,
-            out=np.zeros_like(accumulator_img),
-            where=accumulator_weights > 1e-12
-        )
-        clean_out = clean_padded[:orig_h, :orig_w]
+    clean_out = astroloom_rs.reconstruct_hann_tiling_rs(
+        accumulator_img, accumulator_weights, orig_h, orig_w
+    )
     return np.clip(clean_out, 0.0, 1.0).astype(np.float32)
 
 

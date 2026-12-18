@@ -365,8 +365,15 @@ def export_developer_psd(
                     "mask": r_mask
                 })
                 if enabled and opacity > 1e-4:
-                    eff = (r_mask * opacity)[..., np.newaxis] if r_mask is not None else opacity
-                    running_canvas = r_rgb * eff + running_canvas * (1.0 - eff)
+                    from core.mask_layers.blending import apply_blend_mode
+                    eff = (r_mask * opacity) if r_mask is not None else opacity
+                    running_canvas = apply_blend_mode(
+                        running_canvas,
+                        r_rgb,
+                        b_mode,
+                        eff,
+                        blend_if=adj.blend_if_tuple() if hasattr(adj, "blend_if_tuple") else None,
+                    )
             elif not is_raster:
                 try:
                     from core.mask_layers import compute_effective_layer_mask

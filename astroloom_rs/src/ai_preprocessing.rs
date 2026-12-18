@@ -361,6 +361,20 @@ pub fn accumulate_tile_hann_inplace_rs<'py>(
     }
 
     let win_view = hann_win.as_array();
+    let win_shape = win_view.shape();
+    if win_shape[0] < th || win_shape[1] < tw || win_shape[2] == 0 {
+        return Err(pyo3::exceptions::PyValueError::new_err(format!(
+            "hann_win {:?} es demasiado pequeño para baldosa ({}, {})",
+            win_shape, th, tw
+        )));
+    }
+    let w_acc_shape = acc_weights.shape();
+    if w_acc_shape[0] != ih || w_acc_shape[1] != iw || w_acc_shape[2] == 0 {
+        return Err(pyo3::exceptions::PyValueError::new_err(format!(
+            "acc_weights {:?} debe coincidir en (H, W) con acc_img ({}, {}) y tener >= 1 canal",
+            w_acc_shape, ih, iw
+        )));
+    }
 
     let acc_img_slice = unsafe {
         acc_img.as_slice_mut().map_err(|e| {
@@ -411,8 +425,21 @@ pub fn reconstruct_hann_tiling_rs<'py>(
 
     let target_h = orig_h.min(ih);
     let target_w = orig_w.min(iw);
+    let w_shape = w_view.shape();
+    if w_shape[0] < target_h || w_shape[1] < target_w || w_shape[2] == 0 {
+        return Err(pyo3::exceptions::PyValueError::new_err(format!(
+            "acc_weights {:?} es demasiado pequeño para ({}, {})",
+            w_shape, target_h, target_w
+        )));
+    }
 
     let mut out = vec![0.0f32; target_h * target_w * ic];
+    if target_h == 0 || target_w == 0 || ic == 0 {
+        let arr = Array3::from_shape_vec((target_h, target_w, ic), out).map_err(|e| {
+            pyo3::exceptions::PyRuntimeError::new_err(format!("Error creando Array3: {:?}", e))
+        })?;
+        return Ok(arr.into_pyarray(py));
+    }
 
     py.allow_threads(|| {
         out.par_chunks_exact_mut(target_w * ic)
@@ -430,184 +457,6 @@ pub fn reconstruct_hann_tiling_rs<'py>(
     });
 
     let arr = Array3::from_shape_vec((target_h, target_w, ic), out).map_err(|e| {
-        pyo3::exceptions::PyRuntimeError::new_err(format!("Error creando Array3: {:?}", e))
-    })?;
-    Ok(arr.into_pyarray(py))
-}
-
-/// Recompone en paralelo una lista completa de baldosas con ventana Hann 2D en una sola llamada.
-#[pyfunction]
-#[pyo3(signature = (tiles, coords, h_pad, w_pad, orig_h, orig_w, tile_size))]
-pub fn recompose_hann_tiles_rs<'py>(
-    py: Python<'py>,
-    tiles: Vec<PyReadonlyArray3<'py, f32>>,
-    coords: Vec<(usize, usize)>,
-    h_pad: usize,
-    w_pad: usize,
-    orig_h: usize,
-    orig_w: usize,
-    tile_size: usize,
-) -> PyResult<Bound<'py, PyArray3<f32>>> {
-    if tiles.is_empty() || tiles.len() != coords.len() {
-        return Err(pyo3::exceptions::PyValueError::new_err(
-            "La lista de baldosas y coordenadas debe ser no vacía y de igual longitud",
-        ));
-    }
-
-    let ic = tiles[0].as_array().shape()[2];
-    let mut acc_img = vec![0.0f32; h_pad * w_pad * ic];
-    let mut acc_weights = vec![0.0f32; h_pad * w_pad];
-
-    // Precalcular ventana Hann
-    let y_w: Vec<f32> = (0..tile_size)
-        .map(|y| {
-            let s = ((std::f32::consts::PI * (y as f32 + 0.5)) / (tile_size as f32)).sin();
-            s * s
-        })
-        .collect();
-    let x_w: Vec<f32> = (0..tile_size)
-        .map(|x| {
-            let s = ((std::f32::consts::PI * (x as f32 + 0.5)) / (tile_size as f32)).sin();
-            s * s
-        })
-        .collect();
-
-    // Acumular baldosas secuencialmente en memoria (sub-milisegundo)
-    for (tile_ro, &(y, x)) in tiles.iter().zip(coords.iter()) {
-        let t_view = tile_ro.as_array();
-        let th = t_view.shape()[0].min(tile_size);
-        let tw = t_view.shape()[1].min(tile_size);
-
-        for ty in 0..th {
-            let iy = y + ty;
-            if iy >= h_pad {
-                continue;
-            }
-            let yw = y_w[ty];
-            for tx in 0..tw {
-                let ix = x + tx;
-                if ix >= w_pad {
-                    continue;
-                }
-                let w = yw * x_w[tx];
-                let img_idx = (iy * w_pad + ix) * ic;
-                for c_idx in 0..ic {
-                    let t_val = unsafe { *t_view.uget([ty, tx, c_idx]) };
-                    acc_img[img_idx + c_idx] += t_val * w;
-                }
-                acc_weights[iy * w_pad + ix] += w;
-            }
-        }
-    }
-
-    let target_h = orig_h.min(h_pad);
-    let target_w = orig_w.min(w_pad);
-    let mut out = vec![0.0f32; target_h * target_w * ic];
-
-    // Normalización multihilo con Rayon sin GIL
-    py.allow_threads(|| {
-        out.par_chunks_exact_mut(target_w * ic)
-            .enumerate()
-            .for_each(|(y, row)| {
-                for x in 0..target_w {
-                    let weight = acc_weights[y * w_pad + x];
-                    let inv_w = if weight > 1e-12 { 1.0 / weight } else { 0.0 };
-                    let img_offset = (y * w_pad + x) * ic;
-                    for c_idx in 0..ic {
-                        row[x * ic + c_idx] = (acc_img[img_offset + c_idx] * inv_w).clamp(0.0, 1.0);
-                    }
-                }
-            });
-    });
-
-    let arr = Array3::from_shape_vec((target_h, target_w, ic), out).map_err(|e| {
-        pyo3::exceptions::PyRuntimeError::new_err(format!("Error creando Array3: {:?}", e))
-    })?;
-    Ok(arr.into_pyarray(py))
-}
-
-/// Inserción rápida de baldosa recortada por el centro (estrategia de StarNet v2) directamente in-place.
-#[pyfunction]
-pub fn place_tile_cropped_inplace_rs<'py>(
-    _py: Python<'py>,
-    dest_img: &Bound<'py, PyArray3<f32>>,
-    tile_out: PyReadonlyArray3<'py, f32>,
-    y: usize,
-    x: usize,
-    h_chunk: usize,
-    w_chunk: usize,
-    border: usize,
-) -> PyResult<()> {
-    let (dh, dw, dc) = (dest_img.shape()[0], dest_img.shape()[1], dest_img.shape()[2]);
-
-    if y + h_chunk > dh || x + w_chunk > dw {
-        return Err(pyo3::exceptions::PyValueError::new_err(
-            "El fragmento excede los límites de la imagen destino",
-        ));
-    }
-
-    let t_view = tile_out.as_array();
-    let dest_slice = unsafe {
-        dest_img.as_slice_mut().map_err(|e| {
-            pyo3::exceptions::PyValueError::new_err(format!("dest_img debe ser C-contiguo: {:?}", e))
-        })?
-    };
-
-    for dy in 0..h_chunk {
-        let iy = y + dy;
-        let ty = border + dy;
-        let d_row_offset = (iy * dw + x) * dc;
-        for dx in 0..w_chunk {
-            let tx = border + dx;
-            let d_idx = d_row_offset + dx * dc;
-            for c_idx in 0..dc {
-                dest_slice[d_idx + c_idx] = unsafe { *t_view.uget([ty, tx, c_idx]) };
-            }
-        }
-    }
-    Ok(())
-}
-
-/// Recompone en paralelo un conjunto de baldosas con la estrategia Center-Crop de StarNet.
-#[pyfunction]
-pub fn recompose_cropped_tiles_rs<'py>(
-    py: Python<'py>,
-    tiles: Vec<PyReadonlyArray3<'py, f32>>,
-    coords: Vec<(usize, usize)>,
-    stride: usize,
-    border: usize,
-    orig_h: usize,
-    orig_w: usize,
-) -> PyResult<Bound<'py, PyArray3<f32>>> {
-    if tiles.is_empty() || tiles.len() != coords.len() {
-        return Err(pyo3::exceptions::PyValueError::new_err(
-            "La lista de baldosas y coordenadas debe ser no vacía y coincidente",
-        ));
-    }
-
-    let c = tiles[0].as_array().shape()[2];
-    let mut out = vec![0.0f32; orig_h * orig_w * c];
-
-    for (tile_ro, &(y, x)) in tiles.iter().zip(coords.iter()) {
-        let t_view = tile_ro.as_array();
-        let h_chunk = stride.min(orig_h.saturating_sub(y));
-        let w_chunk = stride.min(orig_w.saturating_sub(x));
-
-        for dy in 0..h_chunk {
-            let iy = y + dy;
-            let ty = border + dy;
-            let out_row_offset = (iy * orig_w + x) * c;
-            for dx in 0..w_chunk {
-                let tx = border + dx;
-                let out_idx = out_row_offset + dx * c;
-                for c_idx in 0..c {
-                    out[out_idx + c_idx] = unsafe { *t_view.uget([ty, tx, c_idx]) };
-                }
-            }
-        }
-    }
-
-    let arr = Array3::from_shape_vec((orig_h, orig_w, c), out).map_err(|e| {
         pyo3::exceptions::PyRuntimeError::new_err(format!("Error creando Array3: {:?}", e))
     })?;
     Ok(arr.into_pyarray(py))
@@ -978,6 +827,31 @@ pub fn write_starnet_tile_batch_inplace_rs<'py>(
     let actual_tile_size = tile_size.max(32);
     let actual_stride = stride.max(1);
     let border = (actual_tile_size.saturating_sub(actual_stride)) / 2;
+
+    let tiles_shape = tiles_view.shape();
+    if tiles_shape[3] < 3 {
+        return Err(pyo3::exceptions::PyValueError::new_err(format!(
+            "tiles_batch debe tener 3 canales, recibido {:?}",
+            tiles_shape
+        )));
+    }
+    if let Some(ref ov) = orig_view {
+        let os = ov.shape();
+        if os[0] < orig_h || os[1] < orig_w || os[2] < 3 {
+            return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                "orig_img {:?} es demasiado pequeño para out_img ({}, {}, 3)",
+                os, orig_h, orig_w
+            )));
+        }
+    }
+    for &(_y, _x, h_chunk, w_chunk) in &coords_batch {
+        if border + h_chunk > tiles_shape[1] || border + w_chunk > tiles_shape[2] {
+            return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                "Chunk ({}, {}) con border={} excede tiles_batch {:?}",
+                h_chunk, w_chunk, border, tiles_shape
+            )));
+        }
+    }
 
     let have_mtf = is_linear && bps.is_some() && ms.is_some();
     let bps_vec = bps.unwrap_or_else(|| vec![0.0; 3]);

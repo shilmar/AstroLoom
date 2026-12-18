@@ -581,7 +581,7 @@ class ProjectIOMixin:
 
         img_ref = self.image_32bit
         mask_ref = self.current_mask
-        fp_ref = getattr(self, "current_filepath", None)
+        fp_ref = getattr(self, "active_filepath", None) or getattr(self, "current_filepath", None)
         show_con = getattr(getattr(self.mask_layers_widget, "chk_annot_constellations", None), "isChecked", lambda: True)()
         show_stars = getattr(getattr(self.mask_layers_widget, "chk_annot_stars", None), "isChecked", lambda: True)()
         show_dso = getattr(getattr(self.mask_layers_widget, "chk_annot_dso", None), "isChecked", lambda: True)()

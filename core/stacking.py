@@ -16,20 +16,20 @@ from typing import Callable, Optional, List, Tuple, Any
 from core.banding import suppress_cmos_banding
 from core.work_gate import get_global_work_gate, estimate_frame_work_bytes
 
-# Aceleración nativa en Rust vía PyO3 / Rayon (máxima prioridad)
-try:
-    import astroloom_rs
-    HAS_RUST = True
-except ImportError:
-    HAS_RUST = False
+# Aceleración nativa en Rust vía PyO3 / Rayon (obligatoria en AstroLoom)
+import astroloom_rs
+HAS_RUST = True
 
-# Indicador de compatibilidad (Numba purgado en favor de astroloom_rs en Rust)
-HAS_NUMBA = False
+
+RAW_EXTENSIONS = frozenset({
+    '.nef', '.cr2', '.cr3', '.arw', '.dng', '.raw',
+    '.raf', '.orf', '.rw2', '.pef', '.srw',
+})
 
 
 def _is_raw_file(filepath: str) -> bool:
     ext = os.path.splitext(filepath)[1].lower()
-    return ext in ['.nef', '.cr2', '.cr3', '.arw', '.dng', '.raw']
+    return ext in RAW_EXTENSIONS
 
 
 def scan_raw_batch_metadata(file_paths: list[str]) -> dict[str, dict]:
@@ -133,7 +133,7 @@ def get_raw_cfa_dimensions(filepath: str) -> tuple[int, int]:
         raise FileNotFoundError(f"Archivo no encontrado: {filepath}")
 
     ext = os.path.splitext(filepath)[1].lower()
-    if ext in ['.nef', '.cr2', '.cr3', '.arw', '.dng', '.raw']:
+    if ext in RAW_EXTENSIONS:
         with rawpy.imread(filepath) as raw:
             return raw.sizes.raw_height, raw.sizes.raw_width
     return get_image_dimensions(filepath)
@@ -160,7 +160,7 @@ def load_image_as_float32(
 
     ext = os.path.splitext(filepath)[1].lower()
 
-    if ext in ['.nef', '.cr2', '.cr3', '.arw', '.dng', '.raw']:
+    if ext in RAW_EXTENSIONS:
         from core.icc_manager import get_rawpy_colorspace
         raw_cs = get_rawpy_colorspace(color_space)
 
@@ -342,7 +342,7 @@ def get_image_dimensions(filepath: str) -> tuple[int, int]:
         raise FileNotFoundError(f"Archivo no encontrado: {filepath}")
 
     ext = os.path.splitext(filepath)[1].lower()
-    if ext in ['.nef', '.cr2', '.cr3', '.arw', '.dng', '.raw']:
+    if ext in RAW_EXTENSIONS:
         with rawpy.imread(filepath) as raw:
             h, w = raw.sizes.height, raw.sizes.width
             if raw.sizes.flip in [5, 6, 7, 8]:
@@ -555,6 +555,12 @@ def calibrate_light(
 
     if master_dark is not None:
         np.subtract(light_img, master_dark, out=light_img)
+        if master_bias is not None:
+            # Si master_dark ya tiene bias restado (mediana cercana a 0 frente a bias), restar también master_bias
+            dark_med = float(np.median(master_dark))
+            bias_med = float(np.median(master_bias))
+            if abs(dark_med) < 0.25 * max(1e-4, abs(bias_med)):
+                np.subtract(light_img, master_bias, out=light_img)
     elif master_bias is not None:
         np.subtract(light_img, master_bias, out=light_img)
 
@@ -1305,7 +1311,7 @@ def align_single_light_task(args: tuple) -> dict:
         # Carga instantánea por mapeo de memoria sin ocupar memoria en heap
         raw_shape = get_raw_cfa_dimensions(path) if _is_raw_file(path) else None
         master_dark = _load_memmap_master(p_md, h, w, raw_shape)
-        master_bias = _load_memmap_master(p_mb, h, w, raw_shape) if (p_mb and os.path.exists(p_mb) and master_dark is None) else None
+        master_bias = _load_memmap_master(p_mb, h, w, raw_shape) if (p_mb and os.path.exists(p_mb)) else None
         master_flat = _load_memmap_master(p_mf, h, w, raw_shape)
         sky_mask = np.memmap(p_mask, dtype=np.float32, mode='r', shape=(h, w)) if (p_mask and os.path.exists(p_mask)) else None
         ref_gray = np.asarray(np.memmap(p_ref_gray, dtype=np.uint8, mode='r', shape=(h, w))) if (p_ref_gray and os.path.exists(p_ref_gray)) else None
@@ -1328,7 +1334,7 @@ def align_single_light_task(args: tuple) -> dict:
 
         bf = cv2.BFMatcher(norm_type, crossCheck=False)
         matches = bf.knnMatch(ref_desc, curr_desc, k=2)
-        good = [m for m, n in matches if len((m, n)) == 2 and m.distance < 0.78 * n.distance]
+        good = [pair[0] for pair in matches if len(pair) == 2 and pair[0].distance < 0.78 * pair[1].distance]
 
         if len(good) < 10:
             raise RuntimeError(f"Correspondencias insuficientes con la referencia ({len(good)} pares).")
@@ -1550,121 +1556,25 @@ def _process_single_chunk_cpu(args):
     for i, arr in enumerate(source_arrays):
         sub_stack[i] = arr[y_start:y_end]
 
-    chunk_result = np.empty((actual_rows, w, c), dtype=np.float32)
+    flat_data = np.ascontiguousarray(sub_stack.reshape(n_frames, -1), dtype=np.float32)
+    del sub_stack
 
     if lp_method == "min_rejection" and lp_strength > 1e-4:
         target_p = float(max(5.0, 50.0 - (lp_strength * 40.0)))
-        flat_data = np.ascontiguousarray(sub_stack.reshape(n_frames, -1), dtype=np.float32)
-        chunk_result = None
-        if HAS_RUST:
-            try:
-                chunk_result = astroloom_rs.percentile_kernel(flat_data, target_p).reshape((actual_rows, w, c))
-            except Exception:
-                chunk_result = None
-
-        if chunk_result is None:
-            chunk_result = np.empty((actual_rows, w, c), dtype=np.float32)
-            for ch in range(c):
-                channel_data = sub_stack[:, :, :, ch].reshape((n_frames, -1))
-                masked = np.where(channel_data > -0.5, channel_data, np.nan)
-                res = np.nanpercentile(masked, target_p, axis=0)
-                res = np.nan_to_num(res, nan=0.0)
-                chunk_result[:, :, ch] = res.reshape((actual_rows, w))
-        del sub_stack
+        chunk_result = astroloom_rs.percentile_kernel(flat_data, target_p).reshape((actual_rows, w, c))
         return y_start, y_end, chunk_result
 
     if stack_method == "median":
-        flat_data = np.ascontiguousarray(sub_stack.reshape(n_frames, -1), dtype=np.float32)
-        chunk_result = None
-        if HAS_RUST:
-            try:
-                chunk_result = astroloom_rs.median_kernel(flat_data).reshape((actual_rows, w, c))
-            except Exception:
-                chunk_result = None
-
-        if chunk_result is None:
-            chunk_result = np.empty((actual_rows, w, c), dtype=np.float32)
-            for ch in range(c):
-                channel_data = sub_stack[:, :, :, ch].reshape((n_frames, -1))
-                valid_mask = channel_data > -0.5
-                ch_masked = np.where(valid_mask, channel_data, np.nan)
-                chunk_result[:, :, ch] = np.nan_to_num(np.nanmedian(ch_masked, axis=0), nan=0.0).reshape((actual_rows, w))
-        del sub_stack
+        chunk_result = astroloom_rs.median_kernel(flat_data).reshape((actual_rows, w, c))
         return y_start, y_end, chunk_result
 
     if stack_method in ["min", "min_stack", "anti_traffic"]:
-        target_p = 10.0
-        flat_data = np.ascontiguousarray(sub_stack.reshape(n_frames, -1), dtype=np.float32)
-        chunk_result = None
-        if HAS_RUST:
-            try:
-                chunk_result = astroloom_rs.percentile_kernel(flat_data, target_p).reshape((actual_rows, w, c))
-            except Exception:
-                chunk_result = None
-
-        if chunk_result is None:
-            chunk_result = np.empty((actual_rows, w, c), dtype=np.float32)
-            for ch in range(c):
-                channel_data = sub_stack[:, :, :, ch].reshape((n_frames, -1))
-                valid_mask = channel_data > -0.5
-                ch_masked = np.where(valid_mask, channel_data, np.nan)
-                chunk_result[:, :, ch] = np.nan_to_num(np.nanpercentile(ch_masked, target_p, axis=0), nan=0.0).reshape((actual_rows, w))
-        del sub_stack
+        chunk_result = astroloom_rs.percentile_kernel(flat_data, 10.0).reshape((actual_rows, w, c))
         return y_start, y_end, chunk_result
 
-    # Rechazo estricto en CPU (Kappa-Sigma Ponderado)
-    flat_data = np.ascontiguousarray(sub_stack.reshape(n_frames, -1), dtype=np.float32)
+    # Rechazo estricto en CPU (Kappa-Sigma Ponderado en Rust Rayon)
     weights_arr = np.ascontiguousarray(weights, dtype=np.float32)
-    chunk_result = None
-    if HAS_RUST:
-        try:
-            chunk_result = astroloom_rs.kappa_sigma_kernel(flat_data, float(kappa), weights_arr).reshape((actual_rows, w, c))
-        except Exception:
-            chunk_result = None
-
-    if chunk_result is None:
-        chunk_result = np.empty((actual_rows, w, c), dtype=np.float32)
-        for ch in range(c):
-            channel_data = sub_stack[:, :, :, ch].reshape((n_frames, -1))
-            valid_mask = channel_data > -0.5
-            cur_mask = valid_mask.copy()
-
-            for _it in range(3):
-                ch_masked = np.where(cur_mask, channel_data, np.nan)
-                med = np.nanmedian(ch_masked, axis=0)
-                abs_diff = np.abs(ch_masked - med)
-                mad = np.nanmedian(abs_diff, axis=0)
-                sigma = 1.4826 * mad + 1e-6
-
-                low = med - kappa * sigma
-                high = med + kappa * sigma
-
-                in_range = valid_mask & (channel_data >= low) & (channel_data <= high)
-                if _it < 2 and n_frames >= 5:
-                    cnt_cur = np.sum(cur_mask, axis=0)
-                    cnt_next = np.sum(in_range, axis=0)
-                    can_refine = (cnt_cur >= 5) & (cnt_next >= 3) & (cnt_next < cnt_cur)
-                    if not np.any(can_refine):
-                        break
-                    cur_mask = np.where(can_refine[np.newaxis, :], in_range, cur_mask)
-                else:
-                    break
-
-            w_mat = weights.reshape((n_frames, 1))
-            weighted_vals = np.where(in_range, channel_data * w_mat, 0.0)
-            sums = np.sum(weighted_vals, axis=0)
-            w_sums = np.sum(np.where(in_range, w_mat, 0.0), axis=0)
-
-            fallback = w_sums == 0
-            w_sums[fallback] = 1.0
-            res = sums / w_sums
-
-            med_fallback = np.nan_to_num(med, nan=0.0)
-            res[fallback] = med_fallback[fallback]
-
-            chunk_result[:, :, ch] = res.reshape((actual_rows, w))
-
-    del sub_stack
+    chunk_result = astroloom_rs.kappa_sigma_kernel(flat_data, float(kappa), weights_arr).reshape((actual_rows, w, c))
     return y_start, y_end, chunk_result
 
 
@@ -1771,82 +1681,25 @@ def compose_sky_ground_with_anti_ghosting(
     del dist_to_sky
     sdf = dist_to_gnd
 
-    if HAS_RUST:
-        if in_place and hasattr(astroloom_rs, "compose_sky_ground_sdf_inplace_rs"):
-            sky_c = np.ascontiguousarray(sky_stacked, dtype=np.float32)
-            astroloom_rs.compose_sky_ground_sdf_inplace_rs(
-                sky_c,
-                np.ascontiguousarray(ground_layer, dtype=np.float32),
-                np.ascontiguousarray(sdf, dtype=np.float32),
-                np.ascontiguousarray(raw_mask, dtype=np.float32),
-                float(boundary_radius),
-                float(tree_sensitivity)
-            )
-            return sky_c
-        return astroloom_rs.compose_sky_ground_sdf_rs(
-            np.ascontiguousarray(sky_stacked, dtype=np.float32),
+    if in_place and hasattr(astroloom_rs, "compose_sky_ground_sdf_inplace_rs"):
+        sky_c = np.ascontiguousarray(sky_stacked, dtype=np.float32)
+        astroloom_rs.compose_sky_ground_sdf_inplace_rs(
+            sky_c,
             np.ascontiguousarray(ground_layer, dtype=np.float32),
             np.ascontiguousarray(sdf, dtype=np.float32),
             np.ascontiguousarray(raw_mask, dtype=np.float32),
             float(boundary_radius),
             float(tree_sensitivity)
         )
-
-    # 1. Transición óptica guiada por luminancia (sin halos claros en hojas ni ramas lavadas)
-    optical_feather = 2.5
-    w_linear = np.clip((sdf / (2.0 * optical_feather)) + 0.5, 0.0, 1.0)
-    w_smooth = 0.5 - 0.5 * np.cos(np.pi * w_linear)
-
-    lum_gnd = cv2.cvtColor(ground_layer, cv2.COLOR_RGB2GRAY) if ground_layer.ndim == 3 else ground_layer
-    gnd_sky_global = float(np.median(lum_gnd[raw_mask > 0.6])) if np.any(raw_mask > 0.6) else 0.15
-    gnd_ref_val = float(np.median(lum_gnd[raw_mask < 0.4])) if np.any(raw_mask < 0.4) else 0.02
-
-    n_bins = 16
-    bin_w = max(1, (w + n_bins - 1) // n_bins)
-    gnd_sky_map = np.empty(w, dtype=np.float32)
-    for b in range(n_bins):
-        x0, x1 = b * bin_w, min(w, (b + 1) * bin_w)
-        if x0 >= x1:
-            continue
-        col_gnd_sky = lum_gnd[:, x0:x1][raw_mask[:, x0:x1] > 0.6]
-        gnd_sky_map[x0:x1] = float(np.median(col_gnd_sky)) if len(col_gnd_sky) > 0 else gnd_sky_global
-
-    contrast_map = gnd_sky_map[np.newaxis, :] - gnd_ref_val
-    edge_band = (sdf > -2.5) & (sdf < 2.5) & (contrast_map > 0.015)
-    if np.any(edge_band):
-        alpha_phys = np.clip((lum_gnd - gnd_ref_val) / np.maximum(contrast_map, 0.015), 0.0, 1.0)
-        w_smooth = np.where(
-            edge_band,
-            np.where(sdf < 0.0, np.minimum(w_smooth, alpha_phys), np.maximum(w_smooth, alpha_phys)),
-            w_smooth,
-        )
-
-    # 2. Protección de follaje fino en la franja de seguridad del cielo
-    rad = max(4, int(boundary_radius))
-    in_safety_band = (sdf > 0) & (sdf <= rad)
-
-    if np.any(in_safety_band) and tree_sensitivity > 0.05:
-        lum_sky = cv2.cvtColor(sky_stacked, cv2.COLOR_RGB2GRAY) if sky_stacked.ndim == 3 else sky_stacked
-
-        # Una rama fina en ground_layer es fotométricamente similar al suelo y mucho más oscura que el cielo local
-        sens = float(np.clip(tree_sensitivity, 0.1, 1.0))
-        thresh = gnd_ref_val + np.maximum(contrast_map, 0.0) * (0.20 + 0.30 * sens)
-        dark_branch_mask = in_safety_band & (lum_gnd < thresh) & (lum_gnd < (lum_sky - 0.005))
-
-        if np.any(dark_branch_mask):
-            # Suprimir píxeles de ruido aislados de 1 px que no tocan el horizonte ni otro píxel de rama
-            db_u8 = dark_branch_mask.astype(np.uint8)
-            nbr_sum = cv2.boxFilter(db_u8, ddepth=cv2.CV_16U, ksize=(3, 3), normalize=False)
-            dark_branch_clean = dark_branch_mask & ((nbr_sum >= 2) | (sdf <= 1.5))
-            if np.any(dark_branch_clean):
-                branch_f32 = dark_branch_clean.astype(np.float32)
-                branch_smooth = cv2.GaussianBlur(branch_f32, (3, 3), sigmaX=0.8)
-                branch_cover = np.maximum(branch_f32, branch_smooth)
-                w_smooth = np.minimum(w_smooth, 1.0 - branch_cover)
-
-    mask_3d = np.clip(w_smooth, 0.0, 1.0)[..., np.newaxis]
-    composite = (sky_stacked * mask_3d) + (ground_layer * (1.0 - mask_3d))
-    return composite
+        return sky_c
+    return astroloom_rs.compose_sky_ground_sdf_rs(
+        np.ascontiguousarray(sky_stacked, dtype=np.float32),
+        np.ascontiguousarray(ground_layer, dtype=np.float32),
+        np.ascontiguousarray(sdf, dtype=np.float32),
+        np.ascontiguousarray(raw_mask, dtype=np.float32),
+        float(boundary_radius),
+        float(tree_sensitivity)
+    )
 
 
 def compose_three_region_with_anti_ghosting(

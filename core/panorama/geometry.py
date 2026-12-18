@@ -15,20 +15,11 @@ Diseñado específicamente para fotografía de paisaje nocturno y astrofotograf�
 9. Mantenimiento del flujo de trabajo de 16/32-bit float para exportación directa al Revelador.
 """
 
-import os
-import gc
-import json
-import time
 import logging
-import tempfile
-import shutil
 from typing import Optional, List, Tuple, Dict, Any, Callable
-from dataclasses import dataclass, field
 
 import cv2
 import numpy as np
-import tifffile
-from PIL import Image, ExifTags
 
 logger = logging.getLogger("AstroLoom.Panorámicas")
 
@@ -36,10 +27,8 @@ import astroloom_rs
 
 HAS_RUST = True
 
-from core.stacking import load_image_as_float32, get_image_dimensions
 
 
-from core.panorama.models import PanoramaPanelMetadata
 
 def extract_bright_stars(
     image: np.ndarray,

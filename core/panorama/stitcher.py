@@ -17,18 +17,15 @@ Diseñado específicamente para fotografía de paisaje nocturno y astrofotograf�
 
 import os
 import gc
-import json
 import time
 import logging
 import tempfile
 import shutil
 from typing import Optional, List, Tuple, Dict, Any, Callable
-from dataclasses import dataclass, field
 
 import cv2
 import numpy as np
 import tifffile
-from PIL import Image, ExifTags
 
 logger = logging.getLogger("AstroLoom.Panorámicas")
 
@@ -36,22 +33,32 @@ import astroloom_rs
 
 HAS_RUST = True
 
-from core.stacking import load_image_as_float32, get_image_dimensions
+from core.stacking import load_image_as_float32
 
 
 from core.panorama.models import (
-    PanoramaPanelMetadata, PanoramaSettings, PanoramaResult,
-    _get_system_ram_gb, resolve_max_canvas_limits, extract_panel_metadata,
+    PanoramaPanelMetadata,
+    PanoramaSettings,
+    PanoramaResult,
+    resolve_max_canvas_limits,
+    extract_panel_metadata,
     find_maximum_inscribed_rectangle,
 )
 from core.panorama.geometry import (
-    extract_bright_stars, build_star_asterisms, match_star_asterisms,
-    estimate_camera_rotation_from_stars, _find_reachable_nodes,
-    _level_and_center_rotations, _unproject_radtan_rays, _refine_astro_camera_rig,
-    _warp_panel_with_distortion, _apply_view_orientation,
-    apply_arch_curvature_deformation, _build_overlap_graph, _compute_global_homographies,
+    extract_bright_stars,
+    build_star_asterisms,
+    match_star_asterisms,
+    estimate_camera_rotation_from_stars,
+    _find_reachable_nodes,
+    _level_and_center_rotations,
+    _refine_astro_camera_rig,
+    _warp_panel_with_distortion,
+    _apply_view_orientation,
+    apply_arch_curvature_deformation,
+    _build_overlap_graph,
+    _compute_global_homographies,
 )
-from core.panorama.session import group_panel_paths, stack_panel_group
+from core.panorama.session import stack_panel_group
 
 def stitch_nightscape_panorama(
     panels_paths: List[str],
@@ -769,28 +776,12 @@ def stitch_nightscape_panorama(
             del c_m, w_mask, dist
 
         del best_dist_sm, panel_mask_sm
-        use_rust_scatter = HAS_RUST and hasattr(astroloom_rs, "scatter_voronoi_panel_rs")
-        if use_rust_scatter:
-            best_idx_sm = np.ascontiguousarray(best_idx_sm, dtype=np.int16)
-            best_idx_full = None
-        else:
-            best_idx_full = (
-                cv2.resize(best_idx_sm, (canvas_w, canvas_h), interpolation=cv2.INTER_NEAREST)
-                if v_scale < 1.0 else best_idx_sm
-            )
+        best_idx_sm = np.ascontiguousarray(best_idx_sm, dtype=np.int16)
 
         # Fusión Multibanda con Desacoplamiento Cielo / Suelo (Anti-Ghosting de horizonte)
         num_bands = max(1, min(6, settings.blend_bands if settings.blend_bands > 0 else 5))
-        use_rust_blender = HAS_RUST and hasattr(astroloom_rs, "MultiBandBlenderRs")
-        if use_rust_blender:
-            blender_sky = astroloom_rs.MultiBandBlenderRs(num_bands)
-            blender_sky.prepare(int(canvas_w), int(canvas_h))
-        else:
-            blender_sky = cv2.detail_MultiBandBlender(0, num_bands)
-            blender_sky.prepare((0, 0, canvas_w, canvas_h))
-            # Escala segura int16 (CV_16S) con margen de seguridad (headroom) para evitar overflow
-            # en la reconstrucción y suma de octavas de la pirámide laplaciana de OpenCV
-            BLENDER_SCALE = 8192.0
+        blender_sky = astroloom_rs.MultiBandBlenderRs(num_bands)
+        blender_sky.prepare(int(canvas_w), int(canvas_h))
 
         has_ground = (sky_masks_sm is not None)
         if has_ground:
@@ -828,23 +819,8 @@ def stitch_nightscape_panorama(
             )
             p_gain = float(panel_gains[i]) if i < len(panel_gains) else 1.0
 
-            applied_in_rust = False
-            if HAS_RUST and hasattr(astroloom_rs, "apply_vignette_and_gain_rs"):
-                try:
-                    img_f = np.ascontiguousarray(img_f, dtype=np.float32)
-                    astroloom_rs.apply_vignette_and_gain_rs(img_f, float(v_amt), p_gain)
-                    applied_in_rust = True
-                except Exception:
-                    applied_in_rust = False
-
-            if not applied_in_rust:
-                if v_amt > 0.01:
-                    vig_factor = float(v_amt) * 1.0
-                    Y_g, X_g = np.ogrid[:ih, :iw]
-                    cx_img, cy_img = iw / 2.0, ih / 2.0
-                    r_sq = ((X_g - cx_img)**2 + (Y_g - cy_img)**2) / float(cx_img**2 + cy_img**2)
-                    vignette_corr = (1.0 + vig_factor * r_sq + 0.05 * (r_sq**2)).astype(np.float32)[..., np.newaxis]
-                    img_f = np.clip(img_f * vignette_corr, 0.0, 1.0)
+            img_f = np.ascontiguousarray(img_f, dtype=np.float32)
+            astroloom_rs.apply_vignette_and_gain_rs(img_f, float(v_amt), p_gain)
 
             corner, w_img = _warp_panel_with_distortion(
                 warper, img_f, K, rmats_corr[i].astype(np.float32),
@@ -857,8 +833,6 @@ def stitch_nightscape_panorama(
                 g_smooth = cv2.resize(panel_gain_maps[i], (w_gm, h_gm), interpolation=cv2.INTER_CUBIC)
                 g_smooth = np.clip(g_smooth, 0.65, 1.55)
                 w_img = np.clip(w_img * g_smooth[..., np.newaxis], 0.0, 1.0)
-            elif not applied_in_rust and abs(panel_gains[i] - 1.0) > 1e-4:
-                w_img = np.clip(w_img * panel_gains[i], 0.0, 1.0)
 
             gx = corner[0] - min_x
             gy = corner[1] - min_y
@@ -873,68 +847,36 @@ def stitch_nightscape_panorama(
                 )
                 del m_sky_full
 
-            if use_rust_scatter:
-                w_img_c = np.ascontiguousarray(w_img, dtype=np.float32)
-                w_mask_c = np.ascontiguousarray(w_mask_sky, dtype=np.float32) if w_mask_sky is not None else None
-                seam_dilated = astroloom_rs.scatter_voronoi_panel_rs(
-                    best_idx_sm,
-                    w_img_c,
-                    int(i),
-                    int(gx),
-                    int(gy),
-                    int(canvas_w),
-                    int(canvas_h),
-                    w_mask_c,
-                    ground_canvas if has_ground else None,
-                    sky_mask_canvas if has_ground else None,
-                )
-                if not use_rust_blender:
-                    del w_img_c
-                del w_mask_c
-            else:
-                x1, x2 = max(0, gx), min(canvas_w, gx + w_w)
-                y1, y2 = max(0, gy), min(canvas_h, gy + h_w)
-                ix1, ix2 = x1 - gx, x2 - gx
-                iy1, iy2 = y1 - gy, y2 - gy
+            w_img_c = np.ascontiguousarray(w_img, dtype=np.float32)
+            w_mask_c = np.ascontiguousarray(w_mask_sky, dtype=np.float32) if w_mask_sky is not None else None
+            seam_dilated = astroloom_rs.scatter_voronoi_panel_rs(
+                best_idx_sm,
+                w_img_c,
+                int(i),
+                int(gx),
+                int(gy),
+                int(canvas_w),
+                int(canvas_h),
+                w_mask_c,
+                ground_canvas if has_ground else None,
+                sky_mask_canvas if has_ground else None,
+            )
+            del w_mask_c
 
-                local_seam = np.zeros((h_w, w_w), dtype=np.uint8)
-                if x2 > x1 and y2 > y1:
-                    local_part = (best_idx_full[y1:y2, x1:x2] == i)
-                    local_seam[iy1:iy2, ix1:ix2] = np.where(local_part, 255, 0).astype(np.uint8)
-                    if has_ground:
-                        ground_canvas[y1:y2, x1:x2][local_part] = w_img[iy1:iy2, ix1:ix2][local_part]
-                        sky_mask_canvas[y1:y2, x1:x2][local_part] = w_mask_sky[iy1:iy2, ix1:ix2][local_part]
-                seam_dilated = cv2.dilate(local_seam, None)
-                del local_seam
-
-            if use_rust_blender:
-                w_img_feed = w_img_c if use_rust_scatter else np.ascontiguousarray(w_img, dtype=np.float32)
-                seam_feed = np.ascontiguousarray(seam_dilated, dtype=np.uint8)
-                blender_sky.feed(w_img_feed, seam_feed, int(gx), int(gy))
-                del w_img_feed, seam_feed
-                if use_rust_scatter:
-                    del w_img_c
-            else:
-                w_img_16s = (np.clip(w_img, 0.0, 1.0) * BLENDER_SCALE).astype(np.int16)
-                blender_sky.feed(w_img_16s, seam_dilated, (gx, gy))
-                del w_img_16s
-            del seam_dilated, w_mask_sky, w_img
+            seam_feed = np.ascontiguousarray(seam_dilated, dtype=np.uint8)
+            blender_sky.feed(w_img_c, seam_feed, int(gx), int(gy))
+            del w_img_c, seam_feed, seam_dilated, w_mask_sky, w_img
             gc.collect()
 
-        if use_rust_blender:
-            stitched_sky = blender_sky.blend()
-            del blender_sky
-        else:
-            dst_sky, _ = blender_sky.blend(None, None)
-            stitched_sky = np.clip(dst_sky.astype(np.float32) / BLENDER_SCALE, 0.0, 1.0)
-            del blender_sky, dst_sky
+        stitched_sky = blender_sky.blend()
+        del blender_sky
 
         total_mask_sm = (best_idx_sm >= 0).astype(np.uint8) * 255
         total_mask = (
             cv2.resize(total_mask_sm, (canvas_w, canvas_h), interpolation=cv2.INTER_NEAREST)
             if v_scale < 1.0 else total_mask_sm
         )
-        del best_idx_sm, best_idx_full, total_mask_sm
+        del best_idx_sm, total_mask_sm
 
         sky_mask_final_pano: Optional[np.ndarray] = None
         if has_ground and np.mean(sky_mask_canvas) <= 0.98:

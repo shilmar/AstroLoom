@@ -239,14 +239,14 @@ fn extract_u8_plane(view: &ArrayView3<u8>, ch_idx: usize, total: usize, depth: u
 }
 
 fn parse_blend_mode(mode: &str) -> [u8; 4] {
-    match mode.to_lowercase().as_str() {
+    match mode.trim().to_lowercase().as_str() {
         "scrn" | "screen" => *b"scrn",
         "lite" | "lighten" => *b"lite",
-        "mul " | "multiply" => *b"mul ",
+        "mul" | "multiply" => *b"mul ",
         "over" | "overlay" => *b"over",
-        "add " | "linear_dodge" => *b"lddg",
-        "lum " | "luminosity" => *b"lum ",
-        "sftl" | "soft_light" | "softlight" => *b"sftL",
+        "add" | "linear_dodge" | "lddg" => *b"lddg",
+        "lum" | "luminosity" => *b"lum ",
+        "slit" | "sftl" | "soft_light" | "softlight" => *b"sLit",
         _ => *b"norm",
     }
 }

@@ -213,7 +213,7 @@ def compute_tile_pad_margin(
     margin = 0
     # Wide multi-scale / morphological filters need up to 96 px context when scaled vs Fit
     if (
-        abs(float(sp.get("multiescala_estructura", getattr(state, "ond_struct_val", 0) / 100.0))) > 1e-4
+        abs(float(sp.get("multiescala_estructura", 0.0))) > 1e-4
         or float(sp.get("multiescala_fondo", getattr(state, "ond_bg_val", 0) / 100.0)) > 1e-4
         or abs(float(getattr(state, "ond_est_val", 0)) / 100.0) > 1e-4
     ):
@@ -239,7 +239,6 @@ def compute_tile_pad_margin(
             or abs(float(getattr(state, "texture_clarity_val", 0))) > 1e-2
             or abs(float(getattr(state, "sharp_amount", 0))) > 1e-2
             or has_log_ct
-            or float(getattr(state, "usm_amount", 0)) > 1e-2
             or float(getattr(state, "denoise_val", 0)) > 1e-2
             or float(getattr(state, "gnd_dn_val", 0)) > 1e-2
             or float(getattr(state, "banding_val", 0)) > 1e-2
@@ -665,7 +664,7 @@ def _try_render_tile_wgpu(
         step_scale = max(1, min(3, int(round(fit_scale))))
         scope_idx = int(getattr(st, "sharp_scope_idx", 0))
         gs = ctx.global_stats or {}
-        m2 = np.ascontiguousarray(mask_3d[..., 0], dtype=np.float32) if mask_3d is not None else None
+        m2 = np.ascontiguousarray(mask_3d[..., 0] if mask_3d.ndim == 3 else mask_3d, dtype=np.float32) if mask_3d is not None else None
         edge_shift = int(getattr(st, "gnd_edge_shift_val", 0))
         feather_px = int(getattr(st, "gnd_feather_val", 0))
         if (edge_shift != 0 or feather_px > 0) and m2 is not None:
