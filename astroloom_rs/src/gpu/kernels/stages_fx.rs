@@ -79,7 +79,7 @@ impl ComputeEngine {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn dispatch_fx(
+    fn dispatch_fx_wg(
         &self,
         encoder: &mut CommandEncoder,
         pipe: &ComputePipeline,
@@ -91,8 +91,8 @@ impl ComputeEngine {
         dst_a: &Buffer,
         dst_b: &Buffer,
         dst_c: &Buffer,
-        w: usize,
-        h: usize,
+        wg_x: u32,
+        wg_y: u32,
         label: &str,
         keep_alive: &mut Vec<PooledBuffer>,
     ) {
@@ -118,9 +118,45 @@ impl ComputeEngine {
             });
             pass.set_pipeline(pipe);
             pass.set_bind_group(0, &bg, &[]);
-            pass.dispatch_workgroups(Self::wg_dim(w), Self::wg_dim(h), 1);
+            pass.dispatch_workgroups(wg_x, wg_y, 1);
         }
         keep_alive.push(u);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn dispatch_fx(
+        &self,
+        encoder: &mut CommandEncoder,
+        pipe: &ComputePipeline,
+        params: &FxParams,
+        buf_a: &Buffer,
+        buf_b: &Buffer,
+        buf_c: &Buffer,
+        q_u32: &Buffer,
+        dst_a: &Buffer,
+        dst_b: &Buffer,
+        dst_c: &Buffer,
+        w: usize,
+        h: usize,
+        label: &str,
+        keep_alive: &mut Vec<PooledBuffer>,
+    ) {
+        self.dispatch_fx_wg(
+            encoder,
+            pipe,
+            params,
+            buf_a,
+            buf_b,
+            buf_c,
+            q_u32,
+            dst_a,
+            dst_b,
+            dst_c,
+            Self::wg_dim(w),
+            Self::wg_dim(h),
+            label,
+            keep_alive,
+        );
     }
 
     pub(super) fn fx_params_base(w: usize, h: usize) -> FxParams {
@@ -154,17 +190,23 @@ impl ComputeEngine {
         w: usize,
         radius: i32,
         square_input: bool,
+        scratch_tmp: Option<&Buffer>,
         keep_alive: &mut Vec<PooledBuffer>,
     ) {
-        let tmp = self.alloc_storage(
-            (h * w * std::mem::size_of::<f32>()) as u64,
-            BufferUsages::STORAGE | BufferUsages::COPY_SRC,
-            "box1_tmp",
-        );
+        let owned_tmp = if scratch_tmp.is_none() {
+            Some(self.alloc_storage(
+                (h * w * std::mem::size_of::<f32>()) as u64,
+                BufferUsages::STORAGE | BufferUsages::COPY_SRC,
+                "box1_tmp",
+            ))
+        } else {
+            None
+        };
+        let tmp_ref = scratch_tmp.unwrap_or_else(|| owned_tmp.as_ref().unwrap().buffer());
         let mut ph = Self::fx_params_base(w, h);
         ph.radius = radius.max(0);
         ph.flags = if square_input { 1 } else { 0 };
-        self.dispatch_fx(
+        self.dispatch_fx_wg(
             encoder,
             &self.fx_box1_h_pipe,
             &ph,
@@ -172,11 +214,11 @@ impl ComputeEngine {
             &self.dummy_ro_a,
             &self.dummy_ro_b,
             &self.dummy_ro_a,
-            tmp.buffer(),
+            tmp_ref,
             &self.dummy_rw,
             &self.dummy_rw,
-            w,
-            h,
+            w.div_ceil(256).max(1) as u32,
+            h.max(1) as u32,
             "box1_h",
             keep_alive,
         );
@@ -186,7 +228,7 @@ impl ComputeEngine {
             encoder,
             &self.fx_box1_v_pipe,
             &pv,
-            tmp.buffer(),
+            tmp_ref,
             &self.dummy_ro_a,
             &self.dummy_ro_b,
             &self.dummy_ro_a,
@@ -198,7 +240,9 @@ impl ComputeEngine {
             "box1_v",
             keep_alive,
         );
-        keep_alive.push(tmp);
+        if let Some(t) = owned_tmp {
+            keep_alive.push(t);
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -270,6 +314,13 @@ impl ComputeEngine {
 
         let has_clar = clarity.abs() >= 1e-4;
         let has_tex = texture.abs() >= 1e-4;
+        // Único buffer temporal reutilizado en las 16 pasadas box1 + 6 gauss1 secuenciales
+        let blur_tmp = if has_clar || has_tex {
+            Some(self.alloc_storage(work_1ch_bytes, rw_usage, "glc_blur_tmp"))
+        } else {
+            None
+        };
+        let blur_tmp_ref = blur_tmp.as_ref().map(|b| b.buffer());
 
         let (a_up_buf, b_up_buf) = if has_clar {
             const CLARITY_RADII: [f32; 4] = [2.0, 8.0, 32.0, 128.0];
@@ -280,16 +331,14 @@ impl ComputeEngine {
             let mean_ii = self.alloc_storage(work_1ch_bytes, rw_usage, "glc_mii");
             let a_cur = self.alloc_storage(work_1ch_bytes, rw_usage, "glc_a");
             let b_cur = self.alloc_storage(work_1ch_bytes, rw_usage, "glc_b");
-            let ma = self.alloc_storage(work_1ch_bytes, rw_usage, "glc_ma");
-            let mb = self.alloc_storage(work_1ch_bytes, rw_usage, "glc_mb");
             let a_sum = self.alloc_storage(work_1ch_bytes, rw_usage, "glc_asum");
             let b_sum = self.alloc_storage(work_1ch_bytes, rw_usage, "glc_bsum");
 
             for idx in 0..4usize {
                 let r = ((CLARITY_RADII[idx] * rad_scale).round() as i32).clamp(1, r_cap);
                 let wt = CLARITY_WEIGHTS[idx];
-                self.encode_box_blur_1ch(batch.encoder_mut(), l_work_ref, mean_i.buffer(), wh, ww, r, false, keep_alive);
-                self.encode_box_blur_1ch(batch.encoder_mut(), l_work_ref, mean_ii.buffer(), wh, ww, r, true, keep_alive);
+                self.encode_box_blur_1ch(batch.encoder_mut(), l_work_ref, mean_i.buffer(), wh, ww, r, false, blur_tmp_ref, keep_alive);
+                self.encode_box_blur_1ch(batch.encoder_mut(), l_work_ref, mean_ii.buffer(), wh, ww, r, true, blur_tmp_ref, keep_alive);
 
                 let mut pab = Self::fx_params_base(ww, wh);
                 pab.param0 = 1.0; // eps = 1.0 stop^2
@@ -309,8 +358,9 @@ impl ComputeEngine {
                     "glc_ab",
                     keep_alive,
                 );
-                self.encode_box_blur_1ch(batch.encoder_mut(), a_cur.buffer(), ma.buffer(), wh, ww, r, false, keep_alive);
-                self.encode_box_blur_1ch(batch.encoder_mut(), b_cur.buffer(), mb.buffer(), wh, ww, r, false, keep_alive);
+                // Reutilizar mean_i/mean_ii como salida de ma/mb (ya consumidos en glc_ab)
+                self.encode_box_blur_1ch(batch.encoder_mut(), a_cur.buffer(), mean_i.buffer(), wh, ww, r, false, blur_tmp_ref, keep_alive);
+                self.encode_box_blur_1ch(batch.encoder_mut(), b_cur.buffer(), mean_ii.buffer(), wh, ww, r, false, blur_tmp_ref, keep_alive);
 
                 let mut pacc = Self::fx_params_base(ww, wh);
                 pacc.strength = wt;
@@ -319,8 +369,8 @@ impl ComputeEngine {
                     batch.encoder_mut(),
                     &self.fx_accum2_pipe,
                     &pacc,
-                    ma.buffer(),
-                    mb.buffer(),
+                    mean_i.buffer(),
+                    mean_ii.buffer(),
                     &self.dummy_ro_b,
                     &self.dummy_ro_a,
                     a_sum.buffer(),
@@ -375,8 +425,6 @@ impl ComputeEngine {
             keep_alive.push(mean_ii);
             keep_alive.push(a_cur);
             keep_alive.push(b_cur);
-            keep_alive.push(ma);
-            keep_alive.push(mb);
             keep_alive.push(a_sum);
             keep_alive.push(b_sum);
             (Some(a_up), Some(b_up))
@@ -394,7 +442,17 @@ impl ComputeEngine {
             for idx in 0..6usize {
                 let sig = (TEX_SIGMAS[idx] * rad_scale).clamp(0.35, sig_cap);
                 let wt = TEX_WEIGHTS[idx];
-                self.encode_gauss_1ch(batch.encoder_mut(), l_work_ref, tex_cur.buffer(), wh, ww, sig, None, keep_alive);
+                self.encode_gauss_1ch_with_tmp(
+                    batch.encoder_mut(),
+                    l_work_ref,
+                    tex_cur.buffer(),
+                    wh,
+                    ww,
+                    sig,
+                    None,
+                    blur_tmp_ref,
+                    keep_alive,
+                );
                 let mut pacc = Self::fx_params_base(ww, wh);
                 pacc.strength = wt;
                 pacc.flags = if idx > 0 { 1 } else { 0 };
@@ -467,6 +525,9 @@ impl ComputeEngine {
         );
 
         keep_alive.push(l_full);
+        if let Some(bt) = blur_tmp {
+            keep_alive.push(bt);
+        }
         if let Some(lw) = l_work {
             keep_alive.push(lw);
         }
@@ -482,7 +543,7 @@ impl ComputeEngine {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn encode_gauss_1ch(
+    pub(super) fn encode_gauss_1ch_with_tmp(
         &self,
         encoder: &mut CommandEncoder,
         src: &Buffer,
@@ -491,15 +552,21 @@ impl ComputeEngine {
         w: usize,
         sigma: f32,
         fixed_radius: Option<i32>,
+        scratch_tmp: Option<&Buffer>,
         keep_alive: &mut Vec<PooledBuffer>,
     ) {
         let sig = sigma.max(0.05);
         let r = fixed_radius.unwrap_or_else(|| ((sig * 2.8).ceil() as i32).clamp(1, 48));
-        let tmp = self.alloc_storage(
-            (h * w * std::mem::size_of::<f32>()) as u64,
-            BufferUsages::STORAGE | BufferUsages::COPY_SRC,
-            "gauss1_tmp",
-        );
+        let owned_tmp = if scratch_tmp.is_none() {
+            Some(self.alloc_storage(
+                (h * w * std::mem::size_of::<f32>()) as u64,
+                BufferUsages::STORAGE | BufferUsages::COPY_SRC,
+                "gauss1_tmp",
+            ))
+        } else {
+            None
+        };
+        let tmp_ref = scratch_tmp.unwrap_or_else(|| owned_tmp.as_ref().unwrap().buffer());
         let mut p = Self::fx_params_base(w, h);
         p.radius = r;
         p.sigma = sig;
@@ -511,7 +578,7 @@ impl ComputeEngine {
             &self.dummy_ro_a,
             &self.dummy_ro_b,
             &self.dummy_ro_a,
-            tmp.buffer(),
+            tmp_ref,
             &self.dummy_rw,
             &self.dummy_rw,
             w,
@@ -523,7 +590,7 @@ impl ComputeEngine {
             encoder,
             &self.fx_gauss1_v_pipe,
             &p,
-            tmp.buffer(),
+            tmp_ref,
             &self.dummy_ro_a,
             &self.dummy_ro_b,
             &self.dummy_ro_a,
@@ -535,7 +602,24 @@ impl ComputeEngine {
             "gauss1_v",
             keep_alive,
         );
-        keep_alive.push(tmp);
+        if let Some(t) = owned_tmp {
+            keep_alive.push(t);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn encode_gauss_1ch(
+        &self,
+        encoder: &mut CommandEncoder,
+        src: &Buffer,
+        dst: &Buffer,
+        h: usize,
+        w: usize,
+        sigma: f32,
+        fixed_radius: Option<i32>,
+        keep_alive: &mut Vec<PooledBuffer>,
+    ) {
+        self.encode_gauss_1ch_with_tmp(encoder, src, dst, h, w, sigma, fixed_radius, None, keep_alive);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -827,9 +911,20 @@ impl ComputeEngine {
         );
 
         let s_fit = fit_scale.max(0.25);
+        let gauss_tmp = self.alloc_storage((h * w * 4) as u64, rw, "usm_gauss_tmp");
         let luma_grad = if s_fit > 1.05 {
             let lg = self.alloc_storage((h * w * 4) as u64, rw, "usm_luma_grad");
-            self.encode_gauss_1ch(encoder, luma.buffer(), lg.buffer(), h, w, 0.55 * s_fit, None, keep_alive);
+            self.encode_gauss_1ch_with_tmp(
+                encoder,
+                luma.buffer(),
+                lg.buffer(),
+                h,
+                w,
+                0.55 * s_fit,
+                None,
+                Some(gauss_tmp.buffer()),
+                keep_alive,
+            );
             Some(lg)
         } else {
             None
@@ -855,7 +950,17 @@ impl ComputeEngine {
         );
         let mag_smooth = self.alloc_storage((h * w * 4) as u64, rw, "usm_mag_smooth");
         let blur_sig = if s_fit > 1.05 { 0.8 * s_fit } else { 0.8 };
-        self.encode_gauss_1ch(encoder, mag_raw.buffer(), mag_smooth.buffer(), h, w, blur_sig, None, keep_alive);
+        self.encode_gauss_1ch_with_tmp(
+            encoder,
+            mag_raw.buffer(),
+            mag_smooth.buffer(),
+            h,
+            w,
+            blur_sig,
+            None,
+            Some(gauss_tmp.buffer()),
+            keep_alive,
+        );
 
         let p99_buf = if masking > 1e-4 && global_edge_q.is_none() {
             let stride = if h * w >= 16384 { 4 } else { 1 };
@@ -882,8 +987,19 @@ impl ComputeEngine {
         let luma_blur = self.alloc_storage((h * w * 4) as u64, rw, "usm_luma_blur");
         if !preview_mask {
             let sig_usm = (radius * s_fit).clamp(0.1, 12.0);
-            self.encode_gauss_1ch(encoder, luma.buffer(), luma_blur.buffer(), h, w, sig_usm, None, keep_alive);
+            self.encode_gauss_1ch_with_tmp(
+                encoder,
+                luma.buffer(),
+                luma_blur.buffer(),
+                h,
+                w,
+                sig_usm,
+                None,
+                Some(gauss_tmp.buffer()),
+                keep_alive,
+            );
         }
+        keep_alive.push(gauss_tmp);
 
         let mut p_usm = Self::fx_params_base(w, h);
         p_usm.has_mask = u32::from(mask_buf.is_some());

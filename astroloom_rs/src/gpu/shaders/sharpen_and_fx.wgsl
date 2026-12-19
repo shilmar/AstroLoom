@@ -537,35 +537,89 @@ fn bilinear_1ch(@builtin(global_invocation_id) gid: vec3<u32>) {
     dst_a[gid.y * fx.w + gid.x] = top + (bot - top) * wy;
 }
 
-@compute @workgroup_size(16, 16, 1)
-fn box_blur_1ch_h(@builtin(global_invocation_id) gid: vec3<u32>) {
-    if (gid.x >= fx.w || gid.y >= fx.h) {
+var<workgroup> fx_h_tile: array<f32, 512>;
+
+@compute @workgroup_size(256, 1, 1)
+fn box_blur_1ch_h(
+    @builtin(global_invocation_id) gid: vec3<u32>,
+    @builtin(local_invocation_id) lid: vec3<u32>,
+    @builtin(workgroup_id) wg: vec3<u32>,
+) {
+    if (fx.w == 0u || fx.h == 0u) {
         return;
     }
+    let y = min(wg.y, fx.h - 1u);
+    let row = y * fx.w;
     let r = fx.radius;
-    let row = gid.y * fx.w;
-    let xi = i32(gid.x);
     let sq = (fx.flags & 1u) != 0u;
-    var acc: f32 = 0.0;
-    for (var dx: i32 = -r; dx <= r; dx = dx + 1) {
-        let v = buf_a[row + reflect_idx(xi + dx, fx.w)];
-        acc = acc + select(v, v * v, sq);
+
+    if (r >= 0 && r <= 128) {
+        let tile_x0 = i32(wg.x) * 256;
+        let tile_len = u32(256 + 2 * r);
+        for (var idx: u32 = lid.x; idx < tile_len; idx = idx + 256u) {
+            let gx = reflect_idx(tile_x0 - r + i32(idx), fx.w);
+            let v = buf_a[row + gx];
+            fx_h_tile[idx] = select(v, v * v, sq);
+        }
+        workgroupBarrier();
+
+        if (gid.x < fx.w && wg.y < fx.h) {
+            let c = i32(lid.x) + r;
+            var acc: f32 = 0.0;
+            for (var dx: i32 = -r; dx <= r; dx = dx + 1) {
+                acc = acc + fx_h_tile[c + dx];
+            }
+            dst_a[row + gid.x] = acc / f32(2 * r + 1);
+        }
+    } else if (gid.x < fx.w && wg.y < fx.h) {
+        let xi = i32(gid.x);
+        var acc: f32 = 0.0;
+        for (var dx: i32 = -r; dx <= r; dx = dx + 1) {
+            let v = buf_a[row + reflect_idx(xi + dx, fx.w)];
+            acc = acc + select(v, v * v, sq);
+        }
+        dst_a[row + gid.x] = acc / f32(2 * r + 1);
     }
-    dst_a[row + gid.x] = acc / f32(2 * r + 1);
 }
 
+var<workgroup> fx_v_tile: array<f32, 2304>;
+
 @compute @workgroup_size(16, 16, 1)
-fn box_blur_1ch_v(@builtin(global_invocation_id) gid: vec3<u32>) {
-    if (gid.x >= fx.w || gid.y >= fx.h) {
+fn box_blur_1ch_v(
+    @builtin(global_invocation_id) gid: vec3<u32>,
+    @builtin(local_invocation_id) lid: vec3<u32>,
+    @builtin(workgroup_id) wg: vec3<u32>,
+) {
+    if (fx.w == 0u || fx.h == 0u) {
         return;
     }
     let r = fx.radius;
-    let yi = i32(gid.y);
-    var acc: f32 = 0.0;
-    for (var dy: i32 = -r; dy <= r; dy = dy + 1) {
-        acc = acc + buf_a[reflect_idx(yi + dy, fx.h) * fx.w + gid.x];
+    if (r >= 0 && r <= 64) {
+        let tile_y0 = i32(wg.y) * 16;
+        let tile_h = u32(16 + 2 * r);
+        let gx = min(wg.x * 16u + lid.x, fx.w - 1u);
+        for (var ty: u32 = lid.y; ty < tile_h; ty = ty + 16u) {
+            let gy = reflect_idx(tile_y0 - r + i32(ty), fx.h);
+            fx_v_tile[ty * 16u + lid.x] = buf_a[gy * fx.w + gx];
+        }
+        workgroupBarrier();
+
+        if (gid.x < fx.w && gid.y < fx.h) {
+            let cy = i32(lid.y) + r;
+            var acc: f32 = 0.0;
+            for (var dy: i32 = -r; dy <= r; dy = dy + 1) {
+                acc = acc + fx_v_tile[u32(cy + dy) * 16u + lid.x];
+            }
+            dst_a[gid.y * fx.w + gid.x] = acc / f32(2 * r + 1);
+        }
+    } else if (gid.x < fx.w && gid.y < fx.h) {
+        let yi = i32(gid.y);
+        var acc: f32 = 0.0;
+        for (var dy: i32 = -r; dy <= r; dy = dy + 1) {
+            acc = acc + buf_a[reflect_idx(yi + dy, fx.h) * fx.w + gid.x];
+        }
+        dst_a[gid.y * fx.w + gid.x] = acc / f32(2 * r + 1);
     }
-    dst_a[gid.y * fx.w + gid.x] = acc / f32(2 * r + 1);
 }
 
 @compute @workgroup_size(16, 16, 1)

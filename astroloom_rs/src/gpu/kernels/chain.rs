@@ -20,6 +20,101 @@ impl ComputeEngine {
     }
 
     #[allow(clippy::too_many_arguments)]
+    fn encode_curves_and_contrast(
+        &self,
+        batch: &mut BatchSubmitter<'_>,
+        mask_ref: Option<&Buffer>,
+        cur_buf: &mut PooledBuffer,
+        next_buf: &mut PooledBuffer,
+        h: usize,
+        w: usize,
+        p: &ResidentChainParams<'_>,
+        global_q_sky: Option<&Buffer>,
+        keep_alive: &mut Vec<PooledBuffer>,
+    ) -> Result<(), String> {
+        let has_mask_u32 = u32::from(mask_ref.is_some());
+        let has_rgb_curve = p.curve_rgb_lut.map_or(false, |l| l.len() >= 2);
+        let has_hue_curve = p.curve_hue_lut.map_or(false, |l| l.len() == 256);
+        let has_luma_curve = p.curve_luma_lut.map_or(false, |l| l.len() == 256);
+        let has_c_starless = p.contrast_starless.abs() > 1e-4;
+        let has_c_global = p.contrast_global.abs() > 1e-4;
+        if !(has_rgb_curve || has_hue_curve || has_luma_curve || has_c_starless || has_c_global) {
+            return Ok(());
+        }
+        let rgb_buf = match p.curve_rgb_lut {
+            Some(l) if l.len() >= 2 => Some(self.upload_f32(l, BufferUsages::empty(), "curve_rgb")?),
+            _ => None,
+        };
+        let hue_buf = match p.curve_hue_lut {
+            Some(l) if l.len() == 256 => Some(self.upload_f32(l, BufferUsages::empty(), "curve_hue")?),
+            _ => None,
+        };
+        let lum_buf = match p.curve_luma_lut {
+            Some(l) if l.len() == 256 => Some(self.upload_f32(l, BufferUsages::empty(), "curve_lum")?),
+            _ => None,
+        };
+        let q_sky_local = if has_c_starless && global_q_sky.is_none() {
+            Some(self.encode_quantile_hist_scaled(
+                batch.encoder_mut(),
+                cur_buf.buffer(),
+                mask_ref,
+                h,
+                w,
+                4,
+                0.5,
+                true,
+                1.0,
+                0.20,
+                keep_alive,
+            ))
+        } else {
+            None
+        };
+        let q_sky_ref = global_q_sky.or_else(|| q_sky_local.as_ref().map(|b| b.buffer()));
+        let tp_curves = ToneParams {
+            w: w as u32,
+            h: h as u32,
+            has_mask: has_mask_u32,
+            flags: u32::from(has_rgb_curve) | ((p.curve_scope & 3) << 1),
+            lut_a_len: p.curve_rgb_lut.map_or(0, |l| l.len() as u32),
+            ghs_luma_mode: 0,
+            has_hue_lut: u32::from(has_hue_curve),
+            has_luma_lut: u32::from(has_luma_curve),
+            gnd_ev_mul: 1.0,
+            gnd_sh: 0.0,
+            gnd_bp: 0.0,
+            contrast_starless: p.contrast_starless,
+            contrast_global: p.contrast_global,
+            use_q_pivot: u32::from(q_sky_ref.is_some()),
+            _pad0: 0.0,
+            _pad1: 0.0,
+        };
+        self.dispatch_tone(
+            batch.encoder_mut(),
+            &self.tone_curves_pipe,
+            &tp_curves,
+            cur_buf.buffer(),
+            mask_ref,
+            rgb_buf.as_ref().map_or(&self.dummy_ro_a, |b| b.buffer()),
+            hue_buf.as_ref().map_or(&self.dummy_ro_a, |b| b.buffer()),
+            lum_buf.as_ref().map_or(&self.dummy_ro_a, |b| b.buffer()),
+            q_sky_ref.unwrap_or(&self.dummy_ro_b),
+            next_buf.buffer(),
+            w,
+            h,
+            "curves_and_contrast",
+            keep_alive,
+        );
+        if let Some(b) = rgb_buf { keep_alive.push(b); }
+        if let Some(b) = hue_buf { keep_alive.push(b); }
+        if let Some(b) = lum_buf { keep_alive.push(b); }
+        if let Some(b) = q_sky_local { keep_alive.push(b); }
+        std::mem::swap(cur_buf, next_buf);
+        batch.submit_batch(2);
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn encode_chain_stages(
         &self,
         batch: &mut BatchSubmitter<'_>,
@@ -189,84 +284,17 @@ impl ComputeEngine {
                 batch.submit_batch(1);
             }
 
-            let has_rgb_curve = p.curve_rgb_lut.map_or(false, |l| l.len() >= 2);
-            let has_hue_curve = p.curve_hue_lut.map_or(false, |l| l.len() == 256);
-            let has_luma_curve = p.curve_luma_lut.map_or(false, |l| l.len() == 256);
-            let has_c_starless = p.contrast_starless.abs() > 1e-4;
-            let has_c_global = p.contrast_global.abs() > 1e-4;
-            if has_rgb_curve || has_hue_curve || has_luma_curve || has_c_starless || has_c_global {
-                let rgb_buf = match p.curve_rgb_lut {
-                    Some(l) if l.len() >= 2 => Some(self.upload_f32(l, BufferUsages::empty(), "curve_rgb")?),
-                    _ => None,
-                };
-                let hue_buf = match p.curve_hue_lut {
-                    Some(l) if l.len() == 256 => Some(self.upload_f32(l, BufferUsages::empty(), "curve_hue")?),
-                    _ => None,
-                };
-                let lum_buf = match p.curve_luma_lut {
-                    Some(l) if l.len() == 256 => Some(self.upload_f32(l, BufferUsages::empty(), "curve_lum")?),
-                    _ => None,
-                };
-                let q_sky_local = if has_c_starless && global_q_sky.is_none() {
-                    Some(self.encode_quantile_hist_scaled(
-                        batch.encoder_mut(),
-                        cur_buf.buffer(),
-                        mask_ref,
-                        h,
-                        w,
-                        4,
-                        0.5,
-                        true,
-                        1.0,
-                        0.20,
-                        keep_alive,
-                    ))
-                } else {
-                    None
-                };
-                let q_sky_ref = global_q_sky
-                    .or_else(|| q_sky_local.as_ref().map(|b| b.buffer()));
-                let tp_curves = ToneParams {
-                    w: w as u32,
-                    h: h as u32,
-                    has_mask: has_mask_u32,
-                    flags: u32::from(has_rgb_curve) | ((p.curve_scope & 3) << 1),
-                    lut_a_len: p.curve_rgb_lut.map_or(0, |l| l.len() as u32),
-                    ghs_luma_mode: 0,
-                    has_hue_lut: u32::from(has_hue_curve),
-                    has_luma_lut: u32::from(has_luma_curve),
-                    gnd_ev_mul: 1.0,
-                    gnd_sh: 0.0,
-                    gnd_bp: 0.0,
-                    contrast_starless: p.contrast_starless,
-                    contrast_global: p.contrast_global,
-                    use_q_pivot: u32::from(q_sky_ref.is_some()),
-                    _pad0: 0.0,
-                    _pad1: 0.0,
-                };
-                self.dispatch_tone(
-                    batch.encoder_mut(),
-                    &self.tone_curves_pipe,
-                    &tp_curves,
-                    cur_buf.buffer(),
-                    mask_ref,
-                    rgb_buf.as_ref().map_or(&self.dummy_ro_a, |b| b.buffer()),
-                    hue_buf.as_ref().map_or(&self.dummy_ro_a, |b| b.buffer()),
-                    lum_buf.as_ref().map_or(&self.dummy_ro_a, |b| b.buffer()),
-                    q_sky_ref.unwrap_or(&self.dummy_ro_b),
-                    next_buf.buffer(),
-                    w,
-                    h,
-                    "curves_and_contrast",
-                    keep_alive,
-                );
-                if let Some(b) = rgb_buf { keep_alive.push(b); }
-                if let Some(b) = hue_buf { keep_alive.push(b); }
-                if let Some(b) = lum_buf { keep_alive.push(b); }
-                if let Some(b) = q_sky_local { keep_alive.push(b); }
-                std::mem::swap(cur_buf, next_buf);
-                batch.submit_batch(2);
-            }
+            self.encode_curves_and_contrast(
+                batch,
+                mask_ref,
+                cur_buf,
+                next_buf,
+                h,
+                w,
+                p,
+                global_q_sky,
+                keep_alive,
+            )?;
             save_ckpt(batch, cur_buf, 1);
         }
 
@@ -632,7 +660,19 @@ impl ComputeEngine {
                 p_proxy.clarity_strength = p.clarity_strength;
                 p_proxy.orton_strength = p.orton_strength;
                 p_proxy.star_diff_strength = p.star_diff_strength;
-                // Re-run stage 1+2 cleanly on proxy using global_q_sky
+                // Continuar directamente desde p_cur (ya contiene Stage 0 + suelo + estirado)
+                // evitando ejecutar el proxy de 1600 px dos veces.
+                self.encode_curves_and_contrast(
+                    &mut p_batch,
+                    p_mask_ref,
+                    &mut p_cur,
+                    &mut p_next,
+                    ph,
+                    pw,
+                    &p_proxy,
+                    global_q_sky.as_ref().map(|b| b.buffer()),
+                    &mut global_keep,
+                )?;
                 self.encode_chain_stages(
                     &mut p_batch,
                     p_src.buffer(),
@@ -643,7 +683,7 @@ impl ComputeEngine {
                     pw,
                     p_bytes,
                     &p_proxy,
-                    0,
+                    2,
                     None,
                     global_q_sky.as_ref().map(|b| b.buffer()),
                     None,
