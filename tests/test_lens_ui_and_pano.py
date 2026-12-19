@@ -470,7 +470,8 @@ def test_lensfun_download_db_extracts_xmls(tmp_path: Path, monkeypatch):
     assert not (dest / "README.md").exists()
 
 
-def test_stacker_load_frame_reapplies_lens_preview_when_active(monkeypatch, tmp_path: Path):
+def test_stacker_load_frame_reapplies_lens_preview_when_active(monkeypatch, tmp_path: Path, qapp):
+    import time
     from types import SimpleNamespace
     from gui.stacker.files_culling import StackerFilesCullingMixin
     import core.lens_profiles as lp
@@ -515,13 +516,22 @@ def test_stacker_load_frame_reapplies_lens_preview_when_active(monkeypatch, tmp_
         lambda img, cfg: cropped_b if img is raw_b else img,
     )
 
+    def _wait_canvas(n_expected):
+        # La carga RAW/FITS ahora corre fuera del hilo UI (Parte 2E)
+        t_end = time.monotonic() + 3.0
+        while len(loaded_to_canvas) < n_expected and time.monotonic() < t_end:
+            qapp.processEvents()
+            time.sleep(0.005)
+
     host = _DummyHost()
     host.load_frame_to_canvas(str(tmp_path / "a.nef"))
+    _wait_canvas(1)
     assert loaded_to_canvas[-1] is raw_a
     assert footer_infos[-1] == (16, 12)
 
     host._preview_on = True
     host.load_frame_to_canvas(str(tmp_path / "b.nef"))
+    _wait_canvas(2)
     assert loaded_to_canvas[-1] is cropped_b
     assert footer_infos[-1] == (10, 8)
 

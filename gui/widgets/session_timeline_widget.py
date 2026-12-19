@@ -14,7 +14,7 @@ import math
 from typing import List, Set, Dict, Any, Optional, Tuple
 from datetime import datetime
 
-from PySide6.QtCore import Qt, Signal, QRectF, QPointF
+from PySide6.QtCore import Qt, Signal, QRectF, QPointF, QTimer
 from PySide6.QtWidgets import QWidget, QToolTip, QMenu
 from PySide6.QtGui import (
     QPainter, QColor, QPen, QBrush, QFont, QPolygonF,
@@ -76,6 +76,14 @@ class SessionTimelineWidget(QWidget):
         # Configuración específica para modo Eclipse
         self._eclipse_contacts: Dict[str, float] = {}  # {"C1": t1, "C2": t2, "MAX": t3, "C3": t4, "C4": t5}
 
+        # Actualizaciones de metadatos coalescidas: N escaneos -> 1 recálculo (evita O(N^2 log N))
+        self._item_map: Optional[Dict[str, Dict[str, Any]]] = None
+        self._derived_dirty: bool = False
+        self._derived_timer = QTimer(self)
+        self._derived_timer.setSingleShot(True)
+        self._derived_timer.setInterval(80)
+        self._derived_timer.timeout.connect(self.flush_pending_updates)
+
     # =========================================================================
     # API PÚBLICA DE CONFIGURACIÓN
     # =========================================================================
@@ -121,33 +129,40 @@ class SessionTimelineWidget(QWidget):
     def update_item_metadata(self, path: str, meta: Dict[str, Any]) -> None:
         """Actualiza reactivamente los metadatos de una toma analizada en background."""
         self._metadata_cache[path] = meta
+        if self._item_map is None:
+            self._item_map = {it["path"]: it for it in self._items}
+        it = self._item_map.get(path)
+        if it is None:
+            return
         ts = meta.get("timestamp")
         exp = meta.get("exp")
-        updated = False
-        for it in self._items:
-            if it["path"] == path:
-                if ts is not None and isinstance(ts, (int, float)) and ts > 0:
-                    it["t"] = float(ts)
-                if exp is not None and isinstance(exp, (int, float)) and exp > 0:
-                    it["exp"] = float(exp)
-                it["time_str"] = meta.get("time_str", it.get("time_str", "—"))
-                it["datetime_str"] = meta.get("datetime_str", it.get("datetime_str", ""))
-                updated = True
-                break
-        if updated:
-            times = [it["t"] for it in self._items if it.get("t") is not None]
-            if times:
-                self._min_time = min(times)
-                self._max_time = max(times)
-                if self._max_time - self._min_time < 1.0:
-                    self._max_time = self._min_time + 10.0
-            valid_exps = [it["exp"] for it in self._items if it.get("exp", 0) > 0]
-            if valid_exps:
-                self._median_exp = sorted(valid_exps)[len(valid_exps) // 2]
-            if self.mode == "eclipse":
-                self._hdr_bursts = self._detect_hdr_bursts()
-            self._recompute_gaps()
-            self.update()
+        if ts is not None and isinstance(ts, (int, float)) and ts > 0:
+            it["t"] = float(ts)
+        if exp is not None and isinstance(exp, (int, float)) and exp > 0:
+            it["exp"] = float(exp)
+        it["time_str"] = meta.get("time_str", it.get("time_str", "—"))
+        it["datetime_str"] = meta.get("datetime_str", it.get("datetime_str", ""))
+        self._derived_dirty = True
+        if not self._derived_timer.isActive():
+            self._derived_timer.start()
+        self.update()
+
+    def flush_pending_updates(self) -> None:
+        """Aplica de una sola vez el recálculo de tiempos, ráfagas HDR y gaps pendientes."""
+        self._derived_timer.stop()
+        if not self._derived_dirty:
+            return
+        self._derived_dirty = False
+        times = [it["t"] for it in self._items if it.get("t") is not None]
+        if times:
+            self._min_time = min(times)
+            self._max_time = max(times)
+            if self._max_time - self._min_time < 1.0:
+                self._max_time = self._min_time + 10.0
+        if self.mode == "eclipse":
+            self._hdr_bursts = self._detect_hdr_bursts()
+        self._recompute_gaps()
+        self.update()
 
     def set_eclipse_contacts(self, contacts: Dict[str, float]) -> None:
         """Configura los instantes clave del eclipse (C1, C2, MAX, C3, C4 en epoch timestamp)."""
@@ -156,14 +171,17 @@ class SessionTimelineWidget(QWidget):
 
     def get_gaps(self) -> List[Dict[str, Any]]:
         """Retorna la lista de discontinuidades temporales detectadas."""
+        self.flush_pending_updates()
         return list(self._gaps)
 
     def get_hdr_bursts(self) -> List[Dict[str, Any]]:
         """Retorna la lista de ráfagas de bracketing HDR detectadas."""
+        self.flush_pending_updates()
         return list(self._hdr_bursts)
 
     def get_continuity_stats(self) -> Dict[str, Any]:
         """Calcula métricas de continuidad para Startrails / Sesión nocturna."""
+        self.flush_pending_updates()
         if not self._items or len(self._items) < 2:
             return {
                 "continuity_pct": 100.0,
@@ -291,6 +309,8 @@ class SessionTimelineWidget(QWidget):
         """Procesa metadatos, normaliza tiempos y detecta saltos anómalos."""
         self._items.clear()
         self._gaps.clear()
+        self._item_map = None
+        self._derived_dirty = False
 
         if not self.files_list:
             self._min_time = 0.0

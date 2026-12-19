@@ -524,23 +524,28 @@ class StackerFilesCullingMixin:
             self.canvas_footer.set_image_info(w_img, h_img, "32-bit Float", "RGB")
 
     def load_frame_to_canvas(self, path: str):
+        from gui.base_worker import run_latest_wins
+
         self.current_ref_path = path
         self.log_message(f"Cargando toma de referencia: {os.path.basename(path)}...")
         self.setCursor(Qt.WaitCursor)
-        QCoreApplication.processEvents()
-        try:
-            img = load_image_as_float32(path)
+
+        def _ok(img):
+            self.unsetCursor()
             self._ref_canvas_raw = img
             if img is not None:
                 self._display_ref_image(img)
             else:
                 self.canvas.load_image(img)
             self.log_message(f"Vista previa activa: {os.path.basename(path)}")
-        except Exception as e:
-            self.log_message(f"[ERROR] Al cargar {os.path.basename(path)}: {e}")
-            QMessageBox.critical(self, "Error al cargar imagen", f"No se pudo cargar {path}:\n{e}")
-        finally:
+
+        def _err(msg: str):
             self.unsetCursor()
+            self.log_message(f"[ERROR] Al cargar {os.path.basename(path)}: {msg}")
+            QMessageBox.critical(self, "Error al cargar imagen", f"No se pudo cargar {path}:\n{msg}")
+
+        # La lectura RAW/FITS pesada va fuera del hilo UI; solo cuenta la última selección
+        run_latest_wins(self, "ref_preview", lambda: load_image_as_float32(path), _ok, _err)
 
     def _on_lens_preview_toggled(self, enabled: bool):
         raw_ref = getattr(self, "_ref_canvas_raw", None)

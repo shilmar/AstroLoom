@@ -115,3 +115,72 @@ class BaseCancelableWorker(QThread):
             timeout_ms=timeout_ms,
             disconnect_signals=disconnect_signals,
         )
+
+
+# ---------------------------------------------------------------------------
+# Carga en segundo plano "la última gana" para evitar bloquear el hilo UI
+# ---------------------------------------------------------------------------
+from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal, Slot  # noqa: E402
+
+_LIVE_ASYNC_CALLS: set = set()
+
+
+class _AsyncCall(QObject):
+    """Vive en el hilo UI: recibe el resultado del hilo del pool mediante señales en cola."""
+
+    ok = Signal(object)
+    err = Signal(str)
+
+    def __init__(self, on_ok, on_err, is_current) -> None:
+        super().__init__()
+        self._on_ok, self._on_err, self._is_current = on_ok, on_err, is_current
+        self.ok.connect(self._deliver_ok)
+        self.err.connect(self._deliver_err)
+
+    def _release(self) -> None:
+        _LIVE_ASYNC_CALLS.discard(self)
+        self.deleteLater()
+
+    @Slot(object)
+    def _deliver_ok(self, result) -> None:
+        try:
+            if self._is_current():
+                self._on_ok(result)
+        finally:
+            self._release()
+
+    @Slot(str)
+    def _deliver_err(self, msg: str) -> None:
+        try:
+            if self._is_current() and self._on_err is not None:
+                self._on_err(msg)
+        finally:
+            self._release()
+
+
+class _AsyncRunnable(QRunnable):
+    def __init__(self, fn, call: _AsyncCall) -> None:
+        super().__init__()
+        self._fn, self._call = fn, call
+
+    def run(self) -> None:
+        try:
+            res = self._fn()
+        except Exception as exc:  # el error vuelve al hilo UI
+            self._call.err.emit(str(exc))
+            return
+        self._call.ok.emit(res)
+
+
+def run_latest_wins(owner, key: str, fn, on_ok, on_err=None) -> None:
+    """Ejecuta `fn` en el pool global y entrega el resultado en el hilo UI.
+
+    Si se lanza otra llamada con la misma `key` antes de terminar, el resultado anterior se
+    descarta (p. ej. clics rápidos en una tabla de tomas).
+    """
+    tokens = owner.__dict__.setdefault("_async_tokens", {})
+    tok = tokens.get(key, 0) + 1
+    tokens[key] = tok
+    call = _AsyncCall(on_ok, on_err, lambda: tokens.get(key) == tok)
+    _LIVE_ASYNC_CALLS.add(call)
+    QThreadPool.globalInstance().start(_AsyncRunnable(fn, call))

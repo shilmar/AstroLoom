@@ -252,6 +252,10 @@ class PrecisionSliderRow(QWidget):
 
     def _update_styles(self) -> None:
         modified = (self.slider.value() != self.raw_default)
+        # Re-estilar QSS solo al cruzar el valor por defecto, no en cada tick del slider
+        if getattr(self, "_styled_modified", None) is modified:
+            return
+        self._styled_modified = modified
         if modified:
             self.lbl_dot.setStyleSheet(f"color: {ACCENT_COBALT}; font-size: 8px;")
             self.lbl_title.setStyleSheet(f"color: {TEXT_PRIMARY}; font-weight: 600; font-size: 12px;")

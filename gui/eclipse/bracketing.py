@@ -452,8 +452,9 @@ class EclipseBracketingMixin:
         if 0 <= idx < len(self.bracketing_files):
             item = self.bracketing_files[idx]
             filepath = item["filepath"]
-            try:
-                img = load_image_as_float32(filepath)
+            from gui.base_worker import run_latest_wins
+
+            def _ok(img):
                 self.current_preview_img = img
                 self._display_single_preview(img)
 
@@ -468,8 +469,11 @@ class EclipseBracketingMixin:
 
                 self.log(f"Previsualizando ({idx+1}/{len(self.bracketing_files)}): {item['filename']} [{item['shutter_str']}]")
 
-            except Exception as e:
-                self.log(f"Error cargando previsualización: {e}")
+            # Carga fuera del hilo UI; los clics rápidos descartan lecturas obsoletas
+            run_latest_wins(
+                self, "brack_preview", lambda: load_image_as_float32(filepath), _ok,
+                lambda msg: self.log(f"Error cargando previsualización: {msg}"),
+            )
 
     def _on_auto_detect_clicked(self):
         """Auto-detecta el limbo únicamente en la toma activa seleccionada."""
