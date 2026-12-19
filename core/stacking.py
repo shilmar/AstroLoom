@@ -226,22 +226,25 @@ def load_image_as_float32(
         if bitpix == 8:
             data = data / 255.0
         elif bitpix == 16:
-            data = data / 65535.0
+            # FITS BITPIX=16 con signo sin BZERO=32768 trae valores en [-32768, 32767]
+            if data.size and float(np.nanmin(data)) < 0.0:
+                data = (data + 32768.0) / 65535.0
+            else:
+                data = data / 65535.0
         elif bitpix == 32:
-            d_max = float(np.nanmax(data)) if data.size else 0.0
-            if d_max > 65535.0:
+            p_hi = float(np.nanpercentile(data, 99.5)) if data.size else 0.0
+            if p_hi > 65535.0:
                 data = data / 4294967295.0
-            elif d_max > 1.05:
+            elif p_hi > 2.0:
                 data = data / 65535.0
         else:
-            d_min = float(np.nanmin(data)) if data.size else 0.0
-            d_max = float(np.nanmax(data)) if data.size else 0.0
-            if d_max > 1.05 or d_min < -0.05:
-                if d_min >= -0.05 and d_max <= 65535.0:
-                    data = data / 65535.0
-                else:
-                    data = (data - d_min) / (d_max - d_min + 1e-8)
-        res = np.clip(data, 0.0, 1.0).astype(np.float32, copy=False)
+            # FITS float (-32/-64): escala fija determinista inmune a rayos cósmicos (sin min-max por toma)
+            p_hi = float(np.nanpercentile(data, 99.5)) if data.size else 0.0
+            if p_hi > 65535.0:
+                data = data / 4294967295.0
+            elif p_hi > 2.0:
+                data = data / 65535.0
+        res = np.clip(np.nan_to_num(data, nan=0.0, posinf=1.0, neginf=0.0), 0.0, 1.0).astype(np.float32, copy=False)
 
     elif ext == '.xisf':
         from xisf import XISF
@@ -251,17 +254,19 @@ def load_image_as_float32(
             data /= np.float32(np.iinfo(raw.dtype).max)
         else:
             data = np.array(raw, dtype=np.float32, copy=True)
-            d_min, d_max = float(data.min()), float(data.max())
-            if d_max > 1.05 or d_min < 0.0:
-                data -= d_min
-                data /= (d_max - d_min + 1e-8)
+            # Escala fija determinista para XISF float (preserva fotometría relativa entre tomas)
+            p_hi = float(np.nanpercentile(data, 99.5)) if data.size else 0.0
+            if p_hi > 65535.0:
+                data /= np.float32(4294967295.0)
+            elif p_hi > 2.0:
+                data /= np.float32(65535.0)
         if data.ndim == 2:
             data = np.stack([data] * 3, axis=-1)
         elif data.ndim == 3 and data.shape[2] == 1:
             data = np.repeat(data, 3, axis=2)
         elif data.ndim == 3 and data.shape[2] > 3:
             data = data[..., :3]
-        res = np.clip(data, 0.0, 1.0)
+        res = np.clip(np.nan_to_num(data, nan=0.0, posinf=1.0, neginf=0.0), 0.0, 1.0)
 
     elif ext in ['.tif', '.tiff']:
         embedded_icc = None

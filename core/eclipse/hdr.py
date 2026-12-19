@@ -338,6 +338,93 @@ def compute_frame_gain_fields(
     return fields
 
 
+def _merge_mertens_float32(images: List[np.ndarray]) -> np.ndarray:
+    """
+    Fusión de exposición multiescala Mertens-Kautz-Van Reeth (2007) en float32 nativo.
+    Preserva la precisión completa de 16/32 bits en sombras profundas (umbra lunar)
+    sin truncar a uint8 como exige cv2.createMergeMertens.
+    """
+    norm_imgs: List[np.ndarray] = []
+    for img in images:
+        if img.dtype == np.uint8:
+            f = img.astype(np.float32) * np.float32(1.0 / 255.0)
+        elif img.dtype == np.uint16:
+            f = img.astype(np.float32) * np.float32(1.0 / 65535.0)
+        else:
+            f = np.asarray(img, dtype=np.float32)
+            max_v = float(np.nanmax(f)) if f.size > 0 else 1.0
+            if max_v > 255.0 and max_v <= 65535.0:
+                f = f * np.float32(1.0 / 65535.0)
+            elif max_v > 1.05 and max_v <= 255.0:
+                f = f * np.float32(1.0 / 255.0)
+            f = np.clip(np.nan_to_num(f, nan=0.0, posinf=1.0, neginf=0.0), 0.0, 1.0)
+        norm_imgs.append(np.ascontiguousarray(f, dtype=np.float32))
+
+    if len(norm_imgs) == 1:
+        return norm_imgs[0]
+
+    h, w = norm_imgs[0].shape[:2]
+    is_rgb = norm_imgs[0].ndim == 3
+    inv_2sigma2 = np.float32(-1.0 / (2.0 * 0.2 * 0.2))
+
+    weights: List[np.ndarray] = []
+    w_sum = np.zeros((h, w), dtype=np.float32)
+    for f in norm_imgs:
+        if is_rgb:
+            gray = 0.2126 * f[..., 0] + 0.7152 * f[..., 1] + 0.0722 * f[..., 2]
+            sat = np.std(f, axis=2, dtype=np.float32)
+            diff = f - np.float32(0.5)
+            exp_w = np.exp(np.sum(diff * diff, axis=2) * inv_2sigma2)
+        else:
+            gray = f
+            sat = np.ones((h, w), dtype=np.float32)
+            diff = f - np.float32(0.5)
+            exp_w = np.exp((diff * diff) * inv_2sigma2)
+
+        contrast = np.abs(cv2.Laplacian(gray, cv2.CV_32F, ksize=1))
+        wk = (contrast * sat * exp_w).astype(np.float32) + np.float32(1e-12)
+        weights.append(wk)
+        w_sum += wk
+
+    inv_w_sum = np.float32(1.0) / np.maximum(w_sum, np.float32(1e-12))
+    for i in range(len(weights)):
+        weights[i] *= inv_w_sum
+
+    min_dim = min(h, w)
+    n_levels = max(1, min(8, int(np.floor(np.log2(max(min_dim, 2)))) - 2))
+
+    blended_pyr: Optional[List[np.ndarray]] = None
+    for f, wk in zip(norm_imgs, weights):
+        gp_img = [f]
+        gp_w = [wk]
+        for _ in range(1, n_levels):
+            gp_img.append(cv2.pyrDown(gp_img[-1]))
+            gp_w.append(cv2.pyrDown(gp_w[-1]))
+
+        lp_img: List[np.ndarray] = []
+        for lvl in range(n_levels - 1):
+            lh, lw = gp_img[lvl].shape[:2]
+            up = cv2.pyrUp(gp_img[lvl + 1], dstsize=(lw, lh))
+            lp_img.append(gp_img[lvl] - up)
+        lp_img.append(gp_img[-1])
+
+        if blended_pyr is None:
+            blended_pyr = [
+                (lp_img[lvl] * (gp_w[lvl][..., None] if is_rgb else gp_w[lvl])).astype(np.float32)
+                for lvl in range(n_levels)
+            ]
+        else:
+            for lvl in range(n_levels):
+                blended_pyr[lvl] += lp_img[lvl] * (gp_w[lvl][..., None] if is_rgb else gp_w[lvl])
+
+    fused = blended_pyr[-1]
+    for lvl in range(n_levels - 2, -1, -1):
+        lh, lw = blended_pyr[lvl].shape[:2]
+        fused = blended_pyr[lvl] + cv2.pyrUp(fused, dstsize=(lw, lh))
+
+    return np.clip(fused, 0.0, 1.0).astype(np.float32)
+
+
 def fuse_hdr_bracketing(
     images: List[np.ndarray],
     exposures_s: List[float],
@@ -369,25 +456,7 @@ def fuse_hdr_bracketing(
         raise ValueError("La lista de imágenes y tiempos de exposición debe ser consistente.")
 
     if mode == "lunar":
-        imgs_for_mertens = []
-        for img in images:
-            if img.dtype == np.uint8:
-                c_img = img
-            else:
-                max_v = float(img.max()) if img.size > 0 else 1.0
-                if max_v <= 1.05:
-                    c_img = np.clip(img * 255.0, 0.0, 255.0).astype(np.uint8)
-                else:
-                    c_img = np.clip(img, 0.0, 255.0).astype(np.uint8)
-            imgs_for_mertens.append(c_img)
-
-        mertens = cv2.createMergeMertens(
-            contrast_weight=1.0,
-            saturation_weight=1.0,
-            exposure_weight=1.0
-        )
-        fused = mertens.process(imgs_for_mertens)
-        fused = np.clip(fused, 0.0, 1.0).astype(np.float32)
+        fused = _merge_mertens_float32(images)
 
         if asinh_stretch > 1.0:
             fused = apply_asinh_stretch(fused, stretch_factor=asinh_stretch)

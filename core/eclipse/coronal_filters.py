@@ -685,7 +685,9 @@ def apply_steerable_g2(
     Sigue arcos magnéticos y bucles cerrados cerca del limbo y streamers curvados
     con máxima resolución y menos del 50% del grano aleatorio respecto a ACHF.
     """
-    img = np.clip(np.asarray(image, dtype=np.float32), 0.0, 1.0)
+    img_raw = np.maximum(np.asarray(image, dtype=np.float32), 0.0)
+    hdr_scale = max(1.0, float(np.max(img_raw))) if img_raw.size > 0 else 1.0
+    img = (img_raw / hdr_scale) if hdr_scale > 1.0 else img_raw
     if img.ndim == 3:
         lum = 0.2126 * img[..., 0] + 0.7152 * img[..., 1] + 0.0722 * img[..., 2]
     else:
@@ -770,7 +772,10 @@ def apply_steerable_g2(
     else:
         result = new_lum
 
-    return np.clip(result, 0.0, 1.0).astype(np.float32)
+    out = np.clip(result, 0.0, 1.0)
+    if hdr_scale > 1.0:
+        out = out * hdr_scale
+    return out.astype(np.float32)
 
 
 def apply_larson_sekanina(
@@ -789,7 +794,9 @@ def apply_larson_sekanina(
     cúbica de Keys exacta (a = -0.5) y máscara de protección de protuberancias H-alfa.
     Realza estructuras angulares tenues, chorros y filamentos sin copias fantasma oscuras.
     """
-    img = np.clip(np.asarray(image, dtype=np.float32), 0.0, 1.0)
+    img_raw = np.maximum(np.asarray(image, dtype=np.float32), 0.0)
+    hdr_scale = max(1.0, float(np.max(img_raw))) if img_raw.size > 0 else 1.0
+    img = (img_raw / hdr_scale) if hdr_scale > 1.0 else img_raw
     if img.ndim == 3:
         lum = 0.2126 * img[..., 0] + 0.7152 * img[..., 1] + 0.0722 * img[..., 2]
     else:
@@ -866,7 +873,10 @@ def apply_larson_sekanina(
     else:
         result = new_lum
 
-    return np.clip(result, 0.0, 1.0).astype(np.float32)
+    out = np.clip(result, 0.0, 1.0)
+    if hdr_scale > 1.0:
+        out = out * hdr_scale
+    return out.astype(np.float32)
 
 
 def apply_swap_filter(
@@ -884,7 +894,9 @@ def apply_swap_filter(
     Genera una representación global de alto contraste de la corona solar idéntica a la de
     observatorios espaciales solares, comprimiendo simultáneamente bucles internos y streamers externos.
     """
-    img = np.clip(np.asarray(image, dtype=np.float32), 0.0, 1.0)
+    img_raw = np.maximum(np.asarray(image, dtype=np.float32), 0.0)
+    hdr_scale = max(1.0, float(np.max(img_raw))) if img_raw.size > 0 else 1.0
+    img = (img_raw / hdr_scale) if hdr_scale > 1.0 else img_raw
     if img.ndim == 3:
         lum = 0.2126 * img[..., 0] + 0.7152 * img[..., 1] + 0.0722 * img[..., 2]
     else:

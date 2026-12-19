@@ -42,11 +42,11 @@ flowchart LR
 ### A. Core Python y Precisión Matemática
 
 
-7. 🟡 **Pérdida innecesaria de precisión matemática en datos reales (truncamientos a `uint8`, clipping HDR y reescalado por toma)**
+7. ✅ **Pérdida innecesaria de precisión matemática en datos reales (truncamientos a `uint8`, clipping HDR y reescalado por toma)** *(Completado 2026-12-19, [test_audit_part1_precision.py](../tests/test_audit_part1_precision.py))*
    - ✅ [deconvolution.py](../core/deconvolution.py#L220): `cv2.medianBlur` directo en `float32` sin truncar a `uint8`.
-   - ⏳ [eclipse/hdr.py](../core/eclipse/hdr.py#L376-L386): el HDR lunar convierte frames 16/32-bit a `uint8` antes de `createMergeMertens`, destruyendo 8 bits en la umbra.
-   - ⏳ [eclipse/coronal_filters.py](../core/eclipse/coronal_filters.py#L749-L1034) y [dark_structures.py](../core/eclipse/dark_structures.py#L44): hacen `np.clip(image, 0.0, 1.0)` al entrar, recortando datos HDR > 1.0 cuando `clip_highlights=False`.
-   - ⏳ [stacking.py](../core/stacking.py#L238-L267): reescala min-max cada FITS/XISF float con `d_max > 1.05` (p. ej. 1 rayo cósmico) destruyendo la fotometría relativa entre tomas; y FITS `BITPIX=16` sin `BZERO` recorta negativos a 0.
+   - ✅ [eclipse/hdr.py](../core/eclipse/hdr.py#L341-L445): fusión HDR lunar Mertens-Kautz-Van Reeth implementada en `float32` nativo (`_merge_mertens_float32`), preservando los 16/32 bits completos en la umbra sin cuantizar a `uint8`.
+   - ✅ [eclipse/coronal_filters.py](../core/eclipse/coronal_filters.py#L688-L975) y [dark_structures.py](../core/eclipse/dark_structures.py#L39-L168): eliminados los `np.clip(image, 0.0, 1.0)` de entrada en `apply_steerable_g2`, `apply_larson_sekanina`, `apply_swap_filter`, `compute_dark_structure_mask` y `apply_dark_structure_enhancement`, preservando estructura HDR > 1.0 cuando `clip_highlights=False`.
+   - ✅ [stacking.py](../core/stacking.py#L226-L270): escala fija determinista (por percentil 99.5, inmune a rayos cósmicos y sin min-max por toma) en FITS float (`-32`/`-64`) y XISF float, y mapeo sin truncar negativos en FITS `BITPIX=16` con signo sin `BZERO`.
    - ✅ [stacking.py](../core/stacking.py#L1331) y [substacking.py](../core/substacking.py#L157): corregido desempaquetado seguro de `knnMatch` (`len(pair) == 2`).
    - ✅ [frame_culling.py](../core/frame_culling.py#L409-L433): guard para métricas `NaN`/`Inf` (ya no puntúa `100.0`).
    - ✅ [composer.py](../core/mask_layers/composer.py#L314-L315): eliminada doble opacidad (`opacity²`) en capas de Suelo.

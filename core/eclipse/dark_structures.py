@@ -36,7 +36,7 @@ def compute_dark_structure_mask(
 
     Utiliza la descomposición multiescala à-trous B3 acelerada en Rust.
     """
-    img = np.clip(np.asarray(image, dtype=np.float32), 0.0, 1.0)
+    img = np.maximum(np.asarray(image, dtype=np.float32), 0.0)
     if img.ndim == 3:
         lum = 0.2126 * img[..., 0] + 0.7152 * img[..., 1] + 0.0722 * img[..., 2]
     else:
@@ -123,7 +123,9 @@ def apply_dark_structure_enhancement(
     if amount <= 0.001:
         return image.copy()
 
-    img = np.clip(np.asarray(image, dtype=np.float32), 0.0, 1.0)
+    img_raw = np.maximum(np.asarray(image, dtype=np.float32), 0.0)
+    hdr_scale = max(1.0, float(np.max(img_raw))) if img_raw.size > 0 else 1.0
+    img = (img_raw / hdr_scale) if hdr_scale > 1.0 else img_raw
     is_rgb = img.ndim == 3 and img.shape[2] == 3
 
     if is_rgb:
@@ -161,5 +163,8 @@ def apply_dark_structure_enhancement(
         enhanced = np.clip(img * ratio[..., None], 0.0, 1.0)
     else:
         enhanced = np.clip(lum_new, 0.0, 1.0)
+
+    if hdr_scale > 1.0:
+        enhanced = enhanced * hdr_scale
 
     return enhanced.astype(np.float32)
