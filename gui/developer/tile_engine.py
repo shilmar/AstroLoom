@@ -466,113 +466,6 @@ def _crop_aligned_slice(
     return np.ascontiguousarray(sub, dtype=np.float32)
 
 
-def _process_starless_tile(
-    starless: np.ndarray,
-    mask_3d: Optional[np.ndarray],
-    crop_rect: Tuple[int, int, int, int],
-    ctx: TileContext,
-) -> np.ndarray:
-    """Thread-safe starless linear preprocessing on a single padded tile."""
-    sp = ctx.starless_params
-    denoise_s = float(sp.get("denoise_strength", 0.0))
-    tex_clarity_v = float(sp.get("texture_clarity_starless_val", 0.0))
-    dehaze_v = float(sp.get("dehaze_starless_val", 0.0))
-    ond_est = float(sp.get("multiescala_estructura", 0.0))
-    ond_bg = float(sp.get("multiescala_fondo", 0.0))
-    orton_s = float(sp.get("orton_strength", 0.0))
-
-    if (
-        denoise_s <= 1e-4
-        and abs(tex_clarity_v) <= 1e-4
-        and abs(dehaze_v) <= 1e-4
-        and abs(ond_est) <= 1e-4
-        and ond_bg <= 1e-4
-        and orton_s <= 1e-4
-    ):
-        return starless
-
-    proc = starless.copy()
-    m2 = (mask_3d[..., 0] if mask_3d.ndim == 3 else mask_3d) if mask_3d is not None else None
-    m_b = m2[..., np.newaxis] if m2 is not None else None
-    gstats = ctx.global_stats
-    ref_dim = int(gstats["ref_min_dim"]) if "ref_min_dim" in gstats else None
-
-    # 1. Denoise (NAFNet AI cache or classical astro denoise)
-    if denoise_s > 1e-4:
-        if ctx.starless_ai_enabled and ctx.cached_starless_ai is not None:
-            ai_aligned = _crop_aligned_slice(ctx.cached_starless_ai, crop_rect, ctx.full_shape)
-            k = float(np.clip(denoise_s, 0.0, 1.0))
-            denoised = cv2.addWeighted(ai_aligned, k, proc, 1.0 - k, 0.0)
-        else:
-            from core.denoise import apply_astro_denoise
-
-            dn_color_ratio = float(sp.get("denoise_color_strength", 0.5)) / 0.5
-            dn_color = min(1.0, denoise_s * dn_color_ratio)
-            denoised = apply_astro_denoise(
-                proc,
-                strength=denoise_s,
-                color_strength=dn_color,
-                masking=float(sp.get("denoise_masking", 0.5)),
-                sky_mask=m2,
-                is_draft=False,
-                is_full_res=True,
-            )
-        proc = (denoised * m_b) + (proc * (1.0 - m_b)) if m_b is not None else denoised
-
-    # 2. Texture Clarity & Dehaze (with global airlight for zero tile seams)
-    from gui.developer.pipeline_stages import compute_scale_vs_fit
-    tile_fit_scale = compute_scale_vs_fit(proc.shape[1], ctx.full_shape, crop_rect)
-
-    if abs(tex_clarity_v) > 1e-4:
-        from core.sharpening import apply_texture_clarity
-
-        t_clarified = apply_texture_clarity(
-            proc, strength=tex_clarity_v, sky_mask=m2, scope=("sky" if m2 is not None else "global"), fit_scale=tile_fit_scale
-        )
-        proc = (t_clarified * m_b) + (proc * (1.0 - m_b)) if m_b is not None else t_clarified
-
-    if abs(dehaze_v) > 1e-4:
-        dehazed = apply_dehaze(
-            proc,
-            strength=dehaze_v,
-            ref_min_dim=ref_dim,
-            global_airlight_p95=gstats.get("airlight_p95"),
-            sky_mask=m2,
-        )
-        proc = (dehazed * m_b) + (proc * (1.0 - m_b)) if m_b is not None else dehazed
-
-    # 3. Multiscale wavelets
-    if abs(ond_est) > 1e-4 or ond_bg > 1e-4:
-        tile_step_scale = max(1, min(3, int(round(tile_fit_scale))))
-        proc = realce_multiescala_ondiculas(
-            proc,
-            fuerza_estructura=ond_est,
-            reduccion_fondo=ond_bg,
-            sky_mask=m2,
-            global_pedestal=gstats.get("ond_pedestal"),
-            step_scale=tile_step_scale,
-        )
-
-    # 4. Orton on starless
-    if orton_s > 1e-4:
-        proc = apply_astronomical_orton(
-            proc,
-            strength=orton_s,
-            radius=float(sp.get("orton_radius", 40.0)),
-            threshold=float(sp.get("orton_threshold", 0.05)),
-            exponent=1.0,
-            tint_type=str(sp.get("orton_tint_type", "warm_gold")),
-            custom_tint=tuple(sp.get("orton_custom_tint", (1.0, 0.85, 0.55))),
-            tint_strength=float(sp.get("orton_tint_strength", 0.5)),
-            blend_mode=str(sp.get("orton_mode", "screen")),
-            sky_mask=m2,
-            is_starless=True,
-            ref_min_dim=ref_dim,
-        )
-
-    return proc
-
-
 def _try_render_tile_wgpu(
     target_img: np.ndarray,
     mask_3d: Optional[np.ndarray],
@@ -583,7 +476,7 @@ def _try_render_tile_wgpu(
     ctx: TileContext,
 ) -> Optional[np.ndarray]:
     """6D: Acelera teselas 1:1 en GPU cuando hay filtros espaciales pesados elegibles."""
-    if ctx.image_starless is not None or ctx.mask_layers or ctx.view_layer_mode == 2:
+    if ctx.mask_layers:
         return None
     st = ctx.state
     # Solo despachar GPU cuando hay efectos espaciales pesados que compensan la subida del tile
@@ -597,19 +490,13 @@ def _try_render_tile_wgpu(
     )
     if not has_heavy_gpu_fx:
         return None
-    if (
-        getattr(st, "dust_spots", None)
-        or getattr(st, "dust_visualize", False)
-        or getattr(st, "dualband_mode", "none") != "none"
-        or getattr(st, "unclip_stars_val", 0) != 0
-        or abs(getattr(st, "pcc_kr", 1.0) - 1.0) > 1e-4
-        or abs(getattr(st, "pcc_kb", 1.0) - 1.0) > 1e-4
-        or getattr(st, "lp_val", 0) != 0
-        or getattr(st, "gnd_dn_val", 0) != 0
-        or getattr(st, "gnd_antihalo_val", 0) != 0
-        or getattr(st, "denoise_val", 0) != 0
-        or getattr(st, "banding_val", 0) != 0
-        or getattr(st, "deconv_iterations", 0) != 0
+    from gui.developer.pipeline_stages import (
+        build_wgpu_chain_config,
+        is_state_wgpu_eligible,
+        prepare_wgpu_sky_mask,
+    )
+    if not is_state_wgpu_eligible(
+        st, has_starless=(ctx.image_starless is not None), view_layer_mode=ctx.view_layer_mode
     ):
         return None
 
@@ -621,20 +508,11 @@ def _try_render_tile_wgpu(
         if sess is None or not hasattr(sess, "render_tile_u8"):
             return None
 
-        from gui.developer.pipeline_stages import build_wgpu_chain_config
         fit_scale = max(1.0, float(max(ctx.full_shape)) / 1600.0) if max(ctx.full_shape) > 0 else 1.0
         ref_min_dim = int(min(1600, min(ctx.full_shape)))
         cfg = build_wgpu_chain_config(st, ctx.curve_luts, fit_scale=fit_scale, ref_min_dim=ref_min_dim)
         gs = ctx.global_stats or {}
-        m2 = np.ascontiguousarray(mask_3d[..., 0] if mask_3d.ndim == 3 else mask_3d, dtype=np.float32) if mask_3d is not None else None
-        edge_shift = int(getattr(st, "gnd_edge_shift_val", 0))
-        feather_px = int(getattr(st, "gnd_feather_val", 0))
-        if (edge_shift != 0 or feather_px > 0) and m2 is not None:
-            from core.masking import prepare_horizon_mask
-            m2 = np.ascontiguousarray(
-                prepare_horizon_mask(m2, guide_rgb=target_img, edge_shift=edge_shift, feather_px=feather_px, scale=1.0),
-                dtype=np.float32,
-            )
+        m2 = prepare_wgpu_sky_mask(mask_3d, target_img, st, scale=1.0)
         img_c = np.ascontiguousarray(target_img, dtype=np.float32)
 
         return np.asarray(
@@ -741,7 +619,20 @@ def render_single_tile(
     else:
         base = _crop_aligned_slice(ctx.image_32bit, padded_rect, ctx.full_shape)
         if starless is not None and (stars is not None or pre_stars is not None):
-            proc_starless = _process_starless_tile(starless, mask_3d, padded_rect, ctx)
+            from gui.developer.pipeline_stages import process_starless_base_array
+            proc_starless, _, _ = process_starless_base_array(
+                starless,
+                mask_3d,
+                is_full_res=True,
+                is_draft=False,
+                crop_rect=padded_rect,
+                full_shape=ctx.full_shape,
+                cached_starless_ai=ctx.cached_starless_ai,
+                starless_ai_enabled=ctx.starless_ai_enabled,
+                global_stats=ctx.global_stats,
+                return_pre_snapshot=False,
+                **ctx.starless_params,
+            )
             if ctx.has_image_layers:
                 target_img = (stars if stars is not None else _crop_aligned_slice(ctx.image_stars, padded_rect, ctx.full_shape)) if ctx.view_layer_mode == 2 else proc_starless
             else:

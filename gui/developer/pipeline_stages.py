@@ -631,6 +631,54 @@ def run_spatial_stage(
     return stretched
 
 
+def render_stars_layer(
+    image_stars: np.ndarray,
+    state: DeveloperState,
+    *,
+    precomputed_mask: Optional[np.ndarray] = None,
+    apply_stretch: bool = True,
+    is_scrubbing: bool = False,
+) -> np.ndarray:
+    """Estirado, difusión estelar y enmascarado de la capa de estrellas (compartido por pipeline y exportación PSD)."""
+    star_intensity = state.stars_val / 100.0
+    star_diff_strength = state.star_diff_strength / 100.0
+    sd_modes = ["screen", "soft_light", "additive"]
+    sd_mode = sd_modes[state.star_diff_mode_idx] if 0 <= state.star_diff_mode_idx < len(sd_modes) else "screen"
+    if apply_stretch:
+        if state.stretch_mode == "ghs":
+            st_stretched = np.clip(
+                apply_ghs_stretch(
+                    image_stars,
+                    sp=state.ghs_sp_val,
+                    d=state.ghs_d_val,
+                    b=state.ghs_b_val,
+                    hp=state.ghs_hp_val,
+                    lp=state.ghs_lp_val,
+                    bp=0.0,
+                    color_mode="rgb",
+                ) * star_intensity,
+                0.0,
+                1.0,
+            )
+        else:
+            st_stretched = np.clip(
+                manual_stretch(image_stars, black_point=0.0, midtone=state.mtf_val) * star_intensity,
+                0.0,
+                1.0,
+            )
+    else:
+        st_stretched = np.clip(image_stars * star_intensity, 0.0, 1.0)
+    st_stretched = _apply_star_diffusion_to_stars(
+        st_stretched, state, star_diff_strength, sd_mode, precomputed_mask, is_scrubbing
+    )
+    if precomputed_mask is not None:
+        m_st = precomputed_mask[..., 0] if precomputed_mask.ndim == 3 else precomputed_mask
+        if m_st.shape[:2] != st_stretched.shape[:2]:
+            m_st = cv2.resize(m_st, (st_stretched.shape[1], st_stretched.shape[0]), interpolation=cv2.INTER_LINEAR)
+        st_stretched = st_stretched * m_st[..., np.newaxis]
+    return st_stretched
+
+
 def run_composition_and_layers_stage(
     stretched: np.ndarray,
     state: DeveloperState,
@@ -649,44 +697,14 @@ def run_composition_and_layers_stage(
 ) -> Optional[Tuple[np.ndarray, np.ndarray, Optional[np.ndarray], Optional[np.ndarray]]]:
     """Etapas 13-16: capa de estrellas, capas/máscaras locales, USM, ondículas, anti-halo y manchas."""
     # 13. Preparación de la capa de estrellas para composición
-    if st_stretched is None:
-        star_intensity = state.stars_val / 100.0
-        star_diff_strength = state.star_diff_strength / 100.0
-        sd_modes = ["screen", "soft_light", "additive"]
-        sd_mode = sd_modes[state.star_diff_mode_idx] if 0 <= state.star_diff_mode_idx < len(sd_modes) else "screen"
-        if image_stars is not None:
-            if mask_layers and len(mask_layers) > 0:
-                if state.stretch_mode == "ghs":
-                    st_stretched = np.clip(
-                        apply_ghs_stretch(
-                            image_stars,
-                            sp=state.ghs_sp_val,
-                            d=state.ghs_d_val,
-                            b=state.ghs_b_val,
-                            hp=state.ghs_hp_val,
-                            lp=state.ghs_lp_val,
-                            bp=0.0,
-                            color_mode="rgb",
-                        ) * star_intensity,
-                        0.0,
-                        1.0,
-                    )
-                else:
-                    st_stretched = np.clip(
-                        manual_stretch(image_stars, black_point=0.0, midtone=state.mtf_val) * star_intensity,
-                        0.0,
-                        1.0,
-                    )
-            else:
-                st_stretched = np.clip(image_stars * star_intensity, 0.0, 1.0)
-            st_stretched = _apply_star_diffusion_to_stars(
-                st_stretched, state, star_diff_strength, sd_mode, precomputed_mask, is_scrubbing
-            )
-            if precomputed_mask is not None:
-                m_st = precomputed_mask[..., 0] if precomputed_mask.ndim == 3 else precomputed_mask
-                if m_st.shape[:2] != st_stretched.shape[:2]:
-                    m_st = cv2.resize(m_st, (st_stretched.shape[1], st_stretched.shape[0]), interpolation=cv2.INTER_LINEAR)
-                st_stretched = st_stretched * m_st[..., np.newaxis]
+    if st_stretched is None and image_stars is not None:
+        st_stretched = render_stars_layer(
+            image_stars,
+            state,
+            precomputed_mask=precomputed_mask,
+            apply_stretch=bool(mask_layers and len(mask_layers) > 0),
+            is_scrubbing=is_scrubbing,
+        )
 
     pre_layers_base = stretched
     pre_layers_stars = st_stretched
@@ -851,6 +869,8 @@ def process_starless_base_array(
     orton_tint_strength: float = 0.5,
     orton_mode: str = "screen",
     pre_starless_img: Optional[np.ndarray] = None,
+    global_stats: Optional[Dict[str, float]] = None,
+    return_pre_snapshot: bool = True,
 ) -> Tuple[Optional[np.ndarray], Optional[np.ndarray], bool]:
     """Thread-safe linear preprocessing on Starless base (Denoise, Clarity, Dehaze, Wavelets, Orton).
 
@@ -958,8 +978,17 @@ def process_starless_base_array(
             )
             proc_starless = (t_clarified * m_b) + (proc_starless * (1.0 - m_b)) if m_b is not None else t_clarified
 
+        gstats = global_stats or {}
+        ref_dim = int(gstats["ref_min_dim"]) if "ref_min_dim" in gstats else None
+
         if abs(dehaze_starless_val) > 1e-4:
-            dehazed = apply_dehaze(proc_starless, strength=dehaze_starless_val, sky_mask=proc_mask_2d)
+            dehazed = apply_dehaze(
+                proc_starless,
+                strength=dehaze_starless_val,
+                ref_min_dim=ref_dim,
+                global_airlight_p95=gstats.get("airlight_p95"),
+                sky_mask=proc_mask_2d,
+            )
             proc_starless = (dehazed * m_b) + (proc_starless * (1.0 - m_b)) if m_b is not None else dehazed
 
         if abs(multiescala_estructura) > 1e-4 or multiescala_fondo > 1e-4:
@@ -969,12 +998,15 @@ def process_starless_base_array(
                 fuerza_estructura=multiescala_estructura,
                 reduccion_fondo=multiescala_fondo,
                 sky_mask=proc_mask_2d,
+                global_pedestal=gstats.get("ond_pedestal"),
                 step_scale=sl_step_scale,
             )
 
-        new_pre_snapshot = proc_starless.copy()
+        new_pre_snapshot = proc_starless.copy() if return_pre_snapshot else None
 
     if orton_strength > 1e-4:
+        gstats = global_stats or {}
+        ref_dim = int(gstats["ref_min_dim"]) if "ref_min_dim" in gstats else None
         proc_starless = apply_astronomical_orton(
             proc_starless,
             strength=orton_strength,
@@ -987,6 +1019,7 @@ def process_starless_base_array(
             blend_mode=orton_mode,
             sky_mask=proc_mask_2d,
             is_starless=True,
+            ref_min_dim=ref_dim,
         )
 
     if is_draft and proc_starless.shape[:2] != (orig_h, orig_w):
@@ -995,6 +1028,58 @@ def process_starless_base_array(
         processed_starless = proc_starless
 
     return processed_starless, new_pre_snapshot, ai_invalidated
+
+
+def is_state_wgpu_eligible(
+    state: DeveloperState,
+    *,
+    has_starless: bool = False,
+    view_layer_mode: int = 0,
+) -> bool:
+    """True cuando la cadena WGPU cubre 1:1 todos los parámetros activos del DeveloperState."""
+    if has_starless or int(view_layer_mode) == 2:
+        return False
+    if getattr(state, "dust_spots", None) or getattr(state, "dust_visualize", False):
+        return False
+    if getattr(state, "dualband_mode", "none") != "none" or getattr(state, "unclip_stars_val", 0) != 0:
+        return False
+    if abs(getattr(state, "pcc_kr", 1.0) - 1.0) > 1e-4 or abs(getattr(state, "pcc_kb", 1.0) - 1.0) > 1e-4:
+        return False
+    if (
+        getattr(state, "lp_val", 0) != 0
+        or getattr(state, "gnd_dn_val", 0) != 0
+        or getattr(state, "gnd_antihalo_val", 0) != 0
+        or getattr(state, "denoise_val", 0) != 0
+        or getattr(state, "banding_val", 0) != 0
+        or getattr(state, "deconv_iterations", 0) != 0
+    ):
+        return False
+    return True
+
+
+def prepare_wgpu_sky_mask(
+    sky_mask: Optional[np.ndarray],
+    guide_rgb: np.ndarray,
+    state: DeveloperState,
+    *,
+    scale: float = 1.0,
+) -> Optional[np.ndarray]:
+    """Normaliza y prepara la máscara de horizonte (edge_shift/feather) para los kernels WGPU."""
+    if sky_mask is None:
+        return None
+    m2 = sky_mask[..., 0] if sky_mask.ndim == 3 else sky_mask
+    if m2.shape[:2] != guide_rgb.shape[:2]:
+        m2 = cv2.resize(m2.astype(np.float32), (guide_rgb.shape[1], guide_rgb.shape[0]), interpolation=cv2.INTER_LINEAR)
+    if m2.dtype == np.uint8:
+        m2 = m2.astype(np.float32) * (1.0 / 255.0)
+    elif float(m2.max()) > 1.05:
+        m2 = m2.astype(np.float32) * (1.0 / 255.0)
+    edge_shift = int(getattr(state, "gnd_edge_shift_val", 0))
+    feather_px = int(getattr(state, "gnd_feather_val", 0))
+    if edge_shift != 0 or feather_px > 0:
+        from core.masking import prepare_horizon_mask
+        m2 = prepare_horizon_mask(m2, guide_rgb=guide_rgb, edge_shift=edge_shift, feather_px=feather_px, scale=scale)
+    return np.ascontiguousarray(m2, dtype=np.float32)
 
 
 def build_wgpu_chain_config(

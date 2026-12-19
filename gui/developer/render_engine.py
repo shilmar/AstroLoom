@@ -1291,23 +1291,17 @@ class RenderMixin:
         """Ejecuta cadena residente en VRAM (WgpuSessionRs) cuando los parámetros activos coinciden 1:1."""
         if img is None or img.ndim != 3 or img.shape[2] != 3:
             return None
-        if self.image_starless is not None or int(getattr(self, "view_layer_mode", 0)) == 2:
-            return None
-        if getattr(state, "dust_spots", None) or getattr(state, "dust_visualize", False):
-            return None
-        if getattr(state, "dualband_mode", "none") != "none" or getattr(state, "unclip_stars_val", 0) != 0:
-            return None
-        if abs(getattr(state, "pcc_kr", 1.0) - 1.0) > 1e-4 or abs(getattr(state, "pcc_kb", 1.0) - 1.0) > 1e-4:
-            return None
-        if (
-            getattr(state, "lp_val", 0) != 0
-            or getattr(state, "gnd_dn_val", 0) != 0
-            or getattr(state, "gnd_antihalo_val", 0) != 0
-            or getattr(state, "denoise_val", 0) != 0
-            or getattr(state, "banding_val", 0) != 0
+        from gui.developer.pipeline_stages import (
+            build_wgpu_chain_config,
+            compute_scale_vs_1_1,
+            is_state_wgpu_eligible,
+            prepare_wgpu_sky_mask,
+        )
+        if not is_state_wgpu_eligible(
+            state,
+            has_starless=(self.image_starless is not None),
+            view_layer_mode=int(getattr(self, "view_layer_mode", 0)),
         ):
-            return None
-        if getattr(state, "deconv_iterations", 0) != 0:
             return None
 
         try:
@@ -1320,24 +1314,11 @@ class RenderMixin:
             if need_chunked and preview_max_dim is not None:
                 return None
 
-            m_c = None
             edge_shift = int(getattr(state, "gnd_edge_shift_val", 0))
             feather_px = int(getattr(state, "gnd_feather_val", 0))
-            if sky_mask_2d is not None:
-                m2 = sky_mask_2d[..., 0] if sky_mask_2d.ndim == 3 else sky_mask_2d
-                if m2.shape[:2] != img.shape[:2]:
-                    m2 = cv2.resize(m2.astype(np.float32), (img.shape[1], img.shape[0]), interpolation=cv2.INTER_LINEAR)
-                if m2.dtype == np.uint8:
-                    m2 = m2.astype(np.float32) * (1.0 / 255.0)
-                elif m2.max() > 1.05:
-                    m2 = m2.astype(np.float32) * (1.0 / 255.0)
-                if edge_shift != 0 or feather_px > 0:
-                    from core.masking import prepare_horizon_mask
-                    from gui.developer.pipeline_stages import compute_scale_vs_1_1
-                    full_sh = self.image_32bit.shape[:2] if self.image_32bit is not None else None
-                    m_scale = compute_scale_vs_1_1(img.shape[1], full_sh, None)
-                    m2 = prepare_horizon_mask(m2, guide_rgb=img, edge_shift=edge_shift, feather_px=feather_px, scale=m_scale)
-                m_c = np.ascontiguousarray(m2, dtype=np.float32)
+            full_sh = self.image_32bit.shape[:2] if self.image_32bit is not None else None
+            m_scale = compute_scale_vs_1_1(img.shape[1], full_sh, None)
+            m_c = prepare_wgpu_sky_mask(sky_mask_2d, img, state, scale=m_scale)
 
             if not need_chunked:
                 res_key = (id(img), img.shape, id(sky_mask_2d), m_c.shape if m_c is not None else None, edge_shift, feather_px)
@@ -1349,7 +1330,6 @@ class RenderMixin:
                     self._wgpu_resident_id = sess.upload_rgb(img_c, m_c)
                     self._wgpu_resident_key = res_key
 
-            from gui.developer.pipeline_stages import build_wgpu_chain_config
             fit_scale = max(1.0, float(max(img.shape[:2])) / 1600.0) if preview_max_dim is None else 1.0
             ref_min_dim = int(min(1600, min(img.shape[:2])))
             cfg = build_wgpu_chain_config(

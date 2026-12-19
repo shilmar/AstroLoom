@@ -23,8 +23,29 @@ from core.star_diffusion import apply_star_diffusion
 from core.mask_layers import MaskLayer, MASK_TYPE_GRADIENT_RADIAL, MASK_TYPE_IMAGE_RASTER, MASK_TYPE_IMAGE_STARS, LIMIT_MASK_NONE, apply_local_adjustments_to_image
 from gui.developer.developer_state import DeveloperState
 from gui.developer.pipeline import apply_developer_pipeline
-from gui.developer.pipeline_stages import process_starless_base_array
+from gui.developer.pipeline_stages import process_starless_base_array, render_stars_layer
 from gui.developer.async_worker import CallableTaskWorker, run_callable_task_modal
+
+
+def _prepare_export_sky_mask(
+    cur_mask: Optional[np.ndarray],
+    target_shape: tuple[int, int],
+) -> tuple[Optional[np.ndarray], Optional[np.ndarray]]:
+    """Normaliza la máscara cielo/suelo a full-res y devuelve (clean_m, smoothed_full_mask)."""
+    if cur_mask is None:
+        return None, None
+    h_full, w_full = target_shape
+    clean_m = np.squeeze(cur_mask)
+    if clean_m.ndim > 2:
+        clean_m = clean_m[..., 0]
+    clean_m = clean_m.astype(np.float32)
+    if clean_m.shape != (h_full, w_full):
+        clean_m = cv2.resize(clean_m, (w_full, h_full), interpolation=cv2.INTER_LINEAR)
+    ksize = int(max(15, (min(h_full, w_full) // 150) | 1))
+    if ksize % 2 == 0:
+        ksize += 1
+    sm = cv2.GaussianBlur(clean_m, (ksize, ksize), sigmaX=ksize / 3.0)
+    return clean_m, np.ascontiguousarray(sm, dtype=np.float32)
 
 
 def _execute_export_job(job: Dict[str, Any], emit_progress) -> tuple[str, str, List[str]]:
@@ -76,20 +97,7 @@ def _execute_export_job(job: Dict[str, Any], emit_progress) -> tuple[str, str, L
         else:
             full_base = proc_sl
 
-    full_mask = None
-    clean_m = None
-    if cur_mask is not None:
-        clean_m = np.squeeze(cur_mask)
-        if clean_m.ndim > 2:
-            clean_m = clean_m[..., 0]
-        clean_m = clean_m.astype(np.float32)
-        if clean_m.shape != (h_full, w_full):
-            clean_m = cv2.resize(clean_m, (w_full, h_full), interpolation=cv2.INTER_LINEAR)
-        ksize = int(max(15, (min(h_full, w_full) // 150) | 1))
-        if ksize % 2 == 0:
-            ksize += 1
-        sm = cv2.GaussianBlur(clean_m, (ksize, ksize), sigmaX=ksize / 3.0)
-        full_mask = np.ascontiguousarray(sm, dtype=np.float32)
+    clean_m, full_mask = _prepare_export_sky_mask(cur_mask, (h_full, w_full))
 
     emit_progress(18, "Renderizando compuesto base...")
 
@@ -169,42 +177,13 @@ def _execute_export_job(job: Dict[str, Any], emit_progress) -> tuple[str, str, L
 
             def _render_stars():
                 if sl_img is not None and st_img is not None:
-                    st_copy = st_img.copy()
-                    st_params = job["st_params"]
-                    stretch_mode = st_params.get("stretch_mode", "mtf")
-                    if stretch_mode == "ghs":
-                        st_stretched = np.clip(
-                            apply_ghs_stretch(
-                                st_copy,
-                                sp=st_params.get("ghs_sp_val", 0.02),
-                                d=st_params.get("ghs_d_val", 5.0),
-                                b=st_params.get("ghs_b_val", 2.0),
-                                hp=st_params.get("ghs_hp_val", 0.0),
-                                lp=st_params.get("ghs_lp_val", 0.0),
-                                bp=0.0,
-                                color_mode="rgb",
-                            ) * job["star_intensity"],
-                            0.0, 1.0,
-                        )
-                    else:
-                        st_stretched = np.clip(
-                            manual_stretch(st_copy, black_point=0.0, midtone=st_params.get("mtf_val", 0.15)) * job["star_intensity"],
-                            0.0, 1.0,
-                        )
-
-                    sd = job["star_diff_params"]
-                    if sd["strength"] > 1e-4:
-                        st_stretched = apply_star_diffusion(
-                            st_stretched,
-                            strength=sd["strength"],
-                            radius=sd["radius"],
-                            threshold=sd["threshold"],
-                            color_boost=sd["color_boost"],
-                            halo_mode=sd["mode"],
-                            sky_mask=clean_m,
-                            stars_layer=st_stretched,
-                        )
-
+                    st_stretched = render_stars_layer(
+                        st_img,
+                        job["state"],
+                        precomputed_mask=clean_m,
+                        apply_stretch=True,
+                        is_scrubbing=False,
+                    )
                     stars_layer = job["stars_layer"]
                     if stars_layer is not None:
                         has_adj = (
@@ -216,8 +195,8 @@ def _execute_export_job(job: Dict[str, Any], emit_progress) -> tuple[str, str, L
                             st_stretched = apply_local_adjustments_to_image(
                                 st_stretched, np.ones((h_full, w_full), dtype=np.float32), stars_layer
                             )
-                    if clean_m is not None:
-                        st_stretched = st_stretched * clean_m[..., np.newaxis]
+                            if clean_m is not None:
+                                st_stretched = st_stretched * clean_m[..., np.newaxis]
                     return np.ascontiguousarray(st_stretched, dtype=np.float32)
                 return None
 
@@ -1011,21 +990,7 @@ class ProjectIOMixin:
         init_ghs_cm = str(getattr(self, "initial_ghs_color_mode", "luma"))
 
         def _render_full_composite(layers_override: Optional[List[Any]] = None) -> Optional[np.ndarray]:
-            full_mask = None
-            if cur_mask_snap is not None:
-                clean_m = np.squeeze(cur_mask_snap)
-                if clean_m.ndim > 2:
-                    clean_m = clean_m[..., 0]
-                clean_m = clean_m.astype(np.float32)
-
-                if clean_m.shape != (h_full, w_full):
-                    clean_m = cv2.resize(clean_m, (w_full, h_full), interpolation=cv2.INTER_LINEAR)
-
-                ksize = int(max(15, (min(h_full, w_full) // 150) | 1))
-                if ksize % 2 == 0:
-                    ksize += 1
-                sm = cv2.GaussianBlur(clean_m, (ksize, ksize), sigmaX=ksize / 3.0)
-                full_mask = np.ascontiguousarray(sm, dtype=np.float32)
+            _, full_mask = _prepare_export_sky_mask(cur_mask_snap, (h_full, w_full))
 
             if sl_img_snap is not None and st_img_snap is not None:
                 if view_mode_snap == 2:
