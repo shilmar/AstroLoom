@@ -71,7 +71,7 @@ fn adapter_to_dict<'py>(py: Python<'py>, a: &gpu_context::AdapterSummary) -> PyR
 
 #[pyfunction]
 pub fn probe_wgpu_adapters_rs<'py>(py: Python<'py>) -> PyResult<Vec<Bound<'py, PyDict>>> {
-    let adapters = GpuContext::enumerate_adapters();
+    let adapters = py.allow_threads(GpuContext::enumerate_adapters);
     let mut out = Vec::with_capacity(adapters.len());
     for a in &adapters {
         out.push(adapter_to_dict(py, a)?);
@@ -86,7 +86,8 @@ pub fn init_wgpu_rs<'py>(
     vram_budget_mb: u64,
     backend: Option<String>,
 ) -> PyResult<Bound<'py, PyDict>> {
-    let eng = get_or_init_engine(vram_budget_mb, backend.as_deref())
+    let eng = py
+        .allow_threads(|| get_or_init_engine(vram_budget_mb, backend.as_deref()))
         .map_err(PyRuntimeError::new_err)?;
     adapter_to_dict(py, &eng.ctx.info)
 }
@@ -752,8 +753,9 @@ fn resolve_chain_config(
 impl WgpuSessionRs {
     #[new]
     #[pyo3(signature = (vram_budget_mb=1536, backend=None))]
-    fn new(vram_budget_mb: u64, backend: Option<String>) -> PyResult<Self> {
-        let engine = get_or_init_engine(vram_budget_mb, backend.as_deref())
+    fn new(py: Python<'_>, vram_budget_mb: u64, backend: Option<String>) -> PyResult<Self> {
+        let engine = py
+            .allow_threads(|| get_or_init_engine(vram_budget_mb, backend.as_deref()))
             .map_err(PyRuntimeError::new_err)?;
         Ok(Self { engine })
     }
@@ -761,6 +763,7 @@ impl WgpuSessionRs {
     #[pyo3(signature = (img_rgb, sky_mask=None))]
     fn upload_rgb(
         &self,
+        py: Python<'_>,
         img_rgb: PyReadonlyArray3<'_, f32>,
         sky_mask: Option<PyReadonlyArray2<'_, f32>>,
     ) -> PyResult<u64> {
@@ -773,24 +776,27 @@ impl WgpuSessionRs {
             .as_slice()
             .ok_or_else(|| PyValueError::new_err("img_rgb must be C-contiguous"))?;
         let mask_view = sky_mask.as_ref().map(|m| m.as_array());
-        let mask_owned;
-        let mask_slice = match mask_view.as_ref() {
-            Some(mv) => {
-                if mv.dim() != (h, w) {
-                    return Err(PyValueError::new_err("sky_mask shape mismatch"));
-                }
-                if let Some(s) = mv.as_slice() {
-                    Some(s)
-                } else {
-                    mask_owned = mv.iter().copied().collect::<Vec<f32>>();
-                    Some(mask_owned.as_slice())
-                }
+        if let Some(ref mv) = mask_view {
+            if mv.dim() != (h, w) {
+                return Err(PyValueError::new_err("sky_mask shape mismatch"));
             }
-            None => None,
-        };
-        self.engine
-            .upload_resident_rgb(slice, h, w, c, mask_slice)
-            .map_err(PyRuntimeError::new_err)
+        }
+        py.allow_threads(|| {
+            let mask_owned;
+            let mask_slice = match mask_view.as_ref() {
+                Some(mv) => {
+                    if let Some(s) = mv.as_slice() {
+                        Some(s)
+                    } else {
+                        mask_owned = mv.iter().copied().collect::<Vec<f32>>();
+                        Some(mask_owned.as_slice())
+                    }
+                }
+                None => None,
+            };
+            self.engine.upload_resident_rgb(slice, h, w, c, mask_slice)
+        })
+        .map_err(PyRuntimeError::new_err)
     }
 
     fn release_image(&self, image_id: u64) -> bool {
@@ -929,7 +935,13 @@ impl WgpuSessionRs {
                     if av.dim() != (h, w, 3) {
                         return Err(PyValueError::new_err("top_rgb shape mismatch"));
                     }
-                    Some(av.iter().copied().collect())
+                    Some(py.allow_threads(|| {
+                        if let Some(s) = av.as_slice() {
+                            s.to_vec()
+                        } else {
+                            av.iter().copied().collect()
+                        }
+                    }))
                 }
                 _ => None,
             };
@@ -940,7 +952,13 @@ impl WgpuSessionRs {
                     if av.dim() != (h, w) {
                         return Err(PyValueError::new_err("mask shape mismatch"));
                     }
-                    Some(av.iter().copied().collect())
+                    Some(py.allow_threads(|| {
+                        if let Some(s) = av.as_slice() {
+                            s.to_vec()
+                        } else {
+                            av.iter().copied().collect()
+                        }
+                    }))
                 }
                 _ => None,
             };

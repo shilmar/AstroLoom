@@ -320,48 +320,53 @@ pub fn apply_nafe_rs<'py>(
             }
         }
 
-        let needed_indices: Vec<usize> = (0..t.len()).filter(|&j| needed_levels[j]).collect();
-
-        let computed_levels: Vec<(usize, Vec<f32>)> = needed_indices
-            .into_par_iter()
-            .map(|j| {
-                let tj = t[j] as f32;
-                let mut tmp = scratch::take_zeroed::<f32>(n_pixels);
-                for i in 0..n_pixels {
-                    if m[i] {
-                        let z = (tj - a0[i]) / sigma_val;
-                        tmp[i] = fast_ndtr(z);
-                    }
-                }
-                let mut conv_out = vec![0.0f32; n_pixels];
-                fft_helper.convolve_with_kernel(&tmp, h, w, n, &kf, &mut conv_out);
-                for i in 0..n_pixels {
-                    conv_out[i] /= norm[i];
-                }
-                (j, conv_out)
-            })
-            .collect();
-
-        let mut level_lookup: Vec<Option<Vec<f32>>> = (0..t.len()).map(|_| None).collect();
-        for (j, conv_res) in computed_levels {
-            level_lookup[j] = Some(conv_res);
-        }
-
+        // Streaming secuencial por niveles con solo 2 buffers activos (prev/cur) y Rayon
+        // solo dentro de cada paso/FFT: evita Rayon anidado y picos de >4 GB.
         let mut out = vec![0.5f32; n_pixels];
-        for k in 0..n_intervals {
-            if !bucket_pixels[k].is_empty() {
-                let prev = level_lookup[k].as_ref().unwrap();
-                let cur = level_lookup[k + 1].as_ref().unwrap();
+        let mut tmp = scratch::take_zeroed::<f32>(n_pixels);
+        let mut prev_buf = scratch::take_zeroed::<f32>(n_pixels);
+        let mut cur_buf = scratch::take_zeroed::<f32>(n_pixels);
+        let mut prev_level_idx: Option<usize> = None;
+
+        for j in 0..t.len() {
+            if !needed_levels[j] {
+                prev_level_idx = None;
+                continue;
+            }
+            let tj = t[j] as f32;
+            tmp.par_iter_mut()
+                .zip(m.par_iter())
+                .zip(a0.par_iter())
+                .for_each(|((dst, &is_m), &av)| {
+                    *dst = if is_m {
+                        fast_ndtr((tj - av) / sigma_val)
+                    } else {
+                        0.0
+                    };
+                });
+
+            fft_helper.convolve_with_kernel(&tmp, h, w, n, &kf, &mut cur_buf);
+            cur_buf
+                .par_iter_mut()
+                .zip(norm.par_iter())
+                .for_each(|(c, &nv)| {
+                    *c /= nv;
+                });
+
+            if j > 0 && prev_level_idx == Some(j - 1) && !bucket_pixels[j - 1].is_empty() {
+                let k = j - 1;
                 let tj0 = t[k];
                 let tj1 = t[k + 1];
                 let inv_dt = 1.0 / (tj1 - tj0).max(1e-12);
-
                 for &(p, vp) in &bucket_pixels[k] {
                     let f = ((vp - tj0) * inv_dt) as f32;
-                    let val = prev[p] + f * (cur[p] - prev[p]);
+                    let val = prev_buf[p] + f * (cur_buf[p] - prev_buf[p]);
                     out[p] = if val.is_finite() { val } else { 0.5 };
                 }
             }
+
+            std::mem::swap(&mut prev_buf, &mut cur_buf);
+            prev_level_idx = Some(j);
         }
 
         for v in out.iter_mut() {

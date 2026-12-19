@@ -672,6 +672,7 @@ pub fn prepare_starnet_tiles_rs<'py>(
 #[pyfunction]
 #[pyo3(signature = (img, tile_size=512, stride=384, is_linear=true, target_bg=0.25, shadows_factor=-2.80))]
 pub fn prepare_starnet_stream_rs<'py>(
+    py: Python<'py>,
     img: PyReadonlyArray3<'py, f32>,
     tile_size: usize,
     stride: usize,
@@ -680,14 +681,16 @@ pub fn prepare_starnet_stream_rs<'py>(
     shadows_factor: f32,
 ) -> PyResult<(StarnetCoords, Vec<f32>, Vec<f32>)> {
     let img_view = img.as_array();
-    let (coords, bps, ms, _, _) = compute_starnet_grid_and_mtf(
-        img_view,
-        tile_size,
-        stride,
-        is_linear,
-        target_bg,
-        shadows_factor,
-    )?;
+    let (coords, bps, ms, _, _) = py.allow_threads(|| {
+        compute_starnet_grid_and_mtf(
+            img_view,
+            tile_size,
+            stride,
+            is_linear,
+            target_bg,
+            shadows_factor,
+        )
+    })?;
     Ok((coords, bps, ms))
 }
 
@@ -747,6 +750,7 @@ pub fn extract_starnet_tile_batch_rs<'py>(
 #[pyfunction]
 #[pyo3(signature = (out_img, tiles_batch, coords_batch, tile_size=512, stride=384, is_linear=true, bps=None, ms=None, orig_img=None))]
 pub fn write_starnet_tile_batch_inplace_rs<'py>(
+    py: Python<'py>,
     mut out_img: PyReadwriteArray3<'py, f32>,
     tiles_batch: PyReadonlyArray4<'py, f32>,
     coords_batch: StarnetCoords,
@@ -815,37 +819,39 @@ pub fn write_starnet_tile_batch_inplace_rs<'py>(
         ));
     }
 
-    for (t_idx, &(y, x, h_chunk, w_chunk)) in coords_batch.iter().enumerate() {
-        for dy in 0..h_chunk {
-            let iy = y + dy;
-            if iy >= orig_h {
-                continue;
-            }
-            let ty = border + dy;
-            for dx in 0..w_chunk {
-                let ix = x + dx;
-                if ix >= orig_w {
+    py.allow_threads(|| {
+        for (t_idx, &(y, x, h_chunk, w_chunk)) in coords_batch.iter().enumerate() {
+            for dy in 0..h_chunk {
+                let iy = y + dy;
+                if iy >= orig_h {
                     continue;
                 }
-                let tx = border + dx;
-                for c in 0..3 {
-                    let mut val = unsafe { *tiles_view.uget([t_idx, ty, tx, c]) };
-                    if have_mtf {
-                        let ch_orig = match orig_view {
-                            Some(ref ov) => unsafe { *ov.uget([iy, ix, c]) },
-                            None => f32::INFINITY,
-                        };
-                        val = mtf_inverse_pixel(val, ch_orig, bps_vec[c], ms_vec[c]);
-                    } else {
-                        val = val.clamp(0.0, 1.0);
+                let ty = border + dy;
+                for dx in 0..w_chunk {
+                    let ix = x + dx;
+                    if ix >= orig_w {
+                        continue;
                     }
-                    unsafe {
-                        *out_view.uget_mut([iy, ix, c]) = val;
+                    let tx = border + dx;
+                    for c in 0..3 {
+                        let mut val = unsafe { *tiles_view.uget([t_idx, ty, tx, c]) };
+                        if have_mtf {
+                            let ch_orig = match orig_view {
+                                Some(ref ov) => unsafe { *ov.uget([iy, ix, c]) },
+                                None => f32::INFINITY,
+                            };
+                            val = mtf_inverse_pixel(val, ch_orig, bps_vec[c], ms_vec[c]);
+                        } else {
+                            val = val.clamp(0.0, 1.0);
+                        }
+                        unsafe {
+                            *out_view.uget_mut([iy, ix, c]) = val;
+                        }
                     }
                 }
             }
         }
-    }
+    });
 
     Ok(())
 }

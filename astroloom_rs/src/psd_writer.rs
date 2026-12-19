@@ -96,22 +96,26 @@ fn u8_to_bytes(slice: &[u8], depth: u16) -> Vec<u8> {
     }
 }
 
-fn extract_2d_channel(obj: &Bound<'_, PyAny>, depth: u16) -> PyResult<Vec<u8>> {
+fn extract_2d_channel(py: Python<'_>, obj: &Bound<'_, PyAny>, depth: u16) -> PyResult<Vec<u8>> {
     if let Ok(arr) = obj.extract::<PyReadonlyArray2<f32>>() {
         let slice = arr.as_slice()?;
-        Ok(f32_to_bytes(slice, depth))
+        Ok(py.allow_threads(|| f32_to_bytes(slice, depth)))
     } else if let Ok(arr) = obj.extract::<PyReadonlyArray2<u16>>() {
         let slice = arr.as_slice()?;
-        Ok(u16_to_bytes(slice, depth))
+        Ok(py.allow_threads(|| u16_to_bytes(slice, depth)))
     } else if let Ok(arr) = obj.extract::<PyReadonlyArray2<u8>>() {
         let slice = arr.as_slice()?;
-        Ok(u8_to_bytes(slice, depth))
+        Ok(py.allow_threads(|| u8_to_bytes(slice, depth)))
     } else {
         Err(PyValueError::new_err("El canal debe ser un array 2D de NumPy (f32, u16 o u8)"))
     }
 }
 
-fn extract_rgb3_channels(obj: &Bound<'_, PyAny>, depth: u16) -> PyResult<(Vec<u8>, Vec<u8>, Vec<u8>)> {
+fn extract_rgb3_channels(
+    py: Python<'_>,
+    obj: &Bound<'_, PyAny>,
+    depth: u16,
+) -> PyResult<(Vec<u8>, Vec<u8>, Vec<u8>)> {
     if let Ok(arr) = obj.extract::<PyReadonlyArray3<f32>>() {
         let view = arr.as_array();
         let (h, w, c) = view.dim();
@@ -119,10 +123,12 @@ fn extract_rgb3_channels(obj: &Bound<'_, PyAny>, depth: u16) -> PyResult<(Vec<u8
             return Err(PyValueError::new_err("El array RGB debe tener al menos 3 canales"));
         }
         let total = h * w;
-        let r = extract_f32_plane(&view, 0, total, depth);
-        let g = extract_f32_plane(&view, 1, total, depth);
-        let b = extract_f32_plane(&view, 2, total, depth);
-        Ok((r, g, b))
+        Ok(py.allow_threads(|| {
+            let r = extract_f32_plane(&view, 0, total, depth);
+            let g = extract_f32_plane(&view, 1, total, depth);
+            let b = extract_f32_plane(&view, 2, total, depth);
+            (r, g, b)
+        }))
     } else if let Ok(arr) = obj.extract::<PyReadonlyArray3<u16>>() {
         let view = arr.as_array();
         let (h, w, c) = view.dim();
@@ -130,10 +136,12 @@ fn extract_rgb3_channels(obj: &Bound<'_, PyAny>, depth: u16) -> PyResult<(Vec<u8
             return Err(PyValueError::new_err("El array RGB debe tener al menos 3 canales"));
         }
         let total = h * w;
-        let r = extract_u16_plane(&view, 0, total, depth);
-        let g = extract_u16_plane(&view, 1, total, depth);
-        let b = extract_u16_plane(&view, 2, total, depth);
-        Ok((r, g, b))
+        Ok(py.allow_threads(|| {
+            let r = extract_u16_plane(&view, 0, total, depth);
+            let g = extract_u16_plane(&view, 1, total, depth);
+            let b = extract_u16_plane(&view, 2, total, depth);
+            (r, g, b)
+        }))
     } else if let Ok(arr) = obj.extract::<PyReadonlyArray3<u8>>() {
         let view = arr.as_array();
         let (h, w, c) = view.dim();
@@ -141,10 +149,12 @@ fn extract_rgb3_channels(obj: &Bound<'_, PyAny>, depth: u16) -> PyResult<(Vec<u8
             return Err(PyValueError::new_err("El array RGB debe tener al menos 3 canales"));
         }
         let total = h * w;
-        let r = extract_u8_plane(&view, 0, total, depth);
-        let g = extract_u8_plane(&view, 1, total, depth);
-        let b = extract_u8_plane(&view, 2, total, depth);
-        Ok((r, g, b))
+        Ok(py.allow_threads(|| {
+            let r = extract_u8_plane(&view, 0, total, depth);
+            let g = extract_u8_plane(&view, 1, total, depth);
+            let b = extract_u8_plane(&view, 2, total, depth);
+            (r, g, b)
+        }))
     } else {
         Err(PyValueError::new_err("El array RGB compuesto debe ser 3D (f32, u16 o u8)"))
     }
@@ -268,7 +278,7 @@ pub fn write_psd_file(
     }
 
     // 1. Extraer planos RGB compuestos para vista previa de fondo
-    let (comp_r, comp_g, comp_b) = extract_rgb3_channels(&composite_rgb, depth)?;
+    let (comp_r, comp_g, comp_b) = extract_rgb3_channels(py, &composite_rgb, depth)?;
 
     // 2. Extraer capas individuales
     let mut parsed_layers: Vec<PsdLayer> = Vec::with_capacity(layers.len());
@@ -315,15 +325,15 @@ pub fn write_psd_file(
 
         // Canales RGB de la capa
         let (ch_r, ch_g, ch_b) = if let Some(rgb_obj) = dict.get_item("rgb")? {
-            extract_rgb3_channels(&rgb_obj, depth)?
+            extract_rgb3_channels(py, &rgb_obj, depth)?
         } else {
             let r_obj = dict.get_item("r")?.ok_or_else(|| PyValueError::new_err("Falta canal R o RGB"))?;
             let g_obj = dict.get_item("g")?.ok_or_else(|| PyValueError::new_err("Falta canal G"))?;
             let b_obj = dict.get_item("b")?.ok_or_else(|| PyValueError::new_err("Falta canal B"))?;
             (
-                extract_2d_channel(&r_obj, depth)?,
-                extract_2d_channel(&g_obj, depth)?,
-                extract_2d_channel(&b_obj, depth)?,
+                extract_2d_channel(py, &r_obj, depth)?,
+                extract_2d_channel(py, &g_obj, depth)?,
+                extract_2d_channel(py, &b_obj, depth)?,
             )
         };
 
@@ -338,7 +348,7 @@ pub fn write_psd_file(
 
         if let Some(mask_obj) = dict.get_item("mask")? {
             if !mask_obj.is_none() {
-                let mask_bytes = extract_2d_channel(&mask_obj, depth)?;
+                let mask_bytes = extract_2d_channel(py, &mask_obj, depth)?;
                 has_mask = true;
                 m_top = dict
                     .get_item("mask_top")?
@@ -367,7 +377,7 @@ pub fn write_psd_file(
         // Canal alfa / transparencia (channel ID: -1)
         if let Some(alpha_obj) = dict.get_item("alpha")? {
             if !alpha_obj.is_none() {
-                let alpha_bytes = extract_2d_channel(&alpha_obj, depth)?;
+                let alpha_bytes = extract_2d_channel(py, &alpha_obj, depth)?;
                 channels.push(PsdChannel {
                     id: -1,
                     data: alpha_bytes,

@@ -72,13 +72,18 @@ def test_blink_dialog_cache_lock_and_generation_guard(qapp, tmp_path):
         dlg._on_stretch_toggled(False)
         assert dlg._cache_gen == old_gen + 1
 
-        # Un worker rezagado de una generación anterior no debe escribir en _cache
-        stale_path = paths[2]
-        with dlg._cache_lock:
-            dlg._cache.pop(stale_path, None)
+        # Un worker rezagado de una generación anterior no debe escribir en _cache.
+        # Usar una ruta fuera de la precarga activa de gen+1 para evitar carrera en el test.
+        stale_path = str(tmp_path / "stale_frame.tif")
+        tifffile.imwrite(stale_path, np.full((32, 32, 3), 12345, dtype=np.uint16))
         dlg._worker_load(stale_path, auto_stretch=True, gen=old_gen)
         with dlg._cache_lock:
             assert stale_path not in dlg._cache
+
+        # La generación vigente sí debe poder escribir en _cache
+        dlg._worker_load(stale_path, auto_stretch=False, gen=dlg._cache_gen)
+        with dlg._cache_lock:
+            assert stale_path in dlg._cache
     finally:
         dlg.reject()
         qapp.processEvents()

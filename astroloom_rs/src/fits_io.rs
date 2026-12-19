@@ -193,91 +193,96 @@ pub fn get_fits_bitpix_rs(filepath: &str) -> PyResult<i32> {
 }
 
 fn read_fits_f32_internal<'py>(py: Python<'py>, filepath: &str) -> PyResult<(Bound<'py, PyAny>, i32)> {
-    let (mut file, hdu) = locate_image_hdu(filepath)
-        .map_err(|e| PyValueError::new_err(e))?;
+    // I/O + decodificación Big-Endian en paralelo liberando el GIL desde el inicio
+    let (is_cube, h, w, c, bitpix, decoded_f32) = py.allow_threads(|| -> PyResult<(bool, usize, usize, usize, i32, Vec<f32>)> {
+        let (mut file, hdu) = locate_image_hdu(filepath)
+            .map_err(|e| PyValueError::new_err(e))?;
 
-    let w = hdu.naxis1;
-    let h = hdu.naxis2;
-    let c = if hdu.naxis >= 3 { hdu.naxis3 } else { 1 };
-    let total_pixels = w
-        .checked_mul(h)
-        .and_then(|v| v.checked_mul(c))
-        .ok_or_else(|| PyValueError::new_err("Overflow de dimensiones FITS"))?;
+        let w = hdu.naxis1;
+        let h = hdu.naxis2;
+        let c = if hdu.naxis >= 3 { hdu.naxis3 } else { 1 };
+        let total_pixels = w
+            .checked_mul(h)
+            .and_then(|v| v.checked_mul(c))
+            .ok_or_else(|| PyValueError::new_err("Overflow de dimensiones FITS"))?;
 
-    file.seek(SeekFrom::Start(hdu.data_offset))
-        .map_err(|e| PyIOError::new_err(format!("Fallo de seek: {}", e)))?;
+        file.seek(SeekFrom::Start(hdu.data_offset))
+            .map_err(|e| PyIOError::new_err(format!("Fallo de seek: {}", e)))?;
 
-    let bytes_per_elem = match hdu.bitpix {
-        8 => 1usize,
-        16 => 2usize,
-        32 | -32 => 4usize,
-        -64 => 8usize,
-        _ => return Err(PyValueError::new_err(format!("BITPIX {} no soportado", hdu.bitpix))),
-    };
+        let bytes_per_elem = match hdu.bitpix {
+            8 => 1usize,
+            16 => 2usize,
+            32 | -32 => 4usize,
+            -64 => 8usize,
+            _ => return Err(PyValueError::new_err(format!("BITPIX {} no soportado", hdu.bitpix))),
+        };
 
-    let total_bytes = total_pixels
-        .checked_mul(bytes_per_elem)
-        .ok_or_else(|| PyValueError::new_err("Overflow de bytes FITS"))?;
-    let file_len = file
-        .metadata()
-        .map_err(|e| PyIOError::new_err(format!("No se pudo leer tamaño de FITS: {}", e)))?
-        .len();
-    if hdu.data_offset.saturating_add(total_bytes as u64) > file_len {
-        return Err(PyValueError::new_err(
-            "Cabecera FITS declara más bytes de píxeles que el tamaño real del archivo",
-        ));
-    }
-    let mut raw_bytes = vec![0u8; total_bytes];
+        let total_bytes = total_pixels
+            .checked_mul(bytes_per_elem)
+            .ok_or_else(|| PyValueError::new_err("Overflow de bytes FITS"))?;
+        let file_len = file
+            .metadata()
+            .map_err(|e| PyIOError::new_err(format!("No se pudo leer tamaño de FITS: {}", e)))?
+            .len();
+        if hdu.data_offset.saturating_add(total_bytes as u64) > file_len {
+            return Err(PyValueError::new_err(
+                "Cabecera FITS declara más bytes de píxeles que el tamaño real del archivo",
+            ));
+        }
+        let mut raw_bytes = vec![0u8; total_bytes];
 
-    let mut reader = BufReader::with_capacity(1024 * 1024, file);
-    reader
-        .read_exact(&mut raw_bytes)
-        .map_err(|e| PyIOError::new_err(format!("Lectura incompleta de píxeles FITS: {}", e)))?;
+        let mut reader = BufReader::with_capacity(1024 * 1024, file);
+        reader
+            .read_exact(&mut raw_bytes)
+            .map_err(|e| PyIOError::new_err(format!("Lectura incompleta de píxeles FITS: {}", e)))?;
 
-    let bscale = hdu.bscale;
-    let bzero = hdu.bzero;
-    let bitpix = hdu.bitpix;
+        let bscale = hdu.bscale;
+        let bzero = hdu.bzero;
+        let bitpix = hdu.bitpix;
+        let is_cube = hdu.naxis >= 3 && c > 1;
 
-    // Decodificación de orden Big-Endian en paralelo con Rayon liberando el GIL
-    let decoded_f32: Vec<f32> = py.allow_threads(|| match bitpix {
-        8 => raw_bytes
-            .par_iter()
-            .map(|&b| ((b as f64) * bscale + bzero) as f32)
-            .collect(),
-        16 => raw_bytes
-            .par_chunks_exact(2)
-            .map(|chunk| {
-                let v = i16::from_be_bytes([chunk[0], chunk[1]]);
-                ((v as f64) * bscale + bzero) as f32
-            })
-            .collect(),
-        32 => raw_bytes
-            .par_chunks_exact(4)
-            .map(|chunk| {
-                let v = i32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
-                ((v as f64) * bscale + bzero) as f32
-            })
-            .collect(),
-        -32 => raw_bytes
-            .par_chunks_exact(4)
-            .map(|chunk| {
-                let v = f32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
-                ((v as f64) * bscale + bzero) as f32
-            })
-            .collect(),
-        -64 => raw_bytes
-            .par_chunks_exact(8)
-            .map(|chunk| {
-                let v = f64::from_be_bytes([
-                    chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
-                ]);
-                (v * bscale + bzero) as f32
-            })
-            .collect(),
-        _ => unreachable!(),
-    });
+        let decoded_f32: Vec<f32> = match bitpix {
+            8 => raw_bytes
+                .par_iter()
+                .map(|&b| ((b as f64) * bscale + bzero) as f32)
+                .collect(),
+            16 => raw_bytes
+                .par_chunks_exact(2)
+                .map(|chunk| {
+                    let v = i16::from_be_bytes([chunk[0], chunk[1]]);
+                    ((v as f64) * bscale + bzero) as f32
+                })
+                .collect(),
+            32 => raw_bytes
+                .par_chunks_exact(4)
+                .map(|chunk| {
+                    let v = i32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+                    ((v as f64) * bscale + bzero) as f32
+                })
+                .collect(),
+            -32 => raw_bytes
+                .par_chunks_exact(4)
+                .map(|chunk| {
+                    let v = f32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+                    ((v as f64) * bscale + bzero) as f32
+                })
+                .collect(),
+            -64 => raw_bytes
+                .par_chunks_exact(8)
+                .map(|chunk| {
+                    let v = f64::from_be_bytes([
+                        chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
+                    ]);
+                    (v * bscale + bzero) as f32
+                })
+                .collect(),
+            _ => unreachable!(),
+        };
 
-    if hdu.naxis >= 3 && c > 1 {
+        Ok((is_cube, h, w, c, bitpix, decoded_f32))
+    })?;
+
+    if is_cube {
         let arr = Array3::from_shape_vec((c, h, w), decoded_f32)
             .map_err(|e| PyValueError::new_err(format!("Shape inválido: {}", e)))?;
         Ok((arr.into_pyarray(py).into_any(), bitpix))

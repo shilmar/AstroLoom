@@ -196,9 +196,9 @@ pub fn write_devloom_project_rs<'py>(
         }
     }
 
-    // 1. Abrir contenedor ZIP temporal y escribir project.json (escritura atómica)
+    // 1. Abrir contenedor ZIP temporal y escribir project.json (escritura atómica sin GIL)
     let tmp_path = format!("{}.tmp.{}", file_path, std::process::id());
-    let write_res: PyResult<()> = (|| {
+    let mut zip = py.allow_threads(|| -> PyResult<ZipWriter<BufWriter<File>>> {
         let file = File::create(&tmp_path).map_err(|e| {
             PyIOError::new_err(format!(
                 "No se pudo crear el archivo temporal '{}': {}",
@@ -213,10 +213,13 @@ pub fn write_devloom_project_rs<'py>(
             .map_err(|e| PyRuntimeError::new_err(format!("Error en ZIP project.json: {}", e)))?;
         zip.write_all(manifest_json.as_bytes())
             .map_err(|e| PyIOError::new_err(format!("Error escribiendo project.json: {}", e)))?;
+        Ok(zip)
+    })?;
 
+    let write_res: PyResult<()> = (|| {
         let stored_opts = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
 
-        // 2. Codificar y escribir en lotes acotados (DEVLOOM_CODEC_BATCH) para acotar el pico de RAM
+        // 2. Codificar y escribir en lotes acotados (DEVLOOM_CODEC_BATCH) sin GIL
         for batch in images.chunks(DEVLOOM_CODEC_BATCH) {
             let mut tasks = Vec::with_capacity(batch.len());
             for (name, arr) in batch {
@@ -226,10 +229,14 @@ pub fn write_devloom_project_rs<'py>(
                 } else {
                     (shape[0], shape[1], shape[2])
                 };
-                let data = match arr.as_slice() {
-                    Ok(s) => s.to_vec(),
-                    Err(_) => arr.as_array().iter().copied().collect(),
-                };
+                let arr_view = arr.as_array();
+                let data = py.allow_threads(|| {
+                    if let Some(s) = arr_view.as_slice() {
+                        s.to_vec()
+                    } else {
+                        arr_view.iter().copied().collect()
+                    }
+                });
                 tasks.push(PendingTask {
                     name: name.clone(),
                     width: width as u32,
@@ -239,29 +246,32 @@ pub fn write_devloom_project_rs<'py>(
                 });
             }
 
-            let encoded_results: Result<Vec<(String, Vec<u8>)>, String> = py.allow_threads(|| {
-                tasks
+            py.allow_threads(|| -> PyResult<()> {
+                let encoded_images = tasks
                     .into_par_iter()
                     .map(|t| {
                         let png_bytes = encode_png_16bit(&t.data, t.width, t.height, t.channels)?;
                         Ok((t.name, png_bytes))
                     })
-                    .collect()
-            });
-
-            let encoded_images = encoded_results.map_err(PyRuntimeError::new_err)?;
-            for (name, png_bytes) in encoded_images {
-                zip.start_file(name.as_str(), stored_opts).map_err(|e| {
-                    PyRuntimeError::new_err(format!("Error en ZIP entrada '{}': {}", name, e))
-                })?;
-                zip.write_all(&png_bytes).map_err(|e| {
-                    PyIOError::new_err(format!("Error escribiendo PNG '{}': {}", name, e))
-                })?;
-            }
+                    .collect::<Result<Vec<(String, Vec<u8>)>, String>>()
+                    .map_err(PyRuntimeError::new_err)?;
+                for (name, png_bytes) in encoded_images {
+                    zip.start_file(name.as_str(), stored_opts).map_err(|e| {
+                        PyRuntimeError::new_err(format!("Error en ZIP entrada '{}': {}", name, e))
+                    })?;
+                    zip.write_all(&png_bytes).map_err(|e| {
+                        PyIOError::new_err(format!("Error escribiendo PNG '{}': {}", name, e))
+                    })?;
+                }
+                Ok(())
+            })?;
         }
 
-        zip.finish()
-            .map_err(|e| PyRuntimeError::new_err(format!("Error finalizando contenedor ZIP: {}", e)))?;
+        py.allow_threads(|| {
+            zip.finish().map_err(|e| {
+                PyRuntimeError::new_err(format!("Error finalizando contenedor ZIP: {}", e))
+            })
+        })?;
         Ok(())
     })();
 
@@ -270,7 +280,7 @@ pub fn write_devloom_project_rs<'py>(
         return Err(err);
     }
 
-    std::fs::rename(&tmp_path, file_path).map_err(|e| {
+    py.allow_threads(|| std::fs::rename(&tmp_path, file_path)).map_err(|e| {
         let _ = std::fs::remove_file(&tmp_path);
         PyIOError::new_err(format!(
             "No se pudo mover el proyecto final a '{}': {}",
@@ -291,87 +301,90 @@ pub fn read_devloom_project_rs<'py>(
     py: Python<'py>,
     file_path: &str,
 ) -> PyResult<(String, Bound<'py, PyDict>)> {
-    let file = File::open(file_path).map_err(|e| {
-        PyIOError::new_err(format!(
-            "No se pudo abrir el archivo de proyecto '{}': {}",
-            file_path, e
-        ))
-    })?;
-
-    let mut archive = ZipArchive::new(BufReader::new(file))
-        .map_err(|e| PyRuntimeError::new_err(format!("Error abriendo archivo ZIP: {}", e)))?;
-
-    // 1. Leer project.json (acotado contra zip bombs)
     const MAX_DEVLOOM_JSON_BYTES: usize = 64 * 1024 * 1024;
     const MAX_DEVLOOM_PNG_BYTES: usize = 512 * 1024 * 1024;
-    let mut manifest_json = String::new();
-    {
-        let json_file = archive.by_name("project.json").map_err(|_| {
-            PyValueError::new_err(
-                "El archivo no es un contenedor .devloom válido (falta project.json)",
-            )
+    let (mut archive, manifest_json, png_indices) = py.allow_threads(|| -> PyResult<_> {
+        let file = File::open(file_path).map_err(|e| {
+            PyIOError::new_err(format!(
+                "No se pudo abrir el archivo de proyecto '{}': {}",
+                file_path, e
+            ))
         })?;
-        if json_file.size() > MAX_DEVLOOM_JSON_BYTES as u64 {
-            return Err(PyValueError::new_err(
-                "project.json excede el tamaño máximo permitido (64 MiB)",
-            ));
-        }
-        json_file
-            .take((MAX_DEVLOOM_JSON_BYTES + 1) as u64)
-            .read_to_string(&mut manifest_json)
-            .map_err(|e| PyIOError::new_err(format!("Error leyendo project.json: {}", e)))?;
-        if manifest_json.len() > MAX_DEVLOOM_JSON_BYTES {
-            return Err(PyValueError::new_err(
-                "project.json excede el tamaño máximo permitido (64 MiB)",
-            ));
-        }
-    }
 
-    // 2. Localizar entradas .png sin cargarlas todas simultáneamente en memoria
-    let mut png_indices: Vec<usize> = Vec::new();
-    for i in 0..archive.len() {
-        let entry = archive.by_index(i).map_err(|e| {
-            PyRuntimeError::new_err(format!("Error accediendo a entrada ZIP {}: {}", i, e))
-        })?;
-        if entry.name().map(|n| n.ends_with(".png")).unwrap_or(false) {
-            png_indices.push(i);
-        }
-    }
+        let mut archive = ZipArchive::new(BufReader::new(file))
+            .map_err(|e| PyRuntimeError::new_err(format!("Error abriendo archivo ZIP: {}", e)))?;
 
-    // 3. Extraer, decodificar en paralelo y pasar a Python en lotes acotados
-    let dict = PyDict::new(py);
-    for idx_batch in png_indices.chunks(DEVLOOM_CODEC_BATCH) {
-        let mut raw_pngs: Vec<(String, Vec<u8>)> = Vec::with_capacity(idx_batch.len());
-        for &i in idx_batch {
+        // 1. Leer project.json (acotado contra zip bombs)
+        let mut manifest_json = String::new();
+        {
+            let json_file = archive.by_name("project.json").map_err(|_| {
+                PyValueError::new_err(
+                    "El archivo no es un contenedor .devloom válido (falta project.json)",
+                )
+            })?;
+            if json_file.size() > MAX_DEVLOOM_JSON_BYTES as u64 {
+                return Err(PyValueError::new_err(
+                    "project.json excede el tamaño máximo permitido (64 MiB)",
+                ));
+            }
+            json_file
+                .take((MAX_DEVLOOM_JSON_BYTES + 1) as u64)
+                .read_to_string(&mut manifest_json)
+                .map_err(|e| PyIOError::new_err(format!("Error leyendo project.json: {}", e)))?;
+            if manifest_json.len() > MAX_DEVLOOM_JSON_BYTES {
+                return Err(PyValueError::new_err(
+                    "project.json excede el tamaño máximo permitido (64 MiB)",
+                ));
+            }
+        }
+
+        // 2. Localizar entradas .png sin cargarlas todas simultáneamente en memoria
+        let mut png_indices: Vec<usize> = Vec::new();
+        for i in 0..archive.len() {
             let entry = archive.by_index(i).map_err(|e| {
                 PyRuntimeError::new_err(format!("Error accediendo a entrada ZIP {}: {}", i, e))
             })?;
-            let entry_name = entry.name().map_err(|e| {
-                PyRuntimeError::new_err(format!("Error leyendo nombre de entrada: {}", e))
-            })?;
-            let name = entry_name.to_string();
-            let declared = entry.size();
-            if declared > MAX_DEVLOOM_PNG_BYTES as u64 {
-                return Err(PyValueError::new_err(format!(
-                    "Entrada '{}' excede tamaño máximo permitido (512 MiB)",
-                    name
-                )));
+            if entry.name().map(|n| n.ends_with(".png")).unwrap_or(false) {
+                png_indices.push(i);
             }
-            let mut buf = Vec::with_capacity((declared as usize).min(64 * 1024 * 1024));
-            entry
-                .take((MAX_DEVLOOM_PNG_BYTES + 1) as u64)
-                .read_to_end(&mut buf)
-                .map_err(|e| PyIOError::new_err(format!("Error leyendo entrada '{}': {}", name, e)))?;
-            if buf.len() > MAX_DEVLOOM_PNG_BYTES {
-                return Err(PyValueError::new_err(format!(
-                    "Entrada '{}' excede tamaño máximo descomprimido (512 MiB)",
-                    name
-                )));
-            }
-            raw_pngs.push((name, buf));
         }
+        Ok((archive, manifest_json, png_indices))
+    })?;
 
-        let decoded_results: Result<Vec<DecodedImage>, String> = py.allow_threads(|| {
+    // 3. Extraer, decodificar en paralelo y pasar a Python en lotes acotados sin GIL durante I/O + PNG
+    let dict = PyDict::new(py);
+    for idx_batch in png_indices.chunks(DEVLOOM_CODEC_BATCH) {
+        let decoded_images = py.allow_threads(|| -> PyResult<Vec<DecodedImage>> {
+            let mut raw_pngs: Vec<(String, Vec<u8>)> = Vec::with_capacity(idx_batch.len());
+            for &i in idx_batch {
+                let entry = archive.by_index(i).map_err(|e| {
+                    PyRuntimeError::new_err(format!("Error accediendo a entrada ZIP {}: {}", i, e))
+                })?;
+                let entry_name = entry.name().map_err(|e| {
+                    PyRuntimeError::new_err(format!("Error leyendo nombre de entrada: {}", e))
+                })?;
+                let name = entry_name.to_string();
+                let declared = entry.size();
+                if declared > MAX_DEVLOOM_PNG_BYTES as u64 {
+                    return Err(PyValueError::new_err(format!(
+                        "Entrada '{}' excede tamaño máximo permitido (512 MiB)",
+                        name
+                    )));
+                }
+                let mut buf = Vec::with_capacity((declared as usize).min(64 * 1024 * 1024));
+                entry
+                    .take((MAX_DEVLOOM_PNG_BYTES + 1) as u64)
+                    .read_to_end(&mut buf)
+                    .map_err(|e| PyIOError::new_err(format!("Error leyendo entrada '{}': {}", name, e)))?;
+                if buf.len() > MAX_DEVLOOM_PNG_BYTES {
+                    return Err(PyValueError::new_err(format!(
+                        "Entrada '{}' excede tamaño máximo descomprimido (512 MiB)",
+                        name
+                    )));
+                }
+                raw_pngs.push((name, buf));
+            }
+
             raw_pngs
                 .into_par_iter()
                 .map(|(name, raw_bytes)| {
@@ -384,10 +397,9 @@ pub fn read_devloom_project_rs<'py>(
                         data,
                     })
                 })
-                .collect()
-        });
-
-        let decoded_images = decoded_results.map_err(PyRuntimeError::new_err)?;
+                .collect::<Result<Vec<DecodedImage>, String>>()
+                .map_err(PyRuntimeError::new_err)
+        })?;
         for img in decoded_images {
             let shape = if img.channels == 1 {
                 vec![img.height, img.width]
