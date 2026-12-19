@@ -456,6 +456,13 @@ def extract_background_polynomial(
     valid_flat = valid_sky.ravel()
     A_valid = A[valid_flat]
     
+    # Vectores 1D normalizados [-1, 1] en float32 fuera del bucle RGB (evita mallas 2D float64)
+    x_fn = ((np.arange(w, dtype=np.float32) / np.float32(max(w - 1, 1))) * np.float32(2.0) - np.float32(1.0))[None, :]
+    y_fn = ((np.arange(h, dtype=np.float32) / np.float32(max(h - 1, 1))) * np.float32(2.0) - np.float32(1.0))[:, None]
+    if degree != 1:
+        x_fn_sq = x_fn * x_fn
+        y_fn_sq = y_fn * y_fn
+
     corrected_channels = []
     
     for ch in range(c):
@@ -468,19 +475,16 @@ def extract_background_polynomial(
         # Ajuste analítico por mínimos cuadrados
         coeff, _, _, _ = np.linalg.lstsq(A_valid[samples], vals[samples], rcond=None)
         
-        # Evaluar superficie completa a escala real
-        y_f, x_f = np.mgrid[:h, :w]
-        x_fn = (x_f / (w - 1.0)) * 2.0 - 1.0
-        y_fn = (y_f / (h - 1.0)) * 2.0 - 1.0
-        
+        # Evaluar superficie completa a escala real mediante broadcasting 1D en float32
         if degree == 1:
-            bg_full = coeff[0] + coeff[1]*x_fn + coeff[2]*y_fn
+            c0, c1, c2 = (np.float32(v) for v in coeff)
+            bg_full = (c0 + c1 * x_fn) + c2 * y_fn
         else:
-            bg_full = (coeff[0] + coeff[1]*x_fn + coeff[2]*y_fn + 
-                       coeff[3]*(x_fn**2) + coeff[4]*(y_fn**2) + coeff[5]*(x_fn*y_fn))
+            c0, c1, c2, c3, c4, c5 = (np.float32(v) for v in coeff)
+            bg_full = (c0 + c1 * x_fn + c3 * x_fn_sq) + (c2 * y_fn + c4 * y_fn_sq) + (c5 * y_fn) * x_fn
                        
         # Substracción preservando el valor medio
-        pedestal = float(np.median(vals[samples]))
+        pedestal = np.float32(np.median(vals[samples]))
         ch_corr = img_rgb[..., ch] - bg_full + pedestal
         corrected_channels.append(ch_corr)
         

@@ -136,7 +136,9 @@ def load_image_as_float32(
     master_dark: np.ndarray = None,
     master_flat: np.ndarray = None,
     master_bias: np.ndarray = None,
-    demosaic_algorithm: Any = None
+    demosaic_algorithm: Any = None,
+    dark_pedestal: Optional[float] = None,
+    bias_pedestal: Optional[float] = None,
 ) -> np.ndarray:
     """
     Carga imágenes optimizando memoria con operaciones in-place y espacio de color configurado.
@@ -160,8 +162,16 @@ def load_image_as_float32(
             if master_dark is not None or master_flat is not None or master_bias is not None:
                 has_dark_2d = master_dark is not None and master_dark.ndim == 2
                 has_bias_2d = master_bias is not None and master_bias.ndim == 2
-                dark_ped = float(np.median(master_dark)) if has_dark_2d else 0.0
-                bias_ped = float(np.median(master_bias)) if has_bias_2d else 0.0
+                dark_ped = (
+                    float(dark_pedestal)
+                    if (has_dark_2d and dark_pedestal is not None)
+                    else (float(np.median(master_dark)) if has_dark_2d else 0.0)
+                )
+                bias_ped = (
+                    float(bias_pedestal)
+                    if (has_bias_2d and bias_pedestal is not None)
+                    else (float(np.median(master_bias)) if has_bias_2d else 0.0)
+                )
                 black_ped = float(raw.black_level_per_channel[0]) if hasattr(raw, 'black_level_per_channel') else float(np.median(raw.raw_image))
                 # Si el master_dark ya tiene el bias restado (mediana ~ 0), aplicar también master_bias;
                 # si no (mediana ~ black_level), master_dark ya incluye el patrón de bias.
@@ -1389,6 +1399,8 @@ def align_single_light_task(args: tuple) -> dict:
     p_safe_sky = args[20] if len(args) > 20 else None
     ref_bg_anchor = args[21] if len(args) > 21 else None
     refl_ctx = args[22] if len(args) > 22 else None
+    calib_pedestals = args[23] if len(args) > 23 else None
+    dark_pedestal, bias_pedestal = calib_pedestals if calib_pedestals is not None else (None, None)
 
     filename = os.path.basename(path)
     res = {
@@ -1420,7 +1432,9 @@ def align_single_light_task(args: tuple) -> dict:
             path,
             master_dark=master_dark,
             master_flat=master_flat,
-            master_bias=master_bias
+            master_bias=master_bias,
+            dark_pedestal=dark_pedestal,
+            bias_pedestal=bias_pedestal,
         )
         del master_dark, master_flat, master_bias
 
@@ -1640,41 +1654,55 @@ def align_single_light_task(args: tuple) -> dict:
 # MOTOR DE INTEGRACIÓN ROBUSTO (KAPPA-SIGMA ESTRICTO)
 # =========================================================================
 
+def _load_chunk_flat(source_arrays, y_start: int, y_end: int, w: int, c: int) -> np.ndarray:
+    actual_rows = y_end - y_start
+    n_frames = len(source_arrays)
+    sub_stack = np.empty((n_frames, actual_rows, w, c), dtype=np.float32)
+    for i, arr in enumerate(source_arrays):
+        sub_stack[i] = arr[y_start:y_end]
+    return np.ascontiguousarray(sub_stack.reshape(n_frames, -1), dtype=np.float32)
+
+
+def _run_chunk_kernel(
+    flat_data: np.ndarray,
+    actual_rows: int,
+    w: int,
+    c: int,
+    kappa: float,
+    lp_method: str,
+    lp_strength: float,
+    weights_arr: np.ndarray,
+    stack_method: str,
+) -> np.ndarray:
+    if lp_method == "min_rejection" and lp_strength > 1e-4:
+        target_p = float(max(5.0, 50.0 - (lp_strength * 40.0)))
+        return astroloom_rs.percentile_kernel(flat_data, target_p).reshape((actual_rows, w, c))
+
+    if stack_method == "median":
+        return astroloom_rs.median_kernel(flat_data).reshape((actual_rows, w, c))
+
+    if stack_method in ["min", "min_stack", "anti_traffic"]:
+        return astroloom_rs.percentile_kernel(flat_data, 10.0).reshape((actual_rows, w, c))
+
+    # Rechazo estricto en CPU (Kappa-Sigma Ponderado en Rust Rayon)
+    return astroloom_rs.kappa_sigma_kernel(flat_data, float(kappa), weights_arr).reshape((actual_rows, w, c))
+
+
 def _process_single_chunk_cpu(args):
     source_arrays, y_start, y_end, w, c, kappa, lp_method, lp_strength = args[:8]
     weights = args[8] if len(args) > 8 else None
     stack_method = args[9] if len(args) > 9 else "kappa_sigma"
     actual_rows = y_end - y_start
     n_frames = len(source_arrays)
-    if weights is None:
-        weights = np.ones(n_frames, dtype=np.float32)
-    else:
-        weights = np.asarray(weights, dtype=np.float32)
-
-    # Slicing directo de memoria (idéntico para matrices en RAM o archivos np.memmap en disco)
-    sub_stack = np.empty((n_frames, actual_rows, w, c), dtype=np.float32)
-    for i, arr in enumerate(source_arrays):
-        sub_stack[i] = arr[y_start:y_end]
-
-    flat_data = np.ascontiguousarray(sub_stack.reshape(n_frames, -1), dtype=np.float32)
-    del sub_stack
-
-    if lp_method == "min_rejection" and lp_strength > 1e-4:
-        target_p = float(max(5.0, 50.0 - (lp_strength * 40.0)))
-        chunk_result = astroloom_rs.percentile_kernel(flat_data, target_p).reshape((actual_rows, w, c))
-        return y_start, y_end, chunk_result
-
-    if stack_method == "median":
-        chunk_result = astroloom_rs.median_kernel(flat_data).reshape((actual_rows, w, c))
-        return y_start, y_end, chunk_result
-
-    if stack_method in ["min", "min_stack", "anti_traffic"]:
-        chunk_result = astroloom_rs.percentile_kernel(flat_data, 10.0).reshape((actual_rows, w, c))
-        return y_start, y_end, chunk_result
-
-    # Rechazo estricto en CPU (Kappa-Sigma Ponderado en Rust Rayon)
-    weights_arr = np.ascontiguousarray(weights, dtype=np.float32)
-    chunk_result = astroloom_rs.kappa_sigma_kernel(flat_data, float(kappa), weights_arr).reshape((actual_rows, w, c))
+    weights_arr = (
+        np.ones(n_frames, dtype=np.float32)
+        if weights is None
+        else np.ascontiguousarray(weights, dtype=np.float32)
+    )
+    flat_data = _load_chunk_flat(source_arrays, y_start, y_end, w, c)
+    chunk_result = _run_chunk_kernel(
+        flat_data, actual_rows, w, c, kappa, lp_method, lp_strength, weights_arr, stack_method
+    )
     return y_start, y_end, chunk_result
 
 
@@ -1691,8 +1719,8 @@ def stream_stack_auto(
     clip_output: bool = True,
 ) -> np.ndarray:
     """
-    Motor canónico de integración matemática mediante franjas (chunks) 
-    y paralelización multi-hilo en CPU con acceso unificado a memoria.
+    Motor canónico de integración matemática mediante franjas (chunks)
+    alimentando a Rust Rayon sin sobresuscripción y con prefetch I/O acotado.
     """
     h, w, c = shape
     stacked_out = np.zeros((h, w, c), dtype=np.float32)
@@ -1708,18 +1736,35 @@ def stream_stack_auto(
         else:
             source_arrays = frames_source
 
-        weights_arr = np.ascontiguousarray(weights, dtype=np.float32) if weights is not None else np.ones(len(source_arrays), dtype=np.float32)
-        tasks = []
-        for y in range(0, h, chunk_rows):
-            y_end = min(y + chunk_rows, h)
-            tasks.append((source_arrays, y, y_end, w, c, kappa, lp_method, lp_strength, weights_arr, stack_method))
+        weights_arr = (
+            np.ascontiguousarray(weights, dtype=np.float32)
+            if weights is not None
+            else np.ones(len(source_arrays), dtype=np.float32)
+        )
+        ranges = [(y, min(y + chunk_rows, h)) for y in range(0, h, chunk_rows)]
+        use_io_prefetch = is_file_mode and len(ranges) > 1 and (max_workers is None or max_workers > 1)
 
-        if max_workers is None:
-            max_workers = max(1, min(4, (os.cpu_count() or 4) - 1))
-
-        with ThreadPoolExecutor(max_workers=max_workers) as executor:
-            for y_start, y_end, chunk_data in executor.map(_process_single_chunk_cpu, tasks):
-                stacked_out[y_start:y_end, :, :] = chunk_data
+        if use_io_prefetch:
+            # 1 hilo prefetch I/O + 1 hilo Rayon evita 4x RAM y contención de hilos
+            with ThreadPoolExecutor(max_workers=1) as io_exec:
+                y0, y1 = ranges[0]
+                next_fut = io_exec.submit(_load_chunk_flat, source_arrays, y0, y1, w, c)
+                for idx, (y_start, y_end) in enumerate(ranges):
+                    flat_data = next_fut.result()
+                    if idx + 1 < len(ranges):
+                        ny0, ny1 = ranges[idx + 1]
+                        next_fut = io_exec.submit(_load_chunk_flat, source_arrays, ny0, ny1, w, c)
+                    stacked_out[y_start:y_end, :, :] = _run_chunk_kernel(
+                        flat_data, y_end - y_start, w, c, kappa, lp_method, lp_strength, weights_arr, stack_method
+                    )
+                    del flat_data
+        else:
+            for y_start, y_end in ranges:
+                flat_data = _load_chunk_flat(source_arrays, y_start, y_end, w, c)
+                stacked_out[y_start:y_end, :, :] = _run_chunk_kernel(
+                    flat_data, y_end - y_start, w, c, kappa, lp_method, lp_strength, weights_arr, stack_method
+                )
+                del flat_data
 
     finally:
         # Cierre explícito de descriptores mapeados para evitar bloqueos WinError 32 en Windows
@@ -1979,152 +2024,160 @@ def focus_stack_ground_frames(
     cached_bins: list[Optional[str]] = [None] * n_frames
     warp_matrices: list[Optional[np.ndarray]] = [None] * n_frames
 
-    if temp_dir and isinstance(frames[0], str):
-        p0 = os.path.join(temp_dir, "fstack_0000.bin")
-        save_frame_float32(p0, ref_img)
-        cached_bins[0] = p0
+    try:
+        if temp_dir and isinstance(frames[0], str):
+            p0 = os.path.join(temp_dir, "fstack_0000.bin")
+            save_frame_float32(p0, ref_img)
+            cached_bins[0] = p0
 
-    if progress_callback:
-        progress_callback(1, n_frames * 2, "Analizando foco (1)")
+        if progress_callback:
+            progress_callback(1, n_frames * 2, "Analizando foco (1)")
 
-    del ref_img
+        del ref_img
 
-    for i in range(1, n_frames):
-        if cancel_check and cancel_check():
-            raise InterruptedError("Focus Stack cancelado.")
+        for i in range(1, n_frames):
+            if cancel_check and cancel_check():
+                raise InterruptedError("Focus Stack cancelado.")
 
-        img_i = _load_one(frames[i])
-        mov_gray = cv2.cvtColor(img_i, cv2.COLOR_RGB2GRAY)
-        if align_frames and ref_gray is not None:
-            warp_m = _estimate_ground_ecc_affine(ref_gray, mov_gray, roi_u8_full=roi_u8)
-            if warp_m is not None:
-                warp_matrices[i] = warp_m
-                img_i = cv2.warpAffine(
-                    img_i, warp_m, (w, h),
+            img_i = _load_one(frames[i])
+            mov_gray = cv2.cvtColor(img_i, cv2.COLOR_RGB2GRAY)
+            if align_frames and ref_gray is not None:
+                warp_m = _estimate_ground_ecc_affine(ref_gray, mov_gray, roi_u8_full=roi_u8)
+                if warp_m is not None:
+                    warp_matrices[i] = warp_m
+                    img_i = cv2.warpAffine(
+                        img_i, warp_m, (w, h),
+                        flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
+                        borderMode=cv2.BORDER_REFLECT_101,
+                    )
+                    mov_gray = None
+
+            if temp_dir and isinstance(frames[i], str):
+                pi = os.path.join(temp_dir, f"fstack_{i:04d}.bin")
+                save_frame_float32(pi, img_i)
+                cached_bins[i] = pi
+
+            energy_i = _compute_ground_focus_energy(img_i, eval_roi_f32, precomputed_gray=mov_gray)
+            del mov_gray
+            better = energy_i > best_energy
+            np.copyto(best_energy, energy_i, where=better)
+            winner_idx[better] = np.uint16(i)
+
+            del img_i, energy_i, better
+            if progress_callback:
+                progress_callback(i + 1, n_frames * 2, f"Analizando foco ({i + 1})")
+
+        del best_energy, ref_gray, roi_u8, eval_roi_f32
+
+        if n_frames <= 255:
+            winner_idx = cv2.medianBlur(winner_idx.astype(np.uint8), 5).astype(np.uint16)
+
+        # Pass 2: Fusión en Pirámide Laplaciana (Burt-Adelson) acelerada en Rust si está disponible
+        max_levels = max(1, int(np.floor(np.log2(max(4, min(h, w))))) - 2)
+        levels = max(1, min(int(pyramid_levels), max_levels))
+        use_rust_pyr = HAS_RUST and hasattr(astroloom_rs, "MultiBandBlenderRs")
+
+        def _load_aligned_for_blend(idx: int) -> np.ndarray:
+            if cached_bins[idx] is not None:
+                return np.fromfile(cached_bins[idx], dtype=np.float32).reshape((h, w, c))
+            arr = _load_one(frames[idx])
+            if warp_matrices[idx] is not None:
+                arr = cv2.warpAffine(
+                    arr, warp_matrices[idx], (w, h),
                     flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
                     borderMode=cv2.BORDER_REFLECT_101,
                 )
-                mov_gray = None
+            return arr
 
-        if temp_dir and isinstance(frames[i], str):
-            pi = os.path.join(temp_dir, f"fstack_{i:04d}.bin")
-            save_frame_float32(pi, img_i)
-            cached_bins[i] = pi
+        if use_rust_pyr:
+            blender = astroloom_rs.MultiBandBlenderRs(max(1, levels - 1))
+            blender.prepare(w, h)
+            fed_any = False
+            for i in range(n_frames):
+                if cancel_check and cancel_check():
+                    raise InterruptedError("Focus Stack cancelado.")
 
-        energy_i = _compute_ground_focus_energy(img_i, eval_roi_f32, precomputed_gray=mov_gray)
-        del mov_gray
-        better = energy_i > best_energy
-        np.copyto(best_energy, energy_i, where=better)
-        winner_idx[better] = np.uint16(i)
+                mask_u8 = (winner_idx == i).astype(np.uint8)
+                if not np.any(mask_u8):
+                    if progress_callback:
+                        progress_callback(n_frames + i + 1, n_frames * 2, f"Fusionando ({i + 1})")
+                    continue
 
-        del img_i, energy_i, better
-        if progress_callback:
-            progress_callback(i + 1, n_frames * 2, f"Analizando foco ({i + 1})")
+                img_i = _load_aligned_for_blend(i)
+                blender.feed(np.ascontiguousarray(img_i, dtype=np.float32), mask_u8, 0, 0)
+                fed_any = True
+                del mask_u8, img_i
+                if progress_callback:
+                    progress_callback(n_frames + i + 1, n_frames * 2, f"Fusionando ({i + 1})")
 
-    del best_energy, ref_gray, roi_u8, eval_roi_f32
+            out = blender.blend() if fed_any else _load_one(frames[0])
+            return np.ascontiguousarray(np.clip(out, 0.0, 1.0), dtype=np.float32)
 
-    if n_frames <= 255:
-        winner_idx = cv2.medianBlur(winner_idx.astype(np.uint8), 5).astype(np.uint16)
+        def _build_gaussian_pyr(arr: np.ndarray) -> list[np.ndarray]:
+            gp = [arr]
+            cur = arr
+            for _ in range(levels - 1):
+                cur = cv2.pyrDown(cur)
+                gp.append(cur)
+            return gp
 
-    # Pass 2: Fusión en Pirámide Laplaciana (Burt-Adelson) acelerada en Rust si está disponible
-    max_levels = max(1, int(np.floor(np.log2(max(4, min(h, w))))) - 2)
-    levels = max(1, min(int(pyramid_levels), max_levels))
-    use_rust_pyr = HAS_RUST and hasattr(astroloom_rs, "MultiBandBlenderRs")
+        def _build_laplacian_pyr(arr: np.ndarray) -> list[np.ndarray]:
+            gp = _build_gaussian_pyr(arr)
+            lp = []
+            for lv in range(levels - 1):
+                hl, wl = gp[lv].shape[:2]
+                up = cv2.pyrUp(gp[lv + 1], dstsize=(wl, hl))
+                lp.append(gp[lv] - up)
+            lp.append(gp[-1])
+            return lp
 
-    def _load_aligned_for_blend(idx: int) -> np.ndarray:
-        if cached_bins[idx] is not None:
-            return np.fromfile(cached_bins[idx], dtype=np.float32).reshape((h, w, c))
-        arr = _load_one(frames[idx])
-        if warp_matrices[idx] is not None:
-            arr = cv2.warpAffine(
-                arr, warp_matrices[idx], (w, h),
-                flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
-                borderMode=cv2.BORDER_REFLECT_101,
-            )
-        return arr
+        acc_lap: Optional[list[np.ndarray]] = None
+        acc_weight: Optional[list[np.ndarray]] = None
 
-    if use_rust_pyr:
-        blender = astroloom_rs.MultiBandBlenderRs(max(1, levels - 1))
-        blender.prepare(w, h)
-        fed_any = False
         for i in range(n_frames):
             if cancel_check and cancel_check():
                 raise InterruptedError("Focus Stack cancelado.")
 
-            mask_u8 = (winner_idx == i).astype(np.uint8)
-            if not np.any(mask_u8):
+            mask_i = (winner_idx == i).astype(np.float32)
+            if not np.any(mask_i):
                 if progress_callback:
                     progress_callback(n_frames + i + 1, n_frames * 2, f"Fusionando ({i + 1})")
                 continue
 
             img_i = _load_aligned_for_blend(i)
-            blender.feed(np.ascontiguousarray(img_i, dtype=np.float32), mask_u8, 0, 0)
-            fed_any = True
-            del mask_u8, img_i
+            gp_m = _build_gaussian_pyr(mask_i)
+            lp_img = _build_laplacian_pyr(img_i)
+            del mask_i, img_i
+
+            if acc_lap is None:
+                acc_lap = [lp_img[lv] * gp_m[lv][..., np.newaxis] for lv in range(levels)]
+                acc_weight = [gp_m[lv].copy() for lv in range(levels)]
+            else:
+                for lv in range(levels):
+                    acc_lap[lv] += lp_img[lv] * gp_m[lv][..., np.newaxis]
+                    acc_weight[lv] += gp_m[lv]
+
+            del gp_m, lp_img
             if progress_callback:
                 progress_callback(n_frames + i + 1, n_frames * 2, f"Fusionando ({i + 1})")
 
-        out = blender.blend() if fed_any else _load_one(frames[0])
+        if acc_lap is None or acc_weight is None:
+            return _load_one(frames[0])
+
+        for lv in range(levels):
+            w_lv = np.maximum(acc_weight[lv], 1e-6)[..., np.newaxis]
+            acc_lap[lv] /= w_lv
+
+        out = acc_lap[-1]
+        for lv in range(levels - 2, -1, -1):
+            hl, wl = acc_lap[lv].shape[:2]
+            out = cv2.pyrUp(out, dstsize=(wl, hl)) + acc_lap[lv]
+
         return np.ascontiguousarray(np.clip(out, 0.0, 1.0), dtype=np.float32)
-
-    def _build_gaussian_pyr(arr: np.ndarray) -> list[np.ndarray]:
-        gp = [arr]
-        cur = arr
-        for _ in range(levels - 1):
-            cur = cv2.pyrDown(cur)
-            gp.append(cur)
-        return gp
-
-    def _build_laplacian_pyr(arr: np.ndarray) -> list[np.ndarray]:
-        gp = _build_gaussian_pyr(arr)
-        lp = []
-        for lv in range(levels - 1):
-            hl, wl = gp[lv].shape[:2]
-            up = cv2.pyrUp(gp[lv + 1], dstsize=(wl, hl))
-            lp.append(gp[lv] - up)
-        lp.append(gp[-1])
-        return lp
-
-    acc_lap: Optional[list[np.ndarray]] = None
-    acc_weight: Optional[list[np.ndarray]] = None
-
-    for i in range(n_frames):
-        if cancel_check and cancel_check():
-            raise InterruptedError("Focus Stack cancelado.")
-
-        mask_i = (winner_idx == i).astype(np.float32)
-        if not np.any(mask_i):
-            if progress_callback:
-                progress_callback(n_frames + i + 1, n_frames * 2, f"Fusionando ({i + 1})")
-            continue
-
-        img_i = _load_aligned_for_blend(i)
-        gp_m = _build_gaussian_pyr(mask_i)
-        lp_img = _build_laplacian_pyr(img_i)
-        del mask_i, img_i
-
-        if acc_lap is None:
-            acc_lap = [lp_img[lv] * gp_m[lv][..., np.newaxis] for lv in range(levels)]
-            acc_weight = [gp_m[lv].copy() for lv in range(levels)]
-        else:
-            for lv in range(levels):
-                acc_lap[lv] += lp_img[lv] * gp_m[lv][..., np.newaxis]
-                acc_weight[lv] += gp_m[lv]
-
-        del gp_m, lp_img
-        if progress_callback:
-            progress_callback(n_frames + i + 1, n_frames * 2, f"Fusionando ({i + 1})")
-
-    if acc_lap is None or acc_weight is None:
-        return _load_one(frames[0])
-
-    for lv in range(levels):
-        w_lv = np.maximum(acc_weight[lv], 1e-6)[..., np.newaxis]
-        acc_lap[lv] /= w_lv
-
-    out = acc_lap[-1]
-    for lv in range(levels - 2, -1, -1):
-        hl, wl = acc_lap[lv].shape[:2]
-        out = cv2.pyrUp(out, dstsize=(wl, hl)) + acc_lap[lv]
-
-    return np.ascontiguousarray(np.clip(out, 0.0, 1.0), dtype=np.float32)
+    finally:
+        for bin_path in cached_bins:
+            if bin_path and os.path.exists(bin_path):
+                try:
+                    os.remove(bin_path)
+                except OSError:
+                    pass

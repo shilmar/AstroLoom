@@ -203,36 +203,22 @@ def apply_texture_clarity(
 
     # Filtro preservador de bordes O(1) paralelo en Rust (Self Guided Filter)
     r_gf = max(1, min(16, int(round(radius * max(0.25, float(fit_scale))))))
-    luma_smooth = astroloom_rs.self_guided_filter_rs(luma, radius=r_gf, eps=0.0144)
-
-    # Detalle de textura en altas/medias frecuencias
-    texture = luma - luma_smooth
 
     # Máscara campana de medios tonos: 4 * L * (1 - L), nula en sombras y en altas luces
-    midtones_mask = 4.0 * luma * (1.0 - luma)
-    midtones_mask = np.clip(midtones_mask, 0.0, 1.0)
+    midtones_mask = np.clip(4.0 * luma * (1.0 - luma), 0.0, 1.0)
 
     if sky_mask is not None and scope in ("ground", "sky"):
         from core.masking import pad_outside_mask
         sm = sky_mask[..., 0] if sky_mask.ndim == 3 else sky_mask
         if sm.shape[:2] != (h, w):
             sm = cv2.resize(sm, (w, h), interpolation=cv2.INTER_LINEAR)
-        active_m = (1.0 - np.clip(sm, 0.0, 1.0)) if scope == "ground" else np.clip(sm, 0.0, 1.0)
+        sm_c = np.clip(sm, 0.0, 1.0)
+        active_m = (1.0 - sm_c) if scope == "ground" else sm_c
+        midtones_mask *= active_m
         luma = pad_outside_mask(luma, active_m)
-        luma_smooth = astroloom_rs.self_guided_filter_rs(luma, radius=r_gf, eps=0.0144)
-        texture = luma - luma_smooth
 
-    # Ponderación por scope y sky_mask si procede
-    if scope == "ground" and sky_mask is not None:
-        sm = sky_mask[..., 0] if sky_mask.ndim == 3 else sky_mask
-        if sm.shape[:2] != (h, w):
-            sm = cv2.resize(sm, (w, h), interpolation=cv2.INTER_LINEAR)
-        midtones_mask *= (1.0 - np.clip(sm, 0.0, 1.0))
-    elif scope == "sky" and sky_mask is not None:
-        sm = sky_mask[..., 0] if sky_mask.ndim == 3 else sky_mask
-        if sm.shape[:2] != (h, w):
-            sm = cv2.resize(sm, (w, h), interpolation=cv2.INTER_LINEAR)
-        midtones_mask *= np.clip(sm, 0.0, 1.0)
+    luma_smooth = astroloom_rs.self_guided_filter_rs(luma, radius=r_gf, eps=0.0144)
+    texture = luma - luma_smooth
 
     factor = float(strength) * 0.85
     delta = texture * factor * midtones_mask

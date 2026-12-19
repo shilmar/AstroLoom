@@ -141,11 +141,10 @@ def subtract_twilight_gradient(
     img = np.asarray(image, dtype=np.float32)
     h, w = img.shape[:2]
 
-    # 1. Mapa de distancias radiales respecto al centro del eclipse
-    y_coords, x_coords = np.indices((h, w), dtype=np.float32)
-    dx = x_coords - float(center_x)
-    dy = y_coords - float(center_y)
-    r_map = np.sqrt(dx * dx + dy * dy)
+    # 1. Mapa de distancias radiales respecto al centro del eclipse (broadcast 1D sin mallas 2D)
+    y_1d = np.arange(h, dtype=np.float32)[:, None]
+    x_1d = np.arange(w, dtype=np.float32)[None, :]
+    r_map = np.hypot(x_1d - np.float32(center_x), y_1d - np.float32(center_y))
 
     r_ref = max(float(radius), 1.0)
     r_cut = r_ref * max(float(r_min_factor), 1.2)
@@ -170,27 +169,20 @@ def subtract_twilight_gradient(
     if np.sum(valid_sky) < 50:
         valid_sky = sky_mask
 
-    # 3. Matriz de diseño polinómica 2D normalizada en [-1, 1]
-    u = ((x_coords - (w * 0.5)) / (w * 0.5)).astype(np.float32)
-    v = ((y_coords - (h * 0.5)) / (h * 0.5)).astype(np.float32)
-
-    u_sub = u[valid_sky]
-    v_sub = v[valid_sky]
+    # 3. Coordenadas normalizadas 1D en [-1, 1] (sin construir A_full ni mallas float64)
+    u_1d = ((x_1d - np.float32(w * 0.5)) / np.float32(w * 0.5)).astype(np.float32)
+    v_1d = ((y_1d - np.float32(h * 0.5)) / np.float32(h * 0.5)).astype(np.float32)
+    vy, vx = np.nonzero(valid_sky)
+    u_sub = u_1d[0, vx]
+    v_sub = v_1d[vy, 0]
     ones = np.ones_like(u_sub)
 
     if degree >= 2:
-        A_sub = np.column_stack([ones, u_sub, v_sub, u_sub ** 2, v_sub ** 2, u_sub * v_sub])
-        A_full = np.column_stack([
-            np.ones(h * w, dtype=np.float32),
-            u.ravel(), v.ravel(),
-            (u ** 2).ravel(), (v ** 2).ravel(), (u * v).ravel()
-        ])
+        A_sub = np.column_stack([ones, u_sub, v_sub, u_sub ** 2, v_sub ** 2, u_sub * v_sub]).astype(np.float64)
+        u_1d_sq = u_1d * u_1d
+        v_1d_sq = v_1d * v_1d
     else:
-        A_sub = np.column_stack([ones, u_sub, v_sub])
-        A_full = np.column_stack([
-            np.ones(h * w, dtype=np.float32),
-            u.ravel(), v.ravel()
-        ])
+        A_sub = np.column_stack([ones, u_sub, v_sub]).astype(np.float64)
 
     result = img.copy()
 
@@ -199,18 +191,23 @@ def subtract_twilight_gradient(
     for c_idx, ch in enumerate(channels):
         y_sub = ch[valid_sky].astype(np.float64)
         try:
-            coeffs, _, _, _ = np.linalg.lstsq(A_sub.astype(np.float64), y_sub, rcond=None)
+            coeffs, _, _, _ = np.linalg.lstsq(A_sub, y_sub, rcond=None)
             if robust and len(y_sub) > 60:
-                res = y_sub - A_sub.astype(np.float64) @ coeffs
+                res = y_sub - A_sub @ coeffs
                 med_res = np.median(res)
                 mad_res = 1.4826 * np.median(np.abs(res - med_res))
                 inliers = np.abs(res - med_res) <= (2.5 * max(mad_res, 1e-5))
                 if np.sum(inliers) >= 30:
-                    coeffs, _, _, _ = np.linalg.lstsq(A_sub[inliers].astype(np.float64), y_sub[inliers], rcond=None)
+                    coeffs, _, _, _ = np.linalg.lstsq(A_sub[inliers], y_sub[inliers], rcond=None)
 
-            surf_full = (A_full.astype(np.float64) @ coeffs).reshape(h, w).astype(np.float32)
+            if degree >= 2:
+                c0, c1, c2, c3, c4, c5 = (np.float32(val) for val in coeffs)
+                surf_full = (c0 + c1 * u_1d + c3 * u_1d_sq) + (c2 * v_1d + c4 * v_1d_sq) + (c5 * v_1d) * u_1d
+            else:
+                c0, c1, c2 = (np.float32(val) for val in coeffs)
+                surf_full = (c0 + c1 * u_1d) + c2 * v_1d
             mean_bg = float(np.median(surf_full[valid_sky]))
-            tilt = surf_full - mean_bg
+            tilt = surf_full - np.float32(mean_bg)
 
             sub_ch = ch - tilt
             clipped = (np.clip(sub_ch, 0.0, 1.0) if clip_upper else np.maximum(sub_ch, 0.0)).astype(np.float32)

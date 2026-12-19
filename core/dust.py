@@ -191,6 +191,7 @@ def pick_donor_source(
     radius_norm: float,
     existing_spots: Optional[List[Dict[str, Any]]] = None,
     avoid_offset: Optional[Tuple[float, float]] = None,
+    precomputed_luma: Optional[np.ndarray] = None,
 ) -> Optional[Tuple[float, float]]:
     """Find the best clean donor patch offset around target (normalized coordinates).
 
@@ -204,7 +205,7 @@ def pick_donor_source(
     ty = target_norm[1] * h
     r_px = radius_norm * long_edge
 
-    luma = _to_luma(img)
+    luma = precomputed_luma if precomputed_luma is not None else _to_luma(img)
 
     rings = [2.4, 3.2, 4.2]
     num_angles = 16
@@ -309,6 +310,9 @@ def heal_single_spot(
     mode: str = "heal",
     opacity: float = 1.0,
     feather: float = 0.5,
+    *,
+    in_place: bool = False,
+    precomputed_luma: Optional[np.ndarray] = None,
 ) -> np.ndarray:
     """Heal a single circular spot on img using normalized convolution seamless blending.
 
@@ -363,7 +367,7 @@ def heal_single_spot(
     if not np.any(alpha > 0.01):
         return img
 
-    out = img.copy()
+    out = img if in_place else img.copy()
     target_patch = out[y0:y1, x0:x1]
 
     # Donor-free inpainting fallback
@@ -371,7 +375,12 @@ def heal_single_spot(
         # Auto-pick donor source if possible
         if mode == "heal":
             try:
-                source_offset = pick_donor_source(img, (spot["x"], spot["y"]), spot["radius"])
+                source_offset = pick_donor_source(
+                    out,
+                    (spot["x"], spot["y"]),
+                    spot["radius"],
+                    precomputed_luma=precomputed_luma,
+                )
             except Exception:
                 source_offset = None
 
@@ -383,7 +392,7 @@ def heal_single_spot(
         map_x = (xs + dx_px).astype(np.float32)
         map_y = (ys + dy_px).astype(np.float32)
         source_patch = cv2.remap(
-            img, map_x, map_y, interpolation=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT_101
+            out, map_x, map_y, interpolation=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT_101
         )
 
         if mode == "clone":
@@ -392,6 +401,8 @@ def heal_single_spot(
             else:
                 a3 = alpha
             out[y0:y1, x0:x1] = target_patch * (1.0 - a3) + source_patch * a3
+            if precomputed_luma is not None:
+                precomputed_luma[y0:y1, x0:x1] = _to_luma(out[y0:y1, x0:x1])
             return out
 
         # Heal mode: exact 32-bit float Poisson membrane solver in Rust (fallback: Gaussian normalized convolution)
@@ -429,6 +440,8 @@ def heal_single_spot(
         else:
             a3 = alpha
         out[y0:y1, x0:x1] = target_patch * (1.0 - a3) + healed_patch * a3
+        if precomputed_luma is not None:
+            precomputed_luma[y0:y1, x0:x1] = _to_luma(out[y0:y1, x0:x1])
         return out
 
     # Non-local PatchMatch + Poisson membrane inpainting in 32-bit float (preserves shot-noise grain)
@@ -450,6 +463,8 @@ def heal_single_spot(
         )
         a3 = alpha[..., np.newaxis]
         out[y0:y1, x0:x1] = target_patch * (1.0 - a3) + healed_f32 * a3
+        if precomputed_luma is not None:
+            precomputed_luma[y0:y1, x0:x1] = _to_luma(out[y0:y1, x0:x1])
         return out
 
     # Fallback inpaint via Telea on 8-bit representation (2D / uint8 / non-Rust)
@@ -469,6 +484,8 @@ def heal_single_spot(
         healed_f32 = healed_u8.astype(np.float32) / 255.0
         out[y0:y1, x0:x1] = target_patch * (1.0 - alpha) + healed_f32 * alpha
 
+    if precomputed_luma is not None:
+        precomputed_luma[y0:y1, x0:x1] = _to_luma(out[y0:y1, x0:x1])
     return out
 
 
@@ -482,10 +499,19 @@ def apply_dust_healing(
         return img
 
     out = img.copy()
+    needs_luma = mode == "heal" and any(spot.get("source_offset") is None for spot in spots)
+    luma = _to_luma(out) if needs_luma else None
     for spot in spots:
         try:
             source_offset = spot.get("source_offset")
-            out = heal_single_spot(out, spot, source_offset=source_offset, mode=mode)
+            out = heal_single_spot(
+                out,
+                spot,
+                source_offset=source_offset,
+                mode=mode,
+                in_place=True,
+                precomputed_luma=luma,
+            )
         except Exception:
             pass
     return out

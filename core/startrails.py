@@ -831,12 +831,19 @@ def generate_startrail(
     futures: Dict[int, Any] = {}
     loaded_frames: Dict[int, np.ndarray] = {}
 
+    dark_pedestal = (
+        float(np.median(master_dark))
+        if (master_dark is not None and master_dark.ndim == 2)
+        else None
+    )
+
     def _worker_load_frame(idx: int) -> np.ndarray:
         img = load_image_as_float32(
             files[idx],
             master_dark=master_dark,
             master_flat=master_flat,
             demosaic_algorithm=demosaic_algo,
+            dark_pedestal=dark_pedestal,
         )
         if master_dark is not None or master_flat is not None:
             # Maestros 2D (CFA RAW) ya se aplicaron en load_image_as_float32; calibrate_light los omite.

@@ -94,9 +94,10 @@ def compute_inner_limit_map(
         else img_roi
     ).astype(np.float32)
 
-    yy, xx = np.indices((rh, rw), dtype=np.float32)
-    dx_roi = xx - rcx
-    dy_roi = yy - rcy
+    yy = np.arange(rh, dtype=np.float32)[:, None]
+    xx = np.arange(rw, dtype=np.float32)[None, :]
+    dx_roi = xx - np.float32(rcx)
+    dy_roi = yy - np.float32(rcy)
     r_roi = np.hypot(dx_roi, dy_roi)
     d_roi = r_roi - r_min
 
@@ -349,8 +350,9 @@ def apply_nrgf(
     clean_detail = cv2.bilateralFilter(raw_detail, d=7, sigmaColor=0.35, sigmaSpace=4.0)
     if use_detail_rings:
         h_im, w_im = lum.shape[:2]
-        y_coords, x_coords = np.indices((h_im, w_im), dtype=np.float32)
-        disk_mask = np.hypot(x_coords - float(center_x), y_coords - float(center_y)) >= float(radius_min)
+        y_coords = np.arange(h_im, dtype=np.float32)[:, None]
+        x_coords = np.arange(w_im, dtype=np.float32)[None, :]
+        disk_mask = np.hypot(x_coords - np.float32(center_x), y_coords - np.float32(center_y)) >= float(radius_min)
         if vm_c is not None:
             disk_mask &= vm_c
         rings_norm = display_detail_rings(
@@ -399,10 +401,9 @@ def apply_fnrgf(
     h, w = img.shape[:2]
 
     # 1. Coordenadas polares para compuerta radial y máscara de disco
-    y_coords, x_coords = np.indices((h, w), dtype=np.float32)
-    dx = x_coords - float(center_x)
-    dy = y_coords - float(center_y)
-    r_map = np.sqrt(dx * dx + dy * dy)
+    y_coords = np.arange(h, dtype=np.float32)[:, None]
+    x_coords = np.arange(w, dtype=np.float32)[None, :]
+    r_map = np.hypot(x_coords - np.float32(center_x), y_coords - np.float32(center_y))
 
     if img.ndim == 3:
         lum = 0.2126 * img[..., 0] + 0.7152 * img[..., 1] + 0.0722 * img[..., 2]
@@ -605,8 +606,9 @@ def apply_coronal_highpass(
     smooth = cv2.bilateralFilter(img, d=k, sigmaColor=0.15, sigmaSpace=k * 1.5)
     detail = img - smooth
 
-    y_coords, x_coords = np.indices((h, w), dtype=np.float32)
-    r_map = np.sqrt((x_coords - center_x) ** 2 + (y_coords - center_y) ** 2)
+    y_coords = np.arange(h, dtype=np.float32)[:, None]
+    x_coords = np.arange(w, dtype=np.float32)[None, :]
+    r_map = np.hypot(x_coords - np.float32(center_x), y_coords - np.float32(center_y))
 
     r_max = radius_min * max(1.2, float(radius_max_factor))
     gate = (1.0 - _smoothstep(r_map, r_max * 0.8, r_max)) * _smoothstep(r_map, radius_min * 0.95, radius_min * 1.05)
@@ -694,8 +696,9 @@ def apply_steerable_g2(
         lum = img.copy()
 
     h, w = lum.shape[:2]
-    y_coords, x_coords = np.indices((h, w), dtype=np.float32)
-    r_map = np.hypot(x_coords - center_x, y_coords - center_y)
+    y_coords = np.arange(h, dtype=np.float32)[:, None]
+    x_coords = np.arange(w, dtype=np.float32)[None, :]
+    r_map = np.hypot(x_coords - np.float32(center_x), y_coords - np.float32(center_y))
 
     r_max = radius_min * max(1.2, float(radius_max_factor))
     radial_gate = (1.0 - _smoothstep(r_map, r_max * 0.8, r_max)) * _smoothstep(r_map, radius_min * 0.95, radius_min * 1.05)
@@ -803,8 +806,9 @@ def apply_larson_sekanina(
         lum = img.copy()
 
     h, w = lum.shape[:2]
-    y_coords, x_coords = np.indices((h, w), dtype=np.float32)
-    r_map = np.hypot(x_coords - center_x, y_coords - center_y)
+    y_coords = np.arange(h, dtype=np.float32)[:, None]
+    x_coords = np.arange(w, dtype=np.float32)[None, :]
+    r_map = np.hypot(x_coords - np.float32(center_x), y_coords - np.float32(center_y))
 
     prom_mask = None
     if protect_prominences and img.ndim == 3 and img.shape[2] >= 3:
@@ -931,8 +935,9 @@ def apply_swap_filter(
     f_bg = cv2.GaussianBlur(cart_f, (0, 0), 4.0)
 
     # 4. Potencia reducida I / (F + t0)^c0 y compuerta radial continua
-    y_coords, x_coords = np.indices((h, w), dtype=np.float32)
-    r_map = np.hypot(x_coords - center_x, y_coords - center_y)
+    y_coords = np.arange(h, dtype=np.float32)[:, None]
+    x_coords = np.arange(w, dtype=np.float32)[None, :]
+    r_map = np.hypot(x_coords - np.float32(center_x), y_coords - np.float32(center_y))
     mask_solar = (r_map >= max(radius_min - 2.5, 0.0))
 
     r_max = radius_min * max(1.2, float(radius_max_factor))

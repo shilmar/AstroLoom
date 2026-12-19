@@ -919,7 +919,24 @@ def get_shared_lens_manager() -> LensProfileManager:
 
 _GRID_CACHE_LOCK = threading.Lock()
 _GRID_CACHE: OrderedDict[tuple[Any, ...], Any] = OrderedDict()
-_MAX_GRID_CACHE = 32
+_MAX_GRID_CACHE = 8
+_MAX_GRID_CACHE_BYTES = 1536 * 1024 * 1024  # 1.5 GB en heap Rust
+
+
+def _grid_key_bytes(key: tuple[Any, ...]) -> int:
+    """Estima bytes en heap Rust de un LensRemapGrid a partir de su clave."""
+    pixels = max(0, int(key[0])) * max(0, int(key[1]))
+    # grid_g: (f32, f32)=8B; grid_r/grid_b opcionales: 8B c/u; vig_gain opcional: 4B
+    bpp = 8 + (8 if key[11] is not None else 0) + (8 if key[12] is not None else 0) + (4 if key[13] is not None else 0)
+    return pixels * bpp
+
+
+def clear_lens_grid_cache() -> int:
+    """Libera todas las rejillas de corrección óptica cacheadas en memoria."""
+    with _GRID_CACHE_LOCK:
+        n = len(_GRID_CACHE)
+        _GRID_CACHE.clear()
+        return n
 
 
 def profile_to_grid_config(
@@ -1048,8 +1065,12 @@ def get_or_build_lens_grid(width: int, height: int, lens_config: dict[str, Any])
                 vig_norm_scale,
             )
             _GRID_CACHE[key] = grid
-            while len(_GRID_CACHE) > _MAX_GRID_CACHE:
-                _GRID_CACHE.popitem(last=False)
+            total_bytes = sum(_grid_key_bytes(k) for k in _GRID_CACHE)
+            while len(_GRID_CACHE) > 1 and (
+                len(_GRID_CACHE) > _MAX_GRID_CACHE or total_bytes > _MAX_GRID_CACHE_BYTES
+            ):
+                old_k, _ = _GRID_CACHE.popitem(last=False)
+                total_bytes -= _grid_key_bytes(old_k)
         else:
             _GRID_CACHE.move_to_end(key)
         return grid
