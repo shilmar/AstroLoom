@@ -339,13 +339,44 @@ class CanvasViewportRenderMixin:
             self.show_clipping_highlights = show_highlights
             self._update_clipping_overlay()
 
+    @property
+    def split_view_enabled(self) -> bool:
+        return self._split_helper.enabled
+
+    @split_view_enabled.setter
+    def split_view_enabled(self, value: bool) -> None:
+        self._split_helper.set_enabled(bool(value))
+
+    @property
+    def split_position(self) -> float:
+        return self._split_helper.position
+
+    @split_position.setter
+    def split_position(self, value: float) -> None:
+        self._split_helper.position = max(0.01, min(0.99, float(value)))
+
+    @property
+    def split_orientation(self) -> str:
+        return self._split_helper.orientation
+
+    @split_orientation.setter
+    def split_orientation(self, value: str) -> None:
+        self._split_helper.set_orientation(value)
+
+    @property
+    def is_dragging_split(self) -> bool:
+        return self._split_helper.is_dragging
+
+    @is_dragging_split.setter
+    def is_dragging_split(self, value: bool) -> None:
+        self._split_helper.is_dragging = bool(value)
+
     def set_split_view_enabled(self, enabled: bool) -> None:
         """Activa o desactiva la visualización dividida con cortina interactiva."""
-        if self.split_view_enabled != enabled:
-            self.split_view_enabled = enabled
+        if self._split_helper.set_enabled(bool(enabled)):
             if enabled and (self.before_pixmap is None or self.before_pixmap.isNull()) and self.base_pixmap:
                 self.before_pixmap = self.base_pixmap.copy()
-            self.split_toggled.emit(enabled)
+            self.split_toggled.emit(bool(enabled))
             self.update()
 
     def set_before_pixmap(self, pixmap: Optional[QPixmap]) -> None:
@@ -407,26 +438,21 @@ class CanvasViewportRenderMixin:
 
     def set_split_position(self, pos: float) -> None:
         """Ajusta la posición normalizada (0.01 a 0.99) de la cortina divisoria."""
-        clamped = max(0.01, min(0.99, float(pos)))
-        if abs(self.split_position - clamped) > 1e-4:
-            self.split_position = clamped
-            self.split_position_changed.emit(self.split_position)
+        if self._split_helper.set_position(pos):
+            self.split_position_changed.emit(self._split_helper.position)
             self.update()
 
     def set_split_orientation(self, orientation: str) -> None:
         """Establece la orientación de la cortina ('vertical' u 'horizontal')."""
-        ori = orientation.lower().strip()
-        if ori not in ("vertical", "horizontal"):
-            ori = "vertical"
-        if self.split_orientation != ori:
-            self.split_orientation = ori
-            self.split_orientation_changed.emit(ori)
+        if self._split_helper.set_orientation(orientation):
+            self.split_orientation_changed.emit(self._split_helper.orientation)
             self.update()
 
     def toggle_split_orientation(self) -> str:
         """Alterna entre cortina vertical y horizontal."""
-        new_ori = "horizontal" if self.split_orientation == "vertical" else "vertical"
-        self.set_split_orientation(new_ori)
+        new_ori = self._split_helper.toggle_orientation()
+        self.split_orientation_changed.emit(new_ori)
+        self.update()
         return new_ori
 
     def _norm_img_to_widget(self, nx: float, ny: float) -> Optional[QPointF]:
@@ -518,19 +544,8 @@ class CanvasViewportRenderMixin:
 
     def _get_split_screen_coord(self) -> Optional[float]:
         """Calcula la coordenada en pantalla de la cortina (x para vertical, y para horizontal)."""
-        if not self.split_view_enabled:
-            return None
         target_rect, _, _ = self.get_render_geometry()
-        if target_rect.isEmpty():
-            return None
-        if self.split_orientation == "horizontal":
-            if target_rect.height() <= 0:
-                return None
-            return target_rect.y() + target_rect.height() * self.split_position
-        else:
-            if target_rect.width() <= 0:
-                return None
-            return target_rect.x() + target_rect.width() * self.split_position
+        return self._split_helper.get_split_coord(target_rect)
 
     def get_render_geometry(self) -> Tuple[QRectF, QRectF, float]:
         """Calcula los rectángulos de origen y destino para el escalado proporcional de la imagen."""
@@ -795,16 +810,7 @@ class CanvasViewportRenderMixin:
                 painter.restore()
         # MODO COMPARADOR DIVIDIDO ("ANTES / DESPUÉS")
         elif self.split_view_enabled and self.before_pixmap and not self.before_pixmap.isNull():
-            is_horiz = (self.split_orientation == "horizontal")
-
-            if is_horiz:
-                split_y = target_rect.y() + target_rect.height() * self.split_position
-                rect_antes = QRectF(target_rect.x(), target_rect.y(), target_rect.width(), max(0.0, split_y - target_rect.y()))
-                rect_desp = QRectF(target_rect.x(), split_y, target_rect.width(), max(0.0, target_rect.bottom() - split_y))
-            else:
-                split_x = target_rect.x() + target_rect.width() * self.split_position
-                rect_antes = QRectF(target_rect.x(), target_rect.y(), max(0.0, split_x - target_rect.x()), target_rect.height())
-                rect_desp = QRectF(split_x, target_rect.y(), max(0.0, target_rect.right() - split_x), target_rect.height())
+            rect_antes, rect_desp, _ = self._split_helper.get_split_rects(target_rect)
 
             # 1. Zona "Antes" (Arriba si horizontal, Izquierda si vertical)
             if not gl_base_drawn:
@@ -835,114 +841,14 @@ class CanvasViewportRenderMixin:
             self._draw_scribbles(painter, target_rect, source_rect)
             painter.restore()
 
-            # 3. Línea Divisoria (Horizontal o Vertical)
-            painter.setPen(QPen(QColor(0, 0, 0, 180), 4))
-            if is_horiz:
-                painter.drawLine(QPointF(target_rect.left(), split_y), QPointF(target_rect.right(), split_y))
-            else:
-                painter.drawLine(QPointF(split_x, target_rect.top()), QPointF(split_x, target_rect.bottom()))
-
-            painter.setPen(QPen(QColor(245, 248, 255, 235), 2))
-            if is_horiz:
-                painter.drawLine(QPointF(target_rect.left(), split_y), QPointF(target_rect.right(), split_y))
-            else:
-                painter.drawLine(QPointF(split_x, target_rect.top()), QPointF(split_x, target_rect.bottom()))
-
-            # 4. Tirador Central Circular
-            handle_r = 15.0
-            if is_horiz:
-                handle_cx = target_rect.center().x()
-                handle_cy = split_y
-            else:
-                handle_cx = split_x
-                handle_cy = target_rect.center().y()
-
-            handle_rect = QRectF(handle_cx - handle_r, handle_cy - handle_r, handle_r * 2, handle_r * 2)
-
-            painter.setBrush(QBrush(QColor(0, 0, 0, 160)))
-            painter.setPen(Qt.NoPen)
-            painter.drawEllipse(handle_rect.adjusted(1, 2, 1, 2))
-
-            painter.setBrush(QBrush(QColor(BG_PANEL)))
-            painter.setPen(QPen(QColor(ACCENT_COBALT), 2))
-            painter.drawEllipse(handle_rect)
-
-            painter.setBrush(QBrush(QColor(ACCENT_COBALT)))
-            painter.setPen(Qt.NoPen)
-
-            if is_horiz:
-                # Flechas arriba y abajo [ ▴=▾ ]
-                tri_top = QPainterPath()
-                tri_top.moveTo(handle_cx, handle_cy - 5.5)
-                tri_top.lineTo(handle_cx - 4.5, handle_cy - 2.0)
-                tri_top.lineTo(handle_cx + 4.5, handle_cy - 2.0)
-                tri_top.closeSubpath()
-                painter.drawPath(tri_top)
-
-                tri_bot = QPainterPath()
-                tri_bot.moveTo(handle_cx, handle_cy + 5.5)
-                tri_bot.lineTo(handle_cx - 4.5, handle_cy + 2.0)
-                tri_bot.lineTo(handle_cx + 4.5, handle_cy + 2.0)
-                tri_bot.closeSubpath()
-                painter.drawPath(tri_bot)
-            else:
-                # Flechas izquierda y derecha [ ◂||▸ ]
-                tri_l = QPainterPath()
-                tri_l.moveTo(split_x - 5.5, handle_cy)
-                tri_l.lineTo(split_x - 2.0, handle_cy - 4.5)
-                tri_l.lineTo(split_x - 2.0, handle_cy + 4.5)
-                tri_l.closeSubpath()
-                painter.drawPath(tri_l)
-
-                tri_r = QPainterPath()
-                tri_r.moveTo(split_x + 5.5, handle_cy)
-                tri_r.lineTo(split_x + 2.0, handle_cy - 4.5)
-                tri_r.lineTo(split_x + 2.0, handle_cy + 4.5)
-                tri_r.closeSubpath()
-                painter.drawPath(tri_r)
-
-            # 5. Píldoras Flotantes Identificativas [ ANTES ] / [ DESPUÉS ]
-            font_badge = painter.font()
-            font_badge.setPointSize(9)
-            font_badge.setBold(True)
-            painter.setFont(font_badge)
-
-            badge_antes_w, badge_desp_w, badge_h = 64.0, 76.0, 22.0
-
-            if is_horiz:
-                badge_x = target_rect.left() + 12.0
-                b_antes_y = max(target_rect.top() + 8.0, split_y - badge_h - 10.0)
-                b_antes_y = min(b_antes_y, split_y - badge_h - 6.0)
-                b_antes_y = max(target_rect.top() + 8.0, b_antes_y)
-                rect_b_antes = QRectF(badge_x, b_antes_y, badge_antes_w, badge_h)
-
-                b_desp_y = min(target_rect.bottom() - badge_h - 8.0, split_y + 10.0)
-                b_desp_y = max(split_y + 6.0, b_desp_y)
-                b_desp_y = min(target_rect.bottom() - badge_h - 8.0, b_desp_y)
-                rect_b_desp = QRectF(badge_x, b_desp_y, badge_desp_w, badge_h)
-            else:
-                badge_y = target_rect.top() + 12.0
-                badge_antes_x = max(target_rect.left() + 10.0, split_x - badge_antes_w - 12.0)
-                badge_antes_x = min(badge_antes_x, split_x - badge_antes_w - 6.0)
-                badge_antes_x = max(target_rect.left() + 8.0, badge_antes_x)
-                rect_b_antes = QRectF(badge_antes_x, badge_y, badge_antes_w, badge_h)
-
-                badge_desp_x = min(target_rect.right() - badge_desp_w - 8.0, split_x + 12.0)
-                badge_desp_x = max(split_x + 6.0, badge_desp_x)
-                badge_desp_x = min(target_rect.right() - badge_desp_w - 8.0, badge_desp_x)
-                rect_b_desp = QRectF(badge_desp_x, badge_y, badge_desp_w, badge_h)
-
-            painter.setBrush(QBrush(QColor(16, 18, 24, 215)))
-            painter.setPen(QPen(QColor(90, 100, 120), 1))
-            painter.drawRoundedRect(rect_b_antes, 4.0, 4.0)
-            painter.setPen(QColor(TEXT_PRIMARY))
-            painter.drawText(rect_b_antes, Qt.AlignCenter, translate_text("ANTES"))
-
-            painter.setBrush(QBrush(QColor(16, 24, 36, 215)))
-            painter.setPen(QPen(QColor(0, 112, 255, 180), 1))
-            painter.drawRoundedRect(rect_b_desp, 4.0, 4.0)
-            painter.setPen(QColor(OVERLAY_GUIDE))
-            painter.drawText(rect_b_desp, Qt.AlignCenter, translate_text("DESPUÉS"))
+            # 3. Cortina divisoria, tirador y badges (reutilizados de SplitViewHelper)
+            self._split_helper.draw_chrome(
+                painter,
+                target_rect,
+                badge_before=translate_text("ANTES"),
+                badge_after=translate_text("DESPUÉS"),
+                handle_color=ACCENT_COBALT,
+            )
 
         else:
             # MODO COMPLETO ESTÁNDAR

@@ -674,7 +674,7 @@ class MaskDefinitionWidget(QGroupBox):
         # Acciones de máscara de capa (Ráster / Estrellas / Ajustes / Pincel)
         self.container_raster_mask_actions.setVisible(is_opt_mask or is_brush)
         if is_opt_mask:
-            has_mask = getattr(layer, "has_brush_mask", layer.brush_mask is not None)
+            has_mask = layer.has_brush_mask if hasattr(layer, "has_brush_mask") else (layer.brush_mask is not None)
             self.btn_raster_del_mask.setVisible(has_mask)
             self.container_brush_controls.setVisible(has_mask)
             self.row_rma_basic.setVisible(not has_mask)
@@ -806,7 +806,7 @@ class MaskDefinitionWidget(QGroupBox):
             return
 
         h_m, w_m = self._get_layer_image_shape(layer)
-        has_mask = getattr(layer, "has_brush_mask", layer.brush_mask is not None)
+        has_mask = layer.has_brush_mask if hasattr(layer, "has_brush_mask") else (layer.brush_mask is not None)
         if getattr(layer, "supports_layer_mask", False) and not has_mask:
             return
         if not has_mask:
@@ -1359,9 +1359,16 @@ class MaskDefinitionWidget(QGroupBox):
             self.preview_mask_requested.emit(None)
             return
 
-        if layer.mask_type == MASK_TYPE_BRUSH and (layer.brush_mask is None or np.max(layer.brush_mask) <= 1e-4):
-            self.preview_mask_requested.emit(None)
-            return
+        if layer.mask_type == MASK_TYPE_BRUSH:
+            tiled = getattr(layer, "brush_tiled", None)
+            if tiled is not None:
+                is_empty_brush = tiled.max_val() <= 1e-4
+            else:
+                has_bm = layer.has_brush_mask if hasattr(layer, "has_brush_mask") else (layer.brush_mask is not None)
+                is_empty_brush = (not has_bm) or (float(np.max(layer.brush_mask)) <= 1e-4)
+            if is_empty_brush:
+                self.preview_mask_requested.emit(None)
+                return
 
         base_img = self._image_reference_getter()
         if base_img is None:

@@ -12,6 +12,7 @@ from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QImage, QPainter, QPixmap
 from PySide6.QtWidgets import QSizePolicy, QVBoxLayout, QWidget
 from gui.widgets.drop_widgets import collect_image_files_from_mime
+from gui.widgets.split_view_helper import SplitViewHelper
 
 try:
     import astroloom_rs
@@ -169,15 +170,12 @@ class MaskCanvas(
         self._before_render_buf: Optional[bytearray] = None
 
         # Modo Comparador "Antes / Después" con Cortina Divisoria (Split View)
-        self.split_view_enabled: bool = False
-        self.split_position: float = 0.5   # Coordenada normalizada (0.0 a 1.0)
-        self.split_orientation: str = "vertical"  # "vertical" u "horizontal"
+        self._split_helper = SplitViewHelper()
         self.before_pixmap: Optional[QPixmap] = None
         self._cached_before_arr: Optional[np.ndarray] = None
         self._cached_before_u16: Optional[np.ndarray] = None
         self._cached_lut_before_u8: Optional[np.ndarray] = None
         self._before_pixmap_stale: bool = False
-        self.is_dragging_split: bool = False
 
         # Pipeta de Balance de Blancos (Eyedropper)
         self.eyedropper_active: bool = False
@@ -401,16 +399,12 @@ class MaskCanvas(
 
         # 1. Comprobar interacción con la Cortina Divisoria (Split View)
         if self.split_view_enabled and event.button() == Qt.LeftButton:
-            split_coord = self._get_split_screen_coord()
             target_rect, _, _ = self.get_render_geometry()
-            if split_coord is not None and not target_rect.isEmpty() and target_rect.contains(pos):
-                cur_val = pos.y() if self.split_orientation == "horizontal" else pos.x()
-                if abs(cur_val - split_coord) <= 14:
-                    self.is_dragging_split = True
-                    cursor_shape = Qt.SplitVCursor if self.split_orientation == "horizontal" else Qt.SplitHCursor
-                    self.setCursor(cursor_shape)
-                    event.accept()
-                    return
+            if self._split_helper.handle_mouse_press(pos, target_rect, is_double_click=False):
+                cursor_shape = Qt.SplitVCursor if self.split_orientation == "horizontal" else Qt.SplitHCursor
+                self.setCursor(cursor_shape)
+                event.accept()
+                return
 
         # 2. Alternar Zoom con Clic Derecho
         if event.button() == Qt.RightButton:
@@ -735,29 +729,22 @@ class MaskCanvas(
         # 2. Arrastre y hover sobre la cortina divisoria
         if self.split_view_enabled:
             target_rect, _, _ = self.get_render_geometry()
-            if self.is_dragging_split:
-                if not target_rect.isEmpty():
-                    if self.split_orientation == "horizontal":
-                        if target_rect.height() > 0:
-                            rel_pos = (pos.y() - target_rect.y()) / target_rect.height()
-                            self.set_split_position(rel_pos)
-                    else:
-                        if target_rect.width() > 0:
-                            rel_pos = (pos.x() - target_rect.x()) / target_rect.width()
-                            self.set_split_position(rel_pos)
+            prev_pos = self._split_helper.position
+            handled, split_cursor = self._split_helper.handle_mouse_move(pos, target_rect)
+            if handled:
+                if abs(self._split_helper.position - prev_pos) > 1e-4:
+                    self.split_position_changed.emit(self._split_helper.position)
+                    self.update()
+                if split_cursor is not None:
+                    self.setCursor(split_cursor)
                 event.accept()
                 return
-
-            split_coord = self._get_split_screen_coord()
-            if split_coord is not None and not target_rect.isEmpty() and target_rect.contains(pos):
-                cur_val = pos.y() if self.split_orientation == "horizontal" else pos.x()
-                if abs(cur_val - split_coord) <= 10:
-                    cursor_shape = Qt.SplitVCursor if self.split_orientation == "horizontal" else Qt.SplitHCursor
-                    self.setCursor(cursor_shape)
-                    event.accept()
-                    return
-                elif not self.enable_masking and not self.layer_brush_active:
-                    self.setCursor(Qt.ArrowCursor)
+            if split_cursor is not None:
+                self.setCursor(split_cursor)
+                event.accept()
+                return
+            if not target_rect.isEmpty() and target_rect.contains(pos) and not self.enable_masking and not self.layer_brush_active:
+                self.setCursor(Qt.ArrowCursor)
 
         # Manejo de desplazamiento panorámico (Pan) continuo y cursor en Zoom 1:1
         if self.is_zoomed and not self.crop_mode:
@@ -801,14 +788,14 @@ class MaskCanvas(
 
         if self.split_view_enabled and event.button() == Qt.LeftButton:
             pos = event.position().toPoint()
-            split_coord = self._get_split_screen_coord()
             target_rect, _, _ = self.get_render_geometry()
-            if split_coord is not None and not target_rect.isEmpty() and target_rect.contains(pos):
-                cur_val = pos.y() if self.split_orientation == "horizontal" else pos.x()
-                if abs(cur_val - split_coord) <= 22:
-                    self.set_split_position(0.5)
-                    event.accept()
-                    return
+            prev_pos = self._split_helper.position
+            if self._split_helper.handle_mouse_press(pos, target_rect, is_double_click=True):
+                if abs(self._split_helper.position - prev_pos) > 1e-4:
+                    self.split_position_changed.emit(self._split_helper.position)
+                    self.update()
+                event.accept()
+                return
         super().mouseDoubleClickEvent(event)
 
     def mouseReleaseEvent(self, event) -> None:
@@ -890,8 +877,7 @@ class MaskCanvas(
                 self.update()
                 event.accept()
                 return
-        if event.button() == Qt.LeftButton and self.is_dragging_split:
-            self.is_dragging_split = False
+        if event.button() == Qt.LeftButton and self._split_helper.handle_mouse_release():
             event.accept()
             return
         if (event.button() in (Qt.LeftButton, Qt.MiddleButton)) and self.is_panning:

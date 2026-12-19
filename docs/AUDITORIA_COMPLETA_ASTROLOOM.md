@@ -122,9 +122,10 @@ Estas 6 áreas crecieron poco a poco y hoy multiplican bugs y coste de mantenimi
      - Unificar `_process_starless_tile` y `process_starless_base_array` aceptando `global_stats` opcional; enrutar Export por el mismo grafo de etapas.
      - Sustituir herencia múltiple de `DeveloperTab` por composición (`RenderController`, `HistoryStore`, `ProjectIOService`, `AIJobController`) y crear una clase base declarativa `BaseDeveloperPanel` para los 12 paneles.
 
-2. **`MaskLayersWidget` + `MaskCanvas` (10 100 líneas combinadas en GUI)**
-   - **Síntoma:** `MaskLayersWidget` tiene 53 señales, 28 `@property` passthrough y destruye/recrea toda la lista de widgets en cada clic (`list_layers.clear()`). `MaskCanvas` mezcla 4 mixins (4 436L) y duplica ~150L de Split-View con `split_view_helper.py`. Además varios accesos a `layer.brush_mask` rompen el Copy-on-Write de `TiledMask256Rs` (`masks.py:L398`, `masking.py:L498`).
-   - **Rediseño limpio:** Migrar la lista de capas a `QAbstractListModel` + `QStyledItemDelegate`, eliminar la copia de Split-View en `viewport_render.py`, y desacoplar herramientas específicas (meteoros, DBE, polvo) como plugins de herramienta del canvas.
+2. 🔄 **`MaskLayersWidget` + `MaskCanvas` (10 100 líneas combinadas en GUI)**
+   - ✅ **5.2a:** Blindado el Copy-on-Write de `TiledMask256` en [masks.py](../core/mask_layers/masks.py), [masking.py](../core/masking.py) (`extract_region` en `estimate_horizon_angle`), [composer.py](../core/mask_layers/composer.py) (evaluación eager en `getattr`), [mask_definition_panels.py](../gui/widgets/mask_layers/mask_definition_panels.py) y [layer_tools.py](../gui/developer/canvas_tools/layer_tools.py); unificado el Split-View de `MaskCanvas` ([viewport_render.py](../gui/canvas/viewport_render.py) + [widget.py](../gui/canvas/widget.py)) sobre [SplitViewHelper](../gui/widgets/split_view_helper.py) (`get_split_rects` + `draw_chrome`), eliminando ~145 LOC duplicadas ([test_audit_part5_2a.py](../tests/test_audit_part5_2a.py), 87/87 pasados).
+   - ⏳ **5.2b:** Migrar `list_layers` de `MaskLayersWidget` a `QAbstractListModel` + `QStyledItemDelegate`.
+   - ⏳ **5.2c:** Desacoplar herramientas específicas (`DustSpotTool`, `BgSampleTool`, `MeteorOverlay`) del canvas.
 
 3. ✅ **Unificación de Rust `astroloom_rs/src/common.rs` + `gpu/mod.rs` *(Completado 2026-12-18)***
    - **Solución aplicada:**

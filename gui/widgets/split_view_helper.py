@@ -152,55 +152,31 @@ class SplitViewHelper:
             return True
         return False
 
-    def draw(
-        self,
-        painter: QPainter,
-        target_rect: QRectF,
-        before_pixmap: QPixmap,
-        after_pixmap: QPixmap,
-        source_rect: Optional[QRectF] = None,
-        badge_before: str = "ANTES",
-        badge_after: str = "DESPUÉS"
-    ) -> None:
-        if before_pixmap is None or before_pixmap.isNull():
-            return
-        if after_pixmap is None or after_pixmap.isNull():
-            return
-
-        is_horiz = (self.orientation == "horizontal")
-        if is_horiz:
+    def get_split_rects(self, target_rect: QRectF) -> Tuple[QRectF, QRectF, float]:
+        """Devuelve `(rect_antes, rect_desp, split_coord)` para `target_rect`."""
+        if self.orientation == "horizontal":
             split_y = target_rect.y() + target_rect.height() * self.position
             rect_antes = QRectF(target_rect.x(), target_rect.y(), target_rect.width(), max(0.0, split_y - target_rect.y()))
             rect_desp = QRectF(target_rect.x(), split_y, target_rect.width(), max(0.0, target_rect.bottom() - split_y))
-            split_coord = split_y
-        else:
-            split_x = target_rect.x() + target_rect.width() * self.position
-            rect_antes = QRectF(target_rect.x(), target_rect.y(), max(0.0, split_x - target_rect.x()), target_rect.height())
-            rect_desp = QRectF(split_x, target_rect.y(), max(0.0, target_rect.right() - split_x), target_rect.height())
-            split_coord = split_x
+            return rect_antes, rect_desp, split_y
+        split_x = target_rect.x() + target_rect.width() * self.position
+        rect_antes = QRectF(target_rect.x(), target_rect.y(), max(0.0, split_x - target_rect.x()), target_rect.height())
+        rect_desp = QRectF(split_x, target_rect.y(), max(0.0, target_rect.right() - split_x), target_rect.height())
+        return rect_antes, rect_desp, split_x
 
-        # 1. Dibujar Zona "Antes" (Base / Original)
-        painter.save()
-        painter.setClipRect(rect_antes)
-        if source_rect is not None:
-            if before_pixmap.size() == after_pixmap.size():
-                painter.drawPixmap(target_rect, before_pixmap, source_rect)
-            else:
-                painter.drawPixmap(target_rect, before_pixmap, QRectF(before_pixmap.rect()))
-        else:
-            painter.drawPixmap(target_rect.toRect(), before_pixmap)
-        painter.restore()
+    def draw_chrome(
+        self,
+        painter: QPainter,
+        target_rect: QRectF,
+        badge_before: str = "ANTES",
+        badge_after: str = "DESPUÉS",
+        handle_color: str = OVERLAY_GUIDE,
+    ) -> None:
+        """Dibuja la línea divisoria, el tirador central con flechas y las píldoras Antes/Después."""
+        is_horiz = (self.orientation == "horizontal")
+        _, _, split_coord = self.get_split_rects(target_rect)
 
-        # 2. Dibujar Zona "Después" (Filtrada)
-        painter.save()
-        painter.setClipRect(rect_desp)
-        if source_rect is not None:
-            painter.drawPixmap(target_rect, after_pixmap, source_rect)
-        else:
-            painter.drawPixmap(target_rect.toRect(), after_pixmap)
-        painter.restore()
-
-        # 3. Línea Divisoria (Sombra oscura + Trazo luminoso)
+        # 1. Línea Divisoria (Sombra oscura + Trazo luminoso)
         painter.setPen(QPen(QColor(0, 0, 0, 180), 4))
         if is_horiz:
             painter.drawLine(QPointF(target_rect.left(), split_coord), QPointF(target_rect.right(), split_coord))
@@ -213,7 +189,7 @@ class SplitViewHelper:
         else:
             painter.drawLine(QPointF(split_coord, target_rect.top()), QPointF(split_coord, target_rect.bottom()))
 
-        # 4. Tirador Central Circular con Flechas
+        # 2. Tirador Central Circular con Flechas
         handle_r = 15.0
         if is_horiz:
             handle_cx = target_rect.center().x()
@@ -224,22 +200,18 @@ class SplitViewHelper:
 
         handle_rect = QRectF(handle_cx - handle_r, handle_cy - handle_r, handle_r * 2, handle_r * 2)
 
-        # Sombra del tirador
         painter.setBrush(QBrush(QColor(0, 0, 0, 160)))
         painter.setPen(Qt.NoPen)
         painter.drawEllipse(handle_rect.adjusted(1, 2, 1, 2))
 
-        # Cuerpo del tirador
         painter.setBrush(QBrush(QColor(BG_PANEL)))
-        painter.setPen(QPen(QColor(OVERLAY_GUIDE), 2))
+        painter.setPen(QPen(QColor(handle_color), 2))
         painter.drawEllipse(handle_rect)
 
-        # Flechas direccionales dentro del tirador
-        painter.setBrush(QBrush(QColor(OVERLAY_GUIDE)))
+        painter.setBrush(QBrush(QColor(handle_color)))
         painter.setPen(Qt.NoPen)
 
         if is_horiz:
-            # Flechas arriba y abajo [ ▴=▾ ]
             tri_top = QPainterPath()
             tri_top.moveTo(handle_cx, handle_cy - 5.5)
             tri_top.lineTo(handle_cx - 4.5, handle_cy - 2.0)
@@ -254,7 +226,6 @@ class SplitViewHelper:
             tri_bot.closeSubpath()
             painter.drawPath(tri_bot)
         else:
-            # Flechas izquierda y derecha [ ◂||▸ ]
             tri_l = QPainterPath()
             tri_l.moveTo(split_coord - 5.5, handle_cy)
             tri_l.lineTo(split_coord - 2.0, handle_cy - 4.5)
@@ -269,8 +240,8 @@ class SplitViewHelper:
             tri_r.closeSubpath()
             painter.drawPath(tri_r)
 
-        # 5. Píldoras / Badges Flotantes
-        font_badge = QFont()
+        # 3. Píldoras / Badges Flotantes
+        font_badge = QFont(painter.font())
         font_badge.setPointSize(9)
         font_badge.setBold(True)
         painter.setFont(font_badge)
@@ -302,16 +273,54 @@ class SplitViewHelper:
             badge_desp_x = min(target_rect.right() - badge_w_desp - 8.0, badge_desp_x)
             rect_b_desp = QRectF(badge_desp_x, badge_y, badge_w_desp, badge_h)
 
-        # Dibujar Badge "Antes"
         painter.setBrush(QBrush(QColor(16, 18, 24, 215)))
         painter.setPen(QPen(QColor(90, 100, 120), 1))
         painter.drawRoundedRect(rect_b_antes, 4.0, 4.0)
         painter.setPen(QColor(TEXT_PRIMARY))
         painter.drawText(rect_b_antes, Qt.AlignCenter, badge_before)
 
-        # Dibujar Badge "Después"
         painter.setBrush(QBrush(QColor(16, 24, 36, 215)))
         painter.setPen(QPen(QColor(0, 112, 255, 180), 1))
         painter.drawRoundedRect(rect_b_desp, 4.0, 4.0)
         painter.setPen(QColor(OVERLAY_GUIDE))
         painter.drawText(rect_b_desp, Qt.AlignCenter, badge_after)
+
+    def draw(
+        self,
+        painter: QPainter,
+        target_rect: QRectF,
+        before_pixmap: QPixmap,
+        after_pixmap: QPixmap,
+        source_rect: Optional[QRectF] = None,
+        badge_before: str = "ANTES",
+        badge_after: str = "DESPUÉS"
+    ) -> None:
+        if before_pixmap is None or before_pixmap.isNull():
+            return
+        if after_pixmap is None or after_pixmap.isNull():
+            return
+
+        rect_antes, rect_desp, _ = self.get_split_rects(target_rect)
+
+        # 1. Dibujar Zona "Antes" (Base / Original)
+        painter.save()
+        painter.setClipRect(rect_antes)
+        if source_rect is not None:
+            if before_pixmap.size() == after_pixmap.size():
+                painter.drawPixmap(target_rect, before_pixmap, source_rect)
+            else:
+                painter.drawPixmap(target_rect, before_pixmap, QRectF(before_pixmap.rect()))
+        else:
+            painter.drawPixmap(target_rect.toRect(), before_pixmap)
+        painter.restore()
+
+        # 2. Dibujar Zona "Después" (Filtrada)
+        painter.save()
+        painter.setClipRect(rect_desp)
+        if source_rect is not None:
+            painter.drawPixmap(target_rect, after_pixmap, source_rect)
+        else:
+            painter.drawPixmap(target_rect.toRect(), after_pixmap)
+        painter.restore()
+
+        self.draw_chrome(painter, target_rect, badge_before=badge_before, badge_after=badge_after)

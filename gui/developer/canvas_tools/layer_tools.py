@@ -305,9 +305,17 @@ class LayerCanvasToolsMixin:
                     raw_img = cv2.resize(raw_img, (nw, nh), interpolation=cv2.INTER_LINEAR)
 
                 img = apply_pre_curve_adjustments(raw_img, layer)
-                m = getattr(layer, 'brush_mask', None)
-                if m is not None and target_size is not None and (m.shape[1], m.shape[0]) != target_size:
-                    m = cv2.resize(m, target_size, interpolation=cv2.INTER_NEAREST)
+                tiled = getattr(layer, "brush_tiled", None)
+                if tiled is not None:
+                    mh, mw = tiled.shape
+                    if target_size is not None:
+                        m = tiled.extract_region(0, 0, mh, mw, target_size[1], target_size[0])
+                    else:
+                        m = layer.get_brush_preview(max_dim=1024)
+                else:
+                    m = getattr(layer, 'brush_mask', None)
+                    if m is not None and target_size is not None and (m.shape[1], m.shape[0]) != target_size:
+                        m = cv2.resize(m, target_size, interpolation=cv2.INTER_NEAREST)
                 return img, m, False
             return None, None, False
 
@@ -348,7 +356,7 @@ class LayerCanvasToolsMixin:
             )
             img = apply_pre_curve_adjustments(img, layer)
         elif m_type == MASK_TYPE_BRUSH:
-            mask = getattr(layer, 'brush_mask', None)
+            mask = layer.get_brush_preview(max_dim=1024) if hasattr(layer, "get_brush_preview") else getattr(layer, 'brush_mask', None)
 
         return img, mask, False
 

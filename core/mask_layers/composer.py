@@ -348,7 +348,7 @@ def apply_all_mask_layers(
                     st = apply_local_adjustments_to_image(st, np.ones((img_h, img_w), dtype=np.float32), st_layer, fast_draft=fast_draft)
 
                 has_spatial_mask = (
-                    getattr(layer, "has_brush_mask", layer.brush_mask is not None)
+                    (layer.has_brush_mask if hasattr(layer, "has_brush_mask") else (layer.brush_mask is not None))
                     or layer.inverted
                     or getattr(layer, "limit_mask", LIMIT_MASK_NONE) != LIMIT_MASK_NONE
                     or (getattr(layer, "refine_edges", False) and getattr(layer, "refine_strength", 0.0) > 1e-4)
@@ -540,7 +540,7 @@ def apply_all_mask_layers(
 
                 # Ponderación por máscara si está presente, invertida o limitada a cielo/suelo
                 has_mask = (
-                    getattr(layer, "has_brush_mask", layer.brush_mask is not None)
+                    (layer.has_brush_mask if hasattr(layer, "has_brush_mask") else (layer.brush_mask is not None))
                     or layer.inverted
                     or layer.custom_mask is not None
                     or getattr(layer, "limit_mask", LIMIT_MASK_NONE) != LIMIT_MASK_NONE

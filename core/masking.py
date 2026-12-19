@@ -495,15 +495,28 @@ def estimate_horizon_angle(
     o, en su defecto, mediante Hough sobre bordes horizontales de `image_rgb`.
     """
     if sky_mask is not None:
-        m = sky_mask.to_dense() if hasattr(sky_mask, "to_dense") else np.asarray(sky_mask)
-        if m.ndim == 3:
-            m = m[..., 0]
-        h, w = m.shape[:2]
-        if h >= 16 and w >= 16:
-            scale = min(1.0, 512.0 / float(w))
-            nw = max(32, int(round(w * scale)))
-            nh = max(32, int(round(h * scale)))
-            m_small = cv2.resize(m.astype(np.float32, copy=False), (nw, nh), interpolation=cv2.INTER_AREA) if scale < 1.0 else m.astype(np.float32, copy=False)
+        if hasattr(sky_mask, "extract_region") and hasattr(sky_mask, "shape"):
+            h, w = sky_mask.shape[:2]
+            if h >= 16 and w >= 16:
+                scale = min(1.0, 512.0 / float(w))
+                nw = max(32, int(round(w * scale)))
+                nh = max(32, int(round(h * scale)))
+                m_small = np.asarray(sky_mask.extract_region(0, 0, h, w, nh, nw), dtype=np.float32)
+            else:
+                m_small = None
+        else:
+            m = sky_mask.to_dense() if hasattr(sky_mask, "to_dense") else np.asarray(sky_mask)
+            if m.ndim == 3:
+                m = m[..., 0]
+            h, w = m.shape[:2]
+            if h >= 16 and w >= 16:
+                scale = min(1.0, 512.0 / float(w))
+                nw = max(32, int(round(w * scale)))
+                nh = max(32, int(round(h * scale)))
+                m_small = cv2.resize(m.astype(np.float32, copy=False), (nw, nh), interpolation=cv2.INTER_AREA) if scale < 1.0 else m.astype(np.float32, copy=False)
+            else:
+                m_small = None
+        if m_small is not None:
             if float(m_small.max()) > 1.5:
                 m_small = m_small / 255.0
 

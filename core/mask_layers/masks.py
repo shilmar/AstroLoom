@@ -388,6 +388,14 @@ def compute_layer_mask(
 
     # Refinamiento de bordes por Filtro Cruzado Guiado (guided_cross) con caché
     if getattr(layer, "refine_edges", False) and getattr(layer, "refine_strength", 0.0) > 1e-4:
+        brush_tiled = getattr(layer, "brush_tiled", None)
+        if brush_tiled is not None:
+            brush_token = (id(brush_tiled), brush_tiled.shape)
+        elif hasattr(layer, "has_brush_mask"):
+            brush_token = (bool(layer.has_brush_mask), getattr(layer, "brush_mask_shape", None))
+        else:
+            brush_token = _array_cache_token(getattr(layer, "brush_mask", None))
+
         ref_key = (
             layer.id,
             _array_cache_token(base_rgb),
@@ -395,7 +403,7 @@ def compute_layer_mask(
             crop_rect,
             layer.mask_type,
             getattr(layer, "brush_mask_version", 0),
-            _array_cache_token(layer.brush_mask),
+            brush_token,
             _array_cache_token(layer.custom_mask),
             _array_cache_token(master_sky_mask),
             layer.inverted,
