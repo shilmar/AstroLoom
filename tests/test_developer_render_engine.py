@@ -231,7 +231,8 @@ def test_split_view_before_after_zoom_100_and_fit_sync(qapp):
 
         tab.on_split_view_toggled(True)
         assert tab.canvas.split_view_enabled is True
-        assert not tab.canvas._is_gl_base_drawn()
+        assert tab.canvas._is_gl_base_drawn()
+        assert tab.canvas._viewport.before is not None
         tab.canvas._ensure_before_pixmap()
         assert tab.canvas.before_pixmap is not None and not tab.canvas.before_pixmap.isNull()
         assert (tab.canvas.before_pixmap.width(), tab.canvas.before_pixmap.height()) == (

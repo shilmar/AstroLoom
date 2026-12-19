@@ -59,9 +59,10 @@ flowchart LR
 9. ✅ **Denoise IA de Suelo se ejecuta sobre proxy 1600 px y se reescala borroso al exportar a 45 MP** ([ai_workers_controller.py](../gui/developer/ai_workers_controller.py#L329-L351))
    - **Solución aplicada:** `_get_stretched_base_for_ai()` calcula siempre sobre `self.image_32bit` a resolución completa.
 
-10. 🟡 **Fast-path GPU de Tiles roto con máscaras + Viewport OpenGL desactivado en 1:1** ([tile_engine.py](../gui/developer/tile_engine.py#L668-L875), [viewport_render.py](../gui/canvas/viewport_render.py#L729))
+10. ✅ **Fast-path GPU de Tiles roto con máscaras + Viewport OpenGL desactivado en 1:1** ([tile_engine.py](../gui/developer/tile_engine.py#L668-L802), [viewport_render.py](../gui/canvas/viewport_render.py#L744-L772)) *(Completado 2026-12-19, [test_audit_part1_gpu_tiles.py](../tests/test_audit_part1_gpu_tiles.py))*
     - ✅ Corregido slicing 2D/3D de `mask_3d` en `tile_engine.py:L668`.
-    - ⏳ Pendiente (Bloque 2/4B): revisar el guard `want_ms` en tiles GPU y desacoplar `_zoom_background_pixmap` del guard de OpenGL 1:1.
+    - ✅ Eliminado el bloqueo `not want_ms` sobre `_try_render_tile_wgpu` para que teselas 1:1 frías con filtros espaciales pesados se ejecuten realmente en GPU (`wgpu`) aunque `milestone_cache` esté activo.
+    - ✅ Añadido `_needs_zoom_background_fallback()` en `viewport_render.py`: OpenGL permanece activo en zoom 1:1 cuando el recorte cubre el viewport (o la imagen completa) y solo cae temporalmente a CPU `_zoom_background_pixmap` al arrastrar (pan) más allá de los bordes de un recorte parcial.
 
 11. ✅ **Ajuste Kappa de Configuración ignorado + parámetros de guardado TIFF/ICC descartados en `**kwargs`** ([tab_settings.py](../gui/tab_settings.py#L1072), [config_manager.py](../core/config_manager.py#L226-L270), [tab_eclipse_collage.py](../gui/tab_eclipse_collage.py#L1578), [tab_meteors.py](../gui/tab_meteors.py#L2648))
     - **Solución aplicada:** Sincronizados `default_kappa` y `kappa`, escritura atómica + lock en `config_manager.py`, eliminado `**kwargs` silencioso en `save_tiff_with_icc` y corregidos los llamadores de collage (`uint16`) y meteoros (`color_space="srgb"`).

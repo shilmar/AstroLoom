@@ -785,8 +785,8 @@ def render_single_tile(
             or (pre_linear is None and ctx.linear_key is not None)
             or (pre_stars is None and ctx.stars_key is not None)
         )
-        # 6D: Ruta directa GPU para teselas 1:1 con filtros espaciales pesados (sin milestones pendientes)
-        if not want_ms and pre_spatial is None and pre_graded is None and pre_stretched is None and pre_linear is None:
+        # 6D: Ruta directa GPU para teselas 1:1 frías con filtros espaciales pesados elegibles
+        if pre_spatial is None and pre_graded is None and pre_stretched is None and pre_linear is None:
             gpu_tile = _try_render_tile_wgpu(
                 target_img=target_img,
                 mask_3d=mask_3d,

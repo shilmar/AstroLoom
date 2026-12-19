@@ -741,6 +741,25 @@ class CanvasViewportRenderMixin:
         """Devuelve el backend activo ('gpu' o 'cpu')."""
         return self._viewport_backend
 
+    def _needs_zoom_background_fallback(self) -> bool:
+        """Devuelve True solo si el recorte 1:1 es parcial y deja márgenes visibles al hacer pan."""
+        if not (
+            self.is_zoomed
+            and self.external_zoom_handler
+            and getattr(self, "_zoom_background_pixmap", None)
+            and not self._zoom_background_pixmap.isNull()
+            and self.external_crop_rect is not None
+            and self.external_full_shape is not None
+        ):
+            return False
+        x1, y1, x2, y2 = self.external_crop_rect
+        h_f, w_f = self.external_full_shape
+        crop_is_partial = (x1 > 0 or y1 > 0 or x2 < w_f or y2 < h_f)
+        if not crop_is_partial:
+            return False
+        target_rect, _, _ = self.get_render_geometry()
+        return not target_rect.contains(QRectF(self.rect()))
+
     def _is_gl_base_drawn(self) -> bool:
         return (
             self._gpu_base_active
@@ -749,7 +768,7 @@ class CanvasViewportRenderMixin:
             and getattr(self._viewport, "_gl_ready", False)
             and hasattr(self._viewport, "has_after_texture")
             and self._viewport.has_after_texture()
-            and not (self.is_zoomed and self.external_zoom_handler and getattr(self, '_zoom_background_pixmap', None) and not self._zoom_background_pixmap.isNull())
+            and not self._needs_zoom_background_fallback()
         )
 
     def _get_gpu_render_state(self) -> dict:
