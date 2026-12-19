@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt, Signal
 
+from gui.developer.panels.base_panel import BaseDeveloperPanel
 from gui.widgets.collapsible_section import CollapsibleSection
 from gui.widgets.precision_slider import PrecisionSliderRow
 from gui.icons import get_icon
@@ -17,13 +18,9 @@ from gui.theme import (
 )
 
 
-class DeconvolutionPanel(QWidget):
+class DeconvolutionPanel(BaseDeveloperPanel):
     """Encapsulates Richardson-Lucy optical deconvolution and PSF configuration controls."""
 
-    parameter_changed = Signal()
-    action_committed = Signal()
-    interaction_started = Signal()
-    interaction_finished = Signal()
     auto_psf_requested = Signal()
 
     def __init__(self, parent: Optional[QWidget] = None):

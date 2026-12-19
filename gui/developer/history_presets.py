@@ -312,6 +312,26 @@ class HistoryPresetsMixin:
             if hasattr(self.mask_layers_widget, 'slider_sl_denoise'):
                 self.mask_layers_widget.slider_sl_denoise.setValue(0)
 
+        # 2b. Resetear panel y marcas de polvo del sensor
+        if getattr(self, 'panel_dust', None) is not None:
+            self.panel_dust.set_state({
+                "dust_sensitivity": 50,
+                "dust_mode": "heal",
+                "dust_visualize": False,
+                "dust_visualize_threshold": 50,
+            })
+            if hasattr(self.panel_dust, 'btn_manual_spot'):
+                self.panel_dust.btn_manual_spot.blockSignals(True)
+                self.panel_dust.btn_manual_spot.setChecked(False)
+                self.panel_dust.btn_manual_spot.blockSignals(False)
+            self.panel_dust.update_spot_count(0)
+        if getattr(self, 'developer_state', None) is not None:
+            self.developer_state.dust_spots = []
+            self.developer_state.dust_sensitivity = 50
+            self.developer_state.dust_mode = "heal"
+            self.developer_state.dust_visualize = False
+            self.developer_state.dust_visualize_threshold = 50
+
         # 3. Restablecer zoom e invalidar cachés
         self.is_zoomed_100 = False
         self.zoom_rel_coords = (0.5, 0.5)
@@ -324,6 +344,8 @@ class HistoryPresetsMixin:
                 self.canvas.set_crop_mode(False)
             self.canvas.set_layer_brush_enabled(False)
             self.canvas.set_active_layer_mask(None)
+            self.canvas.set_dust_spot_mode(False)
+            self.canvas.set_dust_spots([])
 
         if hasattr(self, 'sec_presets') and self.sec_presets is not None:
             self.sec_presets.set_status_badge("")
@@ -655,36 +677,133 @@ class HistoryPresetsMixin:
         self.update_stretch_preview(immediate=True, synchronous=False)
         self._commit_action()
 
+    def _iter_param_panels(self):
+        """Devuelve los paneles paramétricos activos en orden determinista."""
+        panels = getattr(self, "_param_panels", None)
+        if panels is not None:
+            return tuple(p for p in panels if p is not None)
+        names = (
+            "panel_stretch",
+            "panel_lp",
+            "panel_deconv",
+            "panel_sharpening",
+            "panel_color_wb",
+            "panel_starnet",
+            "panel_ground_sky",
+            "panel_dust",
+        )
+        return tuple(getattr(self, n) for n in names if getattr(self, n, None) is not None)
+
     def _capture_state(self, include_mask_layers: bool = True) -> dict:
         """Captura una instantánea paramétrica ligera delegando en los paneles modulares."""
+        from gui.developer.developer_state import DeveloperState
+
         state = {}
-        if hasattr(self, 'panel_stretch') and self.panel_stretch is not None:
-            state.update(self.panel_stretch.get_state())
-        if hasattr(self, 'panel_lp') and self.panel_lp is not None:
-            state.update(self.panel_lp.get_state())
-        if hasattr(self, 'panel_deconv') and self.panel_deconv is not None:
-            state.update(self.panel_deconv.get_state())
-        if hasattr(self, 'panel_sharpening') and self.panel_sharpening is not None:
-            state.update(self.panel_sharpening.get_state())
-        if hasattr(self, 'panel_color_wb') and self.panel_color_wb is not None:
-            state.update(self.panel_color_wb.get_state())
-        if hasattr(self, 'panel_starnet') and self.panel_starnet is not None:
-            state.update(self.panel_starnet.get_state())
-        if hasattr(self, 'panel_ground_sky') and self.panel_ground_sky is not None:
-            state.update(self.panel_ground_sky.get_state())
-        if hasattr(self, 'panel_dust') and self.panel_dust is not None:
+        for panel in self._iter_param_panels():
+            state.update(panel.get_state())
+        if getattr(self, 'panel_dust', None) is not None:
             state["dust_spots"] = self.canvas.get_dust_spots() if hasattr(self, 'canvas') else []
-            state["dust_sensitivity"] = self.panel_dust.sensitivity
-            state["dust_mode"] = self.panel_dust.mode
-            state["dust_visualize"] = self.panel_dust.visualize
-            state["dust_visualize_threshold"] = self.panel_dust.visualize_threshold
         state["curves"] = self.curve_widget.get_state() if hasattr(self, 'curve_widget') else None
         state["curve_scope_idx"] = self.combo_curve_scope.currentIndex() if hasattr(self, 'combo_curve_scope') else 0
         state["mask_layers"] = self.mask_layers_widget.get_state() if (include_mask_layers and hasattr(self, 'mask_layers_widget')) else None
         state["starless_is_stretched"] = getattr(self, "starless_is_stretched", False)
         state["geometry_corrected"] = getattr(self, "_geometry_corrected", False)
         state["lens_profile_name"] = getattr(self, "_lens_profile_name", "")
+        self.developer_state = DeveloperState.from_dict(state)
         return state
+
+    def _sync_state_from_panels(self) -> None:
+        """Sincroniza `self.developer_state` y los atributos normalizados espejo desde los paneles."""
+        st = self._capture_state(include_mask_layers=False)
+        ds = self.developer_state
+
+        self.stretch_mode = ds.stretch_mode
+        self.ghs_color_mode = ds.ghs_color_mode
+        self.bp_val = float(ds.bp_val)
+        self.mtf_val = float(ds.mtf_val)
+        self.contrast_val = float(ds.contrast_val) / 100.0
+        self.ghs_sp_val = float(ds.ghs_sp_val)
+        self.ghs_d_val = float(ds.ghs_d_val)
+        self.ghs_b_val = float(ds.ghs_b_val)
+        self.ghs_hp_val = float(ds.ghs_hp_val)
+        self.ghs_lp_val = float(ds.ghs_lp_val)
+        self.ghs_bp_val = float(ds.ghs_bp_val)
+
+        if getattr(self, 'panel_lp', None) is not None:
+            self.lp_reduction = self.panel_lp.lp_reduction
+            self.lp_center_x = self.panel_lp.lp_center_x
+            self.lp_center_y = self.panel_lp.lp_center_y
+            self.lp_width = self.panel_lp.lp_width
+            self.lp_height = self.panel_lp.lp_height
+            self.lp_tint_type = self.panel_lp.lp_tint_type
+            self.lp_custom_tint = self.panel_lp.lp_custom_tint
+            self.lp_tint_strength = self.panel_lp.lp_tint_strength
+            self.lp_mode = self.panel_lp.lp_mode
+            self.lp_legacy_1d = self.panel_lp.lp_legacy_1d
+
+        if getattr(self, 'panel_deconv', None) is not None:
+            self.deconv_iterations = self.panel_deconv.deconv_iterations
+            self.deconv_fwhm = self.panel_deconv.deconv_fwhm
+            self.deconv_deringing = self.panel_deconv.deconv_deringing
+            self.deconv_damping = self.panel_deconv.deconv_damping
+            self.deconv_aspect_ratio = self.panel_deconv.deconv_aspect_ratio
+            self.deconv_angle_deg = self.panel_deconv.deconv_angle_deg
+            self.deconv_model = self.panel_deconv.deconv_model
+            self.deconv_scope = self.panel_deconv.deconv_scope
+            self.deconv_luma_only = self.panel_deconv.deconv_luma_only
+
+        self.sharp_amount = int(ds.sharp_amount)
+        self.sharp_radius = int(ds.sharp_radius)
+        self.sharp_detail = int(ds.sharp_detail)
+        self.sharp_masking = int(ds.sharp_masking)
+        self.sharp_scope_idx = int(ds.sharp_scope_idx)
+        self.clarity_log_val = int(ds.clarity_log_val)
+        self.texture_log_val = int(ds.texture_log_val)
+
+        if getattr(self, 'panel_color_wb', None) is not None:
+            self.temp_val = self.panel_color_wb.temp_val
+            self.tint_val = self.panel_color_wb.tint_val
+            self.sat_sky_val = self.panel_color_wb.sat_sky_val
+            self.sat_gnd_val = self.panel_color_wb.sat_gnd_val
+            self.vibrance_val = self.panel_color_wb.vibrance_val
+            self.scnr_green_val = getattr(self.panel_color_wb, 'scnr_green_val', 0)
+            self.unpurple_val = getattr(self.panel_color_wb, 'unpurple_val', 0)
+            self.dualband_mode = getattr(self.panel_color_wb, 'dualband_mode', 'none')
+            self.pcc_kr = getattr(self.panel_color_wb, 'pcc_kr', 1.0)
+            self.pcc_kb = getattr(self.panel_color_wb, 'pcc_kb', 1.0)
+
+        self.view_layer_mode = int(ds.layer_idx)
+        self.star_intensity = float(ds.stars_val) / 100.0
+        self.contrast_starless_val = float(ds.contrast_starless_val) / 100.0
+        self.texture_clarity_starless_val = float(ds.texture_clarity_val) / 100.0
+        self.dehaze_starless_val = float(ds.dehaze_val) / 100.0
+        self.multiescala_estructura = float(ds.ond_est_val) / 100.0
+        self.multiescala_fondo = float(ds.ond_bg_val) / 100.0
+        self.denoise_strength = float(ds.denoise_val) / 100.0
+        self.denoise_color_strength = float(ds.denoise_color_val) / 100.0
+        self.denoise_masking = float(ds.denoise_mask_val) / 100.0
+
+        if getattr(self, 'panel_effects', None) is not None:
+            self.orton_strength = self.panel_effects.orton_strength
+            self.orton_radius = self.panel_effects.orton_radius
+            self.orton_threshold = self.panel_effects.orton_threshold
+            self.orton_tint_type = self.panel_effects.orton_tint_type
+            self.orton_mode = self.panel_effects.orton_mode
+            self.star_diff_strength = self.panel_effects.star_diff_strength
+            self.star_diff_radius = self.panel_effects.star_diff_radius
+            self.star_diff_threshold = self.panel_effects.star_diff_threshold
+            self.star_diff_color_boost = self.panel_effects.star_diff_color_boost
+            self.star_diff_mode = self.panel_effects.star_diff_mode
+
+        self.gnd_ev_val = float(ds.gnd_ev_val) / 100.0
+        self.gnd_shadows_val = float(ds.gnd_sh_val) / 100.0
+        self.gnd_bp_val = -(float(ds.gnd_bp_val) / 1000.0)
+        self.gnd_denoise_val = float(ds.gnd_dn_val) / 100.0
+        self.gnd_antihalo_val = float(ds.gnd_antihalo_val) / 100.0
+        self.gnd_edge_shift_val = int(ds.gnd_edge_shift_val)
+        self.gnd_feather_val = int(ds.gnd_feather_val)
+        if hasattr(self, 'mask_layers_widget') and "gnd_dn_val" in st:
+            self.mask_layers_widget.set_ground_denoise_value(int(ds.gnd_dn_val))
 
     def _state_different(self, s1: Optional[dict], s2: Optional[dict]) -> bool:
         """Comprueba si dos instantáneas paramétricas presentan diferencias efectivas."""
@@ -1217,128 +1336,18 @@ class HistoryPresetsMixin:
         if not state:
             return
 
-        if hasattr(self, 'panel_stretch'):
-            self.panel_stretch.set_state(state)
-            self.stretch_mode = self.panel_stretch.stretch_mode
-            self.ghs_color_mode = self.panel_stretch.ghs_color_mode
-            self.bp_val = self.panel_stretch.bp_val
-            self.mtf_val = self.panel_stretch.mtf_val
-            self.contrast_val = self.panel_stretch.contrast_val
-            self.ghs_sp_val = self.panel_stretch.ghs_sp_val
-            self.ghs_d_val = self.panel_stretch.ghs_d_val
-            self.ghs_b_val = self.panel_stretch.ghs_b_val
-            self.ghs_hp_val = self.panel_stretch.ghs_hp_val
-            self.ghs_lp_val = self.panel_stretch.ghs_lp_val
-            self.ghs_bp_val = self.panel_stretch.ghs_bp_val
+        for panel in self._iter_param_panels():
+            panel.set_state(state)
 
-        if hasattr(self, 'panel_lp'):
-            self.panel_lp.set_state(state)
-            self.lp_reduction = self.panel_lp.lp_reduction
-            self.lp_center_x = self.panel_lp.lp_center_x
-            self.lp_center_y = self.panel_lp.lp_center_y
-            self.lp_width = self.panel_lp.lp_width
-            self.lp_height = self.panel_lp.lp_height
-            self.lp_tint_type = self.panel_lp.lp_tint_type
-            self.lp_custom_tint = self.panel_lp.lp_custom_tint
-            self.lp_tint_strength = self.panel_lp.lp_tint_strength
-            self.lp_mode = self.panel_lp.lp_mode
-            self.lp_legacy_1d = self.panel_lp.lp_legacy_1d
-
-        if hasattr(self, 'panel_deconv'):
-            self.panel_deconv.set_state(state)
-            self.deconv_iterations = self.panel_deconv.deconv_iterations
-            self.deconv_fwhm = self.panel_deconv.deconv_fwhm
-            self.deconv_deringing = self.panel_deconv.deconv_deringing
-            self.deconv_damping = self.panel_deconv.deconv_damping
-            self.deconv_aspect_ratio = self.panel_deconv.deconv_aspect_ratio
-            self.deconv_angle_deg = self.panel_deconv.deconv_angle_deg
-            self.deconv_model = self.panel_deconv.deconv_model
-            self.deconv_scope = self.panel_deconv.deconv_scope
-            self.deconv_luma_only = self.panel_deconv.deconv_luma_only
-
-        if hasattr(self, 'panel_sharpening') and self.panel_sharpening is not None:
-            self.panel_sharpening.set_state(state)
-            self.sharp_amount = getattr(self.panel_sharpening, 'row_amount', None) and self.panel_sharpening.row_amount.slider.value() or 0
-            self.sharp_radius = getattr(self.panel_sharpening, 'row_radius', None) and self.panel_sharpening.row_radius.slider.value() or 10
-            self.sharp_detail = getattr(self.panel_sharpening, 'row_detail', None) and self.panel_sharpening.row_detail.slider.value() or 25
-            self.sharp_masking = getattr(self.panel_sharpening, 'row_masking', None) and self.panel_sharpening.row_masking.slider.value() or 0
-            self.sharp_scope_idx = getattr(self.panel_sharpening, 'combo_scope', None) and self.panel_sharpening.combo_scope.currentIndex() or 0
-            self.clarity_log_val = getattr(self.panel_sharpening, 'row_clarity_log', None) and self.panel_sharpening.row_clarity_log.slider.value() or 0
-            self.texture_log_val = getattr(self.panel_sharpening, 'row_texture_log', None) and self.panel_sharpening.row_texture_log.slider.value() or 0
-
-        if hasattr(self, 'panel_color_wb'):
-            self.panel_color_wb.set_state(state)
-            self.temp_val = self.panel_color_wb.temp_val
-            self.tint_val = self.panel_color_wb.tint_val
-            self.sat_sky_val = self.panel_color_wb.sat_sky_val
-            self.sat_gnd_val = self.panel_color_wb.sat_gnd_val
-            self.vibrance_val = self.panel_color_wb.vibrance_val
-            self.scnr_green_val = getattr(self.panel_color_wb, 'scnr_green_val', 0)
-            self.unpurple_val = getattr(self.panel_color_wb, 'unpurple_val', 0)
-            self.dualband_mode = getattr(self.panel_color_wb, 'dualband_mode', 'none')
-            self.pcc_kr = getattr(self.panel_color_wb, 'pcc_kr', 1.0)
-            self.pcc_kb = getattr(self.panel_color_wb, 'pcc_kb', 1.0)
-
-        if hasattr(self, 'panel_starnet'):
-            self.panel_starnet.set_state(state)
-            self.view_layer_mode = self.panel_starnet.combo_layer.currentIndex()
-            self.star_intensity = self.panel_starnet.slider_stars.value() / 100.0
-            self.contrast_starless_val = self.panel_starnet.slider_contrast_starless.value() / 100.0
-            self.texture_clarity_starless_val = self.panel_starnet.slider_texture_clarity.value() / 100.0
-            self.dehaze_starless_val = self.panel_starnet.slider_dehaze.value() / 100.0
-            self.multiescala_estructura = self.panel_starnet.slider_ond_est.value() / 100.0
-            self.multiescala_fondo = self.panel_starnet.slider_ond_bg.value() / 100.0
-            self.denoise_strength = self.panel_starnet.slider_denoise.value() / 100.0
-            self.denoise_color_strength = getattr(self.panel_starnet, 'slider_denoise_color', None).value() / 100.0 if hasattr(self.panel_starnet, 'slider_denoise_color') else 0.50
-            self.denoise_masking = getattr(self.panel_starnet, 'slider_denoise_mask', None).value() / 100.0 if hasattr(self.panel_starnet, 'slider_denoise_mask') else 0.50
-            if hasattr(self, 'panel_effects'):
-                self.orton_strength = self.panel_effects.orton_strength
-                self.orton_radius = self.panel_effects.orton_radius
-                self.orton_threshold = self.panel_effects.orton_threshold
-                self.orton_tint_type = self.panel_effects.orton_tint_type
-                self.orton_mode = self.panel_effects.orton_mode
-                self.star_diff_strength = self.panel_effects.star_diff_strength
-                self.star_diff_radius = self.panel_effects.star_diff_radius
-                self.star_diff_threshold = self.panel_effects.star_diff_threshold
-                self.star_diff_color_boost = self.panel_effects.star_diff_color_boost
-                self.star_diff_mode = self.panel_effects.star_diff_mode
-
-        if hasattr(self, 'panel_ground_sky'):
-            self.panel_ground_sky.set_state(state)
-            self.gnd_ev_val = self.panel_ground_sky.slider_gnd_ev.value() / 100.0
-            self.gnd_shadows_val = self.panel_ground_sky.slider_gnd_sh.value() / 100.0
-            self.gnd_bp_val = -(self.panel_ground_sky.slider_gnd_bp.value() / 1000.0)
-            if hasattr(self.panel_ground_sky, 'slider_gnd_dn'):
-                self.gnd_denoise_val = self.panel_ground_sky.slider_gnd_dn.value() / 100.0
-                if hasattr(self, 'mask_layers_widget'):
-                    self.mask_layers_widget.set_ground_denoise_value(self.panel_ground_sky.slider_gnd_dn.value())
-            if hasattr(self.panel_ground_sky, 'slider_gnd_antihalo'):
-                self.gnd_antihalo_val = self.panel_ground_sky.slider_gnd_antihalo.value() / 100.0
-            if hasattr(self.panel_ground_sky, 'slider_gnd_edge_shift'):
-                self.gnd_edge_shift_val = self.panel_ground_sky.slider_gnd_edge_shift.value()
-            if hasattr(self.panel_ground_sky, 'slider_gnd_feather'):
-                self.gnd_feather_val = self.panel_ground_sky.slider_gnd_feather.value()
-
-        if hasattr(self, 'panel_dust') and self.panel_dust is not None:
+        if getattr(self, 'panel_dust', None) is not None:
             spots = state.get("dust_spots", [])
-            self.canvas.set_dust_spots(spots)
+            if hasattr(self, 'canvas'):
+                self.canvas.set_dust_spots(spots)
             self.panel_dust.update_spot_count(len(spots))
-            if hasattr(self, 'developer_state') and self.developer_state is not None:
-                self.developer_state.dust_spots = spots
-            if "dust_sensitivity" in state:
-                sens = int(state["dust_sensitivity"])
-                self.panel_dust.slider_sens.setValue(sens)
-                if hasattr(self, 'developer_state') and self.developer_state is not None:
-                    self.developer_state.dust_sensitivity = sens
-            if "dust_mode" in state:
-                mode = state["dust_mode"]
-                modes = ["heal", "inpaint", "clone"]
-                if mode in modes:
-                    self.panel_dust.combo_mode.setCurrentIndex(modes.index(mode))
-                if hasattr(self, 'developer_state') and self.developer_state is not None:
-                    self.developer_state.dust_mode = mode
         if "starless_is_stretched" in state:
             self.starless_is_stretched = bool(state["starless_is_stretched"])
+
+        self._sync_state_from_panels()
 
         if hasattr(self, 'mask_layers_widget'):
             self.mask_layers_widget.set_ground_tone_values(

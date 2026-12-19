@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt, Signal
 
 from core.i18n import translate_text
+from gui.developer.panels.base_panel import BaseDeveloperPanel
 from gui.widgets.collapsible_section import CollapsibleSection
 from gui.icons import get_icon
 from gui.theme import (
@@ -18,7 +19,7 @@ from gui.theme import (
 )
 
 
-class GroundSkyPanel(QWidget):
+class GroundSkyPanel(BaseDeveloperPanel):
     """
     Panel modular para Paso 1: Paisaje y Máscara de Suelo (Horizonte IA).
     """

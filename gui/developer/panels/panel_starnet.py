@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt, Signal
 
+from gui.developer.panels.base_panel import BaseDeveloperPanel
 from gui.widgets.collapsible_section import CollapsibleSection
 from gui.icons import get_icon
 from gui.developer.panels.panel_effects import EffectsPanel
@@ -19,7 +20,7 @@ from gui.theme import (
 )
 
 
-class StarNetPanel(QWidget):
+class StarNetPanel(BaseDeveloperPanel):
     """
     Panel modular para StarNet++ AI y Desacoplo de Estrellas en DeveloperTab.
     """

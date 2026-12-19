@@ -896,6 +896,18 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
         self.panel_sharpening.row_ond_bg.valueChanged.connect(self.on_ond_fondo_changed)
         left_layout.addWidget(self.panel_sharpening)
 
+        # Registro único de paneles paramétricos (contrato BaseDeveloperPanel)
+        self._param_panels = (
+            self.panel_stretch,
+            self.panel_lp,
+            self.panel_deconv,
+            self.panel_sharpening,
+            self.panel_color_wb,
+            self.panel_starnet,
+            self.panel_ground_sky,
+            self.panel_dust,
+        )
+
         # --- SECCIÓN 9: Máscaras y Capas de Ajuste Local ---
         self.sec_masks = CollapsibleSection("Máscaras y Capas de Ajuste Local", is_expanded=False, icon_name="layers")
         self.mask_layers_widget = MaskLayersWidget()

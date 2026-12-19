@@ -1,12 +1,13 @@
 """gui/developer/panels/panel_dust.py - Sensor Dust Spot Detection, Spot Healing and Visualization panel."""
 from __future__ import annotations
 
-from typing import Optional, Callable, List, Dict, Any
+from typing import Optional, Callable, List, Dict, Any, Iterable
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLabel, QComboBox, QCheckBox, QFrame
 )
 from PySide6.QtCore import Qt, Signal
 
+from gui.developer.panels.base_panel import BaseDeveloperPanel
 from gui.widgets.collapsible_section import CollapsibleSection
 from gui.widgets.precision_slider import PrecisionSliderRow
 from gui.icons import get_icon
@@ -15,7 +16,7 @@ from gui.theme import (
 )
 
 
-class DustPanel(QWidget):
+class DustPanel(BaseDeveloperPanel):
     """Panel para Detección y Curación Automática de Manchas de Polvo del Sensor.
 
     Arquitectura clásica y no destructiva de detección y curación:
@@ -24,15 +25,11 @@ class DustPanel(QWidget):
     - Modo de diagnóstico de manchas por paso alto (Visualize Spots, atajo A).
     """
 
-    # Señales reactivas
-    parameter_changed = Signal()
+    # Señales reactivas específicas (hereda parameter_changed, action_committed, interaction_started/finished)
     auto_detect_requested = Signal(int)          # sensitivity (0..100)
     visualize_toggled = Signal(bool, int)        # is_active, threshold (0..100)
     spot_mode_toggled = Signal(bool)             # modo colocación manual en canvas
     clear_spots_requested = Signal()
-    action_committed = Signal()
-    interaction_started = Signal()
-    interaction_finished = Signal()
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
@@ -236,6 +233,50 @@ class DustPanel(QWidget):
     @property
     def visualize_threshold(self) -> int:
         return self._vis_threshold
+
+    def _managed_widgets(self) -> Iterable[Optional[QWidget]]:
+        return (
+            self.slider_sens,
+            self.spin_sens,
+            self.slider_thresh,
+            self.spin_thresh,
+            self.combo_mode,
+            self.chk_visualize,
+        )
+
+    def get_state(self) -> Dict[str, Any]:
+        return {
+            "dust_sensitivity": int(self._sensitivity),
+            "dust_mode": str(self._mode),
+            "dust_visualize": bool(self._visualize),
+            "dust_visualize_threshold": int(self._vis_threshold),
+        }
+
+    def set_state(self, state: Dict[str, Any]) -> None:
+        self.block_signals(True)
+        try:
+            if "dust_sensitivity" in state:
+                sens = int(state["dust_sensitivity"])
+                self._sensitivity = sens
+                self.slider_sens.setValue(sens)
+                self.spin_sens.setValue(sens)
+            if "dust_mode" in state:
+                mode = str(state["dust_mode"])
+                modes = ["heal", "inpaint", "clone"]
+                if mode in modes:
+                    self._mode = mode
+                    self.combo_mode.setCurrentIndex(modes.index(mode))
+            if "dust_visualize" in state:
+                vis = bool(state["dust_visualize"])
+                self._visualize = vis
+                self.chk_visualize.setChecked(vis)
+            if "dust_visualize_threshold" in state:
+                thr = int(state["dust_visualize_threshold"])
+                self._vis_threshold = thr
+                self.slider_thresh.setValue(thr)
+                self.spin_thresh.setValue(thr)
+        finally:
+            self.block_signals(False)
 
     @property
     def mode(self) -> str:

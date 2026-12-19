@@ -9,7 +9,7 @@
 | Bloque | Alcance | Estado | Verificación |
 |---|---|---|---|
 | **Bloque 2 (P1)** | RAM, liberación por pestaña, cachés, `shutdown()` Qt, velocidad I/O | ⏳ Pendiente | — |
-| **Bloque 4 (P3)** | Refactorizaciones estructurales (Core/Rust y GUI por separado) | 🔄 **En progreso** *(4.1 ✅, 4.2 ✅, 4.3 ✅, 5.1a ✅, 5.2 ✅, 5.3 ✅, 5.4 mínima ✅, 5.5 ✅ 2026-12-19)* | `cargo test --lib` 23/23 (0 warnings, `naga 25.0.1`), `cargo clippy -D correctness`, `maturin develop --release`, `pytest` 848/848 + 5.1a ([5.1a](../tests/test_audit_part5_1a.py)), 5.2a/b/c ([5.2a](../tests/test_audit_part5_2a.py), [5.2b](../tests/test_audit_part5_2b.py), [5.2c](../tests/test_audit_part5_2c.py)), [5.3](../tests/test_audit_part5_3.py), [5.4](../tests/test_audit_part5_4.py), [5.5a](../tests/test_audit_part5_5a.py), [5.5b](../tests/test_audit_part5_5b.py) |
+| **Bloque 4 (P3)** | Refactorizaciones estructurales (Core/Rust y GUI por separado) | ✅ **Completado (alcance práctico)** *(4.1–4.3 ✅, 5.1a/b/c ✅, 5.2–5.5 ✅ 2026-12-19; 5.1d y splits cosméticos 5.4 diferidos)* | `cargo test --lib` 23/23 (0 warnings, `naga 25.0.1`), `cargo clippy -D correctness`, `maturin develop --release`, `pytest` 848/848 + 5.1a/b/c ([5.1a](../tests/test_audit_part5_1a.py), [5.1b](../tests/test_audit_part5_1b.py), [5.1c](../tests/test_audit_part5_1c.py)), 5.2a/b/c ([5.2a](../tests/test_audit_part5_2a.py), [5.2b](../tests/test_audit_part5_2b.py), [5.2c](../tests/test_audit_part5_2c.py)), [5.3](../tests/test_audit_part5_3.py), [5.4](../tests/test_audit_part5_4.py), [5.5a](../tests/test_audit_part5_5a.py), [5.5b](../tests/test_audit_part5_5b.py) |
 
 ---
 
@@ -90,13 +90,11 @@ flowchart LR
 
 Estas 6 áreas crecieron poco a poco y hoy multiplican bugs y coste de mantenimiento cada vez que se toca una feature:
 
-1. **Revelador (`DeveloperTab` + 6 rutas de render) — PRIORIDAD 1**
-   - **Síntoma:** `DeveloperTab` agrupa **12 387 líneas** en un solo `self` (6 mixins + alias de widgets de 12 paneles); hay **4 fuentes de verdad** para los parámetros (`DeveloperState`, `self.*`, estado interno de paneles, controles espejo en `MaskLayersWidget`) y **6 rutas de renderizado** (`pipeline_stages.py`, `_process_starless_tile`, WGPU residente, WGPU tiles, Export PSD/Web, LUT 1D). De aquí nacen los bugs #8, #9, #10 y #12.
-   - **Rediseño limpio:**
-     - Un único `DeveloperState` como **Única Fuente de Verdad (SSOT)** con `stage_keys()` determinista.
-     - Un `WgpuChainSpec.from_state(state)` (y en Rust, aceptar un struct/dict `ChainParams` en vez de **50–58 argumentos posicionales** en `gpu/mod.rs`!).
-     - Unificar `_process_starless_tile` y `process_starless_base_array` aceptando `global_stats` opcional; enrutar Export por el mismo grafo de etapas.
-     - Sustituir herencia múltiple de `DeveloperTab` por composición (`RenderController`, `HistoryStore`, `ProjectIOService`, `AIJobController`) y crear una clase base declarativa `BaseDeveloperPanel` para los 12 paneles.
+1. ✅ **Revelador (`DeveloperTab` + rutas de render) — Alcance práctico completado *(2026-12-19)***
+   - ✅ **5.1a (SSOT + LUT 1D #12 + curvas con luminancia/ámbito):** `DeveloperState.stage_keys()` determinista como fuente única de claves de caché en Fit y Tiles ([developer_state.py](../gui/developer/developer_state.py), [render_engine.py](../gui/developer/render_engine.py)), `is_lut_preview_compatible()` cerrando bug #12, y corrección de `Tono vs Sat` / `Luma vs Sat` conservando luminancia `Y` + interpolación lineal + selector de ámbito `Global / Solo Cielo / Solo Suelo` en CPU Rust y GPU WGSL ([test_audit_part5_1a.py](../tests/test_audit_part5_1a.py)).
+   - ✅ **5.1b (Unificación de rutas de render):** eliminado `_process_starless_tile` duplicado (delegado en `process_starless_base_array(..., global_stats=...)`), extraídos `is_state_wgpu_eligible()` y `prepare_wgpu_sky_mask()` compartidos entre Fit y Tiles 1:1, y unificados `render_stars_layer()` y `_prepare_export_sky_mask()` entre pipeline y Export PSD/Web ([test_audit_part5_1b.py](../tests/test_audit_part5_1b.py)).
+   - ✅ **5.1c (Contrato `BaseDeveloperPanel` y sincronización central):** creada [base_panel.py](../gui/developer/panels/base_panel.py) para los 9 paneles paramétricos (completando `DustPanel.get_state/set_state`), registro único `self._param_panels`, `_sync_state_from_panels()` en [history_presets.py](../gui/developer/history_presets.py), y limpieza completa de marcas de polvo al cambiar de proyecto/imagen ([test_audit_part5_1c.py](../tests/test_audit_part5_1c.py)).
+   - ⏸️ **5.1d diferido:** la migración de herencia múltiple de los 6 mixins a composición se pospone para evaluarla junto a Bloque 2 #19 (presupuesto RAM Undo / limpieza de workers IA).
 
 4. ✅ **Motores monolíticos en `core/` — Alcance mínimo aplicado *(Completado 2026-12-19; splits cosméticos diferidos)***
    - ✅ **Calibración Startrails unificada:** [core/startrails.py](../core/startrails.py) delega `build_master_dark`/`build_master_flat` a `create_master_dark`/`create_master_flat` de [core/stacking.py](../core/stacking.py) (con soporte `progress_callback`, `abort_flag` y limpieza de temporales en cancelación) y aplica calibración CFA pre-debayer en RAW + `calibrate_light` en RGB, eliminando el promediado RGB duplicado.

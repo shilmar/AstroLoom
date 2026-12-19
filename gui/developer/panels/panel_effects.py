@@ -8,20 +8,17 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt, Signal
 
+from gui.developer.panels.base_panel import BaseDeveloperPanel
 from gui.icons import get_icon
 from gui.theme import (
     ACCENT_COBALT, BG_CARD, BG_INPUT, BORDER_BASE, BORDER_HOVER, ON_PRIMARY, TEXT_PRIMARY, TEXT_SECONDARY
 )
 
 
-class EffectsPanel(QWidget):
+class EffectsPanel(BaseDeveloperPanel):
     """Encapsulates Orton Glow and Star Diffusion (Star Mist) effects."""
 
-    # Reactive signals
-    parameter_changed = Signal()
-    action_committed = Signal()
-    interaction_started = Signal()
-    interaction_finished = Signal()
+    # Reactive signals specific to Effects
     orton_changed = Signal(int, int, int, str, str)       # strength, radius, threshold, tint_key, mode_key
     star_diff_changed = Signal(int, int, int, int, str)   # strength, radius, threshold, color, mode_key
 

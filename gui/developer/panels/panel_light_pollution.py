@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt, Signal
 
+from gui.developer.panels.base_panel import BaseDeveloperPanel
 from gui.widgets.collapsible_section import CollapsibleSection
 from gui.widgets.precision_slider import PrecisionSliderRow
 from gui.icons import get_icon
@@ -17,13 +18,9 @@ from gui.theme import (
 )
 
 
-class LightPollutionPanel(QWidget):
+class LightPollutionPanel(BaseDeveloperPanel):
     """Encapsulates background gradient reduction and 2D light pollution dome controls."""
 
-    parameter_changed = Signal()
-    action_committed = Signal()
-    interaction_started = Signal()
-    interaction_finished = Signal()
     extract_bg_requested = Signal()
     auto_abe_requested = Signal()
     auto_detect_lp_requested = Signal()

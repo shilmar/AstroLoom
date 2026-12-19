@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt, Signal
 
+from gui.developer.panels.base_panel import BaseDeveloperPanel
 from gui.widgets.collapsible_section import CollapsibleSection
 from gui.widgets.precision_slider import PrecisionSliderRow
 from gui.icons import get_icon
@@ -21,14 +22,10 @@ from gui.theme import (
 )
 
 
-class SharpeningPanel(QWidget):
+class SharpeningPanel(BaseDeveloperPanel):
     """
     Panel de interfaz modular para Máscara de Enfoque y Realce de Detalle.
     """
-    parameter_changed = Signal()
-    action_committed = Signal()
-    interaction_started = Signal()
-    interaction_finished = Signal()
     mask_preview_toggled = Signal(bool)
 
     def __init__(self, parent: Optional[QWidget] = None):

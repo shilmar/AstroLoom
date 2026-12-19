@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt, Signal
 
+from gui.developer.panels.base_panel import BaseDeveloperPanel
 from gui.widgets.collapsible_section import CollapsibleSection
 from gui.widgets.precision_slider import PrecisionSliderRow
 from gui.icons import get_icon
@@ -15,16 +16,12 @@ from gui.theme import (
 )
 
 
-class ColorWbPanel(QWidget):
+class ColorWbPanel(BaseDeveloperPanel):
     """Encapsulates White Balance, PCC, Saturation, and Dual-Band Narrowband controls."""
 
-    # Signals for reactive pipeline updates
-    parameter_changed = Signal()
+    # Signals specific to Color/WB
     pipette_toggled = Signal(bool)
     pcc_requested = Signal()
-    action_committed = Signal()
-    interaction_started = Signal()
-    interaction_finished = Signal()
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
