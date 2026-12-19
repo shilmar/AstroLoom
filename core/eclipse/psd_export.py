@@ -233,7 +233,7 @@ def export_coronal_layers_psd(
     _log(f"[PSD CORONAL] Guardando {len(layer_records)} capas en disco...")
     from core.psd_export import write_psd_layers
     comp_contiguous = _prep_rgb(comp_img)
-    write_psd_layers(
+    saved_path = write_psd_layers(
         filepath,
         w,
         h,
@@ -243,8 +243,10 @@ def export_coronal_layers_psd(
         icc_profile_bytes=None,
     )
 
-    file_size_mb = os.path.getsize(filepath) / (1024.0 * 1024.0)
-    desc = f"PSD Multicapa ({len(layer_records)} capas coronales, {depth}-bit, {file_size_mb:.1f} MB)"
-    _log(f"[PSD CORONAL FINALIZADO] {os.path.basename(filepath)} ({desc})")
+    file_size_mb = os.path.getsize(saved_path) / (1024.0 * 1024.0)
+    fmt_tag = "PSB" if saved_path.lower().endswith(".psb") else "PSD"
+    extra = f" -> {os.path.basename(saved_path)}" if saved_path != filepath else ""
+    desc = f"{fmt_tag} Multicapa ({len(layer_records)} capas coronales, {depth}-bit, {file_size_mb:.1f} MB{extra})"
+    _log(f"[{fmt_tag} CORONAL FINALIZADO] {os.path.basename(saved_path)} ({desc})")
 
     return True, desc, len(layer_records)

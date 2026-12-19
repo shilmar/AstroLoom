@@ -1709,10 +1709,10 @@ class StartrailsTab(QWidget):
     def _do_save_psd(self, path: str, img: np.ndarray) -> None:
         from gui.export_utils import run_async_export
 
-        def _save() -> None:
+        def _save() -> str:
             from core.psd_export import write_psd_layers
             h, w = img.shape[:2]
-            write_psd_layers(
+            return write_psd_layers(
                 path,
                 w,
                 h,
@@ -1731,10 +1731,12 @@ class StartrailsTab(QWidget):
                 }],
             )
 
-        def _on_ok(_res: Any) -> None:
-            self.log(f"Imagen guardada exitosamente (PSD 16-bit): {path}")
+        def _on_ok(saved_path: Any) -> None:
+            final_path = saved_path if isinstance(saved_path, str) and saved_path else path
+            fmt_tag = "PSB" if final_path.lower().endswith(".psb") else "PSD"
+            self.log(f"Imagen guardada exitosamente ({fmt_tag} 16-bit): {final_path}")
             if hasattr(self, "canvas_footer"):
-                self.canvas_footer.set_progress(100, f"PSD guardado: {os.path.basename(path)}")
+                self.canvas_footer.set_progress(100, f"{fmt_tag} guardado: {os.path.basename(final_path)}")
 
         def _on_err(err: str) -> None:
             self.log(f"ERROR al guardar PSD: {err}")

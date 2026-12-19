@@ -10,6 +10,7 @@ import numpy as np
 import rawpy
 import tifffile
 import tempfile
+import threading
 import multiprocessing as mp
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from typing import Callable, Optional, List, Tuple, Any
@@ -368,7 +369,14 @@ def get_image_dimensions(filepath: str) -> tuple[int, int]:
 # CALIBRACIÓN: STREAMING DIRECTO A DISCO Y MEDIANA POR FRANJAS
 # =========================================================================
 
-def _median_stack_chunked(file_paths: list, chunk_size: int = 500, temp_dir: str = None) -> np.ndarray:
+def _median_stack_chunked(
+    file_paths: list,
+    chunk_size: int = 500,
+    temp_dir: str = None,
+    progress_callback: Any = None,
+    abort_flag: Any = None,
+    progress_label: str = "calibración",
+) -> np.ndarray:
     """
     Calcula la mediana de una lista de tomas en disco sin cargar todas a la vez en RAM.
     Vuelca cada toma a un binario temporal y lee por franjas horizontales.
@@ -376,9 +384,13 @@ def _median_stack_chunked(file_paths: list, chunk_size: int = 500, temp_dir: str
     """
     if not file_paths:
         return None
+    if abort_flag and abort_flag():
+        raise InterruptedError("Procesamiento cancelado por el usuario.")
 
     is_cfa = _is_raw_file(file_paths[0])
     if len(file_paths) == 1:
+        if progress_callback:
+            progress_callback(10, f"Cargando {progress_label} (1/1): {os.path.basename(file_paths[0])}")
         if is_cfa:
             with rawpy.imread(file_paths[0]) as raw:
                 return raw.raw_image.astype(np.float32)
@@ -393,7 +405,10 @@ def _median_stack_chunked(file_paths: list, chunk_size: int = 500, temp_dir: str
 
     work_dir = temp_dir if (temp_dir and os.path.isdir(temp_dir)) else tempfile.gettempdir()
     tmp_files = []
+    created_files = []
+    created_lock = threading.Lock()
     pid = os.getpid()
+    n_total = len(file_paths)
 
     try:
         # 1. Volcar cada imagen a binario en disco en paralelo (multi-hilo en CPU acotado por WorkGate)
@@ -402,7 +417,16 @@ def _median_stack_chunked(file_paths: list, chunk_size: int = 500, temp_dir: str
 
         def _process_calib_frame(item):
             i, p = item
+            if abort_flag and abort_flag():
+                raise InterruptedError("Procesamiento cancelado por el usuario.")
+            if progress_callback:
+                progress_callback(
+                    int(5 + (i / n_total) * 15),
+                    f"Cargando {progress_label} ({i + 1}/{n_total}): {os.path.basename(p)}",
+                )
             with work_gate.hold(calib_weight):
+                if abort_flag and abort_flag():
+                    raise InterruptedError("Procesamiento cancelado por el usuario.")
                 if is_cfa:
                     with rawpy.imread(p) as raw:
                         img = raw.raw_image.astype(np.float32)
@@ -410,6 +434,8 @@ def _median_stack_chunked(file_paths: list, chunk_size: int = 500, temp_dir: str
                     img = load_image_as_float32(p)
                 tmp_p = os.path.join(work_dir, f"calib_tmp_{pid}_{i:04d}.bin")
                 img.tofile(tmp_p)
+                with created_lock:
+                    created_files.append(tmp_p)
                 del img
                 return tmp_p
 
@@ -427,6 +453,8 @@ def _median_stack_chunked(file_paths: list, chunk_size: int = 500, temp_dir: str
         mms = [np.memmap(tf, dtype=np.float32, mode="r", shape=shape_mm) for tf in tmp_files]
         try:
             for y1 in range(0, h, chunk_size):
+                if abort_flag and abort_flag():
+                    raise InterruptedError("Procesamiento cancelado por el usuario.")
                 y2 = min(h, y1 + chunk_size)
                 chunk_rows = y2 - y1
 
@@ -461,8 +489,8 @@ def _median_stack_chunked(file_paths: list, chunk_size: int = 500, temp_dir: str
             del mms
 
     finally:
-        # Limpieza de temporales
-        for tf in tmp_files:
+        # Limpieza de temporales (incluyendo los creados antes de una cancelación)
+        for tf in set(tmp_files) | set(created_files):
             if os.path.exists(tf):
                 try:
                     os.remove(tf)
@@ -473,27 +501,66 @@ def _median_stack_chunked(file_paths: list, chunk_size: int = 500, temp_dir: str
     return master
 
 
-def create_master_bias(bias_paths: list, temp_dir: str = None) -> np.ndarray:
+def create_master_bias(
+    bias_paths: list,
+    temp_dir: str = None,
+    progress_callback: Any = None,
+    abort_flag: Any = None,
+) -> np.ndarray:
     if not bias_paths:
         return None
-    return _median_stack_chunked(bias_paths, chunk_size=500, temp_dir=temp_dir)
+    return _median_stack_chunked(
+        bias_paths,
+        chunk_size=500,
+        temp_dir=temp_dir,
+        progress_callback=progress_callback,
+        abort_flag=abort_flag,
+        progress_label="bias",
+    )
 
 
-def create_master_dark(dark_paths: list, master_bias: np.ndarray = None, temp_dir: str = None) -> np.ndarray:
+def create_master_dark(
+    dark_paths: list,
+    master_bias: np.ndarray = None,
+    temp_dir: str = None,
+    progress_callback: Any = None,
+    abort_flag: Any = None,
+) -> np.ndarray:
     if not dark_paths:
         return None
-    master_dark = _median_stack_chunked(dark_paths, chunk_size=500, temp_dir=temp_dir)
+    master_dark = _median_stack_chunked(
+        dark_paths,
+        chunk_size=500,
+        temp_dir=temp_dir,
+        progress_callback=progress_callback,
+        abort_flag=abort_flag,
+        progress_label="dark",
+    )
     if master_bias is not None and master_bias.shape == master_dark.shape:
         np.subtract(master_dark, master_bias, out=master_dark)
     gc.collect()
     return master_dark
 
 
-def create_master_flat(flat_paths: list, master_dark: np.ndarray = None, master_bias: np.ndarray = None, temp_dir: str = None) -> np.ndarray:
+def create_master_flat(
+    flat_paths: list,
+    master_dark: np.ndarray = None,
+    master_bias: np.ndarray = None,
+    temp_dir: str = None,
+    progress_callback: Any = None,
+    abort_flag: Any = None,
+) -> np.ndarray:
     if not flat_paths:
         return None
     pedestal = master_bias if master_bias is not None else master_dark
-    master_flat = _median_stack_chunked(flat_paths, chunk_size=500, temp_dir=temp_dir)
+    master_flat = _median_stack_chunked(
+        flat_paths,
+        chunk_size=500,
+        temp_dir=temp_dir,
+        progress_callback=progress_callback,
+        abort_flag=abort_flag,
+        progress_label="flat",
+    )
 
     if pedestal is not None and pedestal.shape == master_flat.shape:
         np.subtract(master_flat, pedestal, out=master_flat)

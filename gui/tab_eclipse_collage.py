@@ -1472,10 +1472,20 @@ class EclipseCollageTab(QWidget):
                 max_workers=workers
             )
 
-            ok = export_layered_psd(filepath, cw, ch, placements, bg_color=self.canvas_bg_color, depth=16, include_captions=draw_caps)
-            if ok:
-                self.log_message(f"✓ PSD exportado: {os.path.basename(filepath)} ({len(placements)} capas)")
-                self.canvas_footer.set_progress(100, f"PSD exportado ({len(placements)} capas)")
+            saved_path = export_layered_psd(
+                filepath,
+                cw,
+                ch,
+                placements,
+                bg_color=self.canvas_bg_color,
+                depth=16,
+                include_captions=draw_caps,
+                return_path=True,
+            )
+            if saved_path:
+                fmt_tag = "PSB" if saved_path.lower().endswith(".psb") else "PSD"
+                self.log_message(f"✓ {fmt_tag} exportado: {os.path.basename(saved_path)} ({len(placements)} capas)")
+                self.canvas_footer.set_progress(100, f"{fmt_tag} exportado ({len(placements)} capas)")
             else:
                 self.progress_bar.setVisible(False)
                 self.log_message(f"[ERROR] No se pudo generar el archivo PSD en: {filepath}")

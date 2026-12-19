@@ -2048,13 +2048,14 @@ def export_meteor_layered_psd(
     include_sporadics: bool = False,
     boost_flux: float = 1.0,
     lens_config: Optional[Dict[str, Any]] = None,
-) -> bool:
+    return_path: bool = False,
+) -> Any:
     """
     Exporta la composición en un archivo PSD de 16 bits donde cada
     meteoro se aloja en su propia capa independiente con modo de fusión Trama (Screen).
     """
     if not HAS_PYTOSHOP:
-        return False
+        return None if return_path else False
 
     try:
         h, w = base_image.shape[:2]
@@ -2131,7 +2132,7 @@ def export_meteor_layered_psd(
                 continue
 
         from core.psd_export import write_psd_layers
-        write_psd_layers(
+        saved_path = write_psd_layers(
             output_path,
             w,
             h,
@@ -2139,11 +2140,11 @@ def export_meteor_layered_psd(
             comp_contiguous,
             layers,
         )
-        return True
+        return saved_path if return_path else True
     except Exception as e:
         import traceback
         traceback.print_exc()
-        return False
+        return None if return_path else False
 
 
 # =============================================================================

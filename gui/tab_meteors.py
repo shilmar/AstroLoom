@@ -2600,28 +2600,28 @@ class MeteorTab(QWidget):
         include_sporadics = self.chk_include_sporadics.isChecked()
         boost_flux = self.slider_boost.float_value()
 
-        def _save() -> bool:
+        def _save() -> Optional[str]:
             b = base
             if need_lens_base and lens_cfg is not None:
                 from core.lens_profiles import apply_lens_correction_to_frame
                 b = apply_lens_correction_to_frame(b, lens_cfg)
-            return bool(
-                export_meteor_layered_psd(
-                    output_path=path,
-                    base_image=b,
-                    candidates=candidates,
-                    homographies_map=homographies_map,
-                    include_sporadics=include_sporadics,
-                    boost_flux=boost_flux,
-                    lens_config=lens_cfg,
-                )
+            return export_meteor_layered_psd(
+                output_path=path,
+                base_image=b,
+                candidates=candidates,
+                homographies_map=homographies_map,
+                include_sporadics=include_sporadics,
+                boost_flux=boost_flux,
+                lens_config=lens_cfg,
+                return_path=True,
             )
 
-        def _on_ok(ok: bool) -> None:
-            if ok:
-                self.log(f"Composición PSD multicapa exportada con éxito en: {path}")
+        def _on_ok(saved_path: Optional[str]) -> None:
+            if saved_path:
+                fmt_tag = "PSB" if saved_path.lower().endswith(".psb") else "PSD"
+                self.log(f"Composición {fmt_tag} multicapa exportada con éxito en: {saved_path}")
                 if hasattr(self, "canvas_footer"):
-                    self.canvas_footer.set_progress(100, f"PSD guardado: {os.path.basename(path)}")
+                    self.canvas_footer.set_progress(100, f"{fmt_tag} guardado: {os.path.basename(saved_path)}")
             else:
                 if hasattr(self, "canvas_footer"):
                     self.canvas_footer.hide_progress()

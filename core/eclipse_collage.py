@@ -1271,15 +1271,16 @@ def export_layered_psd(
     placements: List[LayerPlacement],
     bg_color: Tuple[float, float, float] = (0.0, 0.0, 0.0),
     depth: int = 16,
-    include_captions: bool = True
-) -> bool:
+    include_captions: bool = True,
+    return_path: bool = False,
+) -> Any:
     """
     Exporta el collage como archivo PSD nativo con cada fase en su propia capa.
     Cada capa incluye su nombre descriptivo, posición exacta (top, left) y transparencia.
     Opcionalmente incluye una capa dedicada con las marcas horarias EXIF maquetadas.
     """
     if not HAS_PYTOSHOP:
-        return False
+        return None if return_path else False
 
     layers = []
 
@@ -1412,7 +1413,7 @@ def export_layered_psd(
             merged_rgb[t:b, l:r] = np.clip(dst * (1.0 - a3) + src_rgb, 0.0, 1.0)
 
     from core.psd_export import write_psd_layers
-    write_psd_layers(
+    saved_path = write_psd_layers(
         filepath,
         canvas_w,
         canvas_h,
@@ -1421,7 +1422,7 @@ def export_layered_psd(
         layers,
     )
 
-    return True
+    return saved_path if return_path else True
 
 
 # -------------------------------------------------------------------------

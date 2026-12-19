@@ -22,7 +22,13 @@ from typing import Optional, Callable, Dict, Any, List, Tuple
 from concurrent.futures import ThreadPoolExecutor
 import cv2
 import numpy as np
-from core.stacking import load_image_as_float32, scan_raw_batch_metadata
+from core.stacking import (
+    calibrate_light,
+    create_master_dark,
+    create_master_flat,
+    load_image_as_float32,
+    scan_raw_batch_metadata,
+)
 
 logger = logging.getLogger("AstroLoom.Startrails")
 
@@ -107,25 +113,14 @@ def build_master_dark(
     progress_callback: Optional[Callable[[int, str], None]] = None,
     abort_flag: Optional[Callable[[], bool]] = None
 ) -> Optional[np.ndarray]:
-    """Calcula el Master Dark promediado a partir de la lista de tomas oscuras."""
+    """Calcula el Master Dark por mediana (CFA 2D en RAW o RGB 3D) reutilizando el motor de stacking."""
     if not dark_files:
         return None
-
-    n = len(dark_files)
-    dark_acc = None
-    for i, path in enumerate(dark_files):
-        if abort_flag and abort_flag():
-            raise InterruptedError("Procesamiento cancelado por el usuario.")
-        if progress_callback:
-            progress_callback(int(5 + (i / n) * 15), f"Cargando dark ({i+1}/{n}): {os.path.basename(path)}")
-        d_img = load_image_as_float32(path)
-        if dark_acc is None:
-            dark_acc = d_img.astype(np.float64)
-        else:
-            dark_acc += d_img
-
-    master_dark = (dark_acc / float(n)).astype(np.float32)
-    return master_dark
+    return create_master_dark(
+        dark_files,
+        progress_callback=progress_callback,
+        abort_flag=abort_flag,
+    )
 
 
 def build_master_flat(
@@ -134,43 +129,15 @@ def build_master_flat(
     progress_callback: Optional[Callable[[int, str], None]] = None,
     abort_flag: Optional[Callable[[], bool]] = None
 ) -> Optional[np.ndarray]:
-    """Calcula el Master Flat promediado y normalizado a media 1.0 por canal a partir de tomas de campo plano."""
+    """Calcula el Master Flat por mediana normalizado a media 1.0 (CFA 2D en RAW o RGB 3D)."""
     if not flat_files:
         return None
-
-    n = len(flat_files)
-    flat_acc = None
-    for i, path in enumerate(flat_files):
-        if abort_flag and abort_flag():
-            raise InterruptedError("Procesamiento cancelado por el usuario.")
-        if progress_callback:
-            progress_callback(int(5 + (i / n) * 15), f"Cargando flat ({i+1}/{n}): {os.path.basename(path)}")
-        f_img = load_image_as_float32(path)
-        if flat_acc is None:
-            flat_acc = f_img.astype(np.float64)
-        else:
-            flat_acc += f_img
-
-    master_flat = (flat_acc / float(n)).astype(np.float32)
-    if master_dark is not None and master_dark.shape == master_flat.shape:
-        master_flat = np.maximum(0.0, master_flat - master_dark)
-
-    # Normalizar cada canal a media 1.0 para mantener el balance cromático
-    if master_flat.ndim == 3:
-        for ch in range(master_flat.shape[2]):
-            m_val = float(np.mean(master_flat[:, :, ch]))
-            if m_val > 1e-5:
-                master_flat[:, :, ch] /= m_val
-            else:
-                master_flat[:, :, ch].fill(1.0)
-    else:
-        m_val = float(np.mean(master_flat))
-        if m_val > 1e-5:
-            master_flat /= m_val
-        else:
-            master_flat.fill(1.0)
-
-    return master_flat
+    return create_master_flat(
+        flat_files,
+        master_dark=master_dark,
+        progress_callback=progress_callback,
+        abort_flag=abort_flag,
+    )
 
 
 def extract_shot_exif(filepath: str, meta_batch_item: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -865,12 +832,19 @@ def generate_startrail(
     loaded_frames: Dict[int, np.ndarray] = {}
 
     def _worker_load_frame(idx: int) -> np.ndarray:
-        img = load_image_as_float32(files[idx], demosaic_algorithm=demosaic_algo)
-        if master_dark is not None and master_dark.shape == img.shape:
-            img = np.maximum(0.0, img - master_dark)
-        if master_flat is not None and master_flat.shape == img.shape:
-            safe_flat = np.where(master_flat > 1e-4, master_flat, 1.0)
-            img = np.clip(img / safe_flat, 0.0, 1.0)
+        img = load_image_as_float32(
+            files[idx],
+            master_dark=master_dark,
+            master_flat=master_flat,
+            demosaic_algorithm=demosaic_algo,
+        )
+        if master_dark is not None or master_flat is not None:
+            # Maestros 2D (CFA RAW) ya se aplicaron en load_image_as_float32; calibrate_light los omite.
+            dark_arg = master_dark if (master_dark is not None and (master_dark.ndim == 2 or master_dark.shape == img.shape)) else None
+            flat_arg = master_flat if (master_flat is not None and (master_flat.ndim == 2 or master_flat.shape == img.shape)) else None
+            if dark_arg is not None or flat_arg is not None:
+                img = calibrate_light(img, master_dark=dark_arg, master_flat=flat_arg)
+                np.clip(img, 0.0, 1.0, out=img)
         if lens_cfg is not None:
             from core.lens_profiles import apply_lens_correction_to_frame
             img = apply_lens_correction_to_frame(img, lens_cfg)
