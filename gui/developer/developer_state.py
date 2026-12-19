@@ -1,8 +1,8 @@
 """Centralized parametric state for AstroLoom Developer / Editor suite."""
 from __future__ import annotations
 
-from dataclasses import dataclass, field, asdict
-from typing import Any, Dict, Optional, Tuple
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Optional, Tuple
 
 
 @dataclass
@@ -68,6 +68,8 @@ class DeveloperState:
     orton_radius: int = 40
     orton_threshold: int = 5
     orton_tint_idx: int = 0
+    orton_custom_tint: Tuple[float, float, float] = (1.0, 0.85, 0.55)
+    orton_tint_strength: float = 0.50
     orton_mode_idx: int = 0
 
     # Star Diffusion
@@ -85,6 +87,7 @@ class DeveloperState:
     deconv_aspect: int = 100
     deconv_angle: int = 0
     deconv_model_idx: int = 0
+    deconv_beta: float = 4.5
     deconv_scope_idx: int = 0
     deconv_luma_only: bool = True
 
@@ -112,6 +115,7 @@ class DeveloperState:
 
     # Complex sub-states (Curves, Mask Layers, and Sensor Dust Spots)
     curves: Optional[Dict[str, Any]] = None
+    curve_scope_idx: int = 0  # 0: Global, 1: Cielo, 2: Suelo
     mask_layers: Optional[Dict[str, Any]] = None
     dust_spots: List[Dict[str, Any]] = field(default_factory=list)
     dust_sensitivity: int = 50
@@ -130,7 +134,7 @@ class DeveloperState:
                 res[k] = dict(val)
             elif k == "mask_layers" and val:
                 res[k] = [dict(m) if isinstance(m, dict) else m for m in val] if isinstance(val, list) else val
-            elif k == "lp_custom_tint" and val is not None:
+            elif k in ("lp_custom_tint", "orton_custom_tint") and val is not None:
                 res[k] = tuple(val)
             else:
                 res[k] = val
@@ -141,7 +145,204 @@ class DeveloperState:
         """Create DeveloperState instance from dictionary."""
         valid_fields = cls.__dataclass_fields__.keys()
         filtered = {k: v for k, v in data.items() if k in valid_fields}
-        if "lp_custom_tint" in filtered and isinstance(filtered["lp_custom_tint"], list):
-            filtered["lp_custom_tint"] = tuple(filtered["lp_custom_tint"])
+        for tint_key in ("lp_custom_tint", "orton_custom_tint"):
+            if tint_key in filtered and isinstance(filtered[tint_key], list):
+                filtered[tint_key] = tuple(filtered[tint_key])
         return cls(**filtered)
+
+    def stage_keys(
+        self,
+        *,
+        base_key: Any = None,
+        mask_key: Any = None,
+        curve_state: Tuple[Any, ...] = (),
+        has_starless: bool = False,
+        has_mask_layers: bool = False,
+        stars_base_key: Any = None,
+        gnd_ai_enabled: bool = False,
+        cached_gnd_ai_id: int = 0,
+        extra_linear: Tuple[Any, ...] = (),
+        extra_stars: Tuple[Any, ...] = (),
+    ) -> Dict[str, Tuple[Any, ...]]:
+        """Deterministic milestone cache keys per pipeline stage (SSOT)."""
+        dust_spots_key = tuple(
+            (
+                round(float(s.get("x", 0.0)), 5),
+                round(float(s.get("y", 0.0)), 5),
+                round(float(s.get("radius", 0.015)), 5),
+            )
+            for s in (self.dust_spots or ())
+            if isinstance(s, dict)
+        )
+        key_pre_lp = (
+            base_key,
+            mask_key,
+            extra_linear,
+            dust_spots_key,
+            str(self.dust_mode),
+            int(self.gnd_edge_shift_val),
+            int(self.gnd_feather_val),
+            str(self.dualband_mode),
+            int(self.dualband_oiii_boost),
+            int(self.unclip_stars_val),
+            int(self.unpurple_val),
+            int(self.scnr_green_val),
+            round(float(self.pcc_kr), 4),
+            round(float(self.pcc_kb), 4),
+            int(self.temp_val),
+            int(self.tint_val),
+            int(self.sat_sky_val),
+            int(self.sat_gnd_val),
+            int(self.vibrance_val),
+        )
+        key_linear = (
+            key_pre_lp,
+            int(self.lp_val),
+            round(float(self.lp_cx), 4),
+            round(float(self.lp_cy), 4),
+            round(float(self.lp_w), 4),
+            round(float(self.lp_h), 4),
+            int(self.lp_tint_idx),
+            tuple(self.lp_custom_tint),
+            int(self.lp_tint_strength),
+            int(self.lp_mode_idx),
+            bool(self.lp_legacy_1d),
+            int(self.gnd_ev_val),
+            int(self.gnd_sh_val),
+            int(self.gnd_bp_val),
+            bool(has_starless),
+            int(self.denoise_val) if not has_starless else 0,
+            int(self.denoise_color_val) if not has_starless else 50,
+            int(self.denoise_mask_val) if not has_starless else 50,
+            int(self.banding_val),
+            int(self.banding_dir_idx),
+        )
+        key_stretch = (
+            key_linear,
+            str(self.stretch_mode),
+            str(self.ghs_color_mode),
+            round(float(self.ghs_sp_val), 5),
+            round(float(self.ghs_d_val), 4),
+            round(float(self.ghs_b_val), 4),
+            round(float(self.ghs_hp_val), 4),
+            round(float(self.ghs_lp_val), 4),
+            round(float(self.ghs_bp_val), 5),
+            round(float(self.bp_val), 5),
+            round(float(self.mtf_val), 5),
+            round(float(self.mtf_hp_val), 4),
+            bool(self.starless_is_stretched and has_starless),
+        )
+        key_graded = (
+            key_stretch,
+            curve_state,
+            int(self.curve_scope_idx),
+            int(self.contrast_starless_val),
+            int(self.contrast_val),
+            int(self.gnd_dn_val),
+            bool(gnd_ai_enabled),
+            int(cached_gnd_ai_id),
+        )
+        has_active_starless_layers = bool(has_starless and has_mask_layers)
+        key_spatial = (
+            key_graded,
+            int(self.deconv_iterations),
+            int(self.deconv_fwhm),
+            int(self.deconv_deringing),
+            int(self.deconv_damping),
+            int(self.deconv_aspect),
+            int(self.deconv_angle),
+            int(self.deconv_model_idx),
+            round(float(self.deconv_beta), 3),
+            int(self.deconv_scope_idx),
+            bool(self.deconv_luma_only),
+            (
+                int(self.orton_strength),
+                int(self.orton_radius),
+                int(self.orton_threshold),
+                int(self.orton_tint_idx),
+                tuple(self.orton_custom_tint),
+                round(float(self.orton_tint_strength), 4),
+                int(self.orton_mode_idx),
+            ) if not has_starless else (),
+            (
+                int(self.star_diff_strength),
+                int(self.star_diff_radius),
+                int(self.star_diff_threshold),
+                int(self.star_diff_color),
+                int(self.star_diff_mode_idx),
+            ) if not has_active_starless_layers else (),
+        )
+        key_stars = (
+            stars_base_key,
+            mask_key,
+            extra_stars,
+            str(self.stretch_mode),
+            round(float(self.ghs_sp_val), 5),
+            round(float(self.ghs_d_val), 4),
+            round(float(self.ghs_b_val), 4),
+            round(float(self.ghs_hp_val), 4),
+            round(float(self.ghs_lp_val), 4),
+            round(float(self.mtf_val), 5),
+            int(self.stars_val),
+            int(self.star_diff_strength),
+            int(self.star_diff_radius),
+            int(self.star_diff_threshold),
+            int(self.star_diff_color),
+            int(self.star_diff_mode_idx),
+            bool(has_mask_layers),
+        )
+        return {
+            "pre_lp": key_pre_lp,
+            "linear": key_linear,
+            "stretch": key_stretch,
+            "graded": key_graded,
+            "spatial": key_spatial,
+            "stars": key_stars,
+        }
+
+    def is_lut_preview_compatible(
+        self,
+        *,
+        has_mask: bool = False,
+        has_starless: bool = False,
+        has_mask_layers: bool = False,
+        has_curve_rgb: bool = False,
+        has_curve_hue_sat: bool = False,
+        has_curve_luma_sat: bool = False,
+        view_layer_mode: int = 0,
+    ) -> bool:
+        """True only when 1D per-channel display LUT matches the full post-linear pipeline."""
+        if int(view_layer_mode) == 2:
+            return False
+        if has_mask_layers:
+            return False
+        if self.stretch_mode == "ghs" and self.ghs_color_mode == "luma":
+            return False
+        if self.starless_is_stretched and has_starless:
+            return False
+        if has_curve_rgb and has_mask and int(self.curve_scope_idx) != 0:
+            return False
+        if has_curve_hue_sat or has_curve_luma_sat:
+            return False
+        if int(self.contrast_starless_val) != 0:
+            return False
+        if int(self.gnd_dn_val) > 0 and has_mask:
+            return False
+        if int(self.deconv_iterations) > 0:
+            return False
+        if int(self.orton_strength) > 0 and not has_starless:
+            return False
+        if int(self.star_diff_strength) > 0:
+            return False
+        if int(self.sharp_amount) > 0 or bool(self.sharp_mask_preview):
+            return False
+        if (int(self.ond_est_val) != 0 or int(self.ond_bg_val) > 0) and not has_starless:
+            return False
+        if int(self.clarity_log_val) != 0 or int(self.texture_log_val) != 0:
+            return False
+        if int(self.gnd_antihalo_val) > 0 and has_mask:
+            return False
+        if bool(self.dust_visualize):
+            return False
+        return True
 

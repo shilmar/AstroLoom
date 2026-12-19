@@ -338,13 +338,18 @@ def run_tone_and_contrast_stage(
     is_full_res: bool,
 ) -> np.ndarray:
     """Etapas 7-9b: curvas tonales, contraste starless/global y denoise sRGB de suelo."""
-    # 7. Curvas Tonales (LUT RGB, Hue vs Sat, Luma vs Sat)
+    # 7. Curvas Tonales (LUT RGB, Hue vs Sat, Luma vs Sat) con ámbito Global / Cielo / Suelo
     if curve_luts:
+        curve_scope = int(getattr(state, "curve_scope_idx", 0))
+        curve_mask = None
+        if precomputed_mask is not None and curve_scope != 0:
+            m2 = precomputed_mask[..., 0] if precomputed_mask.ndim == 3 else precomputed_mask
+            curve_mask = m2 if curve_scope == 1 else np.ascontiguousarray(1.0 - np.clip(m2, 0.0, 1.0), dtype=np.float32)
+
         if "rgb" in curve_luts and curve_luts["rgb"] is not None:
             curved = apply_curve_lut(stretched, curve_luts["rgb"])
-            if precomputed_mask is not None:
-                m2 = precomputed_mask[..., 0] if precomputed_mask.ndim == 3 else precomputed_mask
-                stretched = apply_blend_mode(stretched, curved, BLEND_MODE_NORMAL, m2)
+            if curve_mask is not None:
+                stretched = apply_blend_mode(stretched, curved, BLEND_MODE_NORMAL, curve_mask)
             else:
                 stretched = curved
         has_hue_sat = "hue_sat" in curve_luts and curve_luts["hue_sat"] is not None
@@ -354,7 +359,7 @@ def run_tone_and_contrast_stage(
                 stretched,
                 lut_hue_sat=curve_luts.get("hue_sat"),
                 lut_luma_sat=curve_luts.get("luma_sat"),
-                sky_mask=precomputed_mask,
+                sky_mask=curve_mask,
             )
 
     # 8. Contraste específico del Fondo (Starless)
@@ -1066,6 +1071,7 @@ def build_wgpu_chain_config(
         curve_rgb_lut=c_rgb,
         curve_hue_lut=c_hue,
         curve_luma_lut=c_lum,
+        curve_scope=int(getattr(state, "curve_scope_idx", 0)),
         contrast_starless=float(getattr(state, "contrast_starless_val", 0)) / 100.0,
         contrast_global=float(getattr(state, "contrast_val", 0)) / 100.0,
         orton_strength=orton_str,

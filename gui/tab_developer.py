@@ -727,6 +727,22 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
         row_curve_mode.addWidget(self.btn_curve_luma)
         curves_layout.addLayout(row_curve_mode)
 
+        # Selector de ámbito de aplicación de las curvas (Global / Solo Cielo / Solo Suelo)
+        row_curve_scope = QHBoxLayout()
+        row_curve_scope.setSpacing(6)
+        lbl_curve_scope = QLabel("Ámbito:")
+        lbl_curve_scope.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px;")
+        self.combo_curve_scope = QComboBox()
+        self.combo_curve_scope.addItems(["Global (Toda la imagen)", "Solo Cielo", "Solo Suelo"])
+        self.combo_curve_scope.setToolTip(
+            "Define si las curvas (RGB, Tono vs Sat y Luma vs Sat) se aplican a toda la imagen "
+            "o restringidas al cielo / suelo cuando existe máscara de horizonte."
+        )
+        self.combo_curve_scope.currentIndexChanged.connect(self._on_curve_scope_changed)
+        row_curve_scope.addWidget(lbl_curve_scope)
+        row_curve_scope.addWidget(self.combo_curve_scope, 1)
+        curves_layout.addLayout(row_curve_scope)
+
         # Curva de Tono con Histograma
         self.curve_widget = CurveWidget()
         self.curve_widget.curveChanged.connect(self.update_stretch_preview)
@@ -1414,6 +1430,10 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
             self.btn_curve_rgb.setChecked(mode == "rgb")
             self.btn_curve_hue.setChecked(mode == "hue_sat")
             self.btn_curve_luma.setChecked(mode == "luma_sat")
+
+    def _on_curve_scope_changed(self, _idx: int) -> None:
+        self.update_stretch_preview()
+        self._commit_action()
 
     def _on_effects_parameter_changed(self):
         """Sincroniza el estado del panel modular de Efectos (Orton y Difusión) con el revelador."""

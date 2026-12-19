@@ -8,10 +8,8 @@
 
 | Bloque | Alcance | Estado | Verificación |
 |---|---|---|---|
-| **Bloque 1 (P0)** | Bugs críticos, precisión matemática, PSD, guardias Rust y OOB WGSL | ✅ **Completado** *(2026-12-17)* | `cargo test --lib` 18/18, `maturin develop --release`, `pytest` 10/10 nuevos ([test_audit_block1_p0.py](../tests/test_audit_block1_p0.py)) + 128/128 relacionados |
 | **Bloque 2 (P1)** | RAM, liberación por pestaña, cachés, `shutdown()` Qt, velocidad I/O | ⏳ Pendiente | — |
-| **Bloque 3 (P2)** | Limpieza de basura, código muerto e unificación de utilidades | ✅ **Completado** *(2026-12-18)* | `cargo test --lib` 21/21 (0 warnings), `maturin develop --release`, 159/159 módulos importados, `pytest` 755/755 pasados (1 skipped; [test_lote5_unified_utils.py](../tests/test_lote5_unified_utils.py)) |
-| **Bloque 4 (P3)** | Refactorizaciones estructurales (Core/Rust y GUI por separado) | 🔄 **En progreso** *(4.1 ✅, 4.2 ✅, 4.3 ✅, 5.2 ✅, 5.3 ✅, 5.4 mínima ✅, 5.5 ✅ 2026-12-19)* | `cargo test --lib` 23/23 (0 warnings, `naga 25.0.1`), `cargo clippy -D correctness`, `maturin develop --release`, `pytest` 848/848 + 5.2a/b/c ([5.2a](../tests/test_audit_part5_2a.py), [5.2b](../tests/test_audit_part5_2b.py), [5.2c](../tests/test_audit_part5_2c.py)), [5.3](../tests/test_audit_part5_3.py), [5.4](../tests/test_audit_part5_4.py), [5.5a](../tests/test_audit_part5_5a.py), [5.5b](../tests/test_audit_part5_5b.py) |
+| **Bloque 4 (P3)** | Refactorizaciones estructurales (Core/Rust y GUI por separado) | 🔄 **En progreso** *(4.1 ✅, 4.2 ✅, 4.3 ✅, 5.1a ✅, 5.2 ✅, 5.3 ✅, 5.4 mínima ✅, 5.5 ✅ 2026-12-19)* | `cargo test --lib` 23/23 (0 warnings, `naga 25.0.1`), `cargo clippy -D correctness`, `maturin develop --release`, `pytest` 848/848 + 5.1a ([5.1a](../tests/test_audit_part5_1a.py)), 5.2a/b/c ([5.2a](../tests/test_audit_part5_2a.py), [5.2b](../tests/test_audit_part5_2b.py), [5.2c](../tests/test_audit_part5_2c.py)), [5.3](../tests/test_audit_part5_3.py), [5.4](../tests/test_audit_part5_4.py), [5.5a](../tests/test_audit_part5_5a.py), [5.5b](../tests/test_audit_part5_5b.py) |
 
 ---
 
@@ -39,39 +37,18 @@ flowchart LR
 > [!CAUTION]
 > Todos los hallazgos de esta sección producen datos corruptos, resultados matemáticamente erróneos, fallos silenciosos o caídas nativas del proceso.
 
-### A. Core Python y Precisión Matemática
-
-
-7. ✅ **Pérdida innecesaria de precisión matemática en datos reales (truncamientos a `uint8`, clipping HDR y reescalado por toma)** *(Completado 2026-12-19, [test_audit_part1_precision.py](../tests/test_audit_part1_precision.py))*
-   - ✅ [deconvolution.py](../core/deconvolution.py#L220): `cv2.medianBlur` directo en `float32` sin truncar a `uint8`.
-   - ✅ [eclipse/hdr.py](../core/eclipse/hdr.py#L341-L445): fusión HDR lunar Mertens-Kautz-Van Reeth implementada en `float32` nativo (`_merge_mertens_float32`), preservando los 16/32 bits completos en la umbra sin cuantizar a `uint8`.
-   - ✅ [eclipse/coronal_filters.py](../core/eclipse/coronal_filters.py#L688-L975) y [dark_structures.py](../core/eclipse/dark_structures.py#L39-L168): eliminados los `np.clip(image, 0.0, 1.0)` de entrada en `apply_steerable_g2`, `apply_larson_sekanina`, `apply_swap_filter`, `compute_dark_structure_mask` y `apply_dark_structure_enhancement`, preservando estructura HDR > 1.0 cuando `clip_highlights=False`.
-   - ✅ [stacking.py](../core/stacking.py#L226-L270): escala fija determinista (por percentil 99.5, inmune a rayos cósmicos y sin min-max por toma) en FITS float (`-32`/`-64`) y XISF float, y mapeo sin truncar negativos en FITS `BITPIX=16` con signo sin `BZERO`.
-   - ✅ [stacking.py](../core/stacking.py#L1331) y [substacking.py](../core/substacking.py#L157): corregido desempaquetado seguro de `knnMatch` (`len(pair) == 2`).
-   - ✅ [frame_culling.py](../core/frame_culling.py#L409-L433): guard para métricas `NaN`/`Inf` (ya no puntúa `100.0`).
-   - ✅ [composer.py](../core/mask_layers/composer.py#L314-L315): eliminada doble opacidad (`opacity²`) en capas de Suelo.
 
 ### B. Revelador y GUI (Bugs Funcionales y de Precisión)
 
-8. ✅ **Escala 10× errónea en Deconvolución Deringing y orden PSF invertido** ([panel_deconvolution.py](../gui/developer/panels/panel_deconvolution.py#L114-L155), [pipeline_stages.py](../gui/developer/pipeline_stages.py#L520), [pipeline.py](../gui/developer/pipeline.py#L95-L102))
-   - **Solución aplicada:** Corregido divisor a `state.deconv_deringing / 1000.0` y orden PSF `["moffat", "gaussian"]` con `beta` de estado (`4.5`).
-
-9. ✅ **Denoise IA de Suelo se ejecuta sobre proxy 1600 px y se reescala borroso al exportar a 45 MP** ([ai_workers_controller.py](../gui/developer/ai_workers_controller.py#L329-L351))
-   - **Solución aplicada:** `_get_stretched_base_for_ai()` calcula siempre sobre `self.image_32bit` a resolución completa.
-
-10. ✅ **Fast-path GPU de Tiles roto con máscaras + Viewport OpenGL desactivado en 1:1** ([tile_engine.py](../gui/developer/tile_engine.py#L668-L802), [viewport_render.py](../gui/canvas/viewport_render.py#L744-L772)) *(Completado 2026-12-19, [test_audit_part1_gpu_tiles.py](../tests/test_audit_part1_gpu_tiles.py))*
-    - ✅ Corregido slicing 2D/3D de `mask_3d` en `tile_engine.py:L668`.
-    - ✅ Eliminado el bloqueo `not want_ms` sobre `_try_render_tile_wgpu` para que teselas 1:1 frías con filtros espaciales pesados se ejecuten realmente en GPU (`wgpu`) aunque `milestone_cache` esté activo.
-    - ✅ Añadido `_needs_zoom_background_fallback()` en `viewport_render.py`: OpenGL permanece activo en zoom 1:1 cuando el recorte cubre el viewport (o la imagen completa) y solo cae temporalmente a CPU `_zoom_background_pixmap` al arrastrar (pan) más allá de los bordes de un recorte parcial.
 
 11. ✅ **Ajuste Kappa de Configuración ignorado + parámetros de guardado TIFF/ICC descartados en `**kwargs`** ([tab_settings.py](../gui/tab_settings.py#L1072), [config_manager.py](../core/config_manager.py#L226-L270), [tab_eclipse_collage.py](../gui/tab_eclipse_collage.py#L1578), [tab_meteors.py](../gui/tab_meteors.py#L2648))
     - **Solución aplicada:** Sincronizados `default_kappa` y `kappa`, escritura atómica + lock en `config_manager.py`, eliminado `**kwargs` silencioso en `save_tiff_with_icc` y corregidos los llamadores de collage (`uint16`) y meteoros (`color_space="srgb"`).
 
-12. 🟡 **Bugs de sincronización en Revelador y QSS roto en rutas con espacios/paréntesis**
+12. ✅ **Bugs de sincronización en Revelador y QSS roto en rutas con espacios/paréntesis**
     - ✅ [history_presets.py](../gui/developer/history_presets.py#L1304): corregido signo negativo en `gnd_bp_val`.
     - ✅ [render_engine.py](../gui/developer/render_engine.py#L769-L788): clave de caché lee `dust_spots`/`dust_mode` desde `developer_state`.
     - ✅ [io_project_manager.py](../gui/developer/io_project_manager.py#L584): Plate Solving lee `active_filepath`.
-    - ⏳ [render_engine.py](../gui/developer/render_engine.py#L1554-L1568): fast-path LUT 1D aún no comprueba todos los parámetros activos ni `current_mask` para `curve_rgb` (Bloque 4B).
+    - ✅ [developer_state.py](../gui/developer/developer_state.py) + [render_engine.py](../gui/developer/render_engine.py): `DeveloperState.is_lut_preview_compatible()` valida todos los parámetros post-lineales y `current_mask` para `curve_rgb`, `ghs_color_mode == "luma"`, curvas `hue_sat`/`luma_sat`, enfoque, ondículas, claridad/textura, anti-halo y `dust_visualize` (Parte 5.1a).
     - ✅ [theme.py](../gui/theme.py#L171-L688): entrecomilladas las 16 reglas `image: url("...")`.
     - ✅ [curve_widget.py](../gui/widgets/curve_widget.py#L220-L227): normalización `uint8`/`uint16` en histograma de curvas.
 
@@ -109,8 +86,6 @@ flowchart LR
 
 ---
 
-
-
 ## Parte 5 — Funcionalidades que Necesitan Refactorización Completa
 
 Estas 6 áreas crecieron poco a poco y hoy multiplican bugs y coste de mantenimiento cada vez que se toca una feature:
@@ -123,28 +98,13 @@ Estas 6 áreas crecieron poco a poco y hoy multiplican bugs y coste de mantenimi
      - Unificar `_process_starless_tile` y `process_starless_base_array` aceptando `global_stats` opcional; enrutar Export por el mismo grafo de etapas.
      - Sustituir herencia múltiple de `DeveloperTab` por composición (`RenderController`, `HistoryStore`, `ProjectIOService`, `AIJobController`) y crear una clase base declarativa `BaseDeveloperPanel` para los 12 paneles.
 
-2. ✅ **`MaskLayersWidget` + `MaskCanvas` (10 100 líneas combinadas en GUI) *(Completado 2026-12-19)***
-   - ✅ **5.2a:** Blindado el Copy-on-Write de `TiledMask256` en [masks.py](../core/mask_layers/masks.py), [masking.py](../core/masking.py) (`extract_region` en `estimate_horizon_angle`), [composer.py](../core/mask_layers/composer.py) (evaluación eager en `getattr`), [mask_definition_panels.py](../gui/widgets/mask_layers/mask_definition_panels.py) y [layer_tools.py](../gui/developer/canvas_tools/layer_tools.py); unificado el Split-View de `MaskCanvas` ([viewport_render.py](../gui/canvas/viewport_render.py) + [widget.py](../gui/canvas/widget.py)) sobre [SplitViewHelper](../gui/widgets/split_view_helper.py) (`get_split_rects` + `draw_chrome`), eliminando ~145 LOC duplicadas ([test_audit_part5_2a.py](../tests/test_audit_part5_2a.py), 87/87 pasados).
-   - ✅ **5.2b:** Migrada `list_layers` de `MaskLayersWidget` ([mask_layers_widget.py](../gui/widgets/mask_layers_widget.py), −213 LOC) a `QListView` + `LayerListModel(QAbstractListModel)` + `LayerItemDelegate(QStyledItemDelegate)` en [layer_list_view.py](../gui/widgets/mask_layers/layer_list_view.py), eliminando la destrucción/recreación de widgets por fila (`list_layers.clear()` / `setItemWidget`) al hacer clic, alternar visibilidad o invalidar miniaturas ([test_audit_part5_2b.py](../tests/test_audit_part5_2b.py), 128/128 pasados).
-   - ✅ **5.2c:** Desacopladas las herramientas y overlays de dominio de `MaskCanvas` (`widget.py` −117 LOC, `overlays.py` −301 LOC) en [tool_plugins.py](../gui/canvas/tool_plugins.py) (`CanvasToolPlugin`, `DustSpotTool`, `BgSampleTool`, `MeteorOverlayPlugin` + `register_tool_plugin()`), conservando intacta la API pública, propiedades y precedencia de eventos ([test_audit_part5_2c.py](../tests/test_audit_part5_2c.py), 64/64 pasados).
-
-3. ✅ **Unificación de Rust `astroloom_rs/src/common.rs` + `gpu/mod.rs` *(Completado 2026-12-18)***
-   - **Solución aplicada:**
-     - Consolidados en [common.rs](../astroloom_rs/src/common.rs) `gaussian_kernel_1d`, `gaussian_blur_1d_reflect`, `gaussian_blur_2d_separable`, `next_fast_len_235`, `transpose_complex_blocked` y `RealFft2dPlan` (con `ScratchPool` y `for_each_init`), eliminando implementaciones duplicadas en `eclipse/mod.rs`, `spatial_filters/blur.rs`, `spatial_filters/horizon.rs`, `streaming_io.rs`, `deconv.rs` y `eclipse/nafe.rs`.
-     - Extendido `ScratchPool` (`crate::scratch::take`/`take_zeroed`) a los buffers temporales pesados de `eclipse/wow.rs`, `eclipse/nafe.rs`, `panorama.rs`, `nonlocal.rs` y `spatial_filters/blur.rs`.
-     - Introducido `WgpuChainConfig` (`#[pyclass]` en [gpu/mod.rs](../astroloom_rs/src/gpu/mod.rs) y [lib.rs](../astroloom_rs/src/lib.rs)) con retrocompatibilidad `**kwargs` + rechazo estricto de claves desconocidas, sustituyendo los 38–55 parámetros posicionales de `run_developer_chain`, `run_chunked_developer_chain` y `render_tile_u8`, y unificada su construcción Python en `build_wgpu_chain_config` ([pipeline_stages.py](../gui/developer/pipeline_stages.py)) para [render_engine.py](../gui/developer/render_engine.py) y [tile_engine.py](../gui/developer/tile_engine.py). Verificado en [test_audit_part5_3.py](../tests/test_audit_part5_3.py) (`cargo test --lib` 23/23, `pytest` 848/848).
-
 4. ✅ **Motores monolíticos en `core/` — Alcance mínimo aplicado *(Completado 2026-12-19; splits cosméticos diferidos)***
    - ✅ **Calibración Startrails unificada:** [core/startrails.py](../core/startrails.py) delega `build_master_dark`/`build_master_flat` a `create_master_dark`/`create_master_flat` de [core/stacking.py](../core/stacking.py) (con soporte `progress_callback`, `abort_flag` y limpieza de temporales en cancelación) y aplica calibración CFA pre-debayer en RAW + `calibrate_light` en RGB, eliminando el promediado RGB duplicado.
    - ✅ **Promoción `.psd → .psb` propagada en todos los exportadores:** corregido `FileNotFoundError` en [core/eclipse/psd_export.py](../core/eclipse/psd_export.py) al leer `os.path.getsize(saved_path)`, y propagada la ruta promovida `.psb` en [core/meteors.py](../core/meteors.py), [core/eclipse_collage.py](../core/eclipse_collage.py), [gui/tab_meteors.py](../gui/tab_meteors.py), [gui/tab_eclipse_collage.py](../gui/tab_eclipse_collage.py) y [gui/tab_startrails.py](../gui/tab_startrails.py). Verificado en [test_audit_part5_4.py](../tests/test_audit_part5_4.py) (29/29 pasados incluyendo suites relacionadas y UI headless).
    - ⏸️ **Diferido:** la división en subpaquetes de `stacking.py`, `meteors.py`, `panorama/stitcher.py` y `eclipse_collage.py` se pospone hasta que se modifiquen por funcionalidad real (prioridad a Bloque 2 P1 y Parte 5.1).
 
-5. ✅ **Capa unificada de Workers y Pestañas de Procesos (`tab_meteors.py`, `dialog_blink.py`, `tab_panorama.py`, `tab_startrails.py`, `tab_eclipse_collage.py`) *(Completado 2026-12-19)***
-   - ✅ **5.5a:** Creado [gui/base_worker.py](../gui/base_worker.py) (`BaseCancelableWorker`, `stop_qthread_safe`, `stop_qthreads_on`); migrados los 6 `QThread` con señal `finished` sombreada (`EclipseWorker`, `EclipseAnalysisWorker`, `MeteorWorker`, `PanoramaStitchWorker`, `StartrailWorker`, `MetadataScanWorker`) a `task_finished`; añadido contrato `shutdown()` en las 9 pestañas e invocado desde `MainWindow.closeEvent` ([test_audit_part5_5a.py](../tests/test_audit_part5_5a.py), 146/146 tests de workers pasados).
-   - ✅ **5.5b:** Eliminados los re-exports de `gui/ai_workers.py` en `gui/worker.py` (10 callers migrados a `gui.ai_workers`) y migrados `StackingWorker`/`SubstackingWorker` a `BaseCancelableWorker`; blindado `BlinkDialog` (`_cache_lock`, `_in_flight`, `_cache_gen`, `_shutdown_executor` no bloqueante y carga vía `core/viewer_io.py::load_raster_float01`); añadidas `ExportTaskWorker` + `run_async_export` en [gui/export_utils.py](../gui/export_utils.py) para sacar las exportaciones TIFF/PNG/JPG/PSD del hilo UI en Startrails, Panorámicas, Meteoros y Eclipses; diferida la normalización `>4 MP` en [dialog_web_export.py](../gui/dialog_web_export.py); implementado PSD/PSB multicapa por paneles en `export_panorama_layered_psd` + escritor **PSB v2** en streaming en [psd_writer.rs](../astroloom_rs/src/psd_writer.rs) ([test_audit_part5_5b.py](../tests/test_audit_part5_5b.py)).
 
 ---
-
 
 **Veredicto:** Base técnica sólida (Rust + `wgpu` + stack ligero), pero con **15 bugs críticos/de precisión o estabilidad** y **picos evitables de 5–10 GB de RAM** que conviene atacar antes de añadir nuevas features.
 **Lean posible:** **-2 500 a -3 500 líneas** eliminables de código muerto/duplicado y **-3 imports fantasma** (`cupy`, `torch`, `astropy`).

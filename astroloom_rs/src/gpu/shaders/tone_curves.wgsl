@@ -167,15 +167,24 @@ fn curves_and_contrast(@builtin(global_invocation_id) gid: vec3<u32>) {
         m = clamp(mask_buf[p], 0.0, 1.0);
     }
 
-    // 1. RGB curve LUT (interpolated f32), masked if sky_mask exists
+    let curve_scope = (params.flags >> 1u) & 3u;
+    var cm: f32 = 1.0;
+    if (has_m && curve_scope == 1u) {
+        cm = m;
+    } else if (has_m && curve_scope == 2u) {
+        cm = 1.0 - m;
+    }
+    let has_cm = has_m && (curve_scope != 0u);
+
+    // 1. RGB curve LUT (interpolated f32), scoped by curve_scope (0=global, 1=sky, 2=ground)
     if ((params.flags & 1u) != 0u) {
         let cr = eval_lut_linear_a(r, params.lut_a_len);
         let cg = eval_lut_linear_a(g, params.lut_a_len);
         let cb = eval_lut_linear_a(b, params.lut_a_len);
-        if (has_m) {
-            r = r * (1.0 - m) + cr * m;
-            g = g * (1.0 - m) + cg * m;
-            b = b * (1.0 - m) + cb * m;
+        if (has_cm) {
+            r = r * (1.0 - cm) + cr * cm;
+            g = g * (1.0 - cm) + cg * cm;
+            b = b * (1.0 - cm) + cb * cm;
         } else {
             r = cr;
             g = cg;
@@ -183,32 +192,38 @@ fn curves_and_contrast(@builtin(global_invocation_id) gid: vec3<u32>) {
         }
     }
 
-    // 2. Hue vs Sat and Luma vs Sat 256-entry curves, masked if sky_mask exists
+    // 2. Hue vs Sat and Luma vs Sat 256-entry curves (luminance-preserving + linear interp)
     if (params.has_hue_lut != 0u || params.has_luma_lut != 0u) {
         let v = max(r, max(g, b));
         let min_c = min(r, min(g, b));
         let chroma = v - min_c;
         if (v > 1e-7 && chroma > 1e-7) {
+            let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
             var mult: f32 = 1.0;
             if (params.has_hue_lut != 0u) {
                 let hue = rgb_to_hue(r, g, b);
-                let h_idx = min(255u, u32(clamp((hue / 360.0) * 255.0, 0.0, 255.0)));
-                mult = mult * (lut_b[h_idx] * 2.0);
+                let hf = clamp((hue / 360.0) * 255.0, 0.0, 255.0);
+                let h_lo = min(255u, u32(floor(hf)));
+                let h_hi = min(255u, h_lo + 1u);
+                let h_frac = hf - f32(h_lo);
+                let h_val = lut_b[h_lo] + (lut_b[h_hi] - lut_b[h_lo]) * h_frac;
+                mult = mult * (h_val * 2.0);
             }
             if (params.has_luma_lut != 0u) {
-                let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-                let l_idx = min(255u, u32(clamp(luma * 255.0, 0.0, 255.0)));
-                mult = mult * (lut_c[l_idx] * 2.0);
+                let lf = clamp(luma * 255.0, 0.0, 255.0);
+                let l_lo = min(255u, u32(floor(lf)));
+                let l_hi = min(255u, l_lo + 1u);
+                let l_frac = lf - f32(l_lo);
+                let l_val = lut_c[l_lo] + (lut_c[l_hi] - lut_c[l_lo]) * l_frac;
+                mult = mult * (l_val * 2.0);
             }
-            let c_new = min(chroma * mult, v);
-            let ratio = c_new / chroma;
-            var hr = clamp(v - (v - r) * ratio, 0.0, 1.0);
-            var hg = clamp(v - (v - g) * ratio, 0.0, 1.0);
-            var hb = clamp(v - (v - b) * ratio, 0.0, 1.0);
-            if (has_m) {
-                hr = hr * m + r * (1.0 - m);
-                hg = hg * m + g * (1.0 - m);
-                hb = hb * m + b * (1.0 - m);
+            var hr = clamp(luma + (r - luma) * mult, 0.0, 1.0);
+            var hg = clamp(luma + (g - luma) * mult, 0.0, 1.0);
+            var hb = clamp(luma + (b - luma) * mult, 0.0, 1.0);
+            if (has_cm) {
+                hr = hr * cm + r * (1.0 - cm);
+                hg = hg * cm + g * (1.0 - cm);
+                hb = hb * cm + b * (1.0 - cm);
             }
             r = hr;
             g = hg;

@@ -1435,22 +1435,28 @@ pub fn apply_hue_luma_curves_fused_rs<'py>(
                     }
 
                     let (hue, _) = rgb_to_hue_sat(r0, g0, b0);
+                    let luma = 0.2126 * r0 + 0.7152 * g0 + 0.0722 * b0;
                     let mut mult = 1.0f32;
                     if let Some(ref hl) = hue_lut {
-                        let h_idx = ((hue / 360.0) * 255.0).clamp(0.0, 255.0) as usize;
-                        mult *= hl[h_idx] * 2.0;
+                        let fidx = ((hue / 360.0) * 255.0).clamp(0.0, 255.0);
+                        let lo = (fidx.floor() as usize).min(255);
+                        let hi = (lo + 1).min(255);
+                        let frac = fidx - lo as f32;
+                        let h_val = hl[lo] + (hl[hi] - hl[lo]) * frac;
+                        mult *= h_val * 2.0;
                     }
                     if let Some(ref ll) = luma_lut {
-                        let luma = 0.2126 * r0 + 0.7152 * g0 + 0.0722 * b0;
-                        let l_idx = (luma * 255.0).clamp(0.0, 255.0) as usize;
-                        mult *= ll[l_idx] * 2.0;
+                        let fidx = (luma * 255.0).clamp(0.0, 255.0);
+                        let lo = (fidx.floor() as usize).min(255);
+                        let hi = (lo + 1).min(255);
+                        let frac = fidx - lo as f32;
+                        let l_val = ll[lo] + (ll[hi] - ll[lo]) * frac;
+                        mult *= l_val * 2.0;
                     }
 
-                    let c_new = (chroma * mult).min(v);
-                    let ratio = c_new / chroma;
-                    let mut r = (v - (v - r0) * ratio).clamp(0.0, 1.0);
-                    let mut g = (v - (v - g0) * ratio).clamp(0.0, 1.0);
-                    let mut b = (v - (v - b0) * ratio).clamp(0.0, 1.0);
+                    let mut r = (luma + (r0 - luma) * mult).clamp(0.0, 1.0);
+                    let mut g = (luma + (g0 - luma) * mult).clamp(0.0, 1.0);
+                    let mut b = (luma + (b0 - luma) * mult).clamp(0.0, 1.0);
 
                     if let Some(ref m_view) = mask_view {
                         let m = unsafe { *m_view.uget((y, x)) }.clamp(0.0, 1.0);

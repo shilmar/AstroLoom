@@ -214,6 +214,7 @@ pub struct ResidentChainParams<'a> {
     pub curve_rgb_lut: Option<&'a [f32]>,
     pub curve_hue_lut: Option<&'a [f32]>,
     pub curve_luma_lut: Option<&'a [f32]>,
+    pub curve_scope: u32,
     pub contrast_starless: f32,
     pub contrast_global: f32,
     pub clarity_strength: f32,

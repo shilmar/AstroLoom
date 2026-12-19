@@ -92,6 +92,7 @@ pub fn compute_prefix_sigs(image_id: u64, p: &ResidentChainParams<'_>) -> (u64, 
     s1 = mix_f32_slice(s1, p.curve_rgb_lut);
     s1 = mix_f32_slice(s1, p.curve_hue_lut);
     s1 = mix_f32_slice(s1, p.curve_luma_lut);
+    s1 = fnv_mix(s1, p.curve_scope as u64);
     s1 = mix_f32(s1, p.contrast_starless);
     s1 = mix_f32(s1, p.contrast_global);
 

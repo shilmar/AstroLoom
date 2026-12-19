@@ -59,6 +59,7 @@ def test_2a_lazy_linear_u16_conversion_and_no_stars_u16(qapp):
     tab._is_scrubbing_lut_slider = False
 
     # Un cambio en etapa lineal invalida el buffer u16 perezoso hasta nuevo scrub
+    tab.panel_lp.set_state({"lp_val": 20})
     tab.lp_reduction = 0.2
     tab.update_stretch_preview(immediate=True, synchronous=True)
     assert tab._cache_ms_linear_u16 is None
@@ -111,6 +112,7 @@ def test_2a_stable_pre_lp_keys_across_sync_and_zoom_renders(qapp):
         assert seen_kwargs[-1]["spatial"] is True
 
         # Cambiar contraste NO debe invalidar pre_lp ni linear (solo graded aguas abajo)
+        tab.panel_stretch.set_state({"contrast_val": 25})
         tab.contrast_val = 0.25
         tab.update_stretch_preview(immediate=True, synchronous=True)
         assert tab._cache_ms_pre_lp_key == pre_lp_key_1

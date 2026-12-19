@@ -762,119 +762,6 @@ class RenderMixin:
             else id(precomputed_mask)
         )
 
-        # Hito 0a: Parámetros Pre-Polución (Polvo, Dual-Band, Corrección Estelar, PCC, Balance de blancos, Saturación, Vibrance)
-        col_st = self.panel_color_wb.get_state() if hasattr(self, 'panel_color_wb') else {}
-        dev_st = getattr(self, "developer_state", None)
-        active_dust_spots = (
-            getattr(dev_st, "dust_spots", None)
-            if dev_st is not None
-            else getattr(self, "dust_spots", None)
-        )
-        active_dust_mode = (
-            getattr(dev_st, "dust_mode", "heal")
-            if dev_st is not None
-            else getattr(self, "dust_mode", "heal")
-        )
-        dust_spots_key = tuple(
-            (round(float(s.get("x", 0.0)), 5), round(float(s.get("y", 0.0)), 5), round(float(s.get("radius", 0.015)), 5))
-            for s in (active_dust_spots or ())
-        )
-        key_pre_lp = (
-            base_key,
-            mask_key,
-            is_full_res,
-            is_zoomed,
-            crop_rect,
-            dust_spots_key,
-            active_dust_mode,
-            int(getattr(self, "gnd_edge_shift_val", 0)),
-            int(getattr(self, "gnd_feather_val", 0)),
-            col_st.get("dualband_mode", "none"),
-            int(col_st.get("dualband_oiii_boost", 100)),
-            int(col_st.get("unclip_stars_val", 0)),
-            int(col_st.get("unpurple_val", 0)),
-            int(col_st.get("scnr_green_val", 0)),
-            round(float(col_st.get("pcc_kr", 1.0)), 4),
-            round(float(col_st.get("pcc_kb", 1.0)), 4),
-            round(float(self.temp_val), 4),
-            round(float(self.tint_val), 4),
-            round(float(self.sat_sky_val), 4),
-            round(float(self.sat_gnd_val), 4),
-            round(float(self.vibrance_val), 4),
-        )
-
-        # Hito 0b: Parámetros Lineales (Polución Lumínica, Suelo, Denoise Lineal)
-        key_linear = (
-            key_pre_lp,
-            round(float(self.lp_reduction), 4),
-            round(float(self.lp_center_x), 4),
-            round(float(self.lp_center_y), 4),
-            round(float(self.lp_width), 4),
-            round(float(self.lp_height), 4),
-            getattr(self, 'lp_tint_type', 'sodium'),
-            getattr(self, 'lp_custom_tint', (1.0, 0.68, 0.22)),
-            round(float(getattr(self, 'lp_tint_strength', 0.5)), 4),
-            getattr(self, 'lp_mode', 'attenuate'),
-            getattr(self, 'lp_legacy_1d', False),
-            round(float(self.gnd_ev_val), 4),
-            round(float(self.gnd_shadows_val), 4),
-            round(float(self.gnd_bp_val), 4),
-            round(float(getattr(self, 'gnd_denoise_val', 0.0)), 4),
-            bool(getattr(self, 'gnd_ai_denoise_enabled', False)),
-            id(getattr(self, '_cache_ground_ai', None)),
-            int(getattr(self, 'gnd_edge_shift_val', 0)),
-            int(getattr(self, 'gnd_feather_val', 0)),
-            round(float(getattr(self, 'gnd_antihalo_val', 0.0)), 4),
-            round(float(getattr(self, 'denoise_strength', 0.0)), 4),
-            round(float(getattr(self, 'denoise_color_strength', 0.5)), 4),
-            round(float(getattr(self, 'denoise_masking', 0.5)), 4),
-        )
-
-        # Hito 1: Parámetros de Estirado (MTF / GHS)
-        st = self.panel_stretch.get_state() if hasattr(self, 'panel_stretch') else {}
-        key_stretch = (
-            key_linear,
-            st.get("stretch_mode", "mtf"),
-            st.get("ghs_color_mode", "luma"),
-            round(float(st.get("ghs_sp_val", 0.02)), 5),
-            round(float(st.get("ghs_d_val", 5.0)), 4),
-            round(float(st.get("ghs_b_val", 2.0)), 4),
-            round(float(st.get("ghs_hp_val", 0.0)), 4),
-            round(float(st.get("ghs_lp_val", 0.0)), 4),
-            round(float(st.get("ghs_bp_val", 0.0)), 5),
-            round(float(st.get("bp_val", 0.0)), 5),
-            round(float(st.get("mtf_val", 0.15)), 5),
-            round(float(st.get("mtf_hp_val", 0.50)), 4),
-        )
-        # Hito 2: Parámetros de Curvas y Contraste
-        key_graded = (
-            key_stretch,
-            curve_state,
-            round(float(self.contrast_starless_val), 4),
-            round(float(self.contrast_val), 4),
-        )
-
-        # Hito 3: Parámetros Espaciales (Deconvolución, Orton)
-        key_spatial = (
-            key_graded,
-            getattr(self, "deconv_iterations", 0),
-            round(float(getattr(self, "deconv_fwhm", 3.0)), 2),
-            round(float(getattr(self, "deconv_deringing", 0.08)), 4),
-            round(float(getattr(self, "deconv_damping", 0.25)), 4),
-            round(float(getattr(self, "deconv_aspect_ratio", 1.0)), 2),
-            round(float(getattr(self, "deconv_angle_deg", 0.0)), 2),
-            getattr(self, "deconv_model", "gaussian"),
-            getattr(self, "deconv_scope", "full"),
-            getattr(self, "deconv_luma_only", True),
-            round(float(self.orton_strength), 4),
-            round(float(self.orton_radius), 2),
-            round(float(self.orton_threshold), 4),
-            getattr(self, 'orton_tint_type', 'warm_gold'),
-            getattr(self, 'orton_custom_tint', (1.0, 0.85, 0.55)),
-            round(float(getattr(self, 'orton_tint_strength', 0.5)), 4),
-            getattr(self, 'orton_mode', 'screen'),
-        )
-
         # Resolve starless and stars image slices
         if override_starless is not None or override_stars is not None:
             sl_img = override_starless
@@ -940,22 +827,37 @@ class RenderMixin:
                 st_img = None
                 sl_img = None
 
-        # Mask layers
-        mask_layers = self.mask_layers_widget.layers if (apply_mask_layers and hasattr(self, 'mask_layers_widget')) else None
-
-        # Hito Estrellas: Estirado y Filtro Difusor de Estrellas
-        key_stars = (
-            ("stars_zoom", id(self.image_stars), crop_rect, st_img.shape[:2]) if (st_img is not None and is_zoomed) else id(st_img),
-            key_stretch,
-            round(float(getattr(self, 'star_intensity', 1.0)), 4),
-            round(float(getattr(self, 'star_diff_strength', 0.0)), 4),
-            round(float(getattr(self, 'star_diff_radius', 20.0)), 2),
-            round(float(getattr(self, 'star_diff_threshold', 0.45)), 4),
-            round(float(getattr(self, 'star_diff_color_boost', 0.50)), 4),
-            getattr(self, 'star_diff_mode', 'screen'),
-            mask_key,
-            bool(mask_layers and len(mask_layers) > 0),
+        # Build DeveloperState snapshot (SSOT para claves de caché y pipeline)
+        state = DeveloperState.from_dict(self._capture_state(include_mask_layers=False))
+        raw_layers = (
+            self.mask_layers_widget.layers
+            if (apply_mask_layers and hasattr(self, 'mask_layers_widget') and self.mask_layers_widget.layers)
+            else None
         )
+        gnd_ai_enabled = bool(getattr(self, 'gnd_ai_denoise_enabled', False))
+        cached_gnd_ai = self._cache_ground_ai if gnd_ai_enabled else None
+        stars_base_key = (
+            ("stars_zoom", id(self.image_stars), crop_rect, st_img.shape[:2])
+            if (st_img is not None and is_zoomed)
+            else id(st_img)
+        )
+        stage_keys = state.stage_keys(
+            base_key=base_key,
+            mask_key=mask_key,
+            curve_state=curve_state,
+            has_starless=(sl_img is not None),
+            has_mask_layers=bool(raw_layers),
+            stars_base_key=stars_base_key,
+            gnd_ai_enabled=gnd_ai_enabled,
+            cached_gnd_ai_id=id(cached_gnd_ai) if cached_gnd_ai is not None else 0,
+            extra_linear=(is_full_res, is_zoomed, crop_rect),
+        )
+        key_pre_lp = stage_keys["pre_lp"]
+        key_linear = stage_keys["linear"]
+        key_stretch = stage_keys["stretch"]
+        key_graded = stage_keys["graded"]
+        key_spatial = stage_keys["spatial"]
+        key_stars = stage_keys["stars"]
 
         is_scrubbing = getattr(self, '_is_scrubbing_heavy_slider', False) or getattr(self, '_is_scrubbing_layer_slider', False)
         is_dragging_antihalo = getattr(self, '_is_dragging_antihalo', False)
@@ -980,9 +882,6 @@ class RenderMixin:
         else:
             pre_spatial = pre_graded = pre_stretched = pre_linear = pre_pre_lp = pre_stars = None
 
-        # Build DeveloperState snapshot (omitiendo mask_layers para no serializar innecesariamente)
-        state = DeveloperState.from_dict(self._capture_state(include_mask_layers=False))
-
         # Collect tone curves
         curve_luts = {}
         if hasattr(self, 'curve_widget'):
@@ -997,10 +896,7 @@ class RenderMixin:
         psf_kernel = self._get_current_deconv_psf() if hasattr(self, '_get_current_deconv_psf') else None
 
         # Mask layers (instantánea superficial rápida para aislar el hilo de render)
-        raw_layers = self.mask_layers_widget.layers if (apply_mask_layers and hasattr(self, 'mask_layers_widget') and self.mask_layers_widget.layers) else None
         mask_layers = [l.shallow_snapshot() for l in raw_layers] if raw_layers else None
-
-        cached_gnd_ai = self._cache_ground_ai if getattr(self, 'gnd_ai_denoise_enabled', False) else None
 
         if asynchronous and getattr(self, 'async_pipeline', None) is not None:
             meta = (
@@ -1474,19 +1370,30 @@ class RenderMixin:
             self._wgpu_resident_key = None
             return None
 
-    def _is_lut_preview_applicable(self) -> bool:
+    def _is_lut_preview_applicable(self, state: Optional[DeveloperState] = None) -> bool:
         """Determina si la previsualización directa por LUT 1D es segura y matemáticamente idéntica."""
         if not getattr(self, '_is_scrubbing_lut_slider', False):
             return False
-        if self.view_layer_mode == 2:
-            return False
-        if hasattr(self, 'mask_layers_widget') and len(getattr(self.mask_layers_widget, 'layers', [])) > 0:
-            return False
-        if float(getattr(self, 'orton_strength', 0.0)) > 1e-4:
-            return False
-        if float(getattr(self, 'star_diff_strength', 0.0)) > 1e-4:
-            return False
-        if int(getattr(self, 'deconv_iterations', 0)) > 0:
+        if state is None:
+            state = DeveloperState.from_dict(self._capture_state(include_mask_layers=False))
+        has_mask = self.current_mask is not None
+        has_starless = self.image_starless is not None
+        has_mask_layers = bool(
+            hasattr(self, 'mask_layers_widget')
+            and len(getattr(self.mask_layers_widget, 'layers', [])) > 0
+        )
+        has_curve_rgb = bool(hasattr(self, 'curve_widget') and not self.curve_widget.is_identity("rgb"))
+        has_curve_hue = bool(hasattr(self, 'curve_widget') and not self.curve_widget.is_identity("hue_sat"))
+        has_curve_luma = bool(hasattr(self, 'curve_widget') and not self.curve_widget.is_identity("luma_sat"))
+        if not state.is_lut_preview_compatible(
+            has_mask=has_mask,
+            has_starless=has_starless,
+            has_mask_layers=has_mask_layers,
+            has_curve_rgb=has_curve_rgb,
+            has_curve_hue_sat=has_curve_hue,
+            has_curve_luma_sat=has_curve_luma,
+            view_layer_mode=int(getattr(self, 'view_layer_mode', 0)),
+        ):
             return False
         return self._get_lut_source_u16() is not None
 
@@ -1497,26 +1404,26 @@ class RenderMixin:
         try:
             # === RUTA ULTRARRÁPIDA DE VISUALIZACIÓN POR LUT (Display Transfer / STF >500 FPS) ===
             # Funciona tanto en vista Fit como sobre el mosaico 1:1 durante el arrastre de estirado/contraste
-            if self._is_lut_preview_applicable():
+            lut_state = (
+                DeveloperState.from_dict(self._capture_state(include_mask_layers=False))
+                if getattr(self, '_is_scrubbing_lut_slider', False)
+                else None
+            )
+            if lut_state is not None and self._is_lut_preview_applicable(lut_state):
                 curve_rgb = self.curve_widget.get_lut("rgb") if (hasattr(self, 'curve_widget') and not self.curve_widget.is_identity("rgb")) else None
-                
-                # Obtener valores consolidados desde panel_stretch
-                st = self.panel_stretch.get_state() if hasattr(self, 'panel_stretch') else {}
-                contrast_val = float(st.get("contrast_val", 0)) / 100.0
-
                 lut = compute_combined_stf_lut(
-                    stretch_mode=st.get("stretch_mode", "mtf"),
-                    bp=float(st.get("bp_val", 0.0)),
-                    mtf=float(st.get("mtf_val", 0.15)),
-                    mtf_hp=float(st.get("mtf_hp_val", 0.0)),
-                    ghs_sp=float(st.get("ghs_sp_val", 0.02)),
-                    ghs_d=float(st.get("ghs_d_val", 5.0)),
-                    ghs_b=float(st.get("ghs_b_val", 2.0)),
-                    ghs_hp=float(st.get("ghs_hp_val", 0.0)),
-                    ghs_lp=float(st.get("ghs_lp_val", 0.0)),
-                    ghs_bp=float(st.get("ghs_bp_val", 0.0)),
+                    stretch_mode=lut_state.stretch_mode,
+                    bp=float(lut_state.bp_val),
+                    mtf=float(lut_state.mtf_val),
+                    mtf_hp=float(lut_state.mtf_hp_val),
+                    ghs_sp=float(lut_state.ghs_sp_val),
+                    ghs_d=float(lut_state.ghs_d_val),
+                    ghs_b=float(lut_state.ghs_b_val),
+                    ghs_hp=float(lut_state.ghs_hp_val),
+                    ghs_lp=float(lut_state.ghs_lp_val),
+                    ghs_bp=float(lut_state.ghs_bp_val),
                     curve_lut_rgb=curve_rgb,
-                    contrast=contrast_val
+                    contrast=float(lut_state.contrast_val) / 100.0,
                 )
 
                 src_u16 = self._get_lut_source_u16()
@@ -1913,124 +1820,35 @@ class RenderMixin:
         psf_kernel = self._get_current_deconv_psf() if hasattr(self, '_get_current_deconv_psf') else None
         pad_margin = compute_tile_pad_margin(state, starless_params, mask_layers=mask_layers, full_shape=(h_f, w_f))
 
-        # Claves de hitos por tesela para reutilizar linear/spatial/stars al editar capas o sliders tardíos
+        # Claves de hitos por tesela derivadas desde DeveloperState.stage_keys() (SSOT)
         sp_frozen = self._freeze_for_key(starless_params)
-        linear_key = (
+        tile_base_key = (
             id(self.image_32bit),
             id(self.image_starless),
             id(self.image_stars) if (not has_image_layers and self.view_layer_mode == 0) else 0,
-            id(self.current_mask),
             id(cached_sl_ai),
-            id(cached_gnd_ai),
             int(getattr(self, 'view_layer_mode', 0)),
             has_image_layers,
             sp_frozen,
             state.stars_val if (not has_image_layers and self.view_layer_mode == 0) else 0,
-            state.dualband_mode,
-            state.dualband_oiii_boost,
-            state.unclip_stars_val,
-            state.unpurple_val,
-            state.scnr_green_val,
-            round(float(state.pcc_kr), 4),
-            round(float(state.pcc_kb), 4),
-            state.temp_val,
-            state.tint_val,
-            state.sat_sky_val,
-            state.sat_gnd_val,
-            state.vibrance_val,
-            state.lp_val,
-            round(float(state.lp_cx), 4),
-            round(float(state.lp_cy), 4),
-            round(float(state.lp_w), 4),
-            round(float(state.lp_h), 4),
-            state.lp_tint_idx,
-            tuple(state.lp_custom_tint),
-            state.lp_tint_strength,
-            state.lp_mode_idx,
-            state.lp_legacy_1d,
-            state.gnd_ev_val,
-            state.gnd_sh_val,
-            state.gnd_bp_val,
-            state.gnd_dn_val,
-            bool(getattr(self, 'gnd_ai_denoise_enabled', False)),
-            state.gnd_edge_shift_val,
-            state.gnd_feather_val,
-            state.denoise_val,
-            state.denoise_color_val,
-            state.denoise_mask_val,
-            state.banding_val,
-            state.banding_dir_idx,
-            state.starless_is_stretched,
-            state.dust_visualize,
-            self._freeze_for_key(state.dust_spots),
-            pad_margin,
         )
-        stretch_key = (
-            linear_key,
-            state.stretch_mode,
-            state.ghs_color_mode,
-            round(float(state.ghs_sp_val), 5),
-            round(float(state.ghs_d_val), 4),
-            round(float(state.ghs_b_val), 4),
-            round(float(state.ghs_hp_val), 4),
-            round(float(state.ghs_lp_val), 4),
-            round(float(state.ghs_bp_val), 5),
-            round(float(state.bp_val), 5),
-            round(float(state.mtf_val), 5),
-            round(float(state.mtf_hp_val), 4),
+        tile_stage_keys = state.stage_keys(
+            base_key=tile_base_key,
+            mask_key=id(self.current_mask),
+            curve_state=curve_state,
+            has_starless=(self.image_starless is not None),
+            has_mask_layers=bool(mask_layers and len(mask_layers) > 0),
+            stars_base_key=id(self.image_stars),
+            gnd_ai_enabled=bool(getattr(self, 'gnd_ai_denoise_enabled', False)),
+            cached_gnd_ai_id=id(cached_gnd_ai) if cached_gnd_ai is not None else 0,
+            extra_linear=(pad_margin,),
+            extra_stars=(pad_margin,),
         )
-        graded_key = (
-            stretch_key,
-            curve_state,
-            state.contrast_starless_val,
-            state.contrast_val,
-            state.gnd_dn_val,
-            bool(getattr(self, 'gnd_ai_denoise_enabled', False)),
-            id(cached_gnd_ai),
-        )
-        spatial_key = (
-            graded_key,
-            state.deconv_iterations,
-            state.deconv_fwhm,
-            state.deconv_deringing,
-            state.deconv_damping,
-            state.deconv_aspect,
-            state.deconv_angle,
-            state.deconv_model_idx,
-            state.deconv_scope_idx,
-            state.deconv_luma_only,
-            state.orton_strength,
-            state.orton_radius,
-            state.orton_threshold,
-            state.orton_tint_idx,
-            state.orton_mode_idx,
-            (
-                state.star_diff_strength,
-                state.star_diff_radius,
-                state.star_diff_threshold,
-                state.star_diff_color,
-                state.star_diff_mode_idx,
-            ) if self.image_stars is None else (),
-        )
-        stars_key = (
-            id(self.image_stars),
-            id(self.current_mask),
-            state.stretch_mode,
-            round(float(state.ghs_sp_val), 5),
-            round(float(state.ghs_d_val), 4),
-            round(float(state.ghs_b_val), 4),
-            round(float(state.ghs_hp_val), 4),
-            round(float(state.ghs_lp_val), 4),
-            round(float(state.mtf_val), 5),
-            state.stars_val,
-            state.star_diff_strength,
-            state.star_diff_radius,
-            state.star_diff_threshold,
-            state.star_diff_color,
-            state.star_diff_mode_idx,
-            bool(mask_layers and len(mask_layers) > 0),
-            pad_margin,
-        )
+        linear_key = tile_stage_keys["linear"]
+        stretch_key = tile_stage_keys["stretch"]
+        graded_key = tile_stage_keys["graded"]
+        spatial_key = tile_stage_keys["spatial"]
+        stars_key = tile_stage_keys["stars"]
 
         fallback_u8 = getattr(self, '_fit_view_display_u8', None)
         if fallback_u8 is None and getattr(self, '_cached_rendered_image', None) is not None:

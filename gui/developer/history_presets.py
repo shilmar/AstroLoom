@@ -44,6 +44,7 @@ _PARAM_META: Dict[str, Tuple[str, str]] = {
     "mtf_val": ("Estirado", "MTF"),
     "mtf_hp_val": ("Estirado", "Protección luces"),
     "contrast_val": ("Estirado", "Contraste"),
+    "curve_scope_idx": ("Curvas", "Ámbito de curvas"),
     # Balance de blancos y color
     "temp_val": ("Balance", "Temperatura"),
     "tint_val": ("Balance", "Matiz"),
@@ -293,6 +294,10 @@ class HistoryPresetsMixin:
         # 2. Resetear curvas y capas
         if hasattr(self, 'curve_widget') and self.curve_widget is not None:
             self.curve_widget.reset_all_curves()
+        if hasattr(self, 'combo_curve_scope') and self.combo_curve_scope is not None:
+            self.combo_curve_scope.blockSignals(True)
+            self.combo_curve_scope.setCurrentIndex(0)
+            self.combo_curve_scope.blockSignals(False)
 
         if hasattr(self, 'mask_layers_widget') and self.mask_layers_widget is not None:
             self.mask_layers_widget.set_state([])
@@ -674,6 +679,7 @@ class HistoryPresetsMixin:
             state["dust_visualize"] = self.panel_dust.visualize
             state["dust_visualize_threshold"] = self.panel_dust.visualize_threshold
         state["curves"] = self.curve_widget.get_state() if hasattr(self, 'curve_widget') else None
+        state["curve_scope_idx"] = self.combo_curve_scope.currentIndex() if hasattr(self, 'combo_curve_scope') else 0
         state["mask_layers"] = self.mask_layers_widget.get_state() if (include_mask_layers and hasattr(self, 'mask_layers_widget')) else None
         state["starless_is_stretched"] = getattr(self, "starless_is_stretched", False)
         state["geometry_corrected"] = getattr(self, "_geometry_corrected", False)
@@ -1375,6 +1381,10 @@ class HistoryPresetsMixin:
             else:
                 self.curve_widget.reset_all_curves()
             self.curve_widget.blockSignals(False)
+        if hasattr(self, 'combo_curve_scope'):
+            self.combo_curve_scope.blockSignals(True)
+            self.combo_curve_scope.setCurrentIndex(int(state.get("curve_scope_idx", 0)))
+            self.combo_curve_scope.blockSignals(False)
 
         if "mask_layers" in state and hasattr(self, 'mask_layers_widget'):
             # Guardamos la capa que el usuario tiene seleccionada actualmente
