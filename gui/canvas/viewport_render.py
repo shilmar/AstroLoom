@@ -877,12 +877,8 @@ class CanvasViewportRenderMixin:
             self._draw_drag_feedback(painter)
 
         # Retícula de Resalte de Trazas de Meteoros / Satélites
-        if self.highlight_streak or self.highlight_streaks_multi:
-            self._draw_streak_highlight(painter)
-
-        # Marcador del Radiante y Caminos de Convergencia
-        if self.radiant_point is not None or self.radiant_rays:
-            self._draw_radiant_overlay(painter)
+        # Superposición de meteoros (cápsulas y radiante)
+        self._meteor_overlay.draw(self, painter)
 
         # Lupa de Inspección Flotante (Floating Magnifier)
         if self.magnifier_active:
@@ -900,13 +896,9 @@ class CanvasViewportRenderMixin:
         if self.layer_brush_active and self._brush_hover_pos is not None:
             self._draw_layer_brush_cursor(painter)
 
-        # Superposición de Puntos de Muestreo de Fondo (DBE / RBF)
-        if self.bg_sample_mode or self.bg_samples:
-            self._draw_bg_samples_overlay(painter)
-
-        # Superposición de Manchas de Polvo y Curación (Sensor Dust Spots)
-        if self.dust_spot_mode or self.dust_spots:
-            self._draw_dust_spots_overlay(painter)
+        # Plugins de herramientas de dominio (DBE/RBF, polvo y extensiones)
+        for plugin in reversed(self._tool_plugins):
+            plugin.draw(self, painter)
 
         # Superposición de Gizmo de Gradiente Lineal y Radial Interactivo
         if self.gradient_gizmo_active and self.active_gradient_layer is not None:

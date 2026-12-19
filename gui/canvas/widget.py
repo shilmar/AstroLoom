@@ -25,6 +25,12 @@ from gui.canvas.viewport_render import CanvasViewportRenderMixin
 from gui.canvas.mask_tools import CanvasMaskToolsMixin
 from gui.canvas.crop_tool import CanvasCropToolMixin
 from gui.canvas.overlays import CanvasOverlaysMixin
+from gui.canvas.tool_plugins import (
+    BgSampleTool,
+    CanvasToolPlugin,
+    DustSpotTool,
+    MeteorOverlayPlugin,
+)
 
 
 class MaskCanvas(
@@ -200,27 +206,20 @@ class MaskCanvas(
         self._crop_drag_start_pos: Optional[QPointF] = None
         self._crop_drag_start_rect: Optional[QRectF] = None
         self.native_image_size: Optional[Tuple[int, int]] = None  # (width, height) reales del sensor
-        self.highlight_streak: Optional[Dict[str, Any]] = None
-        self.highlight_streaks_multi: List[Dict[str, Any]] = []
-        self.radiant_point: Optional[Tuple[float, float]] = None
-        self.radiant_rays: List[Dict[str, Any]] = []
 
-        # Herramienta Interactiva de Muestreo de Fondo (DBE / RBF)
-        self.bg_sample_mode: bool = False
-        self.bg_samples: List[Tuple[float, float]] = []
-        self.bg_sample_box_size: int = 25
-        self._bg_hovered_idx: Optional[int] = None
-        self._bg_dragging_idx: Optional[int] = None
-
-        # Herramienta Interactiva de Corrección de Manchas de Polvo (Sensor Dust Spot Mode)
-        self.dust_spot_mode: bool = False
-        self.dust_spots: List[Dict[str, Any]] = []
-        self._dust_hovered_idx: Optional[int] = None
-        self._dust_dragging_idx: Optional[int] = None
-        self.default_dust_radius: float = 0.015
+        # Plugins de herramientas/overlays específicos de dominio (polvo, DBE/RBF, meteoros)
+        self._dust_tool = DustSpotTool()
+        self._bg_sample_tool = BgSampleTool()
+        self._meteor_overlay = MeteorOverlayPlugin()
+        self._tool_plugins: List[CanvasToolPlugin] = [self._dust_tool, self._bg_sample_tool]
 
         if self.enable_masking:
             self.update_brush_cursor()
+
+    def register_tool_plugin(self, plugin: CanvasToolPlugin) -> None:
+        """Registra un plugin adicional de herramienta/overlay en la cadena de eventos."""
+        if plugin not in self._tool_plugins:
+            self._tool_plugins.append(plugin)
 
     def mousePressEvent(self, event) -> None:
         if not self.base_pixmap or self.base_pixmap.isNull():
@@ -263,73 +262,11 @@ class MaskCanvas(
             event.accept()
             return
 
-        # -3. Manejo de Manchas de Polvo (Sensor Dust Spot Mode)
-        if self.dust_spot_mode:
-            pt = event.position()
-            target_rect, _, _ = self.get_render_geometry()
-            if target_rect.contains(pt):
-                hit_idx = self._hit_test_dust_spot(pt)
-                if event.button() == Qt.LeftButton:
-                    if hit_idx is not None:
-                        self._dust_dragging_idx = hit_idx
-                        self.setCursor(Qt.ClosedHandCursor)
-                    else:
-                        norm = self._widget_to_norm_img(pt)
-                        if norm is not None:
-                            new_spot = {
-                                "x": float(norm.x()),
-                                "y": float(norm.y()),
-                                "radius": self.default_dust_radius,
-                                "strength": 1.0,
-                            }
-                            self.dust_spots.append(new_spot)
-                            self.dust_spots_changed.emit()
-                    self.update()
-                    event.accept()
-                    return
-                elif event.button() == Qt.RightButton:
-                    if hit_idx is not None:
-                        self.dust_spots.pop(hit_idx)
-                        self._dust_hovered_idx = None
-                        self.dust_spots_changed.emit()
-                        self.update()
-                        event.accept()
-                        return
-
-        # -2. Manejo de Puntos de Muestreo de Fondo (DBE / RBF)
-        if self.bg_sample_mode:
-            pt = event.position()
-            target_rect, _, _ = self.get_render_geometry()
-            if target_rect.contains(pt):
-                hit_idx = self._hit_test_bg_sample(pt)
-                if event.button() == Qt.LeftButton:
-                    if hit_idx is not None:
-                        self._bg_dragging_idx = hit_idx
-                        self.setCursor(Qt.ClosedHandCursor)
-                    else:
-                        norm = self._widget_to_norm_img(pt)
-                        if norm is not None:
-                            # Proteger el terreno: no permitir colocar muestras de fondo en el suelo si hay máscara
-                            if getattr(self, 'last_mask_array', None) is not None:
-                                mh, mw = self.last_mask_array.shape[:2]
-                                my = int(np.clip(norm.y() * (mh - 1), 0, mh - 1))
-                                mx = int(np.clip(norm.x() * (mw - 1), 0, mw - 1))
-                                if self.last_mask_array[my, mx] < 0.35:
-                                    event.accept()
-                                    return
-                            self.bg_samples.append((float(norm.x()), float(norm.y())))
-                            self.bg_samples_changed.emit()
-                    self.update()
-                    event.accept()
-                    return
-                elif event.button() == Qt.RightButton:
-                    if hit_idx is not None:
-                        self.bg_samples.pop(hit_idx)
-                        self._bg_hovered_idx = None
-                        self.bg_samples_changed.emit()
-                        self.update()
-                        event.accept()
-                        return
+        # -3 / -2. Plugins de herramientas de dominio (polvo, DBE/RBF y extensiones)
+        for plugin in self._tool_plugins:
+            if plugin.on_mouse_press(self, event):
+                event.accept()
+                return
 
         # -1. Manejo prioritario del Recorte Interactivo (Crop Tool)
         if self.crop_mode and event.button() == Qt.LeftButton:
@@ -627,50 +564,9 @@ class MaskCanvas(
             event.accept()
             return
 
-        # -3. Manejo de Manchas de Polvo (Sensor Dust Spot Mode)
-        if self.dust_spot_mode:
-            pt = event.position()
-            if self._dust_dragging_idx is not None and 0 <= self._dust_dragging_idx < len(self.dust_spots):
-                norm = self._widget_to_norm_img(pt)
-                if norm is not None:
-                    self.dust_spots[self._dust_dragging_idx]["x"] = float(norm.x())
-                    self.dust_spots[self._dust_dragging_idx]["y"] = float(norm.y())
-                    self.dust_spots_changed.emit()
-                    self.update()
-                event.accept()
-                return
-            else:
-                hit_idx = self._hit_test_dust_spot(pt)
-                if hit_idx != self._dust_hovered_idx:
-                    self._dust_hovered_idx = hit_idx
-                    self.update()
-                if hit_idx is not None:
-                    self.setCursor(Qt.PointingHandCursor)
-                else:
-                    self.setCursor(Qt.CrossCursor)
-                event.accept()
-                return
-
-        # -2. Manejo de Puntos de Muestreo de Fondo (DBE / RBF)
-        if self.bg_sample_mode:
-            pt = event.position()
-            if self._bg_dragging_idx is not None and 0 <= self._bg_dragging_idx < len(self.bg_samples):
-                norm = self._widget_to_norm_img(pt)
-                if norm is not None:
-                    self.bg_samples[self._bg_dragging_idx] = (float(norm.x()), float(norm.y()))
-                    self.bg_samples_changed.emit()
-                    self.update()
-                event.accept()
-                return
-            else:
-                hit_idx = self._hit_test_bg_sample(pt)
-                if hit_idx != self._bg_hovered_idx:
-                    self._bg_hovered_idx = hit_idx
-                    self.update()
-                if hit_idx is not None:
-                    self.setCursor(Qt.PointingHandCursor)
-                else:
-                    self.setCursor(Qt.CrossCursor)
+        # -3 / -2. Plugins de herramientas de dominio (polvo, DBE/RBF y extensiones)
+        for plugin in self._tool_plugins:
+            if plugin.on_mouse_move(self, event):
                 event.accept()
                 return
 
@@ -821,23 +717,10 @@ class MaskCanvas(
             event.accept()
             return
 
-        if self.dust_spot_mode and self._dust_dragging_idx is not None:
-            self._dust_dragging_idx = None
-            hit_idx = self._hit_test_dust_spot(event.position())
-            self.setCursor(Qt.PointingHandCursor if hit_idx is not None else Qt.CrossCursor)
-            self.dust_spots_changed.emit()
-            self.update()
-            event.accept()
-            return
-
-        if self.bg_sample_mode and self._bg_dragging_idx is not None:
-            self._bg_dragging_idx = None
-            hit_idx = self._hit_test_bg_sample(event.position())
-            self.setCursor(Qt.PointingHandCursor if hit_idx is not None else Qt.CrossCursor)
-            self.bg_samples_changed.emit()
-            self.update()
-            event.accept()
-            return
+        for plugin in self._tool_plugins:
+            if plugin.on_mouse_release(self, event):
+                event.accept()
+                return
 
         if event.button() == Qt.LeftButton and self.layer_brush_active:
             if self._brush_drawing:

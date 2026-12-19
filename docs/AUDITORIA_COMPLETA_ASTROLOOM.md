@@ -11,7 +11,7 @@
 | **Bloque 1 (P0)** | Bugs críticos, precisión matemática, PSD, guardias Rust y OOB WGSL | ✅ **Completado** *(2026-12-17)* | `cargo test --lib` 18/18, `maturin develop --release`, `pytest` 10/10 nuevos ([test_audit_block1_p0.py](../tests/test_audit_block1_p0.py)) + 128/128 relacionados |
 | **Bloque 2 (P1)** | RAM, liberación por pestaña, cachés, `shutdown()` Qt, velocidad I/O | ⏳ Pendiente | — |
 | **Bloque 3 (P2)** | Limpieza de basura, código muerto e unificación de utilidades | ✅ **Completado** *(2026-12-18)* | `cargo test --lib` 21/21 (0 warnings), `maturin develop --release`, 159/159 módulos importados, `pytest` 755/755 pasados (1 skipped; [test_lote5_unified_utils.py](../tests/test_lote5_unified_utils.py)) |
-| **Bloque 4 (P3)** | Refactorizaciones estructurales (Core/Rust y GUI por separado) | 🔄 **En progreso** *(4.1 ✅, 4.2 ✅, 4.3 ✅, 5.3 ✅, 5.5 ✅ 2026-12-19)* | `cargo test --lib` 23/23 (0 warnings, `naga 25.0.1`), `cargo clippy -D correctness`, `maturin develop --release`, `pytest` 848/848 + 146/146 (5.5a) + 40/40 (5.5b) ([5.3](../tests/test_audit_part5_3.py), [5.5a](../tests/test_audit_part5_5a.py), [5.5b](../tests/test_audit_part5_5b.py)) |
+| **Bloque 4 (P3)** | Refactorizaciones estructurales (Core/Rust y GUI por separado) | 🔄 **En progreso** *(4.1 ✅, 4.2 ✅, 4.3 ✅, 5.2 ✅, 5.3 ✅, 5.5 ✅ 2026-12-19)* | `cargo test --lib` 23/23 (0 warnings, `naga 25.0.1`), `cargo clippy -D correctness`, `maturin develop --release`, `pytest` 848/848 + 5.2a/b/c ([5.2a](../tests/test_audit_part5_2a.py), [5.2b](../tests/test_audit_part5_2b.py), [5.2c](../tests/test_audit_part5_2c.py)), [5.3](../tests/test_audit_part5_3.py), [5.5a](../tests/test_audit_part5_5a.py), [5.5b](../tests/test_audit_part5_5b.py) |
 
 ---
 
@@ -122,10 +122,10 @@ Estas 6 áreas crecieron poco a poco y hoy multiplican bugs y coste de mantenimi
      - Unificar `_process_starless_tile` y `process_starless_base_array` aceptando `global_stats` opcional; enrutar Export por el mismo grafo de etapas.
      - Sustituir herencia múltiple de `DeveloperTab` por composición (`RenderController`, `HistoryStore`, `ProjectIOService`, `AIJobController`) y crear una clase base declarativa `BaseDeveloperPanel` para los 12 paneles.
 
-2. 🔄 **`MaskLayersWidget` + `MaskCanvas` (10 100 líneas combinadas en GUI)**
+2. ✅ **`MaskLayersWidget` + `MaskCanvas` (10 100 líneas combinadas en GUI) *(Completado 2026-12-19)***
    - ✅ **5.2a:** Blindado el Copy-on-Write de `TiledMask256` en [masks.py](../core/mask_layers/masks.py), [masking.py](../core/masking.py) (`extract_region` en `estimate_horizon_angle`), [composer.py](../core/mask_layers/composer.py) (evaluación eager en `getattr`), [mask_definition_panels.py](../gui/widgets/mask_layers/mask_definition_panels.py) y [layer_tools.py](../gui/developer/canvas_tools/layer_tools.py); unificado el Split-View de `MaskCanvas` ([viewport_render.py](../gui/canvas/viewport_render.py) + [widget.py](../gui/canvas/widget.py)) sobre [SplitViewHelper](../gui/widgets/split_view_helper.py) (`get_split_rects` + `draw_chrome`), eliminando ~145 LOC duplicadas ([test_audit_part5_2a.py](../tests/test_audit_part5_2a.py), 87/87 pasados).
    - ✅ **5.2b:** Migrada `list_layers` de `MaskLayersWidget` ([mask_layers_widget.py](../gui/widgets/mask_layers_widget.py), −213 LOC) a `QListView` + `LayerListModel(QAbstractListModel)` + `LayerItemDelegate(QStyledItemDelegate)` en [layer_list_view.py](../gui/widgets/mask_layers/layer_list_view.py), eliminando la destrucción/recreación de widgets por fila (`list_layers.clear()` / `setItemWidget`) al hacer clic, alternar visibilidad o invalidar miniaturas ([test_audit_part5_2b.py](../tests/test_audit_part5_2b.py), 128/128 pasados).
-   - ⏳ **5.2c:** Desacoplar herramientas específicas (`DustSpotTool`, `BgSampleTool`, `MeteorOverlay`) del canvas.
+   - ✅ **5.2c:** Desacopladas las herramientas y overlays de dominio de `MaskCanvas` (`widget.py` −117 LOC, `overlays.py` −301 LOC) en [tool_plugins.py](../gui/canvas/tool_plugins.py) (`CanvasToolPlugin`, `DustSpotTool`, `BgSampleTool`, `MeteorOverlayPlugin` + `register_tool_plugin()`), conservando intacta la API pública, propiedades y precedencia de eventos ([test_audit_part5_2c.py](../tests/test_audit_part5_2c.py), 64/64 pasados).
 
 3. ✅ **Unificación de Rust `astroloom_rs/src/common.rs` + `gpu/mod.rs` *(Completado 2026-12-18)***
    - **Solución aplicada:**
