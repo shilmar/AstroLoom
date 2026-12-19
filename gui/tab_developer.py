@@ -1799,7 +1799,9 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
             self._update_undo_redo_buttons()
         self.log_message(f"[Óptica] Corrección aplicada en Revelador: {self._lens_profile_name}")
 
-    def closeEvent(self, event):
+    def shutdown(self) -> None:
+        from gui.base_worker import stop_qthreads_on
+
         for attr in (
             "_undo_debounce_timer",
             "_preview_throttle_timer",
@@ -1810,6 +1812,40 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
             timer = getattr(self, attr, None)
             if timer is not None:
                 timer.stop()
+        stop_qthreads_on(
+            self,
+            (
+                "sn_worker",
+                "starnet_download_worker",
+                "ground_ai_denoise_worker",
+                "nafnet_download_worker",
+                "ai_denoise_worker",
+                "download_worker",
+                "_astro_reveal_worker",
+                "_bg_worker",
+                "_psf_worker",
+                "_dev_cat_dl_worker",
+                "_export_worker",
+                "_load_worker",
+                "_save_worker",
+                "_sky_annot_worker",
+                "_horizon_worker",
+                "_mask_worker",
+            ),
+            timeout_ms=800,
+        )
+        for pool_attr in ("_async_pipeline_mgr", "_tile_engine"):
+            obj = getattr(self, pool_attr, None)
+            pool = getattr(obj, "thread_pool", None) or getattr(obj, "_bg_pool", None)
+            if pool is not None:
+                try:
+                    pool.clear()
+                    pool.waitForDone(300)
+                except RuntimeError:
+                    pass
         self._release_wgpu_resident()
+
+    def closeEvent(self, event):
+        self.shutdown()
         super().closeEvent(event)
 

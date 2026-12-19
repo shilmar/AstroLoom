@@ -594,3 +594,18 @@ class ViewerTab(QWidget):
             self.canvas_footer.set_zoom_text(f"Zoom: {eff_scale * 100.0:.0f}%")
             if eff_scale >= 0.85:
                 self._ensure_full_res_loaded()
+
+    def shutdown(self) -> None:
+        pool = getattr(self, "_thread_pool", None)
+        if pool is not None:
+            try:
+                pool.clear()
+                pool.waitForDone(500)
+            except RuntimeError:
+                pass
+        if hasattr(self, "_active_tasks"):
+            self._active_tasks.clear()
+
+    def closeEvent(self, event) -> None:
+        self.shutdown()
+        super().closeEvent(event)

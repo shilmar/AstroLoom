@@ -71,7 +71,7 @@ def test_meteor_table_scan_fuse_and_highlight(qapp, tmp_path):
             nonlocal scan_result
             scan_result = res
 
-        worker.finished.connect(_on_finished)
+        worker.task_finished.connect(_on_finished)
         worker.run()
         assert scan_result is not None
 
@@ -98,7 +98,7 @@ def test_meteor_table_scan_fuse_and_highlight(qapp, tmp_path):
                 "ground_mask": None,
             },
         )
-        fuse_worker.finished.connect(lambda res, _t: setattr(tab, "dummy_fused", res))
+        fuse_worker.task_finished.connect(lambda res, _t: setattr(tab, "dummy_fused", res))
         fuse_worker.run()
         assert hasattr(tab, "dummy_fused")
 

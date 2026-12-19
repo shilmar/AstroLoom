@@ -73,12 +73,13 @@ from gui.widgets.collapsible_section import CollapsibleSection
 from gui.widgets.lens_profile_widget import LensProfileWidget
 from gui.widgets.precision_slider import PrecisionSliderRow
 from gui.widgets.export_button import ExportSplitButton
+from gui.base_worker import BaseCancelableWorker, stop_qthreads_on
 
 
-class MeteorWorker(QThread):
+class MeteorWorker(BaseCancelableWorker):
     """Worker en segundo plano para escaneo y composición de lluvias de meteoros."""
     progress = Signal(int, str)
-    finished = Signal(object, str)
+    task_finished = Signal(object, str)
     cancelled = Signal()
     error = Signal(str)
 
@@ -86,10 +87,6 @@ class MeteorWorker(QThread):
         super().__init__()
         self.task_type = task_type
         self.params = params
-        self._is_cancelled = False
-
-    def cancel(self):
-        self._is_cancelled = True
 
     def run(self):
         try:
@@ -297,7 +294,7 @@ class MeteorWorker(QThread):
             "frame_masks": per_frame_masks,
             "ref_mask": ground_mask,
         }
-        self.finished.emit(result, "scan_meteors")
+        self.task_finished.emit(result, "scan_meteors")
 
     def _run_fuse(self):
         base_img: np.ndarray = self.params["base_img"]
@@ -422,7 +419,7 @@ class MeteorWorker(QThread):
             cancel_check=lambda: self._is_cancelled,
             reprojected_override=reprojected_override,
         )
-        self.finished.emit(
+        self.task_finished.emit(
             {
                 "fused": fused,
                 "homographies": homographies_map,
@@ -451,7 +448,7 @@ class MeteorWorker(QThread):
             base_img, _ = load_fast_meteor_frame(ref_path)
             base_is_fast = True
         if base_img is None:
-            self.finished.emit({"proxy_cache": None}, "build_proxy")
+            self.task_finished.emit({"proxy_cache": None}, "build_proxy")
             return
 
         if lens_cfg is not None:
@@ -473,7 +470,7 @@ class MeteorWorker(QThread):
             progress_callback=self.progress.emit,
             cancel_check=lambda: self._is_cancelled,
         )
-        self.finished.emit({"proxy_cache": cache}, "build_proxy")
+        self.task_finished.emit({"proxy_cache": cache}, "build_proxy")
 
 
 class MeteorTab(QWidget):
@@ -1599,7 +1596,7 @@ class MeteorTab(QWidget):
 
         self.worker = MeteorWorker("scan_meteors", params)
         self.worker.progress.connect(self._on_worker_progress)
-        self.worker.finished.connect(self._on_worker_finished)
+        self.worker.task_finished.connect(self._on_worker_finished)
         self.worker.error.connect(self._on_worker_error)
         self.worker.cancelled.connect(self._on_worker_cancelled)
         self.worker.start()
@@ -1673,7 +1670,7 @@ class MeteorTab(QWidget):
 
         self.worker = MeteorWorker("fuse_meteors", params)
         self.worker.progress.connect(self._on_worker_progress)
-        self.worker.finished.connect(self._on_worker_finished)
+        self.worker.task_finished.connect(self._on_worker_finished)
         self.worker.error.connect(self._on_worker_error)
         self.worker.cancelled.connect(self._on_worker_cancelled)
         self.worker.start()
@@ -1914,7 +1911,7 @@ class MeteorTab(QWidget):
             },
         )
         self.proxy_worker.progress.connect(self._on_proxy_worker_progress)
-        self.proxy_worker.finished.connect(self._on_proxy_worker_finished)
+        self.proxy_worker.task_finished.connect(self._on_proxy_worker_finished)
         self.proxy_worker.error.connect(self._on_proxy_worker_error)
         self.proxy_worker.cancelled.connect(self._on_proxy_worker_cancelled)
         self.proxy_worker.start()
@@ -2652,9 +2649,11 @@ class MeteorTab(QWidget):
         except Exception as e:
             QMessageBox.critical(self, "Error", f"No se pudo transferir la imagen: {e}")
 
-    def closeEvent(self, event):
-        if self.proxy_worker is not None and self.proxy_worker.isRunning():
-            self.proxy_worker.cancel()
+    def shutdown(self) -> None:
+        stop_qthreads_on(self, ("worker", "proxy_worker", "ai_worker"))
         if hasattr(self, "table_widget_files"):
             self.table_widget_files.cancel_scan()
+
+    def closeEvent(self, event):
+        self.shutdown()
         super().closeEvent(event)

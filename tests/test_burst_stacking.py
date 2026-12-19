@@ -118,7 +118,7 @@ def test_burst_mask_wiring_and_session_roundtrip(tmp_path: Path, qapp):
                 captured["settings"] = settings
                 captured["grouped"] = grouped_panels
                 self.progress = type("Sig", (), {"connect": lambda *a: None})()
-                self.finished = type("Sig", (), {"connect": lambda *a: None})()
+                self.task_finished = type("Sig", (), {"connect": lambda *a: None})()
                 self.cancelled = type("Sig", (), {"connect": lambda *a: None})()
                 self.error = type("Sig", (), {"connect": lambda *a: None})()
 

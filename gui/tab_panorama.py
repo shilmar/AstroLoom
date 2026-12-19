@@ -76,10 +76,13 @@ class MetadataExtractWorker(QThread):
         self.all_finished.emit()
 
 
-class PanoramaStitchWorker(QThread):
+from gui.base_worker import BaseCancelableWorker, stop_qthreads_on
+
+
+class PanoramaStitchWorker(BaseCancelableWorker):
     """Hilo de procesamiento en segundo plano para el apilado y cosido de panorámica."""
     progress = Signal(int, str)
-    finished = Signal(object)
+    task_finished = Signal(object)
     cancelled = Signal()
     error = Signal(str)
 
@@ -93,10 +96,6 @@ class PanoramaStitchWorker(QThread):
         self.panel_paths = panel_paths
         self.settings = settings
         self.grouped_panels = grouped_panels
-        self._is_cancelled = False
-
-    def cancel(self):
-        self._is_cancelled = True
 
     def run(self):
         try:
@@ -117,7 +116,7 @@ class PanoramaStitchWorker(QThread):
             if self._is_cancelled:
                 self.cancelled.emit()
             else:
-                self.finished.emit(result)
+                self.task_finished.emit(result)
         except InterruptedError:
             self.cancelled.emit()
         except Exception as e:
@@ -1401,7 +1400,7 @@ class PanoramaTab(QWidget):
 
         self._stitch_worker = PanoramaStitchWorker(paths, settings, grouped_panels=grouped)
         self._stitch_worker.progress.connect(self._on_stitch_progress)
-        self._stitch_worker.finished.connect(self._on_stitch_finished)
+        self._stitch_worker.task_finished.connect(self._on_stitch_finished)
         self._stitch_worker.cancelled.connect(self._on_stitch_cancelled)
         self._stitch_worker.error.connect(self._on_stitch_error)
         self._stitch_worker.start()
@@ -1825,3 +1824,10 @@ class PanoramaTab(QWidget):
         self.log(f"Sesión de panorámica cargada exitosamente: {path} ({len(paths)} paneles restaurados).")
         if hasattr(self, "canvas_footer"):
             self.canvas_footer.set_progress(100, f"Sesión cargada: {os.path.basename(path)}")
+
+    def shutdown(self) -> None:
+        stop_qthreads_on(self, ("_stitch_worker", "_meta_worker", "_cat_dl_worker"))
+
+    def closeEvent(self, event) -> None:
+        self.shutdown()
+        super().closeEvent(event)

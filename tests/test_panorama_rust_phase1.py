@@ -238,7 +238,7 @@ def test_panorama_draft_preview_ui_and_settings(qapp, monkeypatch):
         def __init__(self, panels, settings, *args, **kwargs):
             captured_scales.append(float(settings.preview_scale))
             self.progress = type("S", (), {"connect": lambda *_: None})()
-            self.finished = type("S", (), {"connect": lambda *_: None})()
+            self.task_finished = type("S", (), {"connect": lambda *_: None})()
             self.error = type("S", (), {"connect": lambda *_: None})()
             self.cancelled = type("S", (), {"connect": lambda *_: None})()
 

@@ -517,13 +517,20 @@ class MainWindow(QMainWindow):
                 event.ignore()
                 return
 
-        # 2. Detener temporizadores activos
+        # 2. Detener temporizadores y hilos activos en ventana principal y pestañas cargadas
+        from gui.base_worker import stop_qthread_safe
+
         if hasattr(self, '_timer_ram') and self._timer_ram.isActive():
             self._timer_ram.stop()
         if hasattr(self, '_timer_update_check') and self._timer_update_check.isActive():
             self._timer_update_check.stop()
-        if getattr(self, '_update_worker', None) is not None and self._update_worker.isRunning():
-            self._update_worker.wait(500)
+        stop_qthread_safe(getattr(self, '_update_worker', None), timeout_ms=500)
+        for tab in list(getattr(self, '_loaded_tabs', {}).values()):
+            if hasattr(tab, 'shutdown'):
+                try:
+                    tab.shutdown()
+                except Exception:
+                    pass
 
         # 3. Limpiar archivos temporales y pool VRAM de wgpu
         self._cleanup_temp_files()

@@ -47,22 +47,19 @@ from gui.widgets.collapsible_section import CollapsibleSection
 from gui.widgets.lens_profile_widget import LensProfileWidget
 from gui.widgets.precision_slider import PrecisionSliderRow
 from gui.widgets.export_button import ExportSplitButton
+from gui.base_worker import BaseCancelableWorker, stop_qthreads_on
 
 
-class StartrailWorker(QThread):
+class StartrailWorker(BaseCancelableWorker):
     """Hilo de trabajo en segundo plano para el procesamiento de trazas sin bloquear la interfaz."""
     progress = Signal(int, str)
-    finished = Signal(object, str)
+    task_finished = Signal(object, str)
     cancelled = Signal()
     error = Signal(str)
 
     def __init__(self, params: Dict[str, Any]):
         super().__init__()
         self.params = params
-        self._is_cancelled = False
-
-    def cancel(self):
-        self._is_cancelled = True
 
     def run(self):
         try:
@@ -94,7 +91,7 @@ class StartrailWorker(QThread):
             if self._is_cancelled:
                 self.cancelled.emit()
                 return
-            self.finished.emit((result, video_path), "startrail_generation")
+            self.task_finished.emit((result, video_path), "startrail_generation")
         except InterruptedError:
             self.cancelled.emit()
         except Exception as e:
@@ -1534,7 +1531,7 @@ class StartrailsTab(QWidget):
 
         self.worker = StartrailWorker(params)
         self.worker.progress.connect(self._on_worker_progress)
-        self.worker.finished.connect(self._on_worker_finished)
+        self.worker.task_finished.connect(self._on_worker_finished)
         self.worker.cancelled.connect(self._on_worker_cancelled)
         self.worker.error.connect(self._on_worker_error)
         self.worker.start()
@@ -1758,11 +1755,13 @@ class StartrailsTab(QWidget):
             self.log(f"ERROR al transferir al Revelador: {e}")
             QMessageBox.critical(self, "Error de Transferencia", f"No se pudo transferir al Revelador:\n{e}")
 
+    def shutdown(self) -> None:
+        stop_qthreads_on(self, ("worker", "download_worker"))
+        for attr in ("table_widget_lights", "table_widget_darks", "table_widget_flats"):
+            tbl = getattr(self, attr, None)
+            if tbl is not None and hasattr(tbl, "cancel_scan"):
+                tbl.cancel_scan()
+
     def closeEvent(self, event):
-        if hasattr(self, "table_widget_lights"):
-            self.table_widget_lights.cancel_scan()
-        if hasattr(self, "table_widget_darks"):
-            self.table_widget_darks.cancel_scan()
-        if hasattr(self, "table_widget_flats"):
-            self.table_widget_flats.cancel_scan()
+        self.shutdown()
         super().closeEvent(event)

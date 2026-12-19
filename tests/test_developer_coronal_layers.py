@@ -654,7 +654,7 @@ class TestPhaseDIntegration:
         worker = EclipseWorker("compute_coronal_stack", params)
 
         finished_results = []
-        worker.finished.connect(lambda res, task: finished_results.append((res, task)))
+        worker.task_finished.connect(lambda res, task: finished_results.append((res, task)))
 
         # Run synchronously for unit testing
         worker.run()

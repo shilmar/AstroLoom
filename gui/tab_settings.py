@@ -1098,3 +1098,12 @@ class SettingsTab(QWidget):
             translate_text("Ajustes"),
             translate_text("Configuración guardada correctamente en config.json."),
         )
+
+    def shutdown(self) -> None:
+        from gui.base_worker import stop_qthreads_on
+
+        stop_qthreads_on(self, ("_offline_worker",))
+
+    def closeEvent(self, event) -> None:
+        self.shutdown()
+        super().closeEvent(event)

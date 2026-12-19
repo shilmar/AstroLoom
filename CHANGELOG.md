@@ -62,6 +62,10 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/
   - **Rechazo temporal de píxeles calientes en HDR solar (`reject_hot_pixels`, `chk_reject_hot_pixels`):** Descarta picos aislados presentes en una sola exposición (píxeles calientes por temperatura o rayos cósmicos) evitando patrones repetidos tras la deriva mientras preserva estrellas reales y protuberancias.
 
 ### Modificado
+* **Auditoría Parte 5.5a — `BaseCancelableWorker`, Desombreado de `QThread.finished` y `shutdown()` Seguro (`gui/base_worker.py`, `gui/main_window.py`, `gui/tab_*.py`, `gui/eclipse_worker.py`, `gui/widgets/series_table_widget.py`, `tests/test_audit_part5_5a.py`):**
+  - Creado `gui/base_worker.py` con `BaseCancelableWorker`, `stop_qthread_safe` (cancelación cooperativa + espera acotada + desvinculación segura para evitar `QThread: Destroyed while thread is still running`) y `stop_qthreads_on`.
+  - Migrados los 6 `QThread` que sombreaban `QThread.finished` (`EclipseWorker`, `EclipseAnalysisWorker`, `MeteorWorker`, `PanoramaStitchWorker`, `StartrailWorker`, `MetadataScanWorker`) a `BaseCancelableWorker` con señal `task_finished`.
+  - Implementado el contrato `shutdown()` en las 9 pestañas e invocado automáticamente desde `MainWindow.closeEvent` junto con el cierre seguro de `_update_worker`.
 * **Auditoría Parte 5.3 — Unificación de Primitivas Rust (`common.rs`, `ScratchPool`) y `WgpuChainConfig` (`astroloom_rs/src/`, `gui/developer/`, `tests/test_audit_part5_3.py`):**
   - Consolidadas en `astroloom_rs/src/common.rs` las utilidades compartidas de desenfoque gaussiano separable (`gaussian_kernel_1d`, `gaussian_blur_1d_reflect`, `gaussian_blur_2d_separable`) y motor FFT 2D real (`next_fast_len_235`, `transpose_complex_blocked`, `RealFft2dPlan` con `ScratchPool` y `for_each_init`), eliminando código duplicado en `eclipse/mod.rs`, `spatial_filters/blur.rs`, `spatial_filters/horizon.rs`, `streaming_io.rs`, `deconv.rs` y `eclipse/nafe.rs`.
   - Extendido `ScratchPool` a los buffers temporales internos de `eclipse/wow.rs`, `eclipse/nafe.rs`, `panorama.rs`, `nonlocal.rs` y `spatial_filters/blur.rs`.

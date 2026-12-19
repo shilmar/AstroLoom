@@ -313,7 +313,7 @@ class EclipseProcessingMixin:
 
         self.worker = EclipseWorker("hdr_fusion", params)
         self.worker.progress.connect(self._on_worker_progress)
-        self.worker.finished.connect(self._on_worker_finished)
+        self.worker.task_finished.connect(self._on_worker_finished)
         self.worker.error.connect(self._on_worker_error)
         self.worker.start()
 
@@ -488,7 +488,7 @@ class EclipseProcessingMixin:
 
         self.worker = EclipseWorker("apply_filters", params)
         self.worker.progress.connect(self._on_worker_progress)
-        self.worker.finished.connect(self._on_worker_finished)
+        self.worker.task_finished.connect(self._on_worker_finished)
         self.worker.error.connect(self._on_worker_error)
         self.worker.start()
 
@@ -548,7 +548,7 @@ class EclipseProcessingMixin:
 
         self.worker = EclipseWorker("export_coronal_psd", params)
         self.worker.progress.connect(self._on_worker_progress)
-        self.worker.finished.connect(self._on_worker_finished)
+        self.worker.task_finished.connect(self._on_worker_finished)
         self.worker.error.connect(self._on_worker_error)
         self.worker.start()
 
@@ -968,7 +968,7 @@ class EclipseProcessingMixin:
 
         self.worker = EclipseWorker("compute_coronal_stack", params)
         self.worker.progress.connect(self._on_worker_progress)
-        self.worker.finished.connect(self._on_worker_finished)
+        self.worker.task_finished.connect(self._on_worker_finished)
         self.worker.error.connect(self._on_worker_error)
         self.worker.start()
 

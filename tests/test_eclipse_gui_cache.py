@@ -35,7 +35,7 @@ def test_hdr_fusion_worker_caching():
     worker = EclipseWorker("hdr_fusion", params)
 
     result_box = []
-    worker.finished.connect(lambda res, task: result_box.append((res, task)))
+    worker.task_finished.connect(lambda res, task: result_box.append((res, task)))
     worker.run()
 
     assert len(result_box) == 1

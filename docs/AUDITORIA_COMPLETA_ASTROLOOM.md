@@ -11,7 +11,7 @@
 | **Bloque 1 (P0)** | Bugs críticos, precisión matemática, PSD, guardias Rust y OOB WGSL | ✅ **Completado** *(2026-12-17)* | `cargo test --lib` 18/18, `maturin develop --release`, `pytest` 10/10 nuevos ([test_audit_block1_p0.py](../tests/test_audit_block1_p0.py)) + 128/128 relacionados |
 | **Bloque 2 (P1)** | RAM, liberación por pestaña, cachés, `shutdown()` Qt, velocidad I/O | ⏳ Pendiente | — |
 | **Bloque 3 (P2)** | Limpieza de basura, código muerto e unificación de utilidades | ✅ **Completado** *(2026-12-18)* | `cargo test --lib` 21/21 (0 warnings), `maturin develop --release`, 159/159 módulos importados, `pytest` 755/755 pasados (1 skipped; [test_lote5_unified_utils.py](../tests/test_lote5_unified_utils.py)) |
-| **Bloque 4 (P3)** | Refactorizaciones estructurales (Core/Rust y GUI por separado) | 🔄 **En progreso** *(4.1 ✅, 4.2 ✅, 4.3 ✅, 5.3 ✅ 2026-12-18)* | `cargo test --lib` 23/23 (0 warnings, `naga 25.0.1`), `cargo clippy -D correctness`, `maturin develop --release`, `pytest` 848/848 pasados (1 skipped; [4.1a](../tests/test_audit_part4_1a.py), [4.1b](../tests/test_audit_part4_1b.py), [4.1c](../tests/test_audit_part4_1c.py), [4.1d](../tests/test_audit_part4_1d.py), [4.2](../tests/test_audit_part4_2.py), [4.3](../tests/test_audit_part4_3.py), [5.3](../tests/test_audit_part5_3.py)) |
+| **Bloque 4 (P3)** | Refactorizaciones estructurales (Core/Rust y GUI por separado) | 🔄 **En progreso** *(4.1 ✅, 4.2 ✅, 4.3 ✅, 5.3 ✅, 5.5a ✅ 2026-12-19)* | `cargo test --lib` 23/23 (0 warnings, `naga 25.0.1`), `cargo clippy -D correctness`, `maturin develop --release`, `pytest` 848/848 + 146/146 workers ([5.3](../tests/test_audit_part5_3.py), [5.5a](../tests/test_audit_part5_5a.py)) |
 
 ---
 
@@ -106,9 +106,10 @@ flowchart LR
     - ✅ Eliminadas las lecturas OOB eager de `select()` en los 4 shaders WGSL (verificado con `naga` en `cargo test --lib`) y envueltos `run_atrous_oneshot` y `run_astro_denoise_oneshot` en `with_error_scopes`.
     - ⏳ Pendiente (Bloque 4A): histograma `var<workgroup>` + escala mejorada en `quantile.wgsl`, pivote `contrast_starless` post-curva y refactor seguro de `run_rl_deconv_wgpu` sin bloquear GIL.
 
-15. 🟡 **Destrucción de `QThread` vivos al cerrar ventana/diálogos y 5 señales `finished` sombreadas** ([main_window.py](../gui/main_window.py#L510-L535), [tab_developer.py](../gui/tab_developer.py#L1813-L1825), [tab_panorama.py](../gui/tab_panorama.py#L1111-L1114), [dialog_web_export.py](../gui/dialog_web_export.py#L857-L895), [dialog_blink.py](../gui/dialog_blink.py#L1780-L1796))
-    - ✅ Corregido [dialog_web_export.py](../gui/dialog_web_export.py#L857-L895): `_cancel_worker` desvincula los `QThread` activos (`setParent(None)` + retención en `_DETACHED_WEB_WORKERS` hasta `finished`) evitando el abort fatal al cancelar mientras calcula.
-    - ⏳ Pendiente (Bloque 2): contrato `shutdown()` en cada pestaña invocado por `MainWindow.closeEvent`, renombrar señales `finished` sombreadas a `task_finished` y lock en `BlinkDialog._cache`.
+15. 🟡 **Destrucción de `QThread` vivos al cerrar ventana/diálogos y señales `finished` sombreadas** ([main_window.py](../gui/main_window.py#L510-L535), [base_worker.py](../gui/base_worker.py), [dialog_web_export.py](../gui/dialog_web_export.py#L857-L895), [dialog_blink.py](../gui/dialog_blink.py#L1780-L1796))
+    - ✅ Corregido [dialog_web_export.py](../gui/dialog_web_export.py#L857-L895) (`_DETACHED_WEB_WORKERS`).
+    - ✅ *(Parte 5.5a — 2026-12-19)* Creado [base_worker.py](../gui/base_worker.py) (`BaseCancelableWorker` + `stop_qthread_safe` + `stop_qthreads_on`), migrados los 6 `QThread` que sombreaban `QThread.finished` a `task_finished` y conectado `shutdown()` en las 9 pestañas desde `MainWindow.closeEvent` ([test_audit_part5_5a.py](../tests/test_audit_part5_5a.py)).
+    - ⏳ Pendiente (5.5b): lock en `BlinkDialog._cache`, limpiar `gui/worker.py` y sacar I/O RAW/export síncrono del hilo UI.
 
 ---
 
@@ -229,9 +230,9 @@ Estas 6 áreas crecieron poco a poco y hoy multiplican bugs y coste de mantenimi
    - **Síntoma:** Funciones de 580–1 128 líneas (`generate_startrail`, `stitch_nightscape_panorama`), 4 exportadores PSD distintos, calibración dark/flat duplicada (y de peor calidad en `startrails.py`), 6 detectores de estrellas, y 5 copias de carga RAW half-size.
    - **Rediseño limpio:** Dividir `core/stacking.py` y `core/meteors.py` en subpaquetes por responsabilidad (`io`, `calibration`, `registration`, `integration` / `detection`, `astrometry`, `composer`, `session`), reutilizar `create_master_dark/flat` en Startrails y consolidar el exportador PSD.
 
-5. **Capa unificada de Workers y Pestañas de Procesos (`tab_meteors.py`, `dialog_blink.py`, `tab_panorama.py`, `tab_startrails.py`, `tab_eclipse_collage.py`)**
-   - **Síntoma:** 24 clases `QThread`/`QRunnable` repartidas en 14 archivos, cancelación incompatible, 5 señales `finished` sombreadas, I/O RAW/exportación síncrona en el hilo UI, y `gui/worker.py` importado por 14 archivos solo para re-exportar `ai_workers.py`.
-   - **Rediseño limpio:** Un único `TaskRunner` / `BaseCancelableWorker` con protocolo uniforme (`progress`, `task_finished`, `failed`, `cancelled`, `cancel_and_wait`), mover toda lectura RAW/exportación fuera del hilo UI, y desacoplar `BlinkDialog` sobre `core/viewer_io.py`.
+5. 🔄 **Capa unificada de Workers y Pestañas de Procesos (`tab_meteors.py`, `dialog_blink.py`, `tab_panorama.py`, `tab_startrails.py`, `tab_eclipse_collage.py`) *(5.5a ✅ 2026-12-19)***
+   - ✅ **5.5a:** Creado [gui/base_worker.py](../gui/base_worker.py) (`BaseCancelableWorker`, `stop_qthread_safe`, `stop_qthreads_on`); migrados los 6 `QThread` con señal `finished` sombreada (`EclipseWorker`, `EclipseAnalysisWorker`, `MeteorWorker`, `PanoramaStitchWorker`, `StartrailWorker`, `MetadataScanWorker`) a `task_finished`; añadido contrato `shutdown()` en las 9 pestañas e invocado desde `MainWindow.closeEvent` ([test_audit_part5_5a.py](../tests/test_audit_part5_5a.py), 146/146 tests de workers pasados).
+   - ⏳ **5.5b:** Limpiar `gui/worker.py`, mover lectura RAW/exportación síncrona fuera del hilo UI y desacoplar `BlinkDialog` sobre `core/viewer_io.py`.
 
 ---
 

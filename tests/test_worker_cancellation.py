@@ -103,7 +103,7 @@ def test_startrail_worker_qthread_cancellation(qapp, monkeypatch):
 
     monkeypatch.setattr(startrails_mod, "generate_startrail", fake_generate)
     worker = StartrailWorker(params={"files": ["a.tif", "b.tif"], "mode": "max"})
-    _run_and_cancel_qthread(qapp, worker, started, worker.finished, worker.cancelled)
+    _run_and_cancel_qthread(qapp, worker, started, worker.task_finished, worker.cancelled)
 
 
 def test_meteor_worker_qthread_cancellation(qapp, monkeypatch):
@@ -127,4 +127,4 @@ def test_meteor_worker_qthread_cancellation(qapp, monkeypatch):
     monkeypatch.setattr(meteors_mod, "load_fast_meteor_frame", fake_load)
     monkeypatch.setattr(core_meteors_mod, "load_fast_meteor_frame", fake_load)
     monkeypatch.setattr(meteors_mod, "detect_streaks_in_frame", fake_detect)
-    _run_and_cancel_qthread(qapp, worker, started, worker.finished, worker.cancelled)
+    _run_and_cancel_qthread(qapp, worker, started, worker.task_finished, worker.cancelled)

@@ -3,7 +3,8 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 import os
 from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
-from PySide6.QtCore import QThread, Signal
+from PySide6.QtCore import Signal
+from gui.base_worker import BaseCancelableWorker
 
 from core.config_manager import get_config_val
 from core.eclipse import (
@@ -233,10 +234,10 @@ def _dispatch_coronal_filter(
     return None
 
 
-class EclipseWorker(QThread):
+class EclipseWorker(BaseCancelableWorker):
     """Worker en segundo plano para detección de limbo, alineación y cálculo intensivo."""
     progress = Signal(int, str)
-    finished = Signal(object, str)
+    task_finished = Signal(object, str)
     error = Signal(str)
 
     def __init__(self, task_type: str, params: dict):
@@ -404,7 +405,7 @@ class EclipseWorker(QThread):
                     return
 
                 self.progress.emit(100, "Detección subpíxel completada para todas las tomas.")
-                self.finished.emit(detections, "batch_detect")
+                self.task_finished.emit(detections, "batch_detect")
 
             elif self.task_type == "hdr_fusion":
                 files = self.params["files"]
@@ -575,7 +576,7 @@ class EclipseWorker(QThread):
                 )
 
                 self.progress.emit(100, "Fusión HDR de 32 bits completada.")
-                self.finished.emit({
+                self.task_finished.emit({
                     "hdr_raw": hdr_raw,
                     "hdr_image": hdr_stretched,
                     "centers": final_centers,
@@ -655,7 +656,7 @@ class EclipseWorker(QThread):
                     )
 
                 self.progress.emit(100, "Filtros de corona aplicados con éxito.")
-                self.finished.emit(filtered, "apply_filters")
+                self.task_finished.emit(filtered, "apply_filters")
 
             elif self.task_type == "export_coronal_psd":
                 filepath = self.params["filepath"]
@@ -678,7 +679,7 @@ class EclipseWorker(QThread):
                 if not ok:
                     raise RuntimeError(desc)
                 self.progress.emit(100, f"PSD exportado: {desc}")
-                self.finished.emit((filepath, desc), "export_coronal_psd")
+                self.task_finished.emit((filepath, desc), "export_coronal_psd")
 
             elif self.task_type == "compute_coronal_stack":
                 base_img = self.params["base_image"]
@@ -742,7 +743,7 @@ class EclipseWorker(QThread):
                     })
 
                 self.progress.emit(100, f"Multicapa coronal calculada ({len(computed_layers)} capas).")
-                self.finished.emit((out_base_path, computed_layers), "compute_coronal_stack")
+                self.task_finished.emit((out_base_path, computed_layers), "compute_coronal_stack")
 
         except Exception as e:
             self.error.emit(f"Error durante el procesado: {str(e)}")

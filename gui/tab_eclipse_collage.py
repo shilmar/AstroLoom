@@ -75,6 +75,7 @@ from gui.icons import get_icon, get_svg_pixmap, ICON_COLOR_DEFAULT, ICON_COLOR_A
 from gui.widgets.collapsible_section import CollapsibleSection
 from gui.widgets.precision_slider import PrecisionSliderRow
 from gui.widgets.export_button import ExportSplitButton
+from gui.base_worker import BaseCancelableWorker, stop_qthread_safe
 
 
 class CollageInteractiveCanvas(QWidget):
@@ -242,10 +243,10 @@ class CollageInteractiveCanvas(QWidget):
         painter.drawPixmap(target_rect.toRect(), self._pixmap)
 
 
-class EclipseAnalysisWorker(QThread):
+class EclipseAnalysisWorker(BaseCancelableWorker):
     """Hilo secundario para el análisis de calidad y porcentaje de eclipse en lote."""
     progress = Signal(int, int, str)
-    finished = Signal(list)
+    task_finished = Signal(list)
     error = Signal(str)
 
     def __init__(
@@ -260,10 +261,6 @@ class EclipseAnalysisWorker(QThread):
         self.mode = mode
         self.max_workers = max_workers
         self.fast_mode = fast_mode
-        self._is_cancelled = False
-
-    def cancel(self):
-        self._is_cancelled = True
 
     def run(self):
         try:
@@ -280,7 +277,7 @@ class EclipseAnalysisWorker(QThread):
                 is_cancelled_fn=lambda: self._is_cancelled
             )
             if not self._is_cancelled:
-                self.finished.emit(results)
+                self.task_finished.emit(results)
         except Exception as e:
             self.error.emit(str(e))
 
@@ -1170,7 +1167,7 @@ class EclipseCollageTab(QWidget):
             fast_mode=fast_mode
         )
         self.worker.progress.connect(self._on_worker_progress)
-        self.worker.finished.connect(self._on_worker_finished)
+        self.worker.task_finished.connect(self._on_worker_finished)
         self.worker.error.connect(self._on_worker_error)
         self.worker.start()
 
@@ -1588,8 +1585,9 @@ class EclipseCollageTab(QWidget):
         finally:
             QApplication.restoreOverrideCursor()
 
+    def shutdown(self) -> None:
+        stop_qthread_safe(getattr(self, "worker", None), timeout_ms=1000)
+
     def closeEvent(self, event):
-        if hasattr(self, 'worker') and self.worker and self.worker.isRunning():
-            self.worker.cancel()
-            self.worker.wait(1000)
+        self.shutdown()
         super().closeEvent(event)

@@ -165,7 +165,7 @@ def test_star_tracker_skips_homographies_and_computes_every_4_masks(tmp_path):
     )
 
     emitted = []
-    worker.finished.connect(lambda res, t: emitted.append((res, t)))
+    worker.task_finished.connect(lambda res, t: emitted.append((res, t)))
 
     with (
         patch("gui.tab_meteors.load_fast_meteor_frame", return_value=(fake_img, 1.0)),
@@ -207,7 +207,7 @@ def test_star_tracker_reuses_cached_masks_without_recomputing(tmp_path):
     )
 
     emitted = []
-    worker.finished.connect(lambda res, t: emitted.append((res, t)))
+    worker.task_finished.connect(lambda res, t: emitted.append((res, t)))
 
     with (
         patch("gui.tab_meteors.load_fast_meteor_frame", return_value=(fake_img, 1.0)),

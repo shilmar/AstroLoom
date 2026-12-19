@@ -323,7 +323,7 @@ def test_eclipse_worker_applies_dark_structure_task(qapp):
 
     worker = EclipseWorker("apply_filters", params)
     result_container = []
-    worker.finished.connect(lambda res, task: result_container.append(res))
+    worker.task_finished.connect(lambda res, task: result_container.append(res))
     worker.run()
 
     assert len(result_container) == 1

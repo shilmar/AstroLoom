@@ -212,7 +212,7 @@ def test_eclipse_worker_phase2_filters():
         }
         worker = EclipseWorker("apply_filters", params)
         res_container = []
-        worker.finished.connect(lambda res, task: res_container.append(res))
+        worker.task_finished.connect(lambda res, task: res_container.append(res))
         worker.run()
         assert len(res_container) == 1
         assert res_container[0].shape == rgb.shape

@@ -67,13 +67,16 @@ class ScoreTableWidgetItem(QTableWidgetItem):
         return super().__lt__(other)
 
 
-class MetadataScanWorker(QThread):
+from gui.base_worker import BaseCancelableWorker, stop_qthread_safe
+
+
+class MetadataScanWorker(BaseCancelableWorker):
     """
     Worker en segundo plano para escanear metadatos fotográficos sin bloquear la interfaz.
     Solapa I/O y CPU mediante un pool dinámico de hilos (por defecto 2) para no saturar HDDs mecánicos.
     """
     progress = Signal(int, int, str, dict)  # (current_1_based, total, path, meta_dict)
-    finished = Signal()
+    task_finished = Signal()
 
     def __init__(
         self,
@@ -87,11 +90,10 @@ class MetadataScanWorker(QThread):
         self.meta_batch = meta_batch or {}
         # shortcut: 2 workers fijos por defecto (óptimo HDD/SSD básico), ampliar con detección HDD vs NVMe si se requiere mayor throughput
         self.max_workers = max(1, int(max_workers))
-        self._is_cancelled = False
         self._executor: Optional[ThreadPoolExecutor] = None
 
     def cancel(self) -> None:
-        self._is_cancelled = True
+        super().cancel()
         if self._executor is not None:
             try:
                 self._executor.shutdown(wait=False, cancel_futures=True)
@@ -108,7 +110,7 @@ class MetadataScanWorker(QThread):
     def run(self) -> None:
         total = len(self.paths)
         if total == 0:
-            self.finished.emit()
+            self.task_finished.emit()
             return
 
         if total == 1:
@@ -116,7 +118,7 @@ class MetadataScanWorker(QThread):
             meta = extract_shot_exif(self.paths[0], meta_item)
             if not self._is_cancelled:
                 self.progress.emit(1, 1, self.paths[0], meta)
-            self.finished.emit()
+            self.task_finished.emit()
             return
 
         workers = min(self.max_workers, total)
@@ -140,7 +142,7 @@ class MetadataScanWorker(QThread):
             finally:
                 self._executor = None
 
-        self.finished.emit()
+        self.task_finished.emit()
 
 
 class SeriesFilesTableWidget(QWidget):
@@ -709,9 +711,7 @@ class SeriesFilesTableWidget(QWidget):
         return None
 
     def cancel_scan(self) -> None:
-        if self._worker is not None and self._worker.isRunning():
-            self._worker.cancel()
-            self._worker.wait(500)
+        stop_qthread_safe(self._worker, timeout_ms=500)
         self.status_container.setVisible(False)
 
     def closeEvent(self, event) -> None:
@@ -883,7 +883,7 @@ class SeriesFilesTableWidget(QWidget):
             parent=self
         )
         self._worker.progress.connect(self._on_scan_progress)
-        self._worker.finished.connect(self._on_scan_finished)
+        self._worker.task_finished.connect(self._on_scan_finished)
         self._worker.start()
 
     def _on_scan_progress(self, curr: int, total: int, path: str, meta: Dict[str, Any]) -> None:

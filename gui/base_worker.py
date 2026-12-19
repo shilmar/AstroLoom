@@ -1,0 +1,117 @@
+"""Base cooperativa y cierre seguro para hilos `QThread` en AstroLoom.
+
+Proporciona:
+- `BaseCancelableWorker(QThread)`: cancelación cooperativa uniforme sin sombrear `QThread.finished`.
+- `stop_qthread_safe(...)`: cancela, espera brevemente y desvincula un `QThread` aún activo para
+  evitar el abort fatal de Qt (`QThread: Destroyed while thread is still running`) al cerrar
+  pestañas o la ventana principal.
+- `stop_qthreads_on(owner, attrs, ...)`: detiene un conjunto de atributos `QThread` de una pestaña.
+"""
+
+from __future__ import annotations
+
+from typing import Iterable, Optional
+
+from PySide6.QtCore import QMetaMethod, QThread
+
+# Mantiene referencias vivas a QThreads desvinculados hasta que emitan QThread.finished.
+_DETACHED_WORKERS: set[QThread] = set()
+
+
+def stop_qthread_safe(
+    worker: Optional[QThread],
+    timeout_ms: int = 1500,
+    disconnect_signals: Iterable = (),
+) -> bool:
+    """Cancela un `QThread`, espera hasta `timeout_ms` y, si sigue activo, lo desvincula con seguridad.
+
+    Devuelve `True` si el hilo ya terminó, o `False` si quedó desvinculado terminando en segundo plano.
+    """
+    if worker is None:
+        return True
+    try:
+        cancel_fn = getattr(worker, "cancel", None)
+        if callable(cancel_fn):
+            cancel_fn()
+        else:
+            worker.requestInterruption()
+
+        for sig in disconnect_signals:
+            try:
+                if worker.isSignalConnected(QMetaMethod.fromSignal(sig)):
+                    sig.disconnect()
+            except (RuntimeError, TypeError):
+                pass
+
+        if not worker.isRunning():
+            return True
+
+        if timeout_ms > 0 and worker.wait(timeout_ms):
+            return True
+
+        if not worker.isRunning():
+            return True
+
+        # Desvincular del padre para que destruir el widget/ventana nunca aborte un QThread en curso.
+        worker.setParent(None)
+        if worker not in _DETACHED_WORKERS:
+            _DETACHED_WORKERS.add(worker)
+
+            def _cleanup(w: QThread = worker) -> None:
+                _DETACHED_WORKERS.discard(w)
+                try:
+                    w.deleteLater()
+                except RuntimeError:
+                    pass
+
+            try:
+                worker.finished.connect(_cleanup)
+            except (RuntimeError, TypeError):
+                pass
+            if not worker.isRunning():
+                _cleanup()
+        return not worker.isRunning()
+    except RuntimeError:
+        return True
+
+
+def stop_qthreads_on(
+    owner: object,
+    attrs: Iterable[str],
+    timeout_ms: int = 1000,
+) -> None:
+    """Detiene con seguridad todos los `QThread` vivos referenciados en `attrs` de `owner`."""
+    for attr in attrs:
+        worker = getattr(owner, attr, None)
+        if isinstance(worker, QThread):
+            stop_qthread_safe(worker, timeout_ms=timeout_ms)
+
+
+class BaseCancelableWorker(QThread):
+    """Base mínima para workers `QThread` con cancelación cooperativa.
+
+    Las subclases deben declarar `task_finished = Signal(...)` (nunca `finished`)
+    para preservar la señal nativa `QThread.finished` que usa Qt para el ciclo de vida del hilo.
+    """
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self._is_cancelled: bool = False
+
+    def cancel(self) -> None:
+        self._is_cancelled = True
+        self.requestInterruption()
+
+    def is_cancelled(self) -> bool:
+        return bool(self._is_cancelled or self.isInterruptionRequested())
+
+    def cancel_and_wait(
+        self,
+        timeout_ms: int = 1500,
+        disconnect_signals: Iterable = (),
+    ) -> bool:
+        return stop_qthread_safe(
+            self,
+            timeout_ms=timeout_ms,
+            disconnect_signals=disconnect_signals,
+        )

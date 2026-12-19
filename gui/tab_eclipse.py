@@ -40,6 +40,15 @@ class EclipseTab(
         self._setup_ui()
         self._apply_styles()
 
+    def shutdown(self) -> None:
+        from gui.base_worker import stop_qthreads_on
+
+        stop_qthreads_on(self, ("worker",))
+
+    def closeEvent(self, event) -> None:
+        self.shutdown()
+        super().closeEvent(event)
+
 __all__ = [
     "EclipseModeToggle",
     "EclipseCanvas",

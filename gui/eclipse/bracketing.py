@@ -565,7 +565,7 @@ class EclipseBracketingMixin:
         }
         self.worker = EclipseWorker("batch_detect", params)
         self.worker.progress.connect(self._on_worker_progress)
-        self.worker.finished.connect(self._on_worker_finished)
+        self.worker.task_finished.connect(self._on_worker_finished)
         self.worker.error.connect(self._on_worker_error)
         self.worker.start()
 
