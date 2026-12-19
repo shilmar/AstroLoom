@@ -122,14 +122,26 @@ class AIWorkersMixin:
             self._set_ai_processing_state(False)
             self.log_message("[STARNET AI] Separación cancelada por el usuario.")
 
-        self.sn_worker.status_changed.connect(self.log_message)
-        self.sn_worker.progress_changed.connect(on_sn_prog)
-        self.sn_worker.finished_success.connect(on_finished)
-        self.sn_worker.error_occurred.connect(on_error)
-        self.sn_worker.cancelled.connect(on_cancel)
+        sn_w = self.sn_worker
+
+        def _cleanup_sn_worker(_w=sn_w):
+            if hasattr(_w, "img_rgb"):
+                _w.img_rgb = None
+            if hasattr(_w, "sky_mask"):
+                _w.sky_mask = None
+            if getattr(self, "sn_worker", None) is _w:
+                self.sn_worker = None
+            _w.deleteLater()
+
+        sn_w.status_changed.connect(self.log_message)
+        sn_w.progress_changed.connect(on_sn_prog)
+        sn_w.finished_success.connect(on_finished)
+        sn_w.error_occurred.connect(on_error)
+        sn_w.cancelled.connect(on_cancel)
+        sn_w.finished.connect(_cleanup_sn_worker)
         progress.canceled.connect(on_cancel)
 
-        self.sn_worker.start()
+        sn_w.start()
 
     def on_starnet_success(self, starless_img: np.ndarray, stars_img: np.ndarray):
         self._set_ai_processing_state(False)
@@ -146,9 +158,8 @@ class AIWorkersMixin:
             "mask_layers": [l.to_dict() for l in self.mask_layers_widget.layers] if hasattr(self, 'mask_layers_widget') else [],
         }
         self.undo_stack.append(undo_item)
-        if len(self.undo_stack) > self.MAX_UNDO_STEPS:
-            self.undo_stack.pop(0)
         self.redo_stack.clear()
+        self._trim_history_stacks()
         self._update_undo_redo_buttons()
 
         # CORREGIDO: Usar self.current_mask en lugar de un inexistente self.sky_mask
@@ -420,13 +431,25 @@ class AIWorkersMixin:
             self.ground_ai_denoise_worker.cancel()
             self.log_message("[IA SUELO] Inferencia cancelada por el usuario.")
 
-        self.ground_ai_denoise_worker.progress_changed.connect(on_tile_prog)
-        self.ground_ai_denoise_worker.finished_success.connect(on_finished)
-        self.ground_ai_denoise_worker.error_occurred.connect(on_error)
-        self.ground_ai_denoise_worker.cancelled.connect(on_cancel)
+        gnd_w = self.ground_ai_denoise_worker
+
+        def _cleanup_gnd_worker(_w=gnd_w):
+            if hasattr(_w, "img_rgb"):
+                _w.img_rgb = None
+            if hasattr(_w, "sky_mask"):
+                _w.sky_mask = None
+            if getattr(self, "ground_ai_denoise_worker", None) is _w:
+                self.ground_ai_denoise_worker = None
+            _w.deleteLater()
+
+        gnd_w.progress_changed.connect(on_tile_prog)
+        gnd_w.finished_success.connect(on_finished)
+        gnd_w.error_occurred.connect(on_error)
+        gnd_w.cancelled.connect(on_cancel)
+        gnd_w.finished.connect(_cleanup_gnd_worker)
         progress.canceled.connect(on_cancel)
 
-        self.ground_ai_denoise_worker.start()
+        gnd_w.start()
 
     # =========================================================================
     # REDUCCIÓN DE RUIDO CON INTELIGENCIA ARTIFICIAL (NAFNET ONNX)
@@ -603,13 +626,25 @@ class AIWorkersMixin:
             self.ai_denoise_worker.cancel()
             self.log_message("[IA DENOISE] Inferencia cancelada por el usuario.")
 
-        self.ai_denoise_worker.progress_changed.connect(on_tile_prog)
-        self.ai_denoise_worker.finished_success.connect(on_finished)
-        self.ai_denoise_worker.error_occurred.connect(on_error)
-        self.ai_denoise_worker.cancelled.connect(on_cancel)
+        ai_w = self.ai_denoise_worker
+
+        def _cleanup_ai_worker(_w=ai_w):
+            if hasattr(_w, "img_rgb"):
+                _w.img_rgb = None
+            if hasattr(_w, "sky_mask"):
+                _w.sky_mask = None
+            if getattr(self, "ai_denoise_worker", None) is _w:
+                self.ai_denoise_worker = None
+            _w.deleteLater()
+
+        ai_w.progress_changed.connect(on_tile_prog)
+        ai_w.finished_success.connect(on_finished)
+        ai_w.error_occurred.connect(on_error)
+        ai_w.cancelled.connect(on_cancel)
+        ai_w.finished.connect(_cleanup_ai_worker)
         progress.canceled.connect(on_cancel)
 
-        self.ai_denoise_worker.start()
+        ai_w.start()
 
     def on_auto_stretch_starless_requested(self):
         """Ejecuta el estirado no lineal adaptativo sobre la capa starless (Estirado Adaptativo RGB)."""
@@ -657,9 +692,8 @@ class AIWorkersMixin:
             "denoise_slider_val": self.slider_denoise.value() if hasattr(self, 'slider_denoise') else 0,
         }
         self.undo_stack.append(undo_item)
-        if len(self.undo_stack) > self.MAX_UNDO_STEPS:
-            self.undo_stack.pop(0)
         self.redo_stack.clear()
+        self._trim_history_stacks()
         self._update_undo_redo_buttons()
 
         # Usar la base lineal virgen para garantizar idempotencia estadística (CoW si aún no se estiró)
@@ -1158,9 +1192,8 @@ class AIWorkersMixin:
         def _on_ok(corrected):
             self._bg_worker = None
             self.undo_stack.append(undo_item)
-            if len(self.undo_stack) > self.MAX_UNDO_STEPS:
-                self.undo_stack.pop(0)
             self.redo_stack.clear()
+            self._trim_history_stacks()
             self._update_undo_redo_buttons()
 
             self.on_bg_extraction_success(corrected)

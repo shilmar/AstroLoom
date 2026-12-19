@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import gc
 from typing import Optional, Dict, Any, List, Tuple
+import numpy as np
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QMessageBox, QDialog
@@ -167,6 +168,46 @@ _LAYER_ATTR_LABELS: Dict[str, str] = {
 class HistoryPresetsMixin:
     """Mixin que gestiona el historial Undo/Redo, serialización de estado y presets de revelado."""
     MAX_UNDO_STEPS = 50
+    MAX_UNDO_RAM_BYTES = 1536 * 1024 * 1024  # 1.5 GB de presupuesto para snapshots pesados
+
+    @staticmethod
+    def _estimate_history_entry_bytes(obj) -> int:
+        """Suma los bytes de todos los arrays NumPy contenidos en una entrada de historial."""
+        if isinstance(obj, np.ndarray):
+            return int(obj.nbytes)
+        if isinstance(obj, dict):
+            return sum(HistoryPresetsMixin._estimate_history_entry_bytes(v) for v in obj.values())
+        if isinstance(obj, (list, tuple)):
+            return sum(HistoryPresetsMixin._estimate_history_entry_bytes(v) for v in obj)
+        return 0
+
+    def _trim_history_stacks(self) -> None:
+        """Acota undo_stack por pasos y por presupuesto de RAM sin romper la continuidad del historial."""
+        max_steps = getattr(self, "MAX_UNDO_STEPS", 50)
+        while len(self.undo_stack) > max_steps:
+            self.undo_stack.pop(0)
+
+        budget = getattr(self, "MAX_UNDO_RAM_BYTES", 1536 * 1024 * 1024)
+        if budget <= 0:
+            return
+
+        redo_stack = getattr(self, "redo_stack", [])
+        undo_sizes = [self._estimate_history_entry_bytes(e) for e in self.undo_stack]
+        redo_sizes = [self._estimate_history_entry_bytes(e) for e in redo_stack]
+        total_bytes = sum(undo_sizes) + sum(redo_sizes)
+
+        # 1. Vaciar primero entradas antiguas de redo_stack si superamos presupuesto
+        while total_bytes > budget and redo_stack and any(s > 0 for s in redo_sizes):
+            redo_stack.pop(0)
+            total_bytes -= redo_sizes.pop(0)
+
+        # 2. Expulsar desde el inicio de undo_stack hasta soltar el snapshot pesado más antiguo,
+        # conservando siempre al menos 1 snapshot pesado reciente para poder deshacer el último cambio.
+        while total_bytes > budget and sum(1 for s in undo_sizes if s > 0) > 1:
+            first_heavy = next(i for i, s in enumerate(undo_sizes) if s > 0)
+            for _ in range(first_heavy + 1):
+                self.undo_stack.pop(0)
+                total_bytes -= undo_sizes.pop(0)
 
     def reset_wb(self):
         """Restablece el balance de blancos delegando en el panel de color."""
@@ -1002,8 +1043,7 @@ class HistoryPresetsMixin:
                 if coalesce_key is not None:
                     entry["_hist_key"] = coalesce_key
                 self.undo_stack.append(entry)
-                if len(self.undo_stack) > self.MAX_UNDO_STEPS:
-                    self.undo_stack.pop(0)
+                self._trim_history_stacks()
 
             self.redo_stack.clear()
             self._last_committed_state = current
@@ -1650,9 +1690,8 @@ class HistoryPresetsMixin:
                 "badge_text": old_badge,
             }
             self.undo_stack.append(undo_item)
-            if len(self.undo_stack) > self.MAX_UNDO_STEPS:
-                self.undo_stack.pop(0)
             self.redo_stack.clear()
+            self._trim_history_stacks()
             self._mark_dirty()
             self._update_undo_redo_buttons()
 

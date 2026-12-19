@@ -303,7 +303,8 @@ class MainWindow(QMainWindow):
             self.tab_widget.addTab(container, title)
 
         self.setCentralWidget(self.tab_widget)
-        self.tab_widget.currentChanged.connect(self._ensure_tab_loaded)
+        self._last_tab_idx: int = 0
+        self.tab_widget.currentChanged.connect(self._on_tab_changed)
 
         # Conexiones del Apilador (pestaña 0, siempre cargada)
         self.tab_stacker.stacking_finished.connect(self._on_stacking_finished)
@@ -313,19 +314,25 @@ class MainWindow(QMainWindow):
         if splash and hasattr(splash, "set_status"):
             splash.set_status(tr("splash.pano_settings", "Interfaz lista."), 95)
 
-        # Precarga escalonada en segundo plano de pestañas secundarias (2..8) tras mostrar la ventana
-        self._preload_queue = [2, 3, 4, 5, 6, 7, 8]
-        QTimer.singleShot(250, self._preload_next_tab)
+        # Pestañas 0 (Apilador) y 1 (Revelador) se cargan al arrancar; pestañas 2..8 bajo demanda al hacer clic.
 
-    def _preload_next_tab(self) -> None:
-        """Precarga una pestaña secundaria por tick para fluidez instantánea sin bloquear el arranque."""
-        if not getattr(self, "_preload_queue", None):
-            return
-        idx = self._preload_queue.pop(0)
-        if idx not in self._loaded_tabs:
-            self._ensure_tab_loaded(idx)
-        if self._preload_queue:
-            QTimer.singleShot(150, self._preload_next_tab)
+    def _on_tab_changed(self, idx: int) -> None:
+        """Libera cachés recreables de la pestaña anterior e instancia bajo demanda la nueva."""
+        prev_idx = getattr(self, "_last_tab_idx", None)
+        if prev_idx is not None and prev_idx != idx:
+            prev_tab = self._loaded_tabs.get(prev_idx)
+            if prev_tab is not None and hasattr(prev_tab, "on_tab_deactivated"):
+                try:
+                    prev_tab.on_tab_deactivated()
+                except Exception:
+                    pass
+            try:
+                from core.lens_profiles import clear_lens_grid_cache
+                clear_lens_grid_cache()
+            except Exception:
+                pass
+        self._ensure_tab_loaded(idx)
+        self._last_tab_idx = idx
 
     def open_developer_project(self, project_path: str) -> None:
         """Conmuta al Revelador y abre un proyecto .devloom/.loom."""
@@ -532,11 +539,21 @@ class MainWindow(QMainWindow):
                 except Exception:
                     pass
 
-        # 3. Limpiar archivos temporales y pool VRAM de wgpu
+        # 3. Limpiar archivos temporales, pool VRAM de wgpu, caché ONNX y rejillas ópticas
         self._cleanup_temp_files()
         try:
             from core.gpu_backend import clear_wgpu_pool
             clear_wgpu_pool()
+        except Exception:
+            pass
+        try:
+            from core.onnx_runtime import clear_session_cache
+            clear_session_cache()
+        except Exception:
+            pass
+        try:
+            from core.lens_profiles import clear_lens_grid_cache
+            clear_lens_grid_cache()
         except Exception:
             pass
 

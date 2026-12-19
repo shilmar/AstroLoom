@@ -561,6 +561,7 @@ def run_nafnet_tiled_inference(
             model_path=path,
             active_mask=small_mask,
         )
+        del small_in, small_mask
         # Fusión in-place en espacio YCrCb (Y de 1.0x + Cr/Cb bilineales de 0.5x, cero buffers full-res extra)
         if not out_1x.flags["C_CONTIGUOUS"]:
             out_1x = np.ascontiguousarray(out_1x, dtype=np.float32)
@@ -590,6 +591,7 @@ def run_nafnet_tiled_inference(
         if sm_norm is not None and gf <= 1e-4:
             d_hf_protected = d_hf_protected * sm_norm
         d_hf_protected = np.ascontiguousarray(d_hf_protected, dtype=np.float32)
+        del y_orig, g1, g2, d_hf, hf_mask
 
     # Post-procesado fusionado in-place: mezcla residual + sky_mask + detail_recovery + inv-MTF + suelo
     if not clean_stretched.flags["C_CONTIGUOUS"]:

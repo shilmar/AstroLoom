@@ -1797,10 +1797,12 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
                 "geometry_corrected": getattr(self, "_geometry_corrected", False),
                 "lens_profile_name": getattr(self, "_lens_profile_name", ""),
             })
-            if len(self.undo_stack) > getattr(self, "MAX_UNDO_STEPS", 25):
-                self.undo_stack.pop(0)
             if hasattr(self, "redo_stack"):
                 self.redo_stack.clear()
+            if hasattr(self, "_trim_history_stacks"):
+                self._trim_history_stacks()
+            elif len(self.undo_stack) > getattr(self, "MAX_UNDO_STEPS", 25):
+                self.undo_stack.pop(0)
 
         from core.lens_profiles import apply_lens_correction_to_frame, apply_lens_correction_to_mask
 
@@ -1830,6 +1832,30 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
         if hasattr(self, "_update_undo_redo_buttons"):
             self._update_undo_redo_buttons()
         self.log_message(f"[Óptica] Corrección aplicada en Revelador: {self._lens_profile_name}")
+
+    def on_tab_deactivated(self) -> None:
+        """Libera cachés recreables (tiles, buffers intermedios, VRAM y ONNX) sin perder trabajo del usuario."""
+        if hasattr(self, "tile_manager"):
+            self.tile_manager.clear_cache()
+        if hasattr(self, "buffer_cache"):
+            self.buffer_cache.clear()
+        if hasattr(self, "_release_wgpu_resident"):
+            self._release_wgpu_resident()
+        try:
+            from core.gpu_backend import clear_wgpu_pool
+            clear_wgpu_pool()
+        except Exception:
+            pass
+        ai_busy = any(
+            getattr(self, attr, None) is not None and getattr(self, attr).isRunning()
+            for attr in ("sn_worker", "ai_denoise_worker", "ground_ai_denoise_worker")
+        )
+        if not ai_busy:
+            try:
+                from core.onnx_runtime import clear_session_cache
+                clear_session_cache()
+            except Exception:
+                pass
 
     def shutdown(self) -> None:
         from gui.base_worker import stop_qthreads_on

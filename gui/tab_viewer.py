@@ -412,6 +412,15 @@ class ViewerTab(QWidget):
         task.signals.progress.connect(self.canvas_footer.set_progress)
         task.signals.finished.connect(self._on_load_finished)
         task.signals.failed.connect(self._on_load_failed)
+
+        def _release_task(*_args, _t=task):
+            try:
+                self._active_tasks.remove(_t)
+            except ValueError:
+                pass
+
+        task.signals.finished.connect(_release_task)
+        task.signals.failed.connect(_release_task)
         self._active_tasks.append(task)
         self._thread_pool.start(task)
 

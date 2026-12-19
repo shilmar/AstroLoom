@@ -215,7 +215,9 @@ def _execute_export_job(job: Dict[str, Any], emit_progress) -> tuple[str, str, L
                 "stars": "Capa estrellas",
             }
             results = {}
-            with ThreadPoolExecutor(max_workers=min(4, len(tasks))) as executor:
+            # Limitar paralelismo para no multiplicar picos de RAM en imágenes 24–60 MP
+            psd_workers = 1 if (h_full * w_full >= 30_000_000) else min(2, len(tasks))
+            with ThreadPoolExecutor(max_workers=psd_workers) as executor:
                 fut_map = {executor.submit(fn): k for k, fn in tasks.items()}
                 done = 0
                 for fut in as_completed(fut_map):

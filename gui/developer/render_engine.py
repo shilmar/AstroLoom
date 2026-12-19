@@ -113,6 +113,7 @@ class RenderMixin:
         self._cache_starless_key = None
         self._cache_starless_linear = None
         self._cache_starless_pre_key = None
+        self._cache_starless_pre_img = None
         self._cache_ms_pre_lp_key = None
         self._cache_ms_pre_lp_img = None
         self._cache_ms_linear_key = None
@@ -1299,7 +1300,7 @@ class RenderMixin:
         )
         if not is_state_wgpu_eligible(
             state,
-            has_starless=(self.image_starless is not None),
+            has_starless=(getattr(self, "image_starless", None) is not None),
             view_layer_mode=int(getattr(self, "view_layer_mode", 0)),
         ):
             return None
@@ -1316,7 +1317,8 @@ class RenderMixin:
 
             edge_shift = int(getattr(state, "gnd_edge_shift_val", 0))
             feather_px = int(getattr(state, "gnd_feather_val", 0))
-            full_sh = self.image_32bit.shape[:2] if self.image_32bit is not None else None
+            img_32 = getattr(self, "image_32bit", None)
+            full_sh = img_32.shape[:2] if img_32 is not None else None
             m_scale = compute_scale_vs_1_1(img.shape[1], full_sh, None)
             m_c = prepare_wgpu_sky_mask(sky_mask_2d, img, state, scale=m_scale)
 
