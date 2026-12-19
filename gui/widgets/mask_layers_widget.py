@@ -13,7 +13,7 @@ from PySide6.QtCore import Qt, Signal, QSize, QTimer, QRect
 from PySide6.QtGui import QColor, QFont, QCursor, QImage, QPixmap, QPainter, QPen, QAction
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLabel,
-    QListWidget, QListWidgetItem, QSlider, QCheckBox, QComboBox,
+    QSlider, QCheckBox, QComboBox,
     QLineEdit, QGroupBox, QFrame, QSizePolicy, QMessageBox,
     QButtonGroup, QApplication, QMenu
 )
@@ -44,6 +44,9 @@ from gui.widgets.mask_layers import (
     get_layer_thumbnail_pixmap,
     get_raster_mask_thumbnail_pixmap,
     invalidate_layer_thumbnail_cache,
+    LayerItemDelegate,
+    LayerListModel,
+    LayerListView,
     MaskDefinitionWidget,
     RasterTransformPanel,
     GroundSpecialPanel,
@@ -135,7 +138,7 @@ class MaskLayersWidget(QWidget):
 
         self._thumb_rebuild_timer = QTimer(self)
         self._thumb_rebuild_timer.setSingleShot(True)
-        self._thumb_rebuild_timer.timeout.connect(lambda: self._rebuild_list_items(select_layer_id=self._selected_layer_id))
+        self._thumb_rebuild_timer.timeout.connect(self._refresh_layer_list_visuals)
 
         self._setup_ui()
         self._connect_all_slider_interactions()
@@ -487,22 +490,38 @@ class MaskLayersWidget(QWidget):
         self.btn_size_l.clicked.connect(lambda: self.set_thumbnail_size_mode("L"))
         top_layout.addLayout(row_header)
 
-        # 2. Lista de capas de máscaras
-        self.list_layers = QListWidget()
+        # 2. Lista de capas de máscaras (QListView + QAbstractListModel + QStyledItemDelegate)
+        self._layer_model = LayerListModel(lambda: self.layers, parent=self)
+        self._layer_delegate = LayerItemDelegate(
+            thumb_spec_getter=lambda: (
+                THUMB_SPECS.get(self._thumb_size_mode, THUMB_SPECS["M"]),
+                *self._get_thumbnail_dimensions(),
+            ),
+            domain_colors_getter=self._get_layer_domain_colors,
+            thumb_pixmap_getter=self._get_layer_thumbnail_pixmap,
+            raster_mask_pixmap_getter=self._get_raster_mask_thumbnail_pixmap,
+            selected_layer_id_getter=lambda: self._selected_layer_id,
+            on_row_clicked=self._on_layer_row_clicked,
+            on_thumb_double_clicked=self._on_layer_thumb_double_clicked,
+            parent=self,
+        )
+        self.list_layers = LayerListView(self)
+        self.list_layers.setModel(self._layer_model)
+        self.list_layers.setItemDelegate(self._layer_delegate)
         self.list_layers.setMinimumHeight(70)
         self.list_layers.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.list_layers.setStyleSheet(f"""
-            QListWidget {{
+            QListView {{
                 background-color: {BG_CARD_HEADER}; border: 1px solid {BORDER_BASE}; border-radius: 5px; padding: 3px;
+                outline: none;
             }}
-            QListWidget::item {{
-                background: transparent; border: none; margin-bottom: 3px; padding: 0px;
+            QListView::item {{
+                background: transparent; border: none; padding: 0px;
             }}
-            QListWidget::item:selected {{ background: transparent; border: none; }}
-            QListWidget::item:hover:!selected {{ background: transparent; }}
+            QListView::item:selected {{ background: transparent; border: none; }}
+            QListView::item:hover:!selected {{ background: transparent; }}
         """)
         self.list_layers.currentRowChanged.connect(self._on_layer_selection_changed)
-        self.list_layers.itemClicked.connect(lambda item: self._on_layer_selection_changed(self.list_layers.row(item)))
         top_layout.addWidget(self.list_layers, stretch=1)
 
         # 3. Acciones sobre la capa seleccionada
@@ -1091,6 +1110,18 @@ class MaskLayersWidget(QWidget):
             self._update_list_height()
         self._rebuild_list_items(select_layer_id=self._selected_layer_id)
 
+    def _refresh_layer_list_visuals(self, layer_id: Optional[str] = None) -> None:
+        """Repinta una o todas las filas de la lista sin reconstruir widgets."""
+        if not hasattr(self, "_layer_model"):
+            return
+        if layer_id is None:
+            self._layer_model.notify_all_changed()
+            return
+        for idx, layer in enumerate(self.layers):
+            if layer.id == layer_id:
+                self._layer_model.notify_row_changed(idx)
+                return
+
     def invalidate_layer_thumbnail(self, layer_id: Optional[str] = None, rebuild_now: bool = True) -> None:
         """Invalida la caché de miniaturas de una capa específica o de todas las capas."""
         for layer in self.layers:
@@ -1099,7 +1130,7 @@ class MaskLayersWidget(QWidget):
         if rebuild_now and not self._updating_ui:
             if self._thumb_rebuild_timer.isActive():
                 self._thumb_rebuild_timer.stop()
-            self._rebuild_list_items(select_layer_id=self._selected_layer_id)
+            self._refresh_layer_list_visuals(layer_id)
         elif not rebuild_now and not self._updating_ui:
             self._thumb_rebuild_timer.start(250)
 
@@ -1107,7 +1138,11 @@ class MaskLayersWidget(QWidget):
         if self._thumb_rebuild_timer.isActive():
             self._thumb_rebuild_timer.stop()
         if not self._updating_ui:
-            self._rebuild_list_items(select_layer_id=self._selected_layer_id)
+            self._refresh_layer_list_visuals(self._selected_layer_id)
+
+    def _on_layer_thumb_double_clicked(self, row: int) -> None:
+        if 0 <= row < len(self.layers):
+            self._on_thumb_double_clicked(self.layers[row])
 
     def _on_thumb_double_clicked(self, layer: MaskLayer) -> None:
         if hasattr(self, 'btn_preview_mask'):
@@ -1181,303 +1216,67 @@ class MaskLayersWidget(QWidget):
         else:
             return DOMAIN_AI, "rgba(129, 140, 248, 0.30)"
 
-    def _style_layer_row(self, row_widget: QWidget, layer: MaskLayer, is_selected: bool) -> None:
-        """Aplica estilo táctil con fondo #262932 y borde izquierdo semántico de 3px según dominio característico."""
-        if not row_widget or not layer:
+    def _on_layer_row_clicked(self, row: int, zone: str) -> None:
+        """Gestiona clics del delegado (fila, miniatura base, miniatura máscara +M, botón ojo)."""
+        if not (0 <= row < len(self.layers)):
             return
-        active_col, dim_col = self._get_layer_domain_colors(layer)
+        if zone == "eye":
+            self._toggle_layer_enabled_at(row)
+            return
 
-        if is_selected:
-            row_widget.setStyleSheet(f"""
-                QWidget#LayerRowWidget {{
-                    background-color: {BG_CARD_ALT};
-                    border: 1px solid {BORDER_BASE};
-                    border-left: 3px solid {active_col};
-                    border-radius: 4px;
-                }}
-            """)
-        else:
-            row_widget.setStyleSheet(f"""
-                QWidget#LayerRowWidget {{
-                    background-color: {BG_PANEL};
-                    border: 1px solid {BG_CARD_ALT};
-                    border-left: 3px solid {dim_col};
-                    border-radius: 4px;
-                }}
-                QWidget#LayerRowWidget:hover {{
-                    background-color: {BG_CARD};
-                    border-color: {BG_HOVER};
-                    border-left: 3px solid {active_col};
-                }}
-            """)
+        layer = self.layers[row]
+        if zone == "thumb_image" and getattr(layer, "supports_layer_mask", False):
+            layer.active_target = "image"
+        elif zone == "thumb_mask" and getattr(layer, "supports_layer_mask", False):
+            has_mask = layer.has_brush_mask if hasattr(layer, "has_brush_mask") else (layer.brush_mask is not None)
+            if not has_mask:
+                h_m, w_m = self._get_layer_image_shape(layer)
+                from core.tiled_mask import TiledMask256
+                layer.set_brush_mask(TiledMask256(h_m, w_m, 1.0))
+                layer.brush_mode = "erase"
+                self.invalidate_layer_thumbnail(layer.id, rebuild_now=False)
+            layer.active_target = "mask"
+
+        prev_id = self._selected_layer_id
+        self._selected_layer_id = layer.id
+        if prev_id != layer.id and hasattr(self, 'grp_transform') and self.grp_transform.btn_toggle_move.isChecked():
+            self.grp_transform.btn_toggle_move.setChecked(False)
+
+        self._updating_ui = True
+        try:
+            self.list_layers.setCurrentRow(row)
+        finally:
+            self._updating_ui = False
+
+        self._update_list_and_props_state()
+        self._layer_model.notify_all_changed()
 
     def _rebuild_list_items(self, select_layer_id: Optional[str] = None) -> None:
+        """Sincroniza el modelo `LayerListModel` con `self.layers` sin instanciar widgets por fila."""
         self._updating_ui = True
-        self.list_layers.clear()
-        self._update_list_height()
+        try:
+            self._layer_model.notify_reset()
+            self._update_list_height()
 
-        spec = THUMB_SPECS.get(self._thumb_size_mode, THUMB_SPECS["M"])
-        tw, th = self._get_thumbnail_dimensions()
-        row_h = spec["row_height"]
-        ico_sz = spec["icon_size"]
-        title_pt = spec["title_pt"]
+            select_row = -1
+            if select_layer_id:
+                for i, layer in enumerate(self.layers):
+                    if layer.id == select_layer_id:
+                        select_row = i
+                        break
 
-        select_row = -1
-        for i, layer in enumerate(self.layers):
-            active_col, dim_col = self._get_layer_domain_colors(layer)
-            if layer.mask_type == MASK_TYPE_IMAGE_BASE:
-                icon_name = "file"
-                type_tag = "Fondo Base"
-            elif layer.mask_type == MASK_TYPE_IMAGE_STARS:
-                icon_name = "star"
-                type_tag = "Estrellas"
-            elif layer.mask_type == MASK_TYPE_IMAGE_STARLESS:
-                icon_name = "sparkles"
-                type_tag = "Starless"
-            elif layer.mask_type == MASK_TYPE_IMAGE_GROUND:
-                icon_name = "mountain"
-                type_tag = "Paisaje Suelo"
-            elif layer.mask_type == MASK_TYPE_IMAGE_RASTER:
-                icon_name = "sun"
-                b_labels = {
-                    "normal": "Normal", "luminosity": "Luminosidad", "screen": "Trama",
-                    "soft_light": "Luz Suave", "overlay": "Superponer", "multiply": "Multiplicar",
-                }
-                b_mode = getattr(layer, 'blend_mode', 'normal').lower()
-                b_str = b_labels.get(b_mode, b_mode.capitalize())
-                type_tag = f"Ráster ({b_str})"
+            if select_row >= 0:
+                self.list_layers.setCurrentRow(select_row)
+                self._selected_layer_id = select_layer_id
+            elif self.layers:
+                self.list_layers.setCurrentRow(0)
+                self._selected_layer_id = self.layers[0].id
             else:
-                type_tag = {
-                    MASK_TYPE_BRUSH: "Pincel", MASK_TYPE_LUMA: "Luminancia", MASK_TYPE_COLOR: "Color HSV",
-                    MASK_TYPE_GROUND: "Máscara Suelo", MASK_TYPE_SKY: "Máscara Cielo",
-                    MASK_TYPE_GRADIENT_LINEAR: "Grad. Lineal", MASK_TYPE_GRADIENT_RADIAL: "Grad. Radial",
-                }.get(layer.mask_type, "Ajuste")
+                self.list_layers.setCurrentRow(-1)
+                self._selected_layer_id = None
+        finally:
+            self._updating_ui = False
 
-                icon_name = {
-                    MASK_TYPE_BRUSH: "brush", MASK_TYPE_LUMA: "sparkles", MASK_TYPE_COLOR: "palette",
-                    MASK_TYPE_GROUND: "mountain", MASK_TYPE_SKY: "cloud",
-                    MASK_TYPE_GRADIENT_LINEAR: "sliders", MASK_TYPE_GRADIENT_RADIAL: "target",
-                }.get(layer.mask_type, "layers")
-
-            ico_col = active_col if layer.enabled else TEXT_MUTED
-            fg_col = TEXT_PRIMARY if layer.enabled else TEXT_MUTED
-
-            item = QListWidgetItem()
-            item.setSizeHint(QSize(0, row_h))
-            self.list_layers.addItem(item)
-
-            row_widget = QWidget()
-            row_widget.setObjectName("LayerRowWidget")
-            is_layer_selected = (select_layer_id and layer.id == select_layer_id) or (not select_layer_id and i == 0)
-            self._style_layer_row(row_widget, layer, is_layer_selected)
-            row_layout = QHBoxLayout(row_widget)
-            row_layout.setContentsMargins(6, 2, 4, 2)
-            row_layout.setSpacing(6)
-
-            is_layer_selected = (select_layer_id and layer.id == select_layer_id) or (not select_layer_id and i == 0)
-            target = getattr(layer, 'active_target', 'image')
-
-            def make_click_handler(layer_id, r):
-                def _handler(e):
-                    self.list_layers.setCurrentRow(r)
-                    if self._selected_layer_id != layer_id:
-                        self._selected_layer_id = layer_id
-                        self._update_list_and_props_state()
-                return _handler
-
-            def make_eye_handler(r):
-                return lambda: self._toggle_layer_enabled_at(r)
-
-            def make_thumb_double_click_handler(l):
-                return lambda e: self._on_thumb_double_clicked(l)
-
-            if getattr(layer, 'supports_layer_mask', False):
-                pix_img = self._get_layer_thumbnail_pixmap(layer)
-                lbl_thumb_img = QLabel()
-                lbl_thumb_img.setFixedSize(tw + 2, th + 2)
-                is_img_active = is_layer_selected and (target == "image")
-                border_img = active_col if is_img_active else (dim_col if layer.enabled else BG_CARD_HEADER)
-                lbl_thumb_img.setStyleSheet(f"""
-                    QLabel {{
-                        background-color: {BG_CANVAS}; border: {2 if is_img_active else 1}px solid {border_img}; border-radius: 3px;
-                    }}
-                """)
-                lbl_thumb_img.setAlignment(Qt.AlignCenter)
-                lbl_thumb_img.setPixmap(pix_img)
-                lbl_thumb_img.setCursor(Qt.PointingHandCursor)
-                lbl_thumb_img.setToolTip(
-                    "Contenido de Capa de Estrellas.\nHaz clic para seleccionarlo."
-                    if layer.mask_type == MASK_TYPE_IMAGE_STARS
-                    else (
-                        "Contenido de Imagen Ráster.\nHaz clic para seleccionarlo."
-                        if layer.layer_kind == LAYER_KIND_IMAGE
-                        else "Selección Base de la Capa.\nHaz clic para editar sus parámetros o gizmo."
-                    )
-                )
-                row_layout.addWidget(lbl_thumb_img)
-
-                pix_mask = self._get_raster_mask_thumbnail_pixmap(layer)
-                lbl_thumb_mask = QLabel()
-                lbl_thumb_mask.setFixedSize(tw + 2, th + 2)
-                has_mask = getattr(layer, "has_brush_mask", layer.brush_mask is not None)
-                is_mask_active = is_layer_selected and (target == "mask")
-                border_mask = STATUS_INFO if is_mask_active else ("#28324a" if (has_mask and layer.enabled) else BG_INPUT)
-                bstyle_mask = "solid" if (has_mask or is_mask_active) else "dashed"
-                lbl_thumb_mask.setStyleSheet(f"""
-                    QLabel {{
-                        background-color: {BG_CANVAS}; border: {2 if is_mask_active else 1}px {bstyle_mask} {border_mask}; border-radius: 3px;
-                    }}
-                """)
-                lbl_thumb_mask.setAlignment(Qt.AlignCenter)
-                lbl_thumb_mask.setPixmap(pix_mask)
-                lbl_thumb_mask.setCursor(Qt.PointingHandCursor)
-                if has_mask:
-                    lbl_thumb_mask.setToolTip("Máscara de Capa (B/N).\nHaz clic para seleccionarla y pintar.\nDoble clic para previsualizar.")
-                else:
-                    lbl_thumb_mask.setToolTip("Sin Máscara de Capa.\nHaz clic para añadir una máscara pintable.")
-                row_layout.addWidget(lbl_thumb_mask)
-
-                def make_img_click_handler(l_id, r):
-                    def _h(e):
-                        l = self.layers[r] if 0 <= r < len(self.layers) else None
-                        if l:
-                            l.active_target = "image"
-                        self.list_layers.setCurrentRow(r)
-                        self._selected_layer_id = l_id
-                        self._update_list_and_props_state()
-                        self._rebuild_list_items(select_layer_id=l_id)
-                    return _h
-
-                def make_mask_click_handler(l_id, r):
-                    def _h(e):
-                        l = self.layers[r] if 0 <= r < len(self.layers) else None
-                        if l:
-                            if not getattr(l, "has_brush_mask", l.brush_mask is not None):
-                                h_m, w_m = self._get_layer_image_shape(l)
-                                from core.tiled_mask import TiledMask256
-                                l.set_brush_mask(TiledMask256(h_m, w_m, 1.0))
-                                l.brush_mode = "erase"
-                                self.invalidate_layer_thumbnail(l.id, rebuild_now=False)
-                            l.active_target = "mask"
-                        self.list_layers.setCurrentRow(r)
-                        self._selected_layer_id = l_id
-                        self._update_list_and_props_state()
-                        self._rebuild_list_items(select_layer_id=l_id)
-                    return _h
-
-                lbl_thumb_img.mousePressEvent = make_img_click_handler(layer.id, i)
-                lbl_thumb_mask.mousePressEvent = make_mask_click_handler(layer.id, i)
-                lbl_thumb_img.mouseDoubleClickEvent = make_thumb_double_click_handler(layer)
-                lbl_thumb_mask.mouseDoubleClickEvent = make_thumb_double_click_handler(layer)
-            else:
-                pix = self._get_layer_thumbnail_pixmap(layer)
-                lbl_thumb = QLabel()
-                lbl_thumb.setFixedSize(tw + 2, th + 2)
-                border_col = active_col if is_layer_selected else (dim_col if layer.enabled else BG_CARD_HEADER)
-                lbl_thumb.setStyleSheet(f"""
-                    QLabel {{
-                        background-color: {BG_CANVAS}; border: 1px solid {border_col}; border-radius: 3px;
-                    }}
-                """)
-                lbl_thumb.setAlignment(Qt.AlignCenter)
-                lbl_thumb.setPixmap(pix)
-                lbl_thumb.setCursor(Qt.PointingHandCursor)
-                lbl_thumb.setToolTip("Miniatura de capa.\nHaz doble clic para previsualizar la máscara en el lienzo.")
-                row_layout.addWidget(lbl_thumb)
-                lbl_thumb.mousePressEvent = make_click_handler(layer.id, i)
-                lbl_thumb.mouseDoubleClickEvent = make_thumb_double_click_handler(layer)
-
-            lbl_icon = QLabel()
-            lbl_icon.setStyleSheet("background: transparent;")
-            pix_ico = get_svg_pixmap(icon_name, color=ico_col, size=ico_sz)
-            if not pix_ico.isNull():
-                lbl_icon.setPixmap(pix_ico)
-            lbl_icon.setFixedSize(ico_sz + 2, ico_sz + 2)
-            row_layout.addWidget(lbl_icon)
-
-            bold_css = "font-weight: bold; " if layer.is_system_layer else ""
-            tag_col = active_col if layer.enabled else TEXT_MUTED
-            lbl_title = QLabel()
-            lbl_title.setText(f"{layer.name}  <span style='color: {tag_col}; font-weight: normal; font-size: {max(9, title_pt - 1)}pt;'>[{type_tag}]</span>")
-            lbl_title.setTextFormat(Qt.RichText)
-            f = lbl_title.font()
-            f.setPointSize(title_pt)
-            if layer.is_system_layer:
-                f.setBold(True)
-            lbl_title.setFont(f)
-            lbl_title.setStyleSheet(f"color: {fg_col}; {bold_css}background: transparent;")
-            lbl_title.setCursor(Qt.PointingHandCursor)
-            row_layout.addWidget(lbl_title, stretch=1)
-
-            btn_eye = QPushButton()
-            eye_color = fg_col if layer.enabled else TEXT_MUTED
-            btn_eye.setIcon(get_icon("eye" if layer.enabled else "eye_off", color=eye_color, size=14))
-            btn_eye.setFixedSize(26, 22)
-            btn_eye.setCursor(Qt.PointingHandCursor)
-            btn_eye.setToolTip("Capa visible (clic para ocultar)" if layer.enabled else "Capa oculta (clic para mostrar)")
-            btn_eye.setStyleSheet(f"""
-                QPushButton {{ background-color: transparent; border: none; padding: 0px; }}
-                QPushButton:hover {{ background-color: {BG_INPUT}; border-radius: 3px; }}
-            """)
-
-            h = make_click_handler(layer.id, i)
-            row_widget.mousePressEvent = h
-            lbl_title.mousePressEvent = h
-            lbl_icon.mousePressEvent = h
-
-            limit_mode = getattr(layer, "limit_mask", LIMIT_MASK_NONE)
-            if limit_mode in (LIMIT_MASK_SKY, LIMIT_MASK_GROUND):
-                is_sky_lim = (limit_mode == LIMIT_MASK_SKY)
-                lim_col = STATUS_INFO if is_sky_lim else STATUS_WARNING
-                lim_badge = QWidget()
-                lim_badge.setObjectName("limit_badge")
-                lim_badge.setStyleSheet(
-                    f"QWidget#limit_badge {{ background-color: rgba(15, 23, 42, 180); "
-                    f"border: 1px solid {lim_col}; border-radius: 4px; }}"
-                )
-                lim_badge.setToolTip(
-                    "Limitado a: Solo Cielo (Imantar)\nEsta capa no afectará al suelo."
-                    if is_sky_lim else
-                    "Limitado a: Solo Suelo (Imantar)\nEsta capa no afectará al cielo."
-                )
-                lim_badge.setCursor(Qt.PointingHandCursor)
-                lim_lay = QHBoxLayout(lim_badge)
-                lim_lay.setContentsMargins(4, 1, 4, 1)
-                lim_lay.setSpacing(2)
-
-                lbl_excl = QLabel("!")
-                lbl_excl.setStyleSheet(f"color: {STATUS_WARNING}; font-weight: bold; font-size: 10pt; background: transparent;")
-                lim_lay.addWidget(lbl_excl)
-
-                lbl_lim_ico = QLabel()
-                lbl_lim_ico.setStyleSheet("background: transparent;")
-                pix_lim = get_svg_pixmap("cloud" if is_sky_lim else "mountain", color=lim_col, size=12)
-                if not pix_lim.isNull():
-                    lbl_lim_ico.setPixmap(pix_lim)
-                lbl_lim_ico.setFixedSize(13, 13)
-                lim_lay.addWidget(lbl_lim_ico)
-
-                lim_badge.mousePressEvent = h
-                row_layout.addWidget(lim_badge)
-
-            btn_eye.clicked.connect(make_eye_handler(i))
-
-            row_layout.addWidget(btn_eye)
-            self.list_layers.setItemWidget(item, row_widget)
-
-            if select_layer_id and layer.id == select_layer_id:
-                select_row = i
-
-        if select_row >= 0:
-            self.list_layers.setCurrentRow(select_row)
-            self._selected_layer_id = select_layer_id
-        elif self.layers:
-            self.list_layers.setCurrentRow(0)
-            self._selected_layer_id = self.layers[0].id
-        else:
-            self._selected_layer_id = None
-
-        self._updating_ui = False
         self._update_list_and_props_state()
 
     def _toggle_layer_enabled_at(self, idx: int) -> None:
@@ -1492,15 +1291,7 @@ class MaskLayersWidget(QWidget):
             self.invalidate_layer_thumbnail(layer.id, rebuild_now=False)
             self.layers_changed.emit()
             self._notify_action_committed()
-
-            item = self.list_layers.item(idx)
-            if item:
-                w = self.list_layers.itemWidget(item)
-                if w:
-                    btn_eye = w.findChild(QPushButton)
-                    if btn_eye:
-                        fg_col = TEXT_PRIMARY if layer.enabled else TEXT_MUTED
-                        btn_eye.setIcon(get_icon("eye" if layer.enabled else "eye_off", color=fg_col, size=14))
+            self._layer_model.notify_row_changed(idx)
 
             if layer.id == self._selected_layer_id:
                 self._update_list_and_props_state()
@@ -1547,18 +1338,9 @@ class MaskLayersWidget(QWidget):
         # Aplicar estilo cromático e identidad
         self._apply_layer_theme(layer)
 
-        # Actualizar resaltado táctil con borde semántico izquierdo en la pila de capas
-        curr_row = self.list_layers.currentRow()
-        for idx in range(self.list_layers.count()):
-            item = self.list_layers.item(idx)
-            if not item:
-                continue
-            w = self.list_layers.itemWidget(item)
-            if not w:
-                continue
-            l = self.layers[idx] if idx < len(self.layers) else None
-            if l:
-                self._style_layer_row(w, l, is_selected=(idx == curr_row))
+        # Refrescar pintado del delegado para el resaltado semántico de selección
+        if hasattr(self, "_layer_model"):
+            self._layer_model.notify_all_changed()
 
         if not layer:
             self.brush_tool_toggled.emit(False, None)
@@ -1693,16 +1475,28 @@ class MaskLayersWidget(QWidget):
         self.grp_starless_special.apply_theme(neutral_border, DOMAIN_AI, neutral_bg, "Ajustes Especiales de Fondo Nebular")
 
     def select_layer_by_id(self, layer_id: str) -> bool:
-        for layer in self.layers:
+        for idx, layer in enumerate(self.layers):
             if layer.id == layer_id:
-                self._rebuild_list_items(select_layer_id=layer.id)
+                self._selected_layer_id = layer.id
+                self._updating_ui = True
+                try:
+                    self.list_layers.setCurrentRow(idx)
+                finally:
+                    self._updating_ui = False
+                self._update_list_and_props_state()
                 return True
         return False
 
     def select_layer_by_type(self, mask_type: str) -> bool:
-        for layer in self.layers:
+        for idx, layer in enumerate(self.layers):
             if layer.mask_type == mask_type:
-                self._rebuild_list_items(select_layer_id=layer.id)
+                self._selected_layer_id = layer.id
+                self._updating_ui = True
+                try:
+                    self.list_layers.setCurrentRow(idx)
+                finally:
+                    self._updating_ui = False
+                self._update_list_and_props_state()
                 return True
         return False
 
@@ -1725,14 +1519,7 @@ class MaskLayersWidget(QWidget):
             self._notify_action_committed()
             row = self.list_layers.currentRow()
             if 0 <= row < self.list_layers.count():
-                item = self.list_layers.item(row)
-                if item:
-                    w = self.list_layers.itemWidget(item)
-                    if w:
-                        btn_eye = w.findChild(QPushButton)
-                        if btn_eye:
-                            fg_col = TEXT_PRIMARY if layer.enabled else TEXT_MUTED
-                            btn_eye.setIcon(get_icon("eye" if layer.enabled else "eye_off", color=fg_col, size=14))
+                self._layer_model.notify_row_changed(row)
 
     def _on_layer_invert_toggled(self, checked: bool) -> None:
         if self._updating_ui: return

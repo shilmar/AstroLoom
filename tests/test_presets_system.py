@@ -722,7 +722,7 @@ def test_milky_way_adaptive_scope_and_stack_insertion():
     without_ground = HistoryPresetsMixin._insert_prepared_layers_in_stack([stars, starless], [new_l])
     assert [l.name for l in without_ground] == ["Estrellas", "Banda MW", "Fondo Nebular"]
 
-    from PySide6.QtWidgets import QWidget
+    from PySide6.QtCore import QRect
     from gui.widgets.mask_layers_widget import MaskLayersWidget
     from tests.conftest import close_widget
     w = MaskLayersWidget()
@@ -731,10 +731,11 @@ def test_milky_way_adaptive_scope_and_stack_insertion():
         l_none = MaskLayer(name="Sin Límite", mask_type=MASK_TYPE_GRADIENT_LINEAR, limit_mask="none")
         w.layers = [l_sky, l_none]
         w._rebuild_list_items()
-        item_sky = w.list_layers.itemWidget(w.list_layers.item(0))
-        item_none = w.list_layers.itemWidget(w.list_layers.item(1))
-        assert item_sky.findChild(QWidget, "limit_badge") is not None
-        assert item_none.findChild(QWidget, "limit_badge") is None
+        row_rect = QRect(0, 0, 320, 44)
+        lay_sky = w._layer_delegate.row_layout_for(row_rect, l_sky)
+        lay_none = w._layer_delegate.row_layout_for(row_rect, l_none)
+        assert lay_sky.limit_badge_rect is not None
+        assert lay_none.limit_badge_rect is None
     finally:
         close_widget(w, None)
 

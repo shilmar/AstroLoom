@@ -19,6 +19,13 @@ from gui.widgets.mask_layers.special_layers_panels import (
     StarlessSpecialPanel,
 )
 from gui.widgets.mask_layers.local_adjustments_panel import LocalAdjustmentsPanel
+from gui.widgets.mask_layers.layer_list_view import (
+    LayerItemDelegate,
+    LayerListModel,
+    LayerListView,
+    LayerRowLayout,
+    compute_layer_row_layout,
+)
 from gui.widgets.mask_layers.common import make_resettable_label, make_box_qss
 
 __all__ = [
@@ -29,6 +36,11 @@ __all__ = [
     "get_layer_thumbnail_pixmap",
     "get_raster_mask_thumbnail_pixmap",
     "invalidate_layer_thumbnail_cache",
+    "LayerItemDelegate",
+    "LayerListModel",
+    "LayerListView",
+    "LayerRowLayout",
+    "compute_layer_row_layout",
     "MaskDefinitionWidget",
     "RasterTransformPanel",
     "GroundSpecialPanel",
