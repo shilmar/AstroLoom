@@ -11,6 +11,7 @@ en tomas oscuras, análisis de calidad óptica integrado y atajos de teclado rá
 from __future__ import annotations
 
 import os
+import threading
 from typing import List, Set, Dict, Optional, Any
 from concurrent.futures import ThreadPoolExecutor
 
@@ -33,78 +34,17 @@ from gui.theme import (
 from gui.icons import get_icon
 
 
-def _safe_cv2_read(filepath: str) -> Optional[np.ndarray]:
-    """Lee una imagen con OpenCV soportando rutas con caracteres especiales en Windows."""
-    from core.io_utils import imread_unicode
-    return imread_unicode(filepath, cv2.IMREAD_COLOR)
-
-
 def _fast_load_and_stretch(filepath: str, auto_stretch: bool = True, max_dim: int = 1280) -> Optional[np.ndarray]:
-    """Carga y procesa un subframe a resolución proxy con estirado de previsualización."""
+    """Carga y procesa un subframe a resolución proxy usando `core.viewer_io` con estirado de previsualización."""
     if not os.path.exists(filepath):
         return None
 
-    from core.io_utils import RAW_EXTENSIONS, load_raw_half_size
-    ext = os.path.splitext(filepath)[1].lower()
-    img_rgb = None
+    from core.viewer_io import load_raster_float01
 
     try:
-        # Carga acelerada según tipo de archivo
-        if ext in RAW_EXTENSIONS:
-            # half_size=True hace el debayer 4x más rápido para previsualización blink
-            rgb = load_raw_half_size(filepath, output_bps=8, no_auto_bright=False)
-            img_rgb = rgb.astype(np.float32) / 255.0
-        elif ext in ['.fits', '.fit', '.fts']:
-            try:
-                from core.fits_io import read_fits
-                data = read_fits(filepath)
-            except Exception:
-                data = None
-
-            if data is not None:
-                data = np.nan_to_num(data.astype(np.float32))
-                if data.ndim == 2:
-                    d_min, d_max = float(np.min(data)), float(np.max(data))
-                    if d_max > d_min:
-                        data = (data - d_min) / (d_max - d_min)
-                    img_rgb = np.repeat(data[..., np.newaxis], 3, axis=2)
-                elif data.ndim == 3 and data.shape[0] in (3, 4):
-                    data = np.transpose(data[:3], (1, 2, 0))
-                    d_min, d_max = float(np.min(data)), float(np.max(data))
-                    if d_max > d_min:
-                        data = (data - d_min) / (d_max - d_min)
-                    img_rgb = data
-                elif data.ndim == 3:
-                    d_min, d_max = float(np.min(data)), float(np.max(data))
-                    if d_max > d_min:
-                        data = (data - d_min) / (d_max - d_min)
-                    img_rgb = data
-        elif ext in ['.tif', '.tiff']:
-            try:
-                import tifffile
-                tdata = tifffile.imread(filepath).astype(np.float32)
-                if tdata.ndim == 2:
-                    tdata = np.repeat(tdata[..., np.newaxis], 3, axis=2)
-                d_max = float(tdata.max())
-                if d_max > 1.05:
-                    tdata /= (65535.0 if d_max > 255.0 else 255.0)
-                img_rgb = np.clip(tdata, 0.0, 1.0)
-            except Exception:
-                bgr = _safe_cv2_read(filepath)
-                if bgr is not None:
-                    img_rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0
-        else:
-            bgr = _safe_cv2_read(filepath)
-            if bgr is not None:
-                img_rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0
+        img_rgb, _, _ = load_raster_float01(filepath, fast_proxy=True)
     except Exception:
-        # Fallback genérico
-        try:
-            bgr = _safe_cv2_read(filepath)
-            if bgr is not None:
-                img_rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0
-        except Exception:
-            return None
+        return None
 
     if img_rgb is None:
         return None
@@ -543,8 +483,11 @@ class BlinkDialog(QDialog):
 
         self._meta_scanned.connect(self._on_meta_scanned)
 
-        # Caché de memoria en búfer circular
+        # Caché de memoria protegida por lock (hilo UI + pool de precarga)
+        self._cache_lock = threading.Lock()
         self._cache: Dict[str, np.ndarray] = {}
+        self._in_flight: Set[str] = set()
+        self._cache_gen: int = 0
         self._executor = ThreadPoolExecutor(max_workers=2)
 
         # Temporizador para reproducción continua
@@ -1287,7 +1230,10 @@ class BlinkDialog(QDialog):
         self.set_current_index(val)
 
     def _on_stretch_toggled(self, checked: bool):
-        self._cache.clear()
+        with self._cache_lock:
+            self._cache.clear()
+            self._in_flight.clear()
+            self._cache_gen += 1
         self._update_current_frame()
         self._preload_neighbors()
 
@@ -1494,13 +1440,16 @@ class BlinkDialog(QDialog):
 
         # Obtener imagen de caché o cargar
         self.canvas.set_limb_guide(self._limb_guides.get(path))
-        if path in self._cache:
-            self.canvas.set_image(self._cache[path])
+        with self._cache_lock:
+            cached = self._cache.get(path)
+        if cached is not None:
+            self.canvas.set_image(cached)
         else:
             auto_stretch = self.chk_auto_stretch.isChecked()
             img_u8 = _fast_load_and_stretch(path, auto_stretch=auto_stretch)
             if img_u8 is not None:
-                self._cache[path] = img_u8
+                with self._cache_lock:
+                    self._cache[path] = img_u8
             self.canvas.set_image(img_u8)
 
     def _toggle_side_panel(self):
@@ -1776,23 +1725,35 @@ class BlinkDialog(QDialog):
 
         for idx in indices_to_preload:
             p = self.file_list[idx]
-            if p not in self._cache:
-                self._executor.submit(self._worker_load, p, auto_stretch)
+            with self._cache_lock:
+                if p in self._cache or p in self._in_flight:
+                    continue
+                self._in_flight.add(p)
+                gen = self._cache_gen
+            self._executor.submit(self._worker_load, p, auto_stretch, gen)
 
         # Poda de caché para evitar saturación de RAM (máx 30 imágenes en caché)
-        if len(self._cache) > 30:
-            keep_paths = {self.file_list[(self.current_idx + i) % total] for i in range(-5, 6)}
-            for k in list(self._cache.keys()):
-                if k not in keep_paths:
-                    del self._cache[k]
+        with self._cache_lock:
+            if len(self._cache) > 30:
+                keep_paths = {self.file_list[(self.current_idx + i) % total] for i in range(-5, 6)}
+                for k in list(self._cache.keys()):
+                    if k not in keep_paths:
+                        del self._cache[k]
 
-    def _worker_load(self, path: str, auto_stretch: bool):
+    def _worker_load(self, path: str, auto_stretch: bool, gen: Optional[int] = None):
         try:
+            if self._is_shutting_down:
+                return
             img = _fast_load_and_stretch(path, auto_stretch=auto_stretch)
-            if img is not None:
-                self._cache[path] = img
+            if img is not None and not self._is_shutting_down:
+                with self._cache_lock:
+                    if gen is None or gen == self._cache_gen:
+                        self._cache[path] = img
         except Exception:
             pass
+        finally:
+            with self._cache_lock:
+                self._in_flight.discard(path)
 
     def keyPressEvent(self, event: QKeyEvent):
         key = event.key()
@@ -1825,34 +1786,25 @@ class BlinkDialog(QDialog):
         else:
             super().keyPressEvent(event)
 
-    def accept(self):
+    def _shutdown_executor(self) -> None:
         self._is_shutting_down = True
         if self._timer.isActive():
             self._timer.stop()
         try:
-            self._executor.shutdown(wait=True, cancel_futures=True)
+            self._executor.shutdown(wait=False, cancel_futures=True)
         except Exception:
             pass
+
+    def accept(self):
+        self._shutdown_executor()
         self.selection_applied.emit(self.excluded_files)
         super().accept()
 
     def reject(self):
-        self._is_shutting_down = True
-        if self._timer.isActive():
-            self._timer.stop()
-        try:
-            self._executor.shutdown(wait=True, cancel_futures=True)
-        except Exception:
-            pass
+        self._shutdown_executor()
         super().reject()
 
     def closeEvent(self, event):
-        self._is_shutting_down = True
-        if self._timer.isActive():
-            self._timer.stop()
-        try:
-            self._executor.shutdown(wait=True, cancel_futures=True)
-        except Exception:
-            pass
+        self._shutdown_executor()
         self.selection_applied.emit(self.excluded_files)
         super().closeEvent(event)

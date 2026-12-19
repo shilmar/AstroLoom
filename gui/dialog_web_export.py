@@ -90,8 +90,13 @@ def normalize_to_uint8_rgb(raw_buf: np.ndarray, source_colorspace: str = "srgb")
     # 3. Cuantización a uint8 con dithering si viene en float
     if np.issubdtype(raw_buf.dtype, np.floating):
         buf_clipped = np.clip(raw_buf, 0.0, 1.0).astype(np.float32)
-        noise = (np.random.random(buf_clipped.shape).astype(np.float32) - 0.5) / 255.0
-        return np.clip((buf_clipped + noise) * 255.0 + 0.5, 0, 255).astype(np.uint8)
+        noise = np.random.default_rng().random(buf_clipped.shape, dtype=np.float32)
+        noise -= 0.5
+        noise *= (1.0 / 255.0)
+        buf_clipped += noise
+        buf_clipped *= 255.0
+        buf_clipped += 0.5
+        return np.clip(buf_clipped, 0.0, 255.0).astype(np.uint8)
     elif raw_buf.dtype == np.uint16:
         return (np.clip(raw_buf, 0, 65535) >> 8).astype(np.uint8)
     else:
@@ -169,13 +174,19 @@ _DETACHED_WEB_WORKERS: set["WebExportWorker"] = set()
 
 
 class WebExportWorker(QThread):
-    """Hilo en segundo plano para renderizar la composición a máxima resolución sin bloquear la UI."""
+    """Hilo en segundo plano para renderizar y normalizar la composición a máxima resolución sin bloquear la UI."""
     finished_render = Signal(object)
     failed_render = Signal(str)
 
-    def __init__(self, render_fn: Callable[[], Optional[np.ndarray]], parent: Optional[QObject] = None):
+    def __init__(
+        self,
+        render_fn: Callable[[], Optional[np.ndarray]],
+        parent: Optional[QObject] = None,
+        source_colorspace: Optional[str] = None,
+    ):
         super().__init__(parent)
         self._render_fn = render_fn
+        self._source_colorspace = source_colorspace
         self._is_cancelled = False
 
     def cancel(self) -> None:
@@ -184,6 +195,8 @@ class WebExportWorker(QThread):
     def run(self) -> None:
         try:
             res = self._render_fn()
+            if res is not None and self._source_colorspace is not None and not self._is_cancelled:
+                res = normalize_to_uint8_rgb(res, self._source_colorspace)
             if not self._is_cancelled:
                 self.finished_render.emit(res)
         except Exception as e:
@@ -231,11 +244,21 @@ class WebExportDialog(QDialog):
             render_fn = image_buffer
             image_buffer = None
 
-        # Determinar si la imagen ya está disponible o requiere renderizado asíncrono
+        # Determinar si la imagen ya está disponible o requiere preparación/renderizado asíncrono
         if image_buffer is not None:
-            self._base_8bit = normalize_to_uint8_rgb(image_buffer, self._source_colorspace)
-            self._orig_h, self._orig_w = self._base_8bit.shape[:2]
-            self._is_rendering = False
+            self._orig_h, self._orig_w = int(image_buffer.shape[0]), int(image_buffer.shape[1])
+            needs_async_norm = (
+                image_buffer.dtype != np.uint8
+                or (self._source_colorspace and self._source_colorspace.lower() != "srgb")
+            ) and (self._orig_h * self._orig_w > 4_000_000)
+            if needs_async_norm:
+                buf_ref = image_buffer
+                render_fn = lambda: buf_ref
+                self._is_rendering = True
+            else:
+                self._base_8bit = normalize_to_uint8_rgb(image_buffer, self._source_colorspace)
+                self._orig_h, self._orig_w = self._base_8bit.shape[:2]
+                self._is_rendering = False
         else:
             self._is_rendering = bool(render_fn is not None)
             if initial_dimensions and len(initial_dimensions) == 2:
@@ -262,7 +285,7 @@ class WebExportDialog(QDialog):
             self.lbl_estimate.setStyleSheet(f"font-weight: bold; color: {STATUS_INFO}; font-size: 12px;")
             self.progress_bar.setVisible(True)
 
-            self._worker = WebExportWorker(render_fn, self)
+            self._worker = WebExportWorker(render_fn, self, source_colorspace=self._source_colorspace)
             self._worker.finished_render.connect(self._on_render_finished)
             self._worker.failed_render.connect(self._on_render_failed)
             self._worker.start()
@@ -476,7 +499,10 @@ class WebExportDialog(QDialog):
             self._on_render_failed("El pipeline no devolvió ninguna imagen.")
             return
 
-        self._base_8bit = normalize_to_uint8_rgb(result_image, self._source_colorspace)
+        if result_image.dtype == np.uint8 and result_image.ndim == 3 and result_image.shape[2] == 3:
+            self._base_8bit = result_image
+        else:
+            self._base_8bit = normalize_to_uint8_rgb(result_image, self._source_colorspace)
         new_h, new_w = self._base_8bit.shape[:2]
 
         if (new_w, new_h) != (self._orig_w, self._orig_h):

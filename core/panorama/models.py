@@ -16,10 +16,11 @@ Diseñado específicamente para fotografía de paisaje nocturno y astrofotograf�
 """
 
 import os
+import shutil
 import time
 import logging
-from typing import Optional, Tuple, Dict, Any
-from dataclasses import dataclass
+from typing import Optional, Tuple, Dict, Any, List
+from dataclasses import dataclass, field
 
 import numpy as np
 
@@ -100,6 +101,16 @@ class PanoramaResult:
     processing_time_s: float
     message: str = "Éxito"
     annotation_rgba: Optional[np.ndarray] = None  # Capa RGBA uint8 de constelaciones y estrellas
+    panel_layers: List[Dict[str, Any]] = field(default_factory=list)
+    panel_layers_dir: Optional[str] = None
+    arch_curvature: float = 0.0
+
+    def cleanup_panel_layers(self) -> None:
+        """Elimina los recortes temporales en disco usados para exportación PSD por paneles."""
+        if self.panel_layers_dir and os.path.isdir(self.panel_layers_dir):
+            shutil.rmtree(self.panel_layers_dir, ignore_errors=True)
+        self.panel_layers_dir = None
+        self.panel_layers.clear()
 
 
 def _get_system_ram_gb() -> Tuple[Optional[float], Optional[float]]:

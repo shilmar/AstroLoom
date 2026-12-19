@@ -60,6 +60,39 @@ from core.panorama.geometry import (
 )
 from core.panorama.session import stack_panel_group
 
+def _spill_panel_layer(
+    spill_dir: str,
+    idx: int,
+    src_path: str,
+    rgb_f32: np.ndarray,
+    mask_u8: np.ndarray,
+    left: int,
+    top: int,
+) -> Optional[Dict[str, Any]]:
+    """Guarda en disco temporal el recorte proyectado (uint16) y máscara de costura (uint8) de un panel."""
+    try:
+        h_p, w_p = rgb_f32.shape[:2]
+        if h_p <= 0 or w_p <= 0:
+            return None
+        rgb_path = os.path.join(spill_dir, f"panel_{idx:03d}_rgb.npy")
+        mask_path = os.path.join(spill_dir, f"panel_{idx:03d}_mask.npy")
+        rgb_u16 = np.clip(rgb_f32 * 65535.0 + 0.5, 0.0, 65535.0).astype(np.uint16)
+        np.save(rgb_path, rgb_u16)
+        np.save(mask_path, np.ascontiguousarray(mask_u8, dtype=np.uint8))
+        stem = os.path.splitext(os.path.basename(src_path))[0]
+        return {
+            "name": f"Panel {idx + 1:02d} - {stem}",
+            "left": int(left),
+            "top": int(top),
+            "right": int(left + w_p),
+            "bottom": int(top + h_p),
+            "rgb_path": rgb_path,
+            "mask_path": mask_path,
+        }
+    except OSError:
+        return None
+
+
 def stitch_nightscape_panorama(
     panels_paths: List[str],
     settings: Optional[PanoramaSettings] = None,
@@ -780,91 +813,104 @@ def stitch_nightscape_panorama(
         num_bands = max(1, min(6, settings.blend_bands if settings.blend_bands > 0 else 5))
         blender_sky = astroloom_rs.MultiBandBlenderRs(num_bands)
         blender_sky.prepare(int(canvas_w), int(canvas_h))
+        panel_spill_dir: Optional[str] = tempfile.mkdtemp(prefix="astroloom_spill_pano_")
+        panel_layers: List[Dict[str, Any]] = []
 
         has_ground = (sky_masks_sm is not None)
         if has_ground:
             ground_canvas = np.zeros((canvas_h, canvas_w, 3), dtype=np.float32)
             sky_mask_canvas = np.zeros((canvas_h, canvas_w), dtype=np.float32)
 
-        for i in range(n):
-            if abort_flag and abort_flag():
-                raise InterruptedError("Operación cancelada por el usuario.")
+        try:
+            for i in range(n):
+                if abort_flag and abort_flag():
+                    raise InterruptedError("Operación cancelada por el usuario.")
 
-            if progress_callback:
-                prog = int(65 + 25 * (i / n))
-                progress_callback(prog, f"Proyectando y fusionando panel {i + 1}/{n}: {os.path.basename(panels_paths[i])}...")
+                if progress_callback:
+                    prog = int(65 + 25 * (i / n))
+                    progress_callback(prog, f"Proyectando y fusionando panel {i + 1}/{n}: {os.path.basename(panels_paths[i])}...")
 
-            if getattr(settings, 'preview_scale', 1.0) < 1.0 and clean_imgs_small is not None and i < len(clean_imgs_small):
-                img_f = (clean_imgs_small[i].astype(np.float32) / 255.0)
-                if img_f.shape[:2] != (cur_h, cur_w):
-                    img_f = cv2.resize(img_f, (cur_w, cur_h), interpolation=cv2.INTER_AREA)
-            else:
-                img_f = load_image_as_float32(panels_paths[i])
-                if getattr(settings, "lens_config", None):
-                    from core.lens_profiles import apply_lens_correction_to_frame
-                    img_f = apply_lens_correction_to_frame(img_f, settings.lens_config)
-                if scale_canvas != 1.0:
-                    img_f = cv2.resize(img_f, (cur_w, cur_h), interpolation=cv2.INTER_AREA)
+                if getattr(settings, 'preview_scale', 1.0) < 1.0 and clean_imgs_small is not None and i < len(clean_imgs_small):
+                    img_f = (clean_imgs_small[i].astype(np.float32) / 255.0)
+                    if img_f.shape[:2] != (cur_h, cur_w):
+                        img_f = cv2.resize(img_f, (cur_w, cur_h), interpolation=cv2.INTER_AREA)
+                else:
+                    img_f = load_image_as_float32(panels_paths[i])
+                    if getattr(settings, "lens_config", None):
+                        from core.lens_profiles import apply_lens_correction_to_frame
+                        img_f = apply_lens_correction_to_frame(img_f, settings.lens_config)
+                    if scale_canvas != 1.0:
+                        img_f = cv2.resize(img_f, (cur_w, cur_h), interpolation=cv2.INTER_AREA)
 
-            ih, iw = img_f.shape[:2]
+                ih, iw = img_f.shape[:2]
 
-            # Compensación adaptativa de caída óptica / viñeteo calibrada y ganancia fotométrica
-            lens_vig_active = bool(
-                getattr(settings, "lens_config", None) and settings.lens_config.get("apply_vignette")
-            )
-            v_amt = 0.0 if lens_vig_active else (
-                getattr(settings, 'vignette_amount', 0.5) if settings.exposure_comp else 0.0
-            )
-            p_gain = float(panel_gains[i]) if i < len(panel_gains) else 1.0
+                # Compensación adaptativa de caída óptica / viñeteo calibrada y ganancia fotométrica
+                lens_vig_active = bool(
+                    getattr(settings, "lens_config", None) and settings.lens_config.get("apply_vignette")
+                )
+                v_amt = 0.0 if lens_vig_active else (
+                    getattr(settings, 'vignette_amount', 0.5) if settings.exposure_comp else 0.0
+                )
+                p_gain = float(panel_gains[i]) if i < len(panel_gains) else 1.0
 
-            img_f = np.ascontiguousarray(img_f, dtype=np.float32)
-            astroloom_rs.apply_vignette_and_gain_rs(img_f, float(v_amt), p_gain)
+                img_f = np.ascontiguousarray(img_f, dtype=np.float32)
+                astroloom_rs.apply_vignette_and_gain_rs(img_f, float(v_amt), p_gain)
 
-            corner, w_img = _warp_panel_with_distortion(
-                warper, img_f, K, rmats_corr[i].astype(np.float32),
-                lens_k1, lens_k2, cur_dcx, cur_dcy, cv2.INTER_LINEAR
-            )
-            del img_f
-
-            if panel_gain_maps[i] is not None:
-                h_gm, w_gm = w_img.shape[:2]
-                g_smooth = cv2.resize(panel_gain_maps[i], (w_gm, h_gm), interpolation=cv2.INTER_CUBIC)
-                g_smooth = np.clip(g_smooth, 0.65, 1.55)
-                w_img = np.clip(w_img * g_smooth[..., np.newaxis], 0.0, 1.0)
-
-            gx = corner[0] - min_x
-            gy = corner[1] - min_y
-            h_w, w_w = w_img.shape[:2]
-
-            w_mask_sky = None
-            if has_ground:
-                m_sky_full = cv2.resize(sky_masks_sm[i], (cur_w, cur_h), interpolation=cv2.INTER_LINEAR)
-                _, w_mask_sky = _warp_panel_with_distortion(
-                    warper, m_sky_full, K, rmats_corr[i].astype(np.float32),
+                corner, w_img = _warp_panel_with_distortion(
+                    warper, img_f, K, rmats_corr[i].astype(np.float32),
                     lens_k1, lens_k2, cur_dcx, cur_dcy, cv2.INTER_LINEAR
                 )
-                del m_sky_full
+                del img_f
 
-            w_img_c = np.ascontiguousarray(w_img, dtype=np.float32)
-            w_mask_c = np.ascontiguousarray(w_mask_sky, dtype=np.float32) if w_mask_sky is not None else None
-            seam_dilated = astroloom_rs.scatter_voronoi_panel_rs(
-                best_idx_sm,
-                w_img_c,
-                int(i),
-                int(gx),
-                int(gy),
-                int(canvas_w),
-                int(canvas_h),
-                w_mask_c,
-                ground_canvas if has_ground else None,
-                sky_mask_canvas if has_ground else None,
-            )
-            del w_mask_c
+                if panel_gain_maps[i] is not None:
+                    h_gm, w_gm = w_img.shape[:2]
+                    g_smooth = cv2.resize(panel_gain_maps[i], (w_gm, h_gm), interpolation=cv2.INTER_CUBIC)
+                    g_smooth = np.clip(g_smooth, 0.65, 1.55)
+                    w_img = np.clip(w_img * g_smooth[..., np.newaxis], 0.0, 1.0)
 
-            seam_feed = np.ascontiguousarray(seam_dilated, dtype=np.uint8)
-            blender_sky.feed(w_img_c, seam_feed, int(gx), int(gy))
-            del w_img_c, seam_feed, seam_dilated, w_mask_sky, w_img
-            gc.collect()
+                gx = corner[0] - min_x
+                gy = corner[1] - min_y
+                h_w, w_w = w_img.shape[:2]
+
+                w_mask_sky = None
+                if has_ground:
+                    m_sky_full = cv2.resize(sky_masks_sm[i], (cur_w, cur_h), interpolation=cv2.INTER_LINEAR)
+                    _, w_mask_sky = _warp_panel_with_distortion(
+                        warper, m_sky_full, K, rmats_corr[i].astype(np.float32),
+                        lens_k1, lens_k2, cur_dcx, cur_dcy, cv2.INTER_LINEAR
+                    )
+                    del m_sky_full
+
+                w_img_c = np.ascontiguousarray(w_img, dtype=np.float32)
+                w_mask_c = np.ascontiguousarray(w_mask_sky, dtype=np.float32) if w_mask_sky is not None else None
+                seam_dilated = astroloom_rs.scatter_voronoi_panel_rs(
+                    best_idx_sm,
+                    w_img_c,
+                    int(i),
+                    int(gx),
+                    int(gy),
+                    int(canvas_w),
+                    int(canvas_h),
+                    w_mask_c,
+                    ground_canvas if has_ground else None,
+                    sky_mask_canvas if has_ground else None,
+                )
+                del w_mask_c
+
+                seam_feed = np.ascontiguousarray(seam_dilated, dtype=np.uint8)
+                if panel_spill_dir is not None:
+                    entry = _spill_panel_layer(
+                        panel_spill_dir, i, panels_paths[i], w_img_c, seam_feed, int(gx), int(gy)
+                    )
+                    if entry is not None:
+                        panel_layers.append(entry)
+                blender_sky.feed(w_img_c, seam_feed, int(gx), int(gy))
+                del w_img_c, seam_feed, seam_dilated, w_mask_sky, w_img
+                gc.collect()
+        except Exception:
+            if panel_spill_dir and os.path.isdir(panel_spill_dir):
+                shutil.rmtree(panel_spill_dir, ignore_errors=True)
+            raise
 
         stitched_sky = blender_sky.blend()
         del blender_sky
@@ -946,44 +992,65 @@ def stitch_nightscape_panorama(
         accum = np.zeros((canvas_h, canvas_w, 3), dtype=np.float32)
         weight_sum = np.zeros((canvas_h, canvas_w, 1), dtype=np.float32)
         total_mask = np.zeros((canvas_h, canvas_w), dtype=np.uint8)
+        panel_spill_dir = tempfile.mkdtemp(prefix="astroloom_spill_pano_")
+        panel_layers = []
 
         num_conn = len(connected_indices)
-        for i, idx in enumerate(connected_indices):
-            if abort_flag and abort_flag():
-                raise InterruptedError("Operación cancelada por el usuario.")
-            if progress_callback:
-                prog = int(60 + 30 * (i / num_conn))
-                progress_callback(prog, f"Proyectando y fusionando panel {i + 1}/{num_conn}...")
+        try:
+            for i, idx in enumerate(connected_indices):
+                if abort_flag and abort_flag():
+                    raise InterruptedError("Operación cancelada por el usuario.")
+                if progress_callback:
+                    prog = int(60 + 30 * (i / num_conn))
+                    progress_callback(prog, f"Proyectando y fusionando panel {i + 1}/{num_conn}...")
 
-            if getattr(settings, 'preview_scale', 1.0) < 1.0 and clean_imgs_small is not None and idx < len(clean_imgs_small):
-                img_f = (clean_imgs_small[idx].astype(np.float32) / 255.0)
-                h, w = img_f.shape[:2]
-                mask_src = np.ones((h, w), dtype=np.uint8) * 255
-                S = np.diag([scale_to_full, scale_to_full, 1.0])
-                H_final = T @ global_H[idx] @ S
-            else:
-                img_f = load_image_as_float32(panels_paths[idx])
-                h, w = img_f.shape[:2]
-                mask_src = np.ones((h, w), dtype=np.uint8) * 255
-                H_final = T @ global_H[idx]
+                if getattr(settings, 'preview_scale', 1.0) < 1.0 and clean_imgs_small is not None and idx < len(clean_imgs_small):
+                    img_f = (clean_imgs_small[idx].astype(np.float32) / 255.0)
+                    h, w = img_f.shape[:2]
+                    mask_src = np.ones((h, w), dtype=np.uint8) * 255
+                    S = np.diag([scale_to_full, scale_to_full, 1.0])
+                    H_final = T @ global_H[idx] @ S
+                else:
+                    img_f = load_image_as_float32(panels_paths[idx])
+                    h, w = img_f.shape[:2]
+                    mask_src = np.ones((h, w), dtype=np.uint8) * 255
+                    H_final = T @ global_H[idx]
 
-            warped_img = cv2.warpPerspective(img_f, H_final, (canvas_w, canvas_h), flags=cv2.INTER_LINEAR)
-            warped_mask = cv2.warpPerspective(mask_src, H_final, (canvas_w, canvas_h), flags=cv2.INTER_NEAREST)
-            del img_f, mask_src
+                warped_img = cv2.warpPerspective(img_f, H_final, (canvas_w, canvas_h), flags=cv2.INTER_LINEAR)
+                warped_mask = cv2.warpPerspective(mask_src, H_final, (canvas_w, canvas_h), flags=cv2.INTER_NEAREST)
+                del img_f, mask_src
 
-            dist = cv2.distanceTransform((warped_mask > 127).astype(np.uint8), cv2.DIST_L2, 5)
-            max_d = np.max(dist)
-            if max_d > 0:
-                dist /= max_d
-            dist = np.power(dist, 1.8)
-            w_map = dist[..., np.newaxis].astype(np.float32)
+                bx, by, bw, bh = cv2.boundingRect((warped_mask > 127).astype(np.uint8))
+                if bw > 0 and bh > 0 and panel_spill_dir is not None:
+                    entry = _spill_panel_layer(
+                        panel_spill_dir,
+                        i,
+                        panels_paths[idx],
+                        warped_img[by:by + bh, bx:bx + bw],
+                        warped_mask[by:by + bh, bx:bx + bw],
+                        bx,
+                        by,
+                    )
+                    if entry is not None:
+                        panel_layers.append(entry)
 
-            accum += warped_img * w_map
-            weight_sum += w_map
-            total_mask = cv2.bitwise_or(total_mask, warped_mask)
+                dist = cv2.distanceTransform((warped_mask > 127).astype(np.uint8), cv2.DIST_L2, 5)
+                max_d = np.max(dist)
+                if max_d > 0:
+                    dist /= max_d
+                dist = np.power(dist, 1.8)
+                w_map = dist[..., np.newaxis].astype(np.float32)
 
-            del warped_img, warped_mask, dist, w_map
-            gc.collect()
+                accum += warped_img * w_map
+                weight_sum += w_map
+                total_mask = cv2.bitwise_or(total_mask, warped_mask)
+
+                del warped_img, warped_mask, dist, w_map
+                gc.collect()
+        except Exception:
+            if panel_spill_dir and os.path.isdir(panel_spill_dir):
+                shutil.rmtree(panel_spill_dir, ignore_errors=True)
+            raise
 
         valid_norm = weight_sum > 1e-5
         accum[valid_norm.squeeze()] /= weight_sum[valid_norm.squeeze()]
@@ -1120,6 +1187,9 @@ def stitch_nightscape_panorama(
         processing_time_s=total_time,
         message=f"{msg_prefix}Se cosieron exitosamente {len(connected_indices)} de {n} paneles en {total_time:.1f} segundos{rescaled_note}.",
         annotation_rgba=annotation_rgba,
+        panel_layers=panel_layers,
+        panel_layers_dir=panel_spill_dir if panel_layers else None,
+        arch_curvature=float(settings.arch_curvature),
     )
 
 

@@ -1272,7 +1272,7 @@ class StartrailsTab(QWidget):
         progress.setValue(0)
         progress.setAutoClose(True)
 
-        from gui.worker import ModelDownloadWorker
+        from gui.ai_workers import ModelDownloadWorker
         self.download_worker = ModelDownloadWorker(parent=self)
 
         def on_prog(pct, d_mb, t_mb):
@@ -1670,7 +1670,7 @@ class StartrailsTab(QWidget):
                 self.canvas_footer.show_notice("No hay imagen disponible para guardar.")
             return
 
-        from gui.export_utils import ask_export_path, save_flat_image
+        from gui.export_utils import ask_export_path, run_async_export, save_flat_image
         first_file = self.files_list[0] if getattr(self, 'files_list', None) and len(self.files_list) > 0 else None
         base_name = os.path.splitext(os.path.basename(first_file))[0] if first_file else "startrail"
 
@@ -1689,28 +1689,64 @@ class StartrailsTab(QWidget):
             self._do_save_psd(path, img)
             return
 
-        try:
-            desc = save_flat_image(path, img, fmt)
+        def _on_ok(desc: str) -> None:
             self.log(f"Imagen guardada exitosamente ({desc}): {path}")
             if hasattr(self, "canvas_footer"):
                 self.canvas_footer.set_progress(100, f"Imagen guardada: {os.path.basename(path)}")
-        except Exception as e:
-            self.log(f"ERROR al guardar imagen: {e}")
-            QMessageBox.critical(self, "Error de Exportación", f"No se pudo guardar la imagen:\n{e}")
+
+        def _on_err(err: str) -> None:
+            self.log(f"ERROR al guardar imagen: {err}")
+            QMessageBox.critical(self, "Error de Exportación", f"No se pudo guardar la imagen:\n{err}")
+
+        run_async_export(
+            self,
+            lambda: save_flat_image(path, img, fmt),
+            _on_ok,
+            _on_err,
+            status_msg=f"Guardando {os.path.basename(path)}...",
+        )
 
     def _do_save_psd(self, path: str, img: np.ndarray) -> None:
-        try:
-            from core.psd_export import export_developer_psd
-            ok, desc, _ = export_developer_psd(path, composite_image=img, base_image=img, depth=16)
-            if ok:
-                self.log(f"Imagen guardada exitosamente (PSD 16-bit): {path}")
-                if hasattr(self, "canvas_footer"):
-                    self.canvas_footer.set_progress(100, f"PSD guardado: {os.path.basename(path)}")
-            else:
-                raise RuntimeError(desc)
-        except Exception as e:
-            self.log(f"ERROR al guardar PSD: {e}")
-            QMessageBox.critical(self, "Error de Exportación", f"No se pudo guardar la imagen PSD:\n{e}")
+        from gui.export_utils import run_async_export
+
+        def _save() -> None:
+            from core.psd_export import write_psd_layers
+            h, w = img.shape[:2]
+            write_psd_layers(
+                path,
+                w,
+                h,
+                16,
+                img,
+                [{
+                    "name": "01 - Startrails",
+                    "top": 0,
+                    "left": 0,
+                    "bottom": h,
+                    "right": w,
+                    "blend_mode": "norm",
+                    "opacity": 255,
+                    "visible": True,
+                    "rgb": img,
+                }],
+            )
+
+        def _on_ok(_res: Any) -> None:
+            self.log(f"Imagen guardada exitosamente (PSD 16-bit): {path}")
+            if hasattr(self, "canvas_footer"):
+                self.canvas_footer.set_progress(100, f"PSD guardado: {os.path.basename(path)}")
+
+        def _on_err(err: str) -> None:
+            self.log(f"ERROR al guardar PSD: {err}")
+            QMessageBox.critical(self, "Error de Exportación", f"No se pudo guardar la imagen PSD:\n{err}")
+
+        run_async_export(
+            self,
+            _save,
+            _on_ok,
+            _on_err,
+            status_msg=f"Guardando PSD {os.path.basename(path)}...",
+        )
 
     def _on_export_web_clicked(self) -> None:
         """Abre el diálogo modal de exportación optimizada para Web y Redes Sociales."""
@@ -1756,7 +1792,7 @@ class StartrailsTab(QWidget):
             QMessageBox.critical(self, "Error de Transferencia", f"No se pudo transferir al Revelador:\n{e}")
 
     def shutdown(self) -> None:
-        stop_qthreads_on(self, ("worker", "download_worker"))
+        stop_qthreads_on(self, ("worker", "download_worker", "_export_worker"))
         for attr in ("table_widget_lights", "table_widget_darks", "table_widget_flats"):
             tbl = getattr(self, attr, None)
             if tbl is not None and hasattr(tbl, "cancel_scan"):

@@ -91,7 +91,7 @@ from gui.widgets.export_button import ExportSplitButton
 from gui.icons import get_icon, get_svg_pixmap
 from gui.canvas import MaskCanvas
 from gui.widgets.viewer_toolbar import CanvasFooterBar
-from gui.worker import StarNetWorker
+from gui.ai_workers import StarNetWorker
 from core.icc_manager import save_tiff_with_icc
 from core.config_manager import load_config
 from core.i18n import tr, get_i18n

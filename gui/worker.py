@@ -14,7 +14,8 @@ import tifffile
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Optional, List, Dict, Tuple, Callable, Any, Union
 
-from PySide6.QtCore import QThread, Signal
+from PySide6.QtCore import Signal
+from gui.base_worker import BaseCancelableWorker
 
 from core.config_manager import load_config
 from core.work_gate import get_global_work_gate, estimate_frame_work_bytes
@@ -51,7 +52,7 @@ from core.icc_manager import (
 )
 
 
-class StackingWorker(QThread):
+class StackingWorker(BaseCancelableWorker):
     progress_changed = Signal(int)
     status_changed = Signal(str)
     finished_success = Signal(str)
@@ -61,21 +62,17 @@ class StackingWorker(QThread):
     def __init__(self, config: dict, parent=None):
         super().__init__(parent)
         self.config = config
-        self._is_cancelled = False
         self._executor = None
 
     def cancel(self):
         """Solicita la parada inmediata del worker y de los subprocesos."""
-        self._is_cancelled = True
+        super().cancel()
         self.status_changed.emit("Deteniendo tareas y liberando recursos...")
         if self._executor is not None:
             try:
                 self._executor.shutdown(wait=False, cancel_futures=True)
             except Exception:
                 pass
-
-    def is_cancelled(self) -> bool:
-        return self._is_cancelled
 
     def run(self):
         temp_dir = None
@@ -888,16 +885,7 @@ class StackingWorker(QThread):
                 shutil.rmtree(temp_dir, ignore_errors=True)
 
 
-from gui.ai_workers import (
-    AIDenoiseWorker,
-    AIHorizonWorker,
-    ModelDownloadWorker,
-    QualityCullingWorker,
-    StarNetWorker,
-)
-
-
-class SubstackingWorker(QThread):
+class SubstackingWorker(BaseCancelableWorker):
     """
     Hilo secundario para la generación de vídeo Time-Lapse mediante
     Apilado de Ventana Deslizante (Rolling Stacker / Sub-stacking).
@@ -912,10 +900,9 @@ class SubstackingWorker(QThread):
     def __init__(self, config: dict, parent=None):
         super().__init__(parent)
         self.config = config
-        self._is_cancelled = False
 
     def cancel(self):
-        self._is_cancelled = True
+        super().cancel()
         self.status_changed.emit("Cancelando sub-stacking y cerrando vídeo...")
 
     def is_cancelled(self) -> bool:

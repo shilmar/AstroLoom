@@ -1422,6 +1422,9 @@ class PanoramaTab(QWidget):
 
     def _on_stitch_finished(self, result: PanoramaResult):
         self._set_processing_ui(False)
+        prev_result = getattr(self, "current_result", None)
+        if prev_result is not None and prev_result is not result and hasattr(prev_result, "cleanup_panel_layers"):
+            prev_result.cleanup_panel_layers()
         self.current_result = result
 
         w, h = result.resolution
@@ -1488,7 +1491,7 @@ class PanoramaTab(QWidget):
             else self.current_result.image
         )
 
-        from gui.export_utils import ask_export_path, save_flat_image
+        from gui.export_utils import ask_export_path, run_async_export, save_flat_image
         chosen = ask_export_path(
             self,
             "Guardar Panorámica",
@@ -1499,25 +1502,36 @@ class PanoramaTab(QWidget):
         if not chosen:
             return
         path, fmt = chosen
+        h, w = img_to_save.shape[:2]
+        mode_crop = "recortada" if is_cropped else "completa"
 
-        try:
+        res_ref = self.current_result
+
+        def _save() -> str:
             if fmt == "psd":
-                from core.psd_export import export_developer_psd
-                ok, desc_err, _ = export_developer_psd(path, composite_image=img_to_save, base_image=img_to_save, depth=16)
+                from core.psd_export import export_panorama_layered_psd
+                ok, desc_or_err, _ = export_panorama_layered_psd(path, res_ref, cropped=is_cropped, depth=16)
                 if not ok:
-                    raise RuntimeError(desc_err)
-                desc = "PSD 16-bit"
-            else:
-                desc = save_flat_image(path, img_to_save, fmt)
+                    raise RuntimeError(desc_or_err)
+                return desc_or_err
+            return save_flat_image(path, img_to_save, fmt)
 
-            h, w = img_to_save.shape[:2]
-            mode_crop = "recortada" if is_cropped else "completa"
+        def _on_ok(desc: str) -> None:
             self.log(f"Panorámica guardada exitosamente ({desc}, {mode_crop}, {w}x{h} px): {path}")
             if hasattr(self, "canvas_footer"):
                 self.canvas_footer.set_progress(100, f"Panorámica guardada: {os.path.basename(path)}")
-        except Exception as e:
-            self.log(f"❌ [ERROR GUARDADO] No se pudo guardar la imagen: {e}")
-            QMessageBox.critical(self, "Error al Guardar", f"No se pudo guardar la imagen:\n{e}")
+
+        def _on_err(err: str) -> None:
+            self.log(f"❌ [ERROR GUARDADO] No se pudo guardar la imagen: {err}")
+            QMessageBox.critical(self, "Error al Guardar", f"No se pudo guardar la imagen:\n{err}")
+
+        run_async_export(
+            self,
+            _save,
+            _on_ok,
+            _on_err,
+            status_msg=f"Guardando {os.path.basename(path)}...",
+        )
 
     def _on_export_web_clicked(self):
         """Abre el diálogo modal de exportación optimizada para Web y Redes Sociales."""
@@ -1826,7 +1840,9 @@ class PanoramaTab(QWidget):
             self.canvas_footer.set_progress(100, f"Sesión cargada: {os.path.basename(path)}")
 
     def shutdown(self) -> None:
-        stop_qthreads_on(self, ("_stitch_worker", "_meta_worker", "_cat_dl_worker"))
+        stop_qthreads_on(self, ("_stitch_worker", "_meta_worker", "_cat_dl_worker", "_export_worker"))
+        if getattr(self, "current_result", None) is not None and hasattr(self.current_result, "cleanup_panel_layers"):
+            self.current_result.cleanup_panel_layers()
 
     def closeEvent(self, event) -> None:
         self.shutdown()

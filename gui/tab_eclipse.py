@@ -43,7 +43,7 @@ class EclipseTab(
     def shutdown(self) -> None:
         from gui.base_worker import stop_qthreads_on
 
-        stop_qthreads_on(self, ("worker",))
+        stop_qthreads_on(self, ("worker", "_export_worker"))
 
     def closeEvent(self, event) -> None:
         self.shutdown()

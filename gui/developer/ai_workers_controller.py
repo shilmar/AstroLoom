@@ -29,7 +29,7 @@ from core.stretch import (
 )
 from core.ghs import estimate_ghs_params
 from core.ai_horizon import auto_detect_sky_mask
-from gui.worker import StarNetWorker, AIDenoiseWorker, ModelDownloadWorker
+from gui.ai_workers import StarNetWorker, AIDenoiseWorker, ModelDownloadWorker
 from gui.developer.async_worker import CallableTaskWorker, run_callable_task_modal
 
 
@@ -244,7 +244,7 @@ class AIWorkersMixin:
         progress.setAutoClose(True)
 
         from core.starnet_onnx import download_starnet_model
-        from gui.worker import ModelDownloadWorker
+        from gui.ai_workers import ModelDownloadWorker
         self.starnet_download_worker = ModelDownloadWorker(download_fn=download_starnet_model, parent=self)
 
         def on_prog(pct, d_mb, t_mb):
@@ -362,7 +362,7 @@ class AIWorkersMixin:
         progress.setValue(0)
         progress.setAutoClose(True)
 
-        from gui.worker import AIDenoiseWorker
+        from gui.ai_workers import AIDenoiseWorker
         # Procesar la base estirada en rango visible sRGB para evitar deriva matemática en NAFNet
         base_src = self._get_stretched_base_for_ai()
 
@@ -498,7 +498,7 @@ class AIWorkersMixin:
         progress.setAutoClose(True)
 
         from core.ai_denoise import download_nafnet_model
-        from gui.worker import ModelDownloadWorker
+        from gui.ai_workers import ModelDownloadWorker
         self.nafnet_download_worker = ModelDownloadWorker(download_fn=download_nafnet_model, parent=self)
 
         def on_prog(pct, d_mb, t_mb):
@@ -539,7 +539,7 @@ class AIWorkersMixin:
         progress.setValue(0)
         progress.setAutoClose(True)
 
-        from gui.worker import AIDenoiseWorker
+        from gui.ai_workers import AIDenoiseWorker
         c_strength = float(getattr(self, 'denoise_color_strength', 0.5))
 
         self.ai_denoise_worker = AIDenoiseWorker(

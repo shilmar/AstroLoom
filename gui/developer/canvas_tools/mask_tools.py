@@ -676,7 +676,7 @@ class MaskToolsMixin:
         progress.setValue(0)
         progress.setAutoClose(True)
 
-        from gui.worker import ModelDownloadWorker
+        from gui.ai_workers import ModelDownloadWorker
         self.download_worker = ModelDownloadWorker(parent=self)
 
         def on_prog(pct, d_mb, t_mb):

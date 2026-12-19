@@ -773,7 +773,7 @@ class EclipseProcessingMixin:
                 self.canvas_footer.show_notice("No hay imagen disponible para guardar.")
             return
 
-        from gui.export_utils import ask_export_path, save_flat_image
+        from gui.export_utils import ask_export_path, run_async_export, save_flat_image
         default_dir = get_config_val("export_dir", os.getcwd())
         default_base = "eclipse_coronal" if force_format == "psd" else "eclipse_procesado"
         chosen = ask_export_path(
@@ -819,14 +819,22 @@ class EclipseProcessingMixin:
                 )
                 return
 
-        try:
-            desc = save_flat_image(path, img, fmt)
+        def _on_ok(desc: str) -> None:
             self.log(f"Imagen guardada exitosamente ({desc}): {path}")
             if hasattr(self, 'canvas_footer'):
                 self.canvas_footer.set_progress(100, f"Imagen guardada: {os.path.basename(path)}")
-        except Exception as e:
-            self.log(f"ERROR al guardar imagen: {e}")
-            QMessageBox.critical(self, "Error de Exportación", f"No se pudo guardar la imagen:\n{e}")
+
+        def _on_err(err: str) -> None:
+            self.log(f"ERROR al guardar imagen: {err}")
+            QMessageBox.critical(self, "Error de Exportación", f"No se pudo guardar la imagen:\n{err}")
+
+        run_async_export(
+            self,
+            lambda: save_flat_image(path, img, fmt),
+            _on_ok,
+            _on_err,
+            status_msg=f"Guardando {os.path.basename(path)}...",
+        )
 
     def _on_export_web_clicked(self):
         """Abre el diálogo modal de exportación optimizada para Web y Redes Sociales."""

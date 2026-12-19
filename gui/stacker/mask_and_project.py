@@ -12,7 +12,7 @@ from core.log_hub import log_hub
 
 from core.project_manager import ProjectManager
 from core.masking import refine_mask_guided, apply_direct_brush_to_mask
-from gui.worker import AIHorizonWorker, ModelDownloadWorker
+from gui.ai_workers import AIHorizonWorker, ModelDownloadWorker
 from core.config_manager import load_config
 from gui.theme import (
     ACCENT_COBALT,

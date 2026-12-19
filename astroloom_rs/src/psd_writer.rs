@@ -406,12 +406,116 @@ pub fn write_psd_file(
     let path_clone = filepath.clone();
 
     py.allow_threads(move || -> std::io::Result<()> {
+        // Calcular tamaño total estimado para decidir PSD v1 vs PSB v2 (límite PSD v1 = 2 GiB / 30 000 px)
+        let channels_bytes: u64 = parsed_layers
+            .iter()
+            .flat_map(|l| l.channels.iter())
+            .map(|c| 2u64 + c.data.len() as u64)
+            .sum();
+        let composite_bytes: u64 =
+            2u64 + comp_r.len() as u64 + comp_g.len() as u64 + comp_b.len() as u64;
+        let is_psb = path_clone.to_ascii_lowercase().ends_with(".psb")
+            || width > 30_000
+            || height > 30_000
+            || (channels_bytes + composite_bytes) > 1_950_000_000;
+
+        // 4.1 Construir únicamente los registros de cabecera de capa (~KB, sin duplicar canales en RAM)
+        let mut records_buf: Vec<u8> = Vec::with_capacity(parsed_layers.len() * 256);
+        let layer_count = parsed_layers.len() as i16;
+        records_buf.write_all(&layer_count.to_be_bytes())?;
+
+        for layer in &parsed_layers {
+            records_buf.write_all(&layer.top.to_be_bytes())?;
+            records_buf.write_all(&layer.left.to_be_bytes())?;
+            records_buf.write_all(&layer.bottom.to_be_bytes())?;
+            records_buf.write_all(&layer.right.to_be_bytes())?;
+            records_buf.write_all(&(layer.channels.len() as u16).to_be_bytes())?;
+
+            for ch in &layer.channels {
+                records_buf.write_all(&ch.id.to_be_bytes())?;
+                let data_len = 2u64 + ch.data.len() as u64; // 2 bytes de compresión + datos
+                if is_psb {
+                    records_buf.write_all(&data_len.to_be_bytes())?;
+                } else {
+                    records_buf.write_all(&(data_len as u32).to_be_bytes())?;
+                }
+            }
+
+            records_buf.write_all(b"8BIM")?;
+            records_buf.write_all(&layer.blend_mode)?;
+            records_buf.write_all(&[layer.opacity])?;
+            records_buf.write_all(&[0u8])?; // clipping = base
+
+            let flags: u8 = if layer.visible { 0x08 } else { 0x0A }; // bit 1: invisible, bit 3: 1
+            records_buf.write_all(&[flags])?;
+            records_buf.write_all(&[0u8])?; // filler
+
+            // Extra data
+            let mut extra = Vec::new();
+
+            // Máscara de capa (20 bytes cuando hay máscara, 0 bytes si no)
+            if layer.has_mask {
+                extra.write_all(&20u32.to_be_bytes())?;
+                extra.write_all(&layer.mask_top.to_be_bytes())?;
+                extra.write_all(&layer.mask_left.to_be_bytes())?;
+                extra.write_all(&layer.mask_bottom.to_be_bytes())?;
+                extra.write_all(&layer.mask_right.to_be_bytes())?;
+                extra.write_all(&[0u8])?; // default_color (negro fuera del rect)
+                extra.write_all(&[0u8])?; // flags
+                extra.write_all(&[0u8, 0u8])?; // padding a 20 bytes
+            } else {
+                extra.write_all(&0u32.to_be_bytes())?;
+            }
+
+            // Blending ranges (0 bytes)
+            extra.write_all(&0u32.to_be_bytes())?;
+
+            // Pascal string de nombre (alineado a múltiplos de 4 bytes)
+            let name_bytes = layer.name.as_bytes();
+            let name_len = name_bytes.len().min(255) as u8;
+            extra.write_all(&[name_len])?;
+            extra.write_all(&name_bytes[..name_len as usize])?;
+            let total_pascal = 1 + name_len as usize;
+            let pad_pascal = (4 - (total_pascal % 4)) % 4;
+            for _ in 0..pad_pascal {
+                extra.write_all(&[0u8])?;
+            }
+
+            // Tagged block para Unicode Layer Name ('luni', alineado a múltiplo de 4 bytes)
+            let utf16: Vec<u16> = layer.name.encode_utf16().collect();
+            let raw_luni_len = 4 + (utf16.len() + 1) * 2;
+            let pad_luni = (4 - (raw_luni_len % 4)) % 4;
+            let block_data_len = raw_luni_len + pad_luni;
+            extra.write_all(b"8BIMluni")?;
+            extra.write_all(&(block_data_len as u32).to_be_bytes())?;
+            extra.write_all(&((utf16.len() + 1) as u32).to_be_bytes())?;
+            for ch_code in &utf16 {
+                extra.write_all(&ch_code.to_be_bytes())?;
+            }
+            extra.write_all(&0u16.to_be_bytes())?; // null-terminator
+            for _ in 0..pad_luni {
+                extra.write_all(&[0u8])?;
+            }
+
+            records_buf.write_all(&(extra.len() as u32).to_be_bytes())?;
+            records_buf.write_all(&extra)?;
+        }
+
+        let raw_layer_info_len: u64 = records_buf.len() as u64 + channels_bytes;
+        let align = if is_psb { 4u64 } else { 2u64 };
+        let layer_info_pad = (align - (raw_layer_info_len % align)) % align;
+        let layer_info_len: u64 = raw_layer_info_len + layer_info_pad;
+        let len_field_bytes: u64 = if is_psb { 8 } else { 4 };
+        // Layer Info (len_field + data) + Global Layer Mask Info (4 bytes = 0)
+        let section_len: u64 = len_field_bytes + layer_info_len + 4;
+
         let file = File::create(&path_clone)?;
         let mut writer = BufWriter::with_capacity(8 * 1024 * 1024, file);
 
         // 1. FILE HEADER (26 bytes)
         writer.write_all(b"8BPS")?;
-        writer.write_all(&1u16.to_be_bytes())?; // versión = 1
+        let version: u16 = if is_psb { 2 } else { 1 };
+        writer.write_all(&version.to_be_bytes())?;
         writer.write_all(&[0u8; 6])?; // reservado
         writer.write_all(&3u16.to_be_bytes())?; // canales = 3
         writer.write_all(&height.to_be_bytes())?;
@@ -439,101 +543,26 @@ pub fn write_psd_file(
             writer.write_all(&0u32.to_be_bytes())?;
         }
 
-        // 4. LAYER AND MASK INFORMATION
-        let mut layer_info_buf = Vec::new();
-        let layer_count = parsed_layers.len() as i16;
-        layer_info_buf.write_all(&layer_count.to_be_bytes())?;
-
-        // 4.1 Layer Records
-        for layer in &parsed_layers {
-            layer_info_buf.write_all(&layer.top.to_be_bytes())?;
-            layer_info_buf.write_all(&layer.left.to_be_bytes())?;
-            layer_info_buf.write_all(&layer.bottom.to_be_bytes())?;
-            layer_info_buf.write_all(&layer.right.to_be_bytes())?;
-            layer_info_buf.write_all(&(layer.channels.len() as u16).to_be_bytes())?;
-
-            for ch in &layer.channels {
-                layer_info_buf.write_all(&ch.id.to_be_bytes())?;
-                let data_len = (2 + ch.data.len()) as u32; // 2 bytes de compresión + datos
-                layer_info_buf.write_all(&data_len.to_be_bytes())?;
-            }
-
-            layer_info_buf.write_all(b"8BIM")?;
-            layer_info_buf.write_all(&layer.blend_mode)?;
-            layer_info_buf.write_all(&[layer.opacity])?;
-            layer_info_buf.write_all(&[0u8])?; // clipping = base
-
-            let flags: u8 = if layer.visible { 0x08 } else { 0x0A }; // bit 1: invisible, bit 3: 1
-            layer_info_buf.write_all(&[flags])?;
-            layer_info_buf.write_all(&[0u8])?; // filler
-
-            // Extra data
-            let mut extra = Vec::new();
-
-            // Máscara de capa (36 bytes según especificación PSD)
-            extra.write_all(&36u32.to_be_bytes())?;
-            if layer.has_mask {
-                extra.write_all(&layer.mask_top.to_be_bytes())?;
-                extra.write_all(&layer.mask_left.to_be_bytes())?;
-                extra.write_all(&layer.mask_bottom.to_be_bytes())?;
-                extra.write_all(&layer.mask_right.to_be_bytes())?;
-            } else {
-                extra.write_all(&0i32.to_be_bytes())?;
-                extra.write_all(&0i32.to_be_bytes())?;
-                extra.write_all(&0i32.to_be_bytes())?;
-                extra.write_all(&0i32.to_be_bytes())?;
-            }
-            extra.write_all(&[0u8])?; // default_color
-            extra.write_all(&[0u8])?; // flags
-            extra.write_all(&[0u8])?; // real_flags
-            extra.write_all(&[0u8])?; // real_default_color
-            extra.write_all(&[0u8; 16])?; // real_rect
-
-            // Blending ranges (0 bytes)
-            extra.write_all(&0u32.to_be_bytes())?;
-
-            // Pascal string de nombre (alineado a múltiplos de 4 bytes)
-            let name_bytes = layer.name.as_bytes();
-            let name_len = name_bytes.len().min(255) as u8;
-            extra.write_all(&[name_len])?;
-            extra.write_all(&name_bytes[..name_len as usize])?;
-            let total_pascal = 1 + name_len as usize;
-            let pad_pascal = (4 - (total_pascal % 4)) % 4;
-            for _ in 0..pad_pascal {
-                extra.write_all(&[0u8])?;
-            }
-
-            // Tagged block para Unicode Layer Name ('luni')
-            let utf16: Vec<u16> = layer.name.encode_utf16().collect();
-            let block_data_len = 4 + (utf16.len() + 1) * 2;
-            extra.write_all(b"8BIMluni")?;
-            extra.write_all(&(block_data_len as u32).to_be_bytes())?;
-            extra.write_all(&((utf16.len() + 1) as u32).to_be_bytes())?;
-            for ch_code in &utf16 {
-                extra.write_all(&ch_code.to_be_bytes())?;
-            }
-            extra.write_all(&0u16.to_be_bytes())?; // null-terminator
-
-            layer_info_buf.write_all(&(extra.len() as u32).to_be_bytes())?;
-            layer_info_buf.write_all(&extra)?;
+        // 4. LAYER AND MASK INFORMATION (streaming directo a disco sin duplicar RAM)
+        if is_psb {
+            writer.write_all(&section_len.to_be_bytes())?;
+            writer.write_all(&layer_info_len.to_be_bytes())?;
+        } else {
+            writer.write_all(&(section_len as u32).to_be_bytes())?;
+            writer.write_all(&(layer_info_len as u32).to_be_bytes())?;
         }
-
-        // 4.2 Channel Image Data por capa
+        writer.write_all(&records_buf)?;
         for layer in &parsed_layers {
             for ch in &layer.channels {
-                layer_info_buf.write_all(&0u16.to_be_bytes())?; // compresión = 0 (raw)
-                layer_info_buf.write_all(&ch.data)?;
+                writer.write_all(&0u16.to_be_bytes())?; // compresión = 0 (raw)
+                writer.write_all(&ch.data)?;
             }
         }
-
-        if layer_info_buf.len() % 2 != 0 {
-            layer_info_buf.push(0);
+        for _ in 0..layer_info_pad {
+            writer.write_all(&[0u8])?;
         }
-
-        let section_len = (4 + layer_info_buf.len()) as u32;
-        writer.write_all(&section_len.to_be_bytes())?;
-        writer.write_all(&(layer_info_buf.len() as u32).to_be_bytes())?;
-        writer.write_all(&layer_info_buf)?;
+        // Global Layer Mask Info (longitud = 0)
+        writer.write_all(&0u32.to_be_bytes())?;
 
         // 5. MERGED COMPOSITE IMAGE DATA (Vista previa)
         writer.write_all(&0u16.to_be_bytes())?; // compresión = 0 (raw)

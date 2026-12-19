@@ -65,30 +65,47 @@ def write_psd_layers(
     composite_rgb: np.ndarray,
     layers: List[dict],
     icc_profile_bytes: Optional[bytes] = None,
-) -> None:
+) -> str:
     """
-    Punto único de escritura PSD en disco vía `astroloom_rs.write_psd_file`.
-    Normaliza modos de fusión 4CC, contiguidad float32 y creación del directorio destino.
+    Punto único de escritura PSD/PSB en disco vía `astroloom_rs.write_psd_file`.
+    Normaliza modos de fusión 4CC, contiguidad float32 y promueve automáticamente a `.psb`
+    (Photoshop Large Document Format v2) cuando el archivo supera 1.95 GB o 30 000 px.
+    Devuelve la ruta final escrita en disco.
     """
-    parent = os.path.dirname(os.path.abspath(filepath))
-    if parent:
-        os.makedirs(parent, exist_ok=True)
-
-    comp_c = np.ascontiguousarray(np.clip(composite_rgb, 0.0, 1.0), dtype=np.float32)
+    bpc = 2 if int(depth) == 16 else 1
+    est_bytes = int(width) * int(height) * 3 * bpc
     norm_layers: List[dict] = []
     for lyr in layers:
         entry = dict(lyr)
         entry["blend_mode"] = normalize_psd_blend_mode(entry.get("blend_mode", "norm"))
         if entry.get("rgb") is not None:
-            entry["rgb"] = np.ascontiguousarray(entry["rgb"], dtype=np.float32)
+            rgb_c = np.ascontiguousarray(entry["rgb"], dtype=np.float32)
+            entry["rgb"] = rgb_c
+            est_bytes += int(rgb_c.shape[0]) * int(rgb_c.shape[1]) * 3 * bpc
         if entry.get("alpha") is not None:
-            entry["alpha"] = np.ascontiguousarray(entry["alpha"], dtype=np.float32)
+            a_c = np.ascontiguousarray(entry["alpha"], dtype=np.float32)
+            entry["alpha"] = a_c
+            est_bytes += int(a_c.shape[0]) * int(a_c.shape[1]) * bpc
         if entry.get("mask") is not None:
-            entry["mask"] = np.ascontiguousarray(entry["mask"], dtype=np.float32)
+            m_c = np.ascontiguousarray(entry["mask"], dtype=np.float32)
+            entry["mask"] = m_c
+            est_bytes += int(m_c.shape[0]) * int(m_c.shape[1]) * bpc
         norm_layers.append(entry)
 
+    out_path = filepath
+    if (
+        (est_bytes > 1_950_000_000 or int(width) > 30_000 or int(height) > 30_000)
+        and out_path.lower().endswith(".psd")
+    ):
+        out_path = out_path[:-4] + ".psb"
+
+    parent = os.path.dirname(os.path.abspath(out_path))
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+
+    comp_c = np.ascontiguousarray(np.clip(composite_rgb, 0.0, 1.0), dtype=np.float32)
     astroloom_rs.write_psd_file(
-        filepath,
+        out_path,
         int(width),
         int(height),
         int(depth),
@@ -96,6 +113,7 @@ def write_psd_layers(
         norm_layers,
         icc_profile_bytes,
     )
+    return out_path
 
 
 def export_developer_psd(
@@ -495,7 +513,7 @@ def export_developer_psd(
     _progress(88, f"Escribiendo {total_layers} capas...")
 
     comp_contiguous = _format_rgb(composite_image)
-    write_psd_layers(
+    saved_path = write_psd_layers(
         filepath,
         w,
         h,
@@ -505,9 +523,129 @@ def export_developer_psd(
         icc_profile_bytes=icc_profile_bytes,
     )
 
-    file_size_mb = os.path.getsize(filepath) / (1024.0 * 1024.0)
-    desc = f"PSD multicapa ({total_layers} capas, {depth}-bit, {file_size_mb:.1f} MB)"
-    _log(f"[PSD FINALIZADO] Guardado con éxito: {os.path.basename(filepath)} ({desc})")
+    file_size_mb = os.path.getsize(saved_path) / (1024.0 * 1024.0)
+    fmt_tag = "PSB" if saved_path.lower().endswith(".psb") else "PSD"
+    desc = f"{fmt_tag} multicapa ({total_layers} capas, {depth}-bit, {file_size_mb:.1f} MB)"
+    _log(f"[{fmt_tag} FINALIZADO] Guardado con éxito: {os.path.basename(saved_path)} ({desc})")
     _progress(100, "PSD guardado con éxito")
 
     return True, desc, total_layers
+
+
+def export_panorama_layered_psd(
+    filepath: str,
+    result: Any,
+    cropped: bool = False,
+    depth: int = 16,
+    icc_profile_bytes: Optional[bytes] = None,
+) -> Tuple[bool, str, int]:
+    """Exporta una panorámica a PSD multicapa con un recorte+máscara por panel cosido (sin duplicar la imagen)."""
+    if not HAS_PSD_ENGINE:
+        return False, "Motor PSD nativo (astroloom_rs) no disponible.", 0
+
+    use_crop = bool(cropped and getattr(result, "cropped_image", None) is not None and getattr(result, "crop_rect", None) is not None)
+    comp = result.cropped_image if use_crop else result.image
+    if comp is None:
+        return False, "No hay imagen panorámica disponible para exportar.", 0
+
+    comp_f32 = np.ascontiguousarray(np.clip(comp, 0.0, 1.0), dtype=np.float32)
+    h, w = comp_f32.shape[:2]
+    ox, oy = (int(result.crop_rect[0]), int(result.crop_rect[1])) if use_crop else (0, 0)
+
+    layers: List[dict] = []
+    panel_entries = list(getattr(result, "panel_layers", None) or [])
+    can_use_panels = bool(panel_entries) and abs(float(getattr(result, "arch_curvature", 0.0))) <= 1e-4
+
+    if can_use_panels:
+        for entry in panel_entries:
+            rgb_path = entry.get("rgb_path")
+            mask_path = entry.get("mask_path")
+            if not rgb_path or not mask_path or not os.path.isfile(rgb_path) or not os.path.isfile(mask_path):
+                continue
+
+            l = int(entry["left"]) - ox
+            t = int(entry["top"]) - oy
+            r = int(entry["right"]) - ox
+            b = int(entry["bottom"]) - oy
+
+            cl = max(0, l)
+            ct = max(0, t)
+            cr = min(w, r)
+            cb = min(h, b)
+            if cr <= cl or cb <= ct:
+                continue
+
+            rgb_u16 = np.load(rgb_path)
+            mask_u8 = np.load(mask_path)
+            sy0, sy1 = ct - t, cb - t
+            sx0, sx1 = cl - l, cr - l
+
+            p_rgb = np.ascontiguousarray(rgb_u16[sy0:sy1, sx0:sx1].astype(np.float32) * (1.0 / 65535.0))
+            p_mask = mask_u8[sy0:sy1, sx0:sx1].astype(np.float32) * (1.0 / 255.0)
+            # Suavizado ligero de costura acotado a los píxeles válidos del panel
+            valid = np.any(p_rgb > 1e-6, axis=2)
+            if min(p_mask.shape[:2]) >= 16:
+                p_mask = cv2.GaussianBlur(p_mask, (0, 0), sigmaX=6.0)
+                p_mask[~valid] = 0.0
+            p_mask = np.ascontiguousarray(np.clip(p_mask, 0.0, 1.0), dtype=np.float32)
+
+            layers.append({
+                "name": str(entry.get("name", "Panel")),
+                "top": ct,
+                "left": cl,
+                "bottom": cb,
+                "right": cr,
+                "blend_mode": "norm",
+                "opacity": 255,
+                "visible": True,
+                "rgb": p_rgb,
+                "mask": p_mask,
+            })
+
+    # Fallback limpio de 1 sola capa si no hay paneles en disco o se aplicó deformación de arco
+    if not layers:
+        layers.append({
+            "name": "01 - Panorámica",
+            "top": 0,
+            "left": 0,
+            "bottom": h,
+            "right": w,
+            "blend_mode": "norm",
+            "opacity": 255,
+            "visible": True,
+            "rgb": comp_f32,
+        })
+
+    # Capa opcional de anotaciones del Plate Solver
+    ann_rgba = getattr(result, "annotation_rgba", None)
+    if ann_rgba is not None:
+        ann_slice = ann_rgba[oy:oy + h, ox:ox + w] if use_crop else ann_rgba
+        if ann_slice.shape[:2] == (h, w) and ann_slice.ndim == 3 and ann_slice.shape[2] == 4:
+            layers.append({
+                "name": "Anotaciones (Plate Solver)",
+                "top": 0,
+                "left": 0,
+                "bottom": h,
+                "right": w,
+                "blend_mode": "norm",
+                "opacity": 230,
+                "visible": True,
+                "rgb": np.ascontiguousarray(ann_slice[..., :3].astype(np.float32) * (1.0 / 255.0)),
+                "alpha": np.ascontiguousarray(ann_slice[..., 3].astype(np.float32) * (1.0 / 255.0)),
+            })
+
+    saved_path = write_psd_layers(
+        filepath,
+        w,
+        h,
+        depth,
+        comp_f32,
+        layers,
+        icc_profile_bytes=icc_profile_bytes,
+    )
+
+    file_size_mb = os.path.getsize(saved_path) / (1024.0 * 1024.0)
+    fmt_tag = "PSB" if saved_path.lower().endswith(".psb") else "PSD"
+    extra = f" -> {os.path.basename(saved_path)}" if saved_path != filepath else ""
+    desc = f"{fmt_tag} {depth}-bit ({len(layers)} capas, {file_size_mb:.1f} MB{extra})"
+    return True, desc, len(layers)

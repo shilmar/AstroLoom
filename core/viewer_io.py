@@ -275,7 +275,7 @@ def _to_float01_rgb(arr: np.ndarray) -> np.ndarray:
     return np.ascontiguousarray(np.clip(data, 0.0, 1.0), dtype=np.float32)
 
 
-def _load_raster_float01(filepath: str, fast_proxy: bool = True) -> Tuple[np.ndarray, Tuple[int, int], bool]:
+def load_raster_float01(filepath: str, fast_proxy: bool = True) -> Tuple[np.ndarray, Tuple[int, int], bool]:
     """Carga cualquier imagen compatible en float32 RGB [0, 1], devolviendo (img, full_shape, is_linear)."""
     ext = os.path.splitext(filepath)[1].lower()
     is_linear = ext in FITS_EXTENSIONS or ext == ".xisf"
@@ -317,6 +317,9 @@ def _load_raster_float01(filepath: str, fast_proxy: bool = True) -> Tuple[np.nda
         rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
     img = _to_float01_rgb(rgb)
     return img, img.shape[:2], False
+
+
+_load_raster_float01 = load_raster_float01
 
 
 def _build_curve_luts(curves_dict: Optional[Dict[str, Any]]) -> Dict[str, np.ndarray]:

@@ -7,13 +7,15 @@ gui/export_utils.py - Utilidades compartidas de diálogo y guardado de imágenes
 from __future__ import annotations
 
 import os
-from typing import Optional, Tuple
+from typing import Any, Callable, Optional, Tuple
 
 import cv2
 import numpy as np
+from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QFileDialog, QWidget
 
 from core.icc_manager import save_tiff_with_icc
+from gui.base_worker import BaseCancelableWorker
 
 
 def ask_export_path(
@@ -127,3 +129,67 @@ def save_flat_image(path: str, img: np.ndarray, fmt: str) -> str:
     out16 = np.ascontiguousarray(np.clip(img * 65535.0 + 0.5, 0.0, 65535.0), dtype=np.uint16)
     save_tiff_with_icc(path, out16, compression="zlib", photometric=photometric)
     return "TIFF 16-bit entero"
+
+
+class ExportTaskWorker(BaseCancelableWorker):
+    """Worker reutilizable para ejecutar exportaciones pesadas (TIFF/PSD/PNG/JPG) fuera del hilo UI."""
+
+    task_finished = Signal(object)
+    failed = Signal(str)
+
+    def __init__(self, task_fn: Callable[[], Any], parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self._task_fn = task_fn
+
+    def run(self) -> None:
+        try:
+            result = self._task_fn()
+            if not self.is_cancelled():
+                self.task_finished.emit(result)
+        except Exception as exc:
+            if not self.is_cancelled():
+                self.failed.emit(str(exc))
+
+
+def run_async_export(
+    owner: QWidget,
+    task_fn: Callable[[], Any],
+    on_success: Callable[[Any], None],
+    on_error: Callable[[str], None],
+    status_msg: str = "Guardando imagen...",
+) -> Optional[ExportTaskWorker]:
+    """Lanza una exportación en `ExportTaskWorker` evitando bloquear la interfaz Qt."""
+    existing = getattr(owner, "_export_worker", None)
+    if existing is not None and existing.isRunning():
+        if hasattr(owner, "canvas_footer"):
+            owner.canvas_footer.show_notice("Ya hay una exportación en curso...")
+        return None
+
+    if hasattr(owner, "canvas_footer"):
+        owner.canvas_footer.set_progress(-1, status_msg)
+
+    worker = ExportTaskWorker(task_fn, parent=owner)
+    owner._export_worker = worker
+
+    def _on_ok(res: Any) -> None:
+        on_success(res)
+
+    def _on_err(err_msg: str) -> None:
+        if hasattr(owner, "canvas_footer"):
+            owner.canvas_footer.hide_progress()
+        on_error(err_msg)
+
+    def _on_end() -> None:
+        if getattr(owner, "_export_worker", None) is worker:
+            owner._export_worker = None
+        try:
+            worker.setParent(None)
+            worker.deleteLater()
+        except RuntimeError:
+            pass
+
+    worker.task_finished.connect(_on_ok)
+    worker.failed.connect(_on_err)
+    worker.finished.connect(_on_end)
+    worker.start()
+    return worker

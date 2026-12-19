@@ -62,7 +62,7 @@ from core.config_manager import get_config_val
 from core.icc_manager import save_tiff_with_icc
 from core.work_gate import get_global_work_gate, estimate_frame_work_bytes
 from gui.canvas import MaskCanvas
-from gui.worker import AIHorizonWorker
+from gui.ai_workers import AIHorizonWorker
 from gui.widgets.drop_widgets import DropTableWidget
 from gui.widgets.series_table_widget import SeriesFilesTableWidget
 from gui.theme import (
@@ -2541,7 +2541,7 @@ class MeteorTab(QWidget):
                 self.canvas_footer.show_notice("No hay imagen compuesta disponible para guardar.")
             return
 
-        from gui.export_utils import ask_export_path, save_flat_image
+        from gui.export_utils import ask_export_path, run_async_export, save_flat_image
         export_dir = get_config_val("export_dir", os.getcwd())
         default_base = "lluvia_meteoros_capas" if force_format == "psd" else "lluvia_meteoros"
         chosen = ask_export_path(
@@ -2561,46 +2561,82 @@ class MeteorTab(QWidget):
             self._do_save_psd(path)
             return
 
-        try:
-            desc = save_flat_image(path, img, fmt)
+        def _on_ok(desc: str) -> None:
             self.log(f"Compuesto de meteoros guardado ({desc}): {path}")
             if hasattr(self, "canvas_footer"):
                 self.canvas_footer.set_progress(100, f"Imagen guardada: {os.path.basename(path)}")
-        except Exception as e:
-            QMessageBox.critical(self, "Error", f"No se pudo guardar la imagen: {e}")
+
+        def _on_err(err: str) -> None:
+            QMessageBox.critical(self, "Error", f"No se pudo guardar la imagen: {err}")
+
+        run_async_export(
+            self,
+            lambda: save_flat_image(path, img, fmt),
+            _on_ok,
+            _on_err,
+            status_msg=f"Guardando {os.path.basename(path)}...",
+        )
 
     def _do_save_psd(self, path: str) -> None:
+        from gui.export_utils import run_async_export
+
         lens_cfg, _ = self._build_lens_state()
         if self._warped_base_for_psd is not None:
             base = self._warped_base_for_psd
+            need_lens_base = False
         elif self.custom_stacked_sky is not None:
             base = self.custom_stacked_sky
+            need_lens_base = False
         else:
             base = self.base_reference_img
-            if base is not None and lens_cfg is not None:
-                from core.lens_profiles import apply_lens_correction_to_frame
-                base = apply_lens_correction_to_frame(base, lens_cfg)
+            need_lens_base = lens_cfg is not None
         if base is None:
             if hasattr(self, "canvas_footer"):
                 self.canvas_footer.show_notice("No hay imagen base para exportar en capas PSD.")
             return
 
-        ok = export_meteor_layered_psd(
-            output_path=path,
-            base_image=base,
-            candidates=self.candidates,
-            homographies_map=self._effective_homographies or self.homographies_map,
-            include_sporadics=self.chk_include_sporadics.isChecked(),
-            boost_flux=self.slider_boost.float_value(),
-            lens_config=lens_cfg,
-        )
+        candidates = list(self.candidates)
+        homographies_map = self._effective_homographies or self.homographies_map
+        include_sporadics = self.chk_include_sporadics.isChecked()
+        boost_flux = self.slider_boost.float_value()
 
-        if ok:
-            self.log(f"Composición PSD multicapa exportada con éxito en: {path}")
-            if hasattr(self, "canvas_footer"):
-                self.canvas_footer.set_progress(100, f"PSD guardado: {os.path.basename(path)}")
-        else:
-            QMessageBox.warning(self, "Aviso", "No se pudo exportar el archivo PSD multicapa.")
+        def _save() -> bool:
+            b = base
+            if need_lens_base and lens_cfg is not None:
+                from core.lens_profiles import apply_lens_correction_to_frame
+                b = apply_lens_correction_to_frame(b, lens_cfg)
+            return bool(
+                export_meteor_layered_psd(
+                    output_path=path,
+                    base_image=b,
+                    candidates=candidates,
+                    homographies_map=homographies_map,
+                    include_sporadics=include_sporadics,
+                    boost_flux=boost_flux,
+                    lens_config=lens_cfg,
+                )
+            )
+
+        def _on_ok(ok: bool) -> None:
+            if ok:
+                self.log(f"Composición PSD multicapa exportada con éxito en: {path}")
+                if hasattr(self, "canvas_footer"):
+                    self.canvas_footer.set_progress(100, f"PSD guardado: {os.path.basename(path)}")
+            else:
+                if hasattr(self, "canvas_footer"):
+                    self.canvas_footer.hide_progress()
+                QMessageBox.warning(self, "Aviso", "No se pudo exportar el archivo PSD multicapa.")
+
+        def _on_err(err: str) -> None:
+            QMessageBox.critical(self, "Error", f"No se pudo exportar el archivo PSD multicapa:\n{err}")
+
+        run_async_export(
+            self,
+            _save,
+            _on_ok,
+            _on_err,
+            status_msg=f"Exportando PSD {os.path.basename(path)}...",
+        )
 
     def _on_export_web_clicked(self) -> None:
         """Abre el diálogo modal de exportación optimizada para Web y Redes Sociales."""
@@ -2650,7 +2686,7 @@ class MeteorTab(QWidget):
             QMessageBox.critical(self, "Error", f"No se pudo transferir la imagen: {e}")
 
     def shutdown(self) -> None:
-        stop_qthreads_on(self, ("worker", "proxy_worker", "ai_worker"))
+        stop_qthreads_on(self, ("worker", "proxy_worker", "ai_worker", "_export_worker"))
         if hasattr(self, "table_widget_files"):
             self.table_widget_files.cancel_scan()
 

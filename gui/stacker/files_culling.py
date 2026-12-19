@@ -9,7 +9,7 @@ from PySide6.QtCore import Qt, QCoreApplication
 from core.log_hub import log_hub
 
 from core.stacking import load_image_as_float32, scan_raw_batch_metadata
-from gui.worker import QualityCullingWorker
+from gui.ai_workers import QualityCullingWorker
 from gui.theme import ON_PRIMARY
 from gui.icons import get_icon
 
