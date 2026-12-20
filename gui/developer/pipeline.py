@@ -1,6 +1,7 @@
 """Headless rendering pipeline and multi-resolution pyramid engine for AstroLoom Developer."""
 from __future__ import annotations
 
+from collections import OrderedDict
 import threading
 from typing import Optional, Dict, Tuple, List, Any, Union, Callable
 import numpy as np
@@ -102,6 +103,67 @@ def get_psf_for_state(state: DeveloperState) -> np.ndarray:
         return generate_moffat_psf(fwhm=fwhm, beta=beta, aspect_ratio=aspect, angle_deg=angle)
 
 
+_PREPARED_MASK_LOCK = threading.Lock()
+_PREPARED_MASK_CACHE: "OrderedDict[Tuple, np.ndarray]" = OrderedDict()
+_MAX_PREPARED_MASK_CACHE = 8
+
+
+def _get_or_prepare_mask(
+    precomputed_mask: np.ndarray,
+    target_img: np.ndarray,
+    state: DeveloperState,
+    crop_rect: Optional[Tuple[int, int, int, int]],
+    full_shape: Optional[Tuple[int, int]],
+    use_cache: bool,
+) -> np.ndarray:
+    """Normaliza precomputed_mask a 2D (th, tw) y aplica ajuste de horizonte con caché acotada."""
+    th, tw = target_img.shape[:2]
+    m = precomputed_mask[..., 0] if precomputed_mask.ndim == 3 else precomputed_mask
+    needs_resize = m.shape[:2] != (th, tw)
+    edge_shift = getattr(state, "gnd_edge_shift_val", 0)
+    feather_px = getattr(state, "gnd_feather_val", 0)
+    needs_horizon = edge_shift != 0 or feather_px > 0
+
+    if not needs_resize and not needs_horizon:
+        return m
+
+    mask_scale = 1.0
+    if needs_horizon:
+        from gui.developer.pipeline_stages import compute_scale_vs_1_1
+        mask_scale = compute_scale_vs_1_1(tw, full_shape, crop_rect)
+
+    cache_key = None
+    if use_cache:
+        from core.mask_layers.cache import _array_cache_token
+        guide_tok = _array_cache_token(target_img) if needs_horizon else None
+        cache_key = (_array_cache_token(m), th, tw, edge_shift, feather_px, round(mask_scale, 4), guide_tok)
+        with _PREPARED_MASK_LOCK:
+            cached = _PREPARED_MASK_CACHE.get(cache_key)
+            if cached is not None:
+                _PREPARED_MASK_CACHE.move_to_end(cache_key)
+                return cached
+
+    if needs_resize:
+        m = cv2.resize(m, (tw, th), interpolation=cv2.INTER_LINEAR)
+    if needs_horizon:
+        from core.masking import prepare_horizon_mask
+        m = prepare_horizon_mask(
+            m,
+            guide_rgb=target_img,
+            edge_shift=edge_shift,
+            feather_px=feather_px,
+            scale=mask_scale,
+        )
+
+    if cache_key is not None:
+        with _PREPARED_MASK_LOCK:
+            _PREPARED_MASK_CACHE[cache_key] = m
+            _PREPARED_MASK_CACHE.move_to_end(cache_key)
+            while len(_PREPARED_MASK_CACHE) > _MAX_PREPARED_MASK_CACHE:
+                _PREPARED_MASK_CACHE.popitem(last=False)
+    return m
+
+
 def apply_developer_pipeline(
     target_img: np.ndarray,
     state: DeveloperState,
@@ -139,30 +201,16 @@ def apply_developer_pipeline(
         return None
 
     th, tw = target_img.shape[:2]
+    is_full_res = (not is_preview) if is_full_res is None else bool(is_full_res)
+    use_layer_cache = (not is_full_res) or (crop_rect is not None)
     if precomputed_mask is not None:
-        if precomputed_mask.ndim == 3:
-            precomputed_mask = precomputed_mask[..., 0]
-        if precomputed_mask.shape[:2] != (th, tw):
-            precomputed_mask = cv2.resize(precomputed_mask, (tw, th), interpolation=cv2.INTER_LINEAR)
-    edge_shift = getattr(state, "gnd_edge_shift_val", 0)
-    feather_px = getattr(state, "gnd_feather_val", 0)
-    if (edge_shift != 0 or feather_px > 0) and precomputed_mask is not None:
-        from core.masking import prepare_horizon_mask
-        from gui.developer.pipeline_stages import compute_scale_vs_1_1
-        mask_scale = compute_scale_vs_1_1(tw, full_shape, crop_rect)
-        precomputed_mask = prepare_horizon_mask(
-            precomputed_mask,
-            guide_rgb=target_img,
-            edge_shift=edge_shift,
-            feather_px=feather_px,
-            scale=mask_scale,
+        precomputed_mask = _get_or_prepare_mask(
+            precomputed_mask, target_img, state, crop_rect, full_shape, use_cache=use_layer_cache
         )
     if image_starless is not None and image_starless.shape[:2] != (th, tw):
         image_starless = cv2.resize(image_starless, (tw, th), interpolation=cv2.INTER_AREA)
     if image_stars is not None and image_stars.shape[:2] != (th, tw):
         image_stars = cv2.resize(image_stars, (tw, th), interpolation=cv2.INTER_AREA)
-
-    is_full_res = (not is_preview) if is_full_res is None else bool(is_full_res)
     st_stretched = precomputed_stretched_stars
     milestone_pre_lp = precomputed_pre_lp_base
     milestone_linear = precomputed_linear_base
@@ -250,7 +298,7 @@ def apply_developer_pipeline(
         is_dragging_antihalo=is_dragging_antihalo,
         abort_flag=abort_flag,
         global_stats=global_stats,
-        use_layer_cache=(not is_full_res) or (crop_rect is not None),
+        use_layer_cache=use_layer_cache,
     )
     if comp_res is None:
         return None

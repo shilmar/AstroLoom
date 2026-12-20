@@ -54,7 +54,9 @@ def _array_cache_token(arr: Optional[np.ndarray]) -> Optional[Tuple]:
             np.asarray(arr[n // 2]).tobytes(),
             np.asarray(arr[n - 1]).tobytes(),
         )
-    return (id(arr), arr.shape, arr.dtype.str, samples)
+    data_info = getattr(arr, "__array_interface__", {}).get("data")
+    buf_key = data_info[0] if (data_info and data_info[0]) else id(arr)
+    return (buf_key, arr.shape, arr.dtype.str, samples)
 
 
 def _lru_cache_get(cache: OrderedDict, key: Tuple) -> Optional[np.ndarray]:
