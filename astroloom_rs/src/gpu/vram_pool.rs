@@ -79,13 +79,13 @@ impl VramBufferPool {
     }
 
     pub fn set_budget(&self, budget_bytes: u64) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         inner.budget_bytes = budget_bytes;
         Self::evict_to_budget(&mut inner, 0);
     }
 
     pub fn clear(&self) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         for (_, mut q) in inner.buckets.drain() {
             for (_, buf) in q.drain(..) {
                 buf.destroy();
@@ -98,7 +98,7 @@ impl VramBufferPool {
     }
 
     pub fn stats(&self) -> PoolStats {
-        let inner = self.inner.lock().unwrap();
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         PoolStats {
             alloc_requests: inner.alloc_requests,
             pool_hits: inner.pool_hits,
@@ -150,7 +150,7 @@ impl VramBufferPool {
         };
 
         let recycled = {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             inner.alloc_requests += 1;
             let hit = inner.buckets.get_mut(&key).and_then(|q| q.pop_back());
             if let Some((id, buf)) = hit {
@@ -210,7 +210,7 @@ impl VramBufferPool {
     }
 
     fn recycle(&self, key: PoolKey, buffer: Buffer) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         inner.active_buffers = inner.active_buffers.saturating_sub(1);
         inner.active_bytes = inner.active_bytes.saturating_sub(key.bucket_bytes);
 

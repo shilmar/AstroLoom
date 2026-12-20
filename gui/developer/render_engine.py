@@ -55,6 +55,7 @@ from core.mask_layers import (
     apply_pre_curve_adjustments, get_canvas_below_layer, compute_effective_layer_mask,
     apply_local_adjustments_to_image, clear_subcomposite_cache, _compute_subcomposite_key
 )
+from core.mask_layers.cache import _array_cache_token
 from gui.developer.developer_state import DeveloperState
 from gui.developer.pipeline import ResolutionPyramid, apply_developer_pipeline
 from gui.developer.pipeline_stages import process_starless_base_array
@@ -256,9 +257,9 @@ class RenderMixin:
         params: Dict[str, Any],
     ) -> Tuple[tuple, tuple]:
         cache_key_pre = (
-            id(starless),
-            id(mask_3d),
-            id(getattr(self, "_cache_starless_ai", None)),
+            _array_cache_token(starless),
+            _array_cache_token(mask_3d),
+            _array_cache_token(getattr(self, "_cache_starless_ai", None)),
             crop_rect,
             is_full_res,
             is_draft,
@@ -1749,7 +1750,7 @@ class RenderMixin:
             int(state.contrast_val),
             int(state.gnd_dn_val),
             bool(getattr(self, 'gnd_ai_denoise_enabled', False)),
-            id(cached_gnd_ai),
+            _array_cache_token(cached_gnd_ai),
         )
         cached_pre_deconv = (
             getattr(self, '_cache_ms_graded_img', None)
@@ -1757,13 +1758,13 @@ class RenderMixin:
             else None
         )
         stats_key = (
-            id(getattr(self, 'preview_proxy', None)),
-            id(getattr(self, 'proxy_starless', None)),
-            id(getattr(self, 'proxy_mask', None)),
+            _array_cache_token(getattr(self, 'preview_proxy', None)),
+            _array_cache_token(getattr(self, 'proxy_starless', None)),
+            _array_cache_token(getattr(self, 'proxy_mask', None)),
             bool(self.image_starless is not None),
-            id(getattr(self, '_cached_base_stretched', None)),
-            id(cached_pre_contrast),
-            id(cached_pre_deconv),
+            _array_cache_token(getattr(self, '_cached_base_stretched', None)),
+            _array_cache_token(cached_pre_contrast),
+            _array_cache_token(cached_pre_deconv),
             cur_stretch_sig,
             curve_state,
             state.contrast_starless_val,

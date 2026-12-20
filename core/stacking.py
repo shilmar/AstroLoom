@@ -1120,7 +1120,7 @@ def _align_reflection_region(
 def save_frame_float32(filepath: str, img_float32: np.ndarray):
     raw_data = np.ascontiguousarray(img_float32, dtype=np.float32)
     with open(filepath, "wb") as f:
-        f.write(raw_data.tobytes())
+        raw_data.tofile(f)
     del raw_data
 
 

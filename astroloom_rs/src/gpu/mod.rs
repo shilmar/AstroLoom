@@ -393,7 +393,7 @@ pub fn atrous_wavelets_enhance_wgpu_rs<'py>(
         .map_err(PyRuntimeError::new_err)?;
 
     Ok(Array3::from_shape_vec((h, w, c), out_vec)
-        .unwrap()
+        .map_err(|e| PyRuntimeError::new_err(format!("GPU output shape mismatch: {}", e)))?
         .into_pyarray(py))
 }
 
@@ -456,7 +456,7 @@ pub fn astro_denoise_wgpu_rs<'py>(
         .map_err(PyRuntimeError::new_err)?;
 
     Ok(Array3::from_shape_vec((h, w, c), out_vec)
-        .unwrap()
+        .map_err(|e| PyRuntimeError::new_err(format!("GPU output shape mismatch: {}", e)))?
         .into_pyarray(py))
 }
 
@@ -994,7 +994,7 @@ impl WgpuSessionRs {
             .allow_threads(|| self.engine.compose_layers_gpu(base_slice, h, w, &specs))
             .map_err(PyRuntimeError::new_err)?;
         Ok(Array3::from_shape_vec((h, w, 3), out_vec)
-            .unwrap()
+            .map_err(|e| PyRuntimeError::new_err(format!("GPU output shape mismatch: {}", e)))?
             .into_pyarray(py))
     }
 
