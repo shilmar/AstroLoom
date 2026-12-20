@@ -86,20 +86,15 @@ def check_latest_release(
         return None
 
     tag = str(payload.get("tag_name") or "").strip()
+    try:
+        set_config_val("last_update_check_ts", int(time.time()))
+    except Exception:
+        pass
     if not is_newer_version(tag, current_version):
-        try:
-            set_config_val("last_update_check_ts", int(time.time()))
-        except Exception:
-            pass
         return None
 
     html_url = str(payload.get("html_url") or RELEASES_FALLBACK_URL).strip()
     if not html_url.startswith("https://"):
         html_url = RELEASES_FALLBACK_URL
-
-    try:
-        set_config_val("last_update_check_ts", int(time.time()))
-    except Exception:
-        pass
 
     return (tag.lstrip("vV"), html_url)

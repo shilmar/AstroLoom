@@ -197,7 +197,9 @@ pub fn write_devloom_project_rs<'py>(
     }
 
     // 1. Abrir contenedor ZIP temporal y escribir project.json (escritura atómica sin GIL)
-    let tmp_path = format!("{}.tmp.{}", file_path, std::process::id());
+    static TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp_path = format!("{}.tmp.{}.{}", file_path, std::process::id(), seq);
     let mut zip = py.allow_threads(|| -> PyResult<ZipWriter<BufWriter<File>>> {
         let file = File::create(&tmp_path).map_err(|e| {
             PyIOError::new_err(format!(
