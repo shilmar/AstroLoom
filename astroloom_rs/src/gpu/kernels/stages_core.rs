@@ -63,11 +63,15 @@ impl ComputeEngine {
                 .queue
                 .write_buffer(est_a.buffer(), 0, bytemuck::cast_slice(init_data));
         } else {
-            let mut init_enc = self.ctx.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("rl_init_copy"),
-            });
-            init_enc.copy_buffer_to_buffer(work_buf.buffer(), 0, est_a.buffer(), 0, plane_bytes);
-            self.ctx.queue.submit(Some(init_enc.finish()));
+            self.with_error_scopes(|| {
+                let mut init_enc = self.ctx.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("rl_init_copy"),
+                });
+                init_enc.copy_buffer_to_buffer(work_buf.buffer(), 0, est_a.buffer(), 0, plane_bytes);
+                self.ctx.queue.submit(Some(init_enc.finish()));
+                Ok(())
+            })
+            .map_err(to_py_err)?;
         }
 
         let params = RlParams {
@@ -86,88 +90,85 @@ impl ComputeEngine {
         let wg_y = Self::wg_dim(h);
 
         // Chunk submissions to keep each GPU submit well below Windows 2s TDR and enable mid-run cancel/progress.
+        // Scope each chunk independently so scope_lock is never held across Python::with_gil callbacks.
         let iv = callback_interval.max(1);
         let chunk_max = if step_callback.is_some() { iv.min(4) } else { 6 };
 
-        let mut encoder_opt: Option<CommandEncoder> = None;
-        let mut in_chunk = 0usize;
+        let mut it = 0usize;
+        while it < iterations {
+            let mut chunk_end = (it + chunk_max).min(iterations);
+            if step_callback.is_some() {
+                let next_cb = ((it / iv) + 1) * iv;
+                chunk_end = chunk_end.min(next_cb).min(iterations);
+            }
+            let chunk_iters = chunk_end - it;
 
-        for it in 0..iterations {
-            let encoder = encoder_opt.get_or_insert_with(|| {
-                self.ctx.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            self.with_error_scopes(|| {
+                let mut encoder = self.ctx.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                     label: Some("rl_deconv_chunk"),
-                })
-            });
-            let bg_fwd = self.ctx.device.create_bind_group(&BindGroupDescriptor {
-                label: Some("rl_bg_fwd"),
-                layout: &self.rl_bgl,
-                entries: &[
-                    BindGroupEntry { binding: 0, resource: u_buf.buffer().as_entire_binding() },
-                    BindGroupEntry { binding: 1, resource: est_a.buffer().as_entire_binding() },
-                    BindGroupEntry { binding: 2, resource: work_buf.buffer().as_entire_binding() },
-                    BindGroupEntry { binding: 3, resource: psf_buf.buffer().as_entire_binding() },
-                    BindGroupEntry { binding: 4, resource: ratio_buf.buffer().as_entire_binding() },
-                    BindGroupEntry { binding: 5, resource: self.dummy_ro_a.as_entire_binding() },
-                    BindGroupEntry { binding: 6, resource: self.dummy_ro_b.as_entire_binding() },
-                ],
-            });
-            let bg_bwd = self.ctx.device.create_bind_group(&BindGroupDescriptor {
-                label: Some("rl_bg_bwd"),
-                layout: &self.rl_bgl,
-                entries: &[
-                    BindGroupEntry { binding: 0, resource: u_buf.buffer().as_entire_binding() },
-                    BindGroupEntry { binding: 1, resource: ratio_buf.buffer().as_entire_binding() },
-                    BindGroupEntry { binding: 2, resource: est_a.buffer().as_entire_binding() },
-                    BindGroupEntry { binding: 3, resource: psf_flip_buf.buffer().as_entire_binding() },
-                    BindGroupEntry { binding: 4, resource: est_b.buffer().as_entire_binding() },
-                    BindGroupEntry {
-                        binding: 5,
-                        resource: sm_buf.as_ref().map(|b| b.buffer()).unwrap_or(&self.dummy_ro_a).as_entire_binding(),
-                    },
-                    BindGroupEntry {
-                        binding: 6,
-                        resource: df_buf.as_ref().map(|b| b.buffer()).unwrap_or(&self.dummy_ro_b).as_entire_binding(),
-                    },
-                ],
-            });
-
-            {
-                let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
-                    label: Some("rl_iter"),
-                    timestamp_writes: None,
                 });
-                pass.set_pipeline(&self.rl_fwd_pipe);
-                pass.set_bind_group(0, &bg_fwd, &[]);
-                pass.dispatch_workgroups(wg_x, wg_y, 1);
+                for _ in 0..chunk_iters {
+                    let bg_fwd = self.ctx.device.create_bind_group(&BindGroupDescriptor {
+                        label: Some("rl_bg_fwd"),
+                        layout: &self.rl_bgl,
+                        entries: &[
+                            BindGroupEntry { binding: 0, resource: u_buf.buffer().as_entire_binding() },
+                            BindGroupEntry { binding: 1, resource: est_a.buffer().as_entire_binding() },
+                            BindGroupEntry { binding: 2, resource: work_buf.buffer().as_entire_binding() },
+                            BindGroupEntry { binding: 3, resource: psf_buf.buffer().as_entire_binding() },
+                            BindGroupEntry { binding: 4, resource: ratio_buf.buffer().as_entire_binding() },
+                            BindGroupEntry { binding: 5, resource: self.dummy_ro_a.as_entire_binding() },
+                            BindGroupEntry { binding: 6, resource: self.dummy_ro_b.as_entire_binding() },
+                        ],
+                    });
+                    let bg_bwd = self.ctx.device.create_bind_group(&BindGroupDescriptor {
+                        label: Some("rl_bg_bwd"),
+                        layout: &self.rl_bgl,
+                        entries: &[
+                            BindGroupEntry { binding: 0, resource: u_buf.buffer().as_entire_binding() },
+                            BindGroupEntry { binding: 1, resource: ratio_buf.buffer().as_entire_binding() },
+                            BindGroupEntry { binding: 2, resource: est_a.buffer().as_entire_binding() },
+                            BindGroupEntry { binding: 3, resource: psf_flip_buf.buffer().as_entire_binding() },
+                            BindGroupEntry { binding: 4, resource: est_b.buffer().as_entire_binding() },
+                            BindGroupEntry {
+                                binding: 5,
+                                resource: sm_buf.as_ref().map(|b| b.buffer()).unwrap_or(&self.dummy_ro_a).as_entire_binding(),
+                            },
+                            BindGroupEntry {
+                                binding: 6,
+                                resource: df_buf.as_ref().map(|b| b.buffer()).unwrap_or(&self.dummy_ro_b).as_entire_binding(),
+                            },
+                        ],
+                    });
 
-                pass.set_pipeline(&self.rl_bwd_pipe);
-                pass.set_bind_group(0, &bg_bwd, &[]);
-                pass.dispatch_workgroups(wg_x, wg_y, 1);
-            }
-            std::mem::swap(&mut est_a, &mut est_b);
-            in_chunk += 1;
+                    {
+                        let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
+                            label: Some("rl_iter"),
+                            timestamp_writes: None,
+                        });
+                        pass.set_pipeline(&self.rl_fwd_pipe);
+                        pass.set_bind_group(0, &bg_fwd, &[]);
+                        pass.dispatch_workgroups(wg_x, wg_y, 1);
 
-            let done = it + 1;
-            let need_cb = step_callback.is_some() && (done % iv == 0 || done == iterations);
-            let flush_now = done == iterations || need_cb || in_chunk >= chunk_max;
-
-            if flush_now {
-                if let Some(enc) = encoder_opt.take() {
-                    self.ctx.queue.submit(Some(enc.finish()));
+                        pass.set_pipeline(&self.rl_bwd_pipe);
+                        pass.set_bind_group(0, &bg_bwd, &[]);
+                        pass.dispatch_workgroups(wg_x, wg_y, 1);
+                    }
+                    std::mem::swap(&mut est_a, &mut est_b);
                 }
-                in_chunk = 0;
-                if done < iterations {
-                    self.poll_wait().map_err(to_py_err)?;
-                    self.ensure_healthy().map_err(to_py_err)?;
-                }
-            }
+                self.ctx.queue.submit(Some(encoder.finish()));
+                Ok(())
+            })
+            .map_err(to_py_err)?;
 
+            it = chunk_end;
+            let need_cb = step_callback.is_some() && (it % iv == 0 || it == iterations);
             if need_cb {
                 if let Some(cb) = step_callback {
                     Python::with_gil(|py_cb| -> PyResult<()> {
                         match ch_idx {
-                            Some(ch) => cb.call1(py_cb, (ch, done, iterations))?,
-                            None => cb.call1(py_cb, (done, iterations))?,
+                            Some(ch) => cb.call1(py_cb, (ch, it, iterations))?,
+                            None => cb.call1(py_cb, (it, iterations))?,
                         };
                         Ok(())
                     })?;

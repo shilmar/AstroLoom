@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import os
 import threading
+import weakref
 from typing import List, Set, Dict, Optional, Any
 from concurrent.futures import ThreadPoolExecutor
 
@@ -480,6 +481,7 @@ class BlinkDialog(QDialog):
         self._eclipse_contacts: Dict[str, float] = dict(contacts) if contacts else {}
         self._limb_guides: Dict[str, Tuple[float, float, float, float]] = dict(limb_guides) if limb_guides else {}
         self._is_shutting_down: bool = False
+        self._shutdown_event = threading.Event()
 
         self._meta_scanned.connect(self._on_meta_scanned)
 
@@ -1592,23 +1594,34 @@ class BlinkDialog(QDialog):
             self._start_background_metadata_scan(missing_paths)
 
     def _start_background_metadata_scan(self, missing_paths: List[tuple[int, str]]):
+        if self._is_shutting_down:
+            return
+        dlg_ref = weakref.ref(self)
+        shutdown_event = self._shutdown_event
+
         def _scan_worker():
             from core.startrails import extract_shot_exif
             for row, path in missing_paths:
-                if self._is_shutting_down:
+                if shutdown_event.is_set():
                     break
                 try:
                     meta = extract_shot_exif(path)
                 except Exception:
                     meta = {}
-                if self._is_shutting_down:
+                if shutdown_event.is_set():
+                    break
+                dlg = dlg_ref()
+                if dlg is None or dlg._is_shutting_down:
                     break
                 try:
-                    self._meta_scanned.emit(row, path, meta)
+                    dlg._meta_scanned.emit(row, path, meta)
                 except (RuntimeError, Exception):
                     break
 
-        self._executor.submit(_scan_worker)
+        try:
+            self._executor.submit(_scan_worker)
+        except RuntimeError:
+            pass
 
     def _on_meta_scanned(self, row: int, path: str, meta: Dict[str, Any]):
         if self._is_shutting_down or not hasattr(self, 'table_blink'):
@@ -1712,7 +1725,7 @@ class BlinkDialog(QDialog):
 
     def _preload_neighbors(self):
         """Precarga fotogramas adyacentes en segundo plano para transición instantánea."""
-        if not self.file_list:
+        if not self.file_list or self._is_shutting_down:
             return
         total = len(self.file_list)
         auto_stretch = self.chk_auto_stretch.isChecked()
@@ -1724,13 +1737,20 @@ class BlinkDialog(QDialog):
         ]
 
         for idx in indices_to_preload:
+            if self._is_shutting_down:
+                return
             p = self.file_list[idx]
             with self._cache_lock:
                 if p in self._cache or p in self._in_flight:
                     continue
                 self._in_flight.add(p)
                 gen = self._cache_gen
-            self._executor.submit(self._worker_load, p, auto_stretch, gen)
+            try:
+                self._executor.submit(self._worker_load, p, auto_stretch, gen)
+            except RuntimeError:
+                with self._cache_lock:
+                    self._in_flight.discard(p)
+                return
 
         # Poda de caché para evitar saturación de RAM (máx 30 imágenes en caché)
         with self._cache_lock:
@@ -1742,10 +1762,10 @@ class BlinkDialog(QDialog):
 
     def _worker_load(self, path: str, auto_stretch: bool, gen: Optional[int] = None):
         try:
-            if self._is_shutting_down:
+            if self._is_shutting_down or self._shutdown_event.is_set():
                 return
             img = _fast_load_and_stretch(path, auto_stretch=auto_stretch)
-            if img is not None and not self._is_shutting_down:
+            if img is not None and not self._is_shutting_down and not self._shutdown_event.is_set():
                 with self._cache_lock:
                     if gen is None or gen == self._cache_gen:
                         self._cache[path] = img
@@ -1787,9 +1807,16 @@ class BlinkDialog(QDialog):
             super().keyPressEvent(event)
 
     def _shutdown_executor(self) -> None:
+        if self._is_shutting_down:
+            return
         self._is_shutting_down = True
+        self._shutdown_event.set()
         if self._timer.isActive():
             self._timer.stop()
+        try:
+            self._meta_scanned.disconnect(self._on_meta_scanned)
+        except (RuntimeError, TypeError):
+            pass
         try:
             self._executor.shutdown(wait=False, cancel_futures=True)
         except Exception:

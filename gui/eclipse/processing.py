@@ -601,13 +601,15 @@ class EclipseProcessingMixin:
             f_data = self.bracketing_files[sel_idx]
             if f_data.get("cx") is not None:
                 self._set_geom_spin_values(f_data["cx"], f_data["cy"], f_data["radius"])
-                try:
-                    img = load_image_as_float32(f_data["filepath"])
+                from gui.base_worker import run_latest_wins
+                filepath = f_data["filepath"]
+
+                def _show_batch_preview(img):
                     self.current_preview_img = img
                     self._display_single_preview(img)
-                except Exception:
-                    pass
-                self._update_canvas_guide()
+                    self._update_canvas_guide()
+
+                run_latest_wins(self, "brack_preview", lambda: load_image_as_float32(filepath), _show_batch_preview)
 
             if outliers:
                 self.log(f"Aviso: {len(outliers)} toma(s) desmarcadas (USAR=False) por desviación respecto a REF: {', '.join(outliers)}")

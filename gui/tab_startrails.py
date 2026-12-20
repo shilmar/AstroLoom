@@ -952,11 +952,7 @@ class StartrailsTab(QWidget):
         if was_empty and self.files_list:
             if hasattr(self, "lens_widget"):
                 self.lens_widget.detect_from_image(self.files_list[0])
-            try:
-                img = load_image_as_float32(self.files_list[0])
-                self._display_image_in_canvas(img)
-            except Exception as e:
-                self.log(f"Error al previsualizar primera toma: {e}")
+            self._load_frame_preview_async(self.files_list[0], err_prefix="Error al previsualizar primera toma")
 
     def _on_load_series_clicked(self) -> None:
         """Abre el diálogo de archivos para cargar la serie temporal de fotografías."""
@@ -1063,6 +1059,22 @@ class StartrailsTab(QWidget):
         self.table_widget_lights.set_excluded_files(self.excluded_files)
         self._update_files_summary()
 
+    def _load_frame_preview_async(self, filepath: str, *, on_loaded=None, err_prefix: Optional[str] = None, on_error=None) -> None:
+        from gui.base_worker import run_latest_wins
+
+        def _ok(img):
+            self._display_image_in_canvas(img)
+            if on_loaded is not None:
+                on_loaded(img)
+
+        def _err(msg: str):
+            if err_prefix:
+                self.log(f"{err_prefix}: {msg}")
+            if on_error is not None:
+                on_error(msg)
+
+        run_latest_wins(self, "startrails_preview", lambda: load_image_as_float32(filepath), _ok, _err)
+
     def _on_set_ref_clicked(self) -> None:
         """Establece la fila actualmente seleccionada como referencia."""
         selected_rows = self.table_files.selectionModel().selectedRows()
@@ -1072,11 +1084,7 @@ class StartrailsTab(QWidget):
         self.table_widget_lights.set_reference_index(self.ref_idx)
         ref_path = self.files_list[self.ref_idx]
         self.log(f"Toma de referencia establecida: {os.path.basename(ref_path)}")
-        try:
-            img = load_image_as_float32(ref_path)
-            self._display_image_in_canvas(img)
-        except Exception as e:
-            self.log(f"Error al cargar referencia: {e}")
+        self._load_frame_preview_async(ref_path, err_prefix="Error al cargar referencia")
 
     def _on_table_selection_changed(self) -> None:
         """Carga en el canvas la imagen que el usuario cliquee en la lista."""
@@ -1085,12 +1093,10 @@ class StartrailsTab(QWidget):
             return
         idx = selected_rows[0].row()
         if 0 <= idx < len(self.files_list):
-            try:
-                img = load_image_as_float32(self.files_list[idx])
-                self._display_image_in_canvas(img)
-                self._update_canvas_mask_overlay()
-            except Exception:
-                pass
+            self._load_frame_preview_async(
+                self.files_list[idx],
+                on_loaded=lambda _img: self._update_canvas_mask_overlay(),
+            )
 
     def _on_files_tab_changed(self, idx: int) -> None:
         """Adapta la visibilidad de los controles específicos según la pestaña activa."""
@@ -1230,13 +1236,16 @@ class StartrailsTab(QWidget):
         if ref_img is None:
             ref_idx = min(self.ref_idx, len(self.files_list) - 1)
             ref_path = self.files_list[ref_idx]
-            try:
-                ref_img = load_image_as_float32(ref_path)
-                self._display_image_in_canvas(ref_img)
-            except Exception as e:
-                QMessageBox.critical(self, "Error", f"No se pudo cargar la toma de referencia:\n{e}")
-                return
+            self._load_frame_preview_async(
+                ref_path,
+                on_loaded=lambda _img: self._continue_ai_mask_startrails(),
+                on_error=lambda msg: QMessageBox.critical(self, "Error", f"No se pudo cargar la toma de referencia:\n{msg}"),
+            )
+            return
 
+        self._continue_ai_mask_startrails()
+
+    def _continue_ai_mask_startrails(self) -> None:
         from core.ai_horizon import is_ai_model_available
         if not is_ai_model_available():
             msg = QMessageBox(self)

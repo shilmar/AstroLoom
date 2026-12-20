@@ -1516,27 +1516,47 @@ class MeteorTab(QWidget):
             self._preview_frame(idx)
 
     def _preview_frame(self, idx: int) -> None:
-        try:
-            self._is_time_preview_active = False
-            self._preview_scale = 1.0
-            img = load_image_as_float32(self.files_list[idx])
-            if idx == self.ref_idx:
-                self.base_reference_img = img.copy()
-                self._base_ref_is_fast_preview = False
-                self._base_ref_path = self.files_list[idx]
-            lens_cfg = self.lens_widget.build_lens_config() if hasattr(self, "lens_widget") else None
+        if not (0 <= idx < len(self.files_list)):
+            return
+        from gui.base_worker import run_latest_wins
+
+        self._is_time_preview_active = False
+        self._preview_scale = 1.0
+        filepath = self.files_list[idx]
+        total = len(self.files_list)
+        is_ref = (idx == self.ref_idx)
+        lens_cfg = self.lens_widget.build_lens_config() if hasattr(self, "lens_widget") else None
+
+        def _load():
+            raw = load_image_as_float32(filepath)
+            ref_copy = raw.copy() if is_ref else None
+            disp = raw
+            lens_sig = None
             if lens_cfg is not None:
                 from core.lens_profiles import apply_lens_correction_to_frame, lens_config_signature
-                img = apply_lens_correction_to_frame(img, lens_cfg)
-                self._canvas_lens_sig = lens_config_signature(lens_cfg)
-            else:
-                self._canvas_lens_sig = None
+                disp = apply_lens_correction_to_frame(raw, lens_cfg)
+                lens_sig = lens_config_signature(lens_cfg)
+            return ref_copy, disp, lens_sig
+
+        def _ok(payload):
+            ref_copy, disp, lens_sig = payload
+            if ref_copy is not None and idx == self.ref_idx:
+                self.base_reference_img = ref_copy
+                self._base_ref_is_fast_preview = False
+                self._base_ref_path = filepath
+            self._canvas_lens_sig = lens_sig
             self._current_preview_idx = idx
-            self._display_image_in_canvas(img)
-            self.lbl_view_status.setText(f"Toma ({idx + 1}/{len(self.files_list)}): {os.path.basename(self.files_list[idx])}")
+            self._display_image_in_canvas(disp)
+            self.lbl_view_status.setText(f"Toma ({idx + 1}/{total}): {os.path.basename(filepath)}")
             self._update_multi_highlight_reticles()
-        except Exception as e:
-            self.log(f"Error cargando previsualización: {e}")
+
+        run_latest_wins(
+            self,
+            "meteor_frame_preview",
+            _load,
+            _ok,
+            lambda msg: self.log(f"Error cargando previsualización: {msg}"),
+        )
 
     # -------------------------------------------------------------
     # ESCANEO AUTOMÁTICO Y WORKER
@@ -1624,28 +1644,51 @@ class MeteorTab(QWidget):
             else None
         )
         if self.custom_stacked_sky is not None:
-            base_img = self.custom_stacked_sky
-        elif target_ref_path is not None:
+            self._launch_fuse_worker(self.custom_stacked_sky, None)
+            return
+        if target_ref_path is not None:
             if (
                 self.base_reference_img is None
                 or getattr(self, '_base_ref_is_fast_preview', False)
                 or self._base_ref_path != target_ref_path
             ):
-                self.log(f"Cargando fotograma maestro a resolución nativa ({os.path.basename(target_ref_path)})...")
-                base_img = load_image_as_float32(target_ref_path)
-                self.base_reference_img = base_img
-                self._base_ref_is_fast_preview = False
-                self._base_ref_path = target_ref_path
-            else:
-                base_img = self.base_reference_img
-        else:
-            base_img = None
+                from gui.base_worker import run_latest_wins
 
-        if base_img is None:
-            if hasattr(self, "canvas_footer"):
-                self.canvas_footer.show_notice("No hay imagen base de referencia cargada.")
+                self.log(f"Cargando fotograma maestro a resolución nativa ({os.path.basename(target_ref_path)})...")
+                if hasattr(self, 'canvas_footer'):
+                    self.canvas_footer.set_progress(0, "Cargando fotograma maestro...")
+                self.btn_fuse.setEnabled(False)
+                self.btn_scan.setEnabled(False)
+
+                def _base_ok(loaded):
+                    if loaded is None:
+                        self.btn_fuse.setEnabled(True)
+                        self.btn_scan.setEnabled(True)
+                        if hasattr(self, "canvas_footer"):
+                            self.canvas_footer.hide_progress()
+                            self.canvas_footer.show_notice("No hay imagen base de referencia cargada.")
+                        return
+                    self.base_reference_img = loaded
+                    self._base_ref_is_fast_preview = False
+                    self._base_ref_path = target_ref_path
+                    self._launch_fuse_worker(loaded, target_ref_path)
+
+                def _base_err(msg: str):
+                    self.btn_fuse.setEnabled(True)
+                    self.btn_scan.setEnabled(True)
+                    if hasattr(self, "canvas_footer"):
+                        self.canvas_footer.hide_progress()
+                    self.log(f"Error cargando fotograma maestro: {msg}")
+
+                run_latest_wins(self, "meteor_fuse_base", lambda: load_image_as_float32(target_ref_path), _base_ok, _base_err)
+                return
+            self._launch_fuse_worker(self.base_reference_img, target_ref_path)
             return
 
+        if hasattr(self, "canvas_footer"):
+            self.canvas_footer.show_notice("No hay imagen base de referencia cargada.")
+
+    def _launch_fuse_worker(self, base_img: np.ndarray, target_ref_path: Optional[str]) -> None:
         if hasattr(self, 'canvas_footer'):
             self.canvas_footer.set_progress(0, "Iniciando composición...")
         self.progress_bar.setVisible(True)
@@ -2442,14 +2485,26 @@ class MeteorTab(QWidget):
         path, _ = QFileDialog.getOpenFileName(self, "Cargar Imagen de Cielo Apilado Base", "", filters)
         if not path:
             return
-        try:
-            self.custom_stacked_sky = load_image_as_float32(path)
+        from gui.base_worker import run_latest_wins
+
+        def _sky_ok(img):
+            self.custom_stacked_sky = img
             self._invalidate_proxy_cache()
             self._display_image_in_canvas(self.custom_stacked_sky)
             self.lbl_view_status.setText(f"Cielo apilado: {os.path.basename(path)}")
             self.log(f"Cielo apilado maestro cargado desde: {os.path.basename(path)}")
-        except Exception as e:
-            QMessageBox.critical(self, "Error", f"No se pudo cargar la imagen: {e}")
+
+        def _sky_err(msg: str):
+            self.log(f"Error al cargar cielo apilado: {msg}")
+            QMessageBox.critical(self, "Error", f"No se pudo cargar la imagen: {msg}")
+
+        run_latest_wins(
+            self,
+            "meteor_sky_stack",
+            lambda: load_image_as_float32(path),
+            _sky_ok,
+            _sky_err,
+        )
 
     def _update_canvas_mask_overlay(self) -> None:
         """Transfiere la máscara al visor para representación visual en color (Rojo = Suelo, Verde = Cielo)."""
@@ -2520,12 +2575,41 @@ class MeteorTab(QWidget):
             self._inflight_ai_lens_sig = cur_sig
             if not (target_from_canvas and self._canvas_lens_sig == cur_sig):
                 if isinstance(target, str):
-                    target = load_image_as_float32(target)
+                    from gui.base_worker import run_latest_wins
+
+                    target_path = target
+
+                    def _prep_target():
+                        arr = load_image_as_float32(target_path)
+                        return apply_lens_correction_to_frame(
+                            arr.astype(np.float32) / 255.0 if arr.dtype == np.uint8 else arr,
+                            lens_cfg,
+                        )
+
+                    self.btn_detect_ai_mask.setEnabled(False)
+                    self.btn_detect_ai_mask.setText("Cargando toma...")
+                    run_latest_wins(
+                        self,
+                        "meteor_ai_target",
+                        _prep_target,
+                        self._launch_ai_mask_worker,
+                        self._on_ai_mask_target_error,
+                    )
+                    return
                 target = apply_lens_correction_to_frame(
                     target.astype(np.float32) / 255.0 if target.dtype == np.uint8 else target,
                     lens_cfg,
                 )
 
+        self._launch_ai_mask_worker(target)
+
+    def _on_ai_mask_target_error(self, msg: str) -> None:
+        self.btn_detect_ai_mask.setEnabled(True)
+        self.btn_detect_ai_mask.setText("Detectar por IA")
+        self.btn_detect_ai_mask.setIcon(get_icon("sparkles", color=ACCENT_COBALT))
+        self.log(f"Error cargando toma para IA de horizonte: {msg}")
+
+    def _launch_ai_mask_worker(self, target) -> None:
         self.btn_detect_ai_mask.setEnabled(False)
         self.btn_detect_ai_mask.setText("Detectando IA...")
         self.btn_detect_ai_mask.setIcon(get_icon("refresh", color=ON_PRIMARY))

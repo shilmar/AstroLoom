@@ -225,7 +225,7 @@ pub fn richardson_lucy_deconv_wgpu_rs<'py>(
     })?;
 
     Ok(Array2::from_shape_vec((h, w), out_vec)
-        .unwrap()
+        .map_err(|e| PyRuntimeError::new_err(e.to_string()))?
         .into_pyarray(py))
 }
 
@@ -332,7 +332,7 @@ pub fn richardson_lucy_deconv_rgb_wgpu_rs<'py>(
     })?;
 
     Ok(Array3::from_shape_vec((h, w, 3), out_vec)
-        .unwrap()
+        .map_err(|e| PyRuntimeError::new_err(e.to_string()))?
         .into_pyarray(py))
 }
 

@@ -102,27 +102,27 @@ def test_blink_dialog_fps_and_timeline_integration(qapp):
     }
 
     dlg = BlinkDialog(file_list=files, metadata_cache=cache)
+    try:
+        # 1. Verificar combo FPS
+        fps_items = [dlg.combo_fps.itemText(i) for i in range(dlg.combo_fps.count())]
+        assert fps_items == ["1 fps", "2 fps", "3 fps", "4 fps", "5 fps"]
+        assert dlg.combo_fps.currentIndex() == 0  # 1 fps por defecto
+        assert dlg.combo_fps.currentText() == "1 fps"
 
-    # 1. Verificar combo FPS
-    fps_items = [dlg.combo_fps.itemText(i) for i in range(dlg.combo_fps.count())]
-    assert fps_items == ["1 fps", "2 fps", "3 fps", "4 fps", "5 fps"]
-    assert dlg.combo_fps.currentIndex() == 0  # 1 fps por defecto
-    assert dlg.combo_fps.currentText() == "1 fps"
+        # 2. Verificar existencia del widget timeline y sincronización
+        assert hasattr(dlg, "timeline")
+        assert dlg.timeline is not None
+        assert len(dlg.timeline.files_list) == 3
 
-    # 2. Verificar existencia del widget timeline y sincronización
-    assert hasattr(dlg, "timeline")
-    assert dlg.timeline is not None
-    assert len(dlg.timeline.files_list) == 3
+        # 3. Cambiar fotograma en Blink y verificar que el timeline se actualiza
+        dlg.set_current_index(1)
+        assert dlg.timeline.current_idx == 1
 
-    # 3. Cambiar fotograma en Blink y verificar que el timeline se actualiza
-    dlg.set_current_index(1)
-    assert dlg.timeline.current_idx == 1
-
-    # 4. Descartar toma y comprobar propagación al timeline
-    dlg.discard_current_frame()
-    assert files[1] in dlg.timeline.excluded_files
-
-    dlg.close()
+        # 4. Descartar toma y comprobar propagación al timeline
+        dlg.discard_current_frame()
+        assert files[1] in dlg.timeline.excluded_files
+    finally:
+        close_widget(dlg, qapp)
 
 
 def test_blink_dialog_eclipse_mode_and_collage_selection(qapp):
@@ -172,7 +172,7 @@ def test_blink_dialog_eclipse_mode_and_collage_selection(qapp):
     dlg.timeline.resize(600, 72)
     dlg.timeline.repaint()
 
-    dlg.close()
+    close_widget(dlg, qapp)
 
 
 def test_blink_dialog_async_metadata_population(qapp, monkeypatch):
@@ -211,7 +211,7 @@ def test_blink_dialog_async_metadata_population(qapp, monkeypatch):
     assert dlg.table_blink.item(0, 4).text() == "800"
     assert dlg._metadata_cache[files[0]]["exp_str"] == "2.5s"
 
-    dlg.close()
+    close_widget(dlg, qapp)
 
 
 def test_eclipse_phase_band_colors_and_auto_contacts(qapp):
