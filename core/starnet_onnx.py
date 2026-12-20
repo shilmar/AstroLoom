@@ -14,13 +14,12 @@ import shutil
 import logging
 import tempfile
 import zipfile
-import urllib.request
 import cv2
 import numpy as np
 
 import astroloom_rs
 
-from core.config_manager import get_config_val, open_url
+from core.config_manager import download_file_atomic, get_app_root, get_config_val, get_models_dir
 from core.onnx_runtime import (
     HAS_ONNX,
     add_gpu_fallback_listener,
@@ -51,11 +50,7 @@ def get_starnet_model_path() -> Optional[str]:
     if custom and os.path.isfile(custom):
         return os.path.abspath(custom)
 
-    root = (
-        os.path.dirname(sys.executable)
-        if getattr(sys, "frozen", False)
-        else os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-    )
+    root = get_app_root()
     candidates = [
         os.path.join(root, "models", DEFAULT_STARNET_FILENAME),
         os.path.join(root, "models", "StarNet2_weights.onnx"),
@@ -93,12 +88,7 @@ def download_starnet_model(
     y limpia los archivos temporales.
     """
     if not target_path:
-        root = (
-            os.path.dirname(sys.executable)
-            if getattr(sys, "frozen", False)
-            else os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-        )
-        models_dir = os.path.join(root, "models")
+        models_dir = get_models_dir()
         os.makedirs(models_dir, exist_ok=True)
         target_path = os.path.join(models_dir, DEFAULT_STARNET_FILENAME)
     else:
@@ -121,35 +111,18 @@ def download_starnet_model(
     os.close(zip_fd)
     onnx_fd, onnx_temp = tempfile.mkstemp(dir=target_dir, prefix=".starnet_", suffix=".onnx.tmp")
     os.close(onnx_fd)
-    req = urllib.request.Request(
-        DEFAULT_STARNET_URL,
-        headers={"User-Agent": "AstroLoom/1.0 StarNetDownloader"}
-    )
 
     try:
-        with open_url(req, timeout=30) as resp, open(zip_temp, "wb") as f_out:
-            total_size = int(resp.headers.get("Content-Length", 0))
-            if total_size > max_starnet_bytes:
-                raise ValueError("El archivo ZIP remoto de StarNet excede el límite seguro.")
-            total_mb = total_size / (1024 * 1024) if total_size > 0 else 184.0
-            downloaded = 0
-            block_size = 1024 * 1024  # 1 MB
-
-            while True:
-                if cancel_check and cancel_check():
-                    raise InterruptedError("Descarga cancelada por el usuario.")
-
-                chunk = resp.read(block_size)
-                if not chunk:
-                    break
-                downloaded += len(chunk)
-                if downloaded > max_starnet_bytes:
-                    raise ValueError("La descarga de StarNet excedió el tamaño máximo permitido.")
-                f_out.write(chunk)
-                downloaded_mb = downloaded / (1024 * 1024)
-                pct = int((downloaded / total_size) * 100) if total_size > 0 else 0
-                if progress_callback:
-                    progress_callback(pct, downloaded_mb, total_mb)
+        download_file_atomic(
+            DEFAULT_STARNET_URL,
+            zip_temp,
+            max_bytes=max_starnet_bytes,
+            headers={"User-Agent": "AstroLoom/1.0 StarNetDownloader"},
+            chunk_size=1024 * 1024,
+            default_total_mb=184.0,
+            progress_callback=progress_callback,
+            cancel_check=cancel_check,
+        )
 
         # 3. Extraer únicamente StarNet2_weights.onnx con reemplazo atómico
         with zipfile.ZipFile(zip_temp, 'r') as zf:

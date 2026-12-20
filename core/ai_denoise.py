@@ -26,7 +26,7 @@ try:
 except ImportError:
     HAS_RUST_AI = False
 
-from core.config_manager import download_file_atomic, get_config_val, get_models_dir
+from core.config_manager import download_file_atomic, get_app_root, get_config_val, get_models_dir
 
 logger = logging.getLogger("AstroLoom.AIDenoise")
 
@@ -46,11 +46,7 @@ def get_nafnet_model_path() -> Optional[str]:
     if custom and os.path.isfile(custom):
         return os.path.abspath(custom)
 
-    root = (
-        os.path.dirname(sys.executable)
-        if getattr(sys, "frozen", False)
-        else os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-    )
+    root = get_app_root()
     candidates = [
         os.path.join(root, "models", DEFAULT_NAFNET_FILENAME),
         os.path.join(root, "models", "nafnet-sidd-w32.onnx"),

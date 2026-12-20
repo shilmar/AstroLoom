@@ -15,9 +15,12 @@ from typing import Dict, Any, List, Tuple, Optional
 from PySide6.QtCore import QObject, Signal
 
 
+from core.config_manager import get_app_root
+
+
 def _resolve_locales_dir() -> str:
     if getattr(sys, "frozen", False):
-        exe_locales = os.path.join(os.path.dirname(sys.executable), "locales")
+        exe_locales = os.path.join(get_app_root(), "locales")
         if os.path.isdir(exe_locales):
             return exe_locales
         if hasattr(sys, "_MEIPASS"):
@@ -27,11 +30,7 @@ def _resolve_locales_dir() -> str:
     return os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "locales"))
 
 
-APP_ROOT = (
-    os.path.dirname(sys.executable)
-    if getattr(sys, "frozen", False)
-    else os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-)
+APP_ROOT = get_app_root()
 LOCALES_DIR = _resolve_locales_dir()
 DEFAULT_LANGUAGE = "es"
 

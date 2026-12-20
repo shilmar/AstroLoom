@@ -78,7 +78,6 @@ def test_portable_flag_routes_logs_and_lens_profiles(tmp_path, monkeypatch):
     monkeypatch.delenv("ASTROLOOM_LOGS_DIR", raising=False)
     monkeypatch.delenv("ASTROLOOM_PORTABLE", raising=False)
     monkeypatch.setattr(cm, "APP_ROOT", str(portable_root))
-    monkeypatch.setattr(lh, "_get_app_root", lambda: str(portable_root))
 
     assert cm.is_portable_mode() is True
     assert lh.get_logs_dir() == os.path.join(str(portable_root), "logs")

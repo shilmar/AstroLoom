@@ -21,12 +21,6 @@ _MAX_LOG_SIZE = 5 * 1024 * 1024  # 5 MB por archivo
 _BACKUP_COUNT = 3
 
 
-def _get_app_root() -> str:
-    if getattr(sys, "frozen", False):
-        return os.path.dirname(sys.executable)
-    return os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-
-
 def _user_logs_dir() -> str:
     if sys.platform == "win32":
         base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
@@ -39,7 +33,9 @@ def _user_logs_dir() -> str:
 
 def get_logs_dir() -> str:
     """Devuelve `logs/` junto a la aplicación si es escribible, o la ruta de usuario como respaldo."""
-    app_logs = os.path.join(_get_app_root(), "logs")
+    from core.config_manager import get_app_root
+
+    app_logs = os.path.join(get_app_root(), "logs")
     override = os.environ.get("ASTROLOOM_LOGS_DIR", "").strip()
     candidates = [os.path.abspath(override)] if override else []
     candidates.extend([app_logs, _user_logs_dir()])
@@ -75,39 +71,6 @@ def set_debug_enabled(enabled: bool) -> None:
     _logger.setLevel(logging.DEBUG if _debug_enabled else logging.INFO)
 
 
-def _get_total_ram_gb() -> Optional[float]:
-    try:
-        if sys.platform == "win32":
-            import ctypes
-
-            class _MemStatus(ctypes.Structure):
-                _fields_ = [
-                    ("dwLength", ctypes.c_ulong),
-                    ("dwMemoryLoad", ctypes.c_ulong),
-                    ("ullTotalPhys", ctypes.c_ulonglong),
-                    ("ullAvailPhys", ctypes.c_ulonglong),
-                    ("ullTotalPageFile", ctypes.c_ulonglong),
-                    ("ullAvailPageFile", ctypes.c_ulonglong),
-                    ("ullTotalVirtual", ctypes.c_ulonglong),
-                    ("ullAvailVirtual", ctypes.c_ulonglong),
-                    ("sullAvailExtendedVirtual", ctypes.c_ulonglong),
-                ]
-
-            stat = _MemStatus()
-            stat.dwLength = ctypes.sizeof(_MemStatus)
-            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stat)):
-                return round(stat.ullTotalPhys / (1024 ** 3), 1)
-        elif os.path.exists("/proc/meminfo"):
-            with open("/proc/meminfo", "r", encoding="utf-8") as f:
-                for line in f:
-                    if line.startswith("MemTotal:"):
-                        kb = int(line.split()[1])
-                        return round(kb / (1024 ** 2), 1)
-    except Exception:
-        pass
-    return None
-
-
 def get_environment_summary() -> str:
     """Genera un resumen compacto del entorno para diagnóstico y modo debug."""
     try:
@@ -125,8 +88,11 @@ def get_environment_summary() -> str:
     except Exception:
         ort_providers = "no disponible"
 
-    ram = _get_total_ram_gb()
-    ram_str = f"{ram} GB" if ram is not None else "N/D"
+    try:
+        from core.system_info import get_system_memory
+        ram_str = f"{round(get_system_memory().total / (1024 ** 3), 1)} GB"
+    except Exception:
+        ram_str = "N/D"
     mode = "frozen" if getattr(sys, "frozen", False) else "source"
     return (
         f"AstroLoom v{APP_VERSION} ({mode}) | OS={platform.platform()} | "

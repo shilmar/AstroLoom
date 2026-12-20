@@ -72,14 +72,10 @@ def _solve_cache_put(key: Tuple[str, float, str, int], val: Optional[Dict[str, A
             _SOLVE_CACHE.popitem(last=False)
 
 
-def _app_root() -> str:
-    if getattr(sys, "frozen", False):
-        return os.path.dirname(sys.executable)
-    return os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-
-
 def get_catalogs_dir() -> str:
-    return os.path.join(_app_root(), "models", "catalogs")
+    from core.config_manager import get_models_dir
+
+    return os.path.join(get_models_dir(), "catalogs")
 
 
 def get_catalog_path(profile: str = "lite") -> Optional[str]:
