@@ -106,7 +106,7 @@ def _slice_or_resize_2d(
     return np.ascontiguousarray(cv2.resize(m2, (w, h), interpolation=cv2.INTER_LINEAR), dtype=np.float32)
 
 
-def compose_layers_gpu_if_eligible(
+def _try_build_layer_specs(
     composite_image: np.ndarray,
     mask_layers: List[MaskLayer],
     master_sky_mask: Optional[np.ndarray] = None,
@@ -116,13 +116,8 @@ def compose_layers_gpu_if_eligible(
     full_image_shape: Optional[Tuple[int, int]] = None,
     abort_flag: Optional[Callable[[], bool]] = None,
     min_pixels: int = 262_144,
-) -> Optional[np.ndarray]:
-    """
-    6C: Compone en un único envío GPU (`compose_layers.wgsl`) pilas de capas de ajuste
-    e imagen (`starless`, `base`, `ground`, `stars`, `luminance`, `brush`, gradientes,
-    curvas f32, blend modes y Blend If), con caché VRAM de máscaras/imágenes estáticas.
-    Devuelve None para caer al camino CPU cuando alguna capa no es elegible.
-    """
+) -> Optional[Tuple[np.ndarray, Optional[int], List[Dict[str, Any]]]]:
+    """Valida elegibilidad y construye `specs` compartidos para GPU WGSL y CPU Rust fusionado."""
     if composite_image is None or composite_image.ndim != 3 or composite_image.shape[2] != 3:
         return None
     h, w = composite_image.shape[:2]
@@ -135,7 +130,7 @@ def compose_layers_gpu_if_eligible(
         else [l for l in mask_layers if l.enabled and float(l.opacity) > 1e-4]
     )
     if not ordered:
-        return composite_image
+        return np.ascontiguousarray(composite_image, dtype=np.float32), None, []
 
     for idx, layer in enumerate(ordered):
         if layer.mask_type == MASK_TYPE_IMAGE_RASTER:
@@ -168,15 +163,6 @@ def compose_layers_gpu_if_eligible(
                 return None
 
     try:
-        from core.gpu_backend import get_wgpu_session, get_wgpu_info, is_wgpu_available
-        if not is_wgpu_available():
-            return None
-        sess = get_wgpu_session()
-        if sess is None or not hasattr(sess, "compose_layers_gpu"):
-            return None
-        max_bind = int(get_wgpu_info().get("max_storage_buffer_binding_size", 0))
-        if (h * w * 12) > max_bind:
-            return None
 
         sky_m: Optional[np.ndarray] = None
         gnd_m: Optional[np.ndarray] = None
@@ -447,11 +433,87 @@ def compose_layers_gpu_if_eligible(
                 "luma_feather": luma_feather,
             })
 
-        if not specs:
-            return base_c.copy()
-        return np.asarray(sess.compose_layers_gpu(base_c, specs, base_key=base_key), dtype=np.float32)
+        return base_c, base_key, specs
     except Exception:
         return None
+
+
+def _dispatch_layer_specs(
+    base_c: np.ndarray,
+    base_key: Optional[int],
+    specs: List[Dict[str, Any]],
+    *,
+    allow_gpu: bool = True,
+    allow_cpu_fused: bool = True,
+) -> Optional[np.ndarray]:
+    if not specs:
+        return base_c.copy()
+    if allow_gpu:
+        try:
+            from core.gpu_backend import get_wgpu_info, get_wgpu_session, is_wgpu_available
+            if is_wgpu_available():
+                sess = get_wgpu_session()
+                if sess is not None and hasattr(sess, "compose_layers_gpu"):
+                    h, w = base_c.shape[:2]
+                    max_bind = int(get_wgpu_info().get("max_storage_buffer_binding_size", 0))
+                    if (h * w * 12) <= max_bind:
+                        return np.asarray(sess.compose_layers_gpu(base_c, specs, base_key=base_key), dtype=np.float32)
+        except Exception:
+            pass
+    if allow_cpu_fused and _use_rust() and hasattr(astroloom_rs, "compose_layers_fused_rs"):
+        try:
+            return np.asarray(astroloom_rs.compose_layers_fused_rs(base_c, specs), dtype=np.float32)
+        except Exception:
+            pass
+    return None
+
+
+def compose_layers_gpu_if_eligible(
+    composite_image: np.ndarray,
+    mask_layers: List[MaskLayer],
+    master_sky_mask: Optional[np.ndarray] = None,
+    starless_image: Optional[np.ndarray] = None,
+    stars_image: Optional[np.ndarray] = None,
+    crop_rect: Optional[Tuple[int, int, int, int]] = None,
+    full_image_shape: Optional[Tuple[int, int]] = None,
+    abort_flag: Optional[Callable[[], bool]] = None,
+    min_pixels: int = 262_144,
+) -> Optional[np.ndarray]:
+    """Compone pilas elegibles en GPU (`compose_layers.wgsl`) con caché VRAM de buffers estáticos."""
+    built = _try_build_layer_specs(
+        composite_image, mask_layers,
+        master_sky_mask=master_sky_mask, starless_image=starless_image, stars_image=stars_image,
+        crop_rect=crop_rect, full_image_shape=full_image_shape, abort_flag=abort_flag,
+        min_pixels=min_pixels,
+    )
+    if built is None:
+        return None
+    base_c, base_key, specs = built
+    return _dispatch_layer_specs(base_c, base_key, specs, allow_gpu=True, allow_cpu_fused=False)
+
+
+def compose_layers_cpu_fused_if_eligible(
+    composite_image: np.ndarray,
+    mask_layers: List[MaskLayer],
+    master_sky_mask: Optional[np.ndarray] = None,
+    starless_image: Optional[np.ndarray] = None,
+    stars_image: Optional[np.ndarray] = None,
+    crop_rect: Optional[Tuple[int, int, int, int]] = None,
+    full_image_shape: Optional[Tuple[int, int]] = None,
+    abort_flag: Optional[Callable[[], bool]] = None,
+    min_pixels: int = 262_144,
+) -> Optional[np.ndarray]:
+    """Compone pilas elegibles en una sola pasada CPU Rust fusionada (fallback sin GPU)."""
+    built = _try_build_layer_specs(
+        composite_image, mask_layers,
+        master_sky_mask=master_sky_mask, starless_image=starless_image, stars_image=stars_image,
+        crop_rect=crop_rect, full_image_shape=full_image_shape, abort_flag=abort_flag,
+        min_pixels=min_pixels,
+    )
+    if built is None:
+        return None
+    base_c, base_key, specs = built
+    return _dispatch_layer_specs(base_c, base_key, specs, allow_gpu=False, allow_cpu_fused=True)
 
 
 def apply_all_mask_layers(
@@ -476,8 +538,8 @@ def apply_all_mask_layers(
     if not mask_layers:
         return composite_image
 
-    # 6C: Ruta GPU fusionada en VRAM (Ajustes + Capas de Imagen + Luma + Curvas f32 + Blend If)
-    gpu_res = compose_layers_gpu_if_eligible(
+    # 6C + P7: Ruta GPU fusionada en VRAM o CPU Rust fusionado de una pasada (sin buffers intermedios)
+    built = _try_build_layer_specs(
         composite_image,
         mask_layers,
         master_sky_mask=master_sky_mask,
@@ -487,8 +549,10 @@ def apply_all_mask_layers(
         full_image_shape=full_image_shape,
         abort_flag=abort_flag,
     )
-    if gpu_res is not None:
-        return gpu_res
+    if built is not None:
+        fast_res = _dispatch_layer_specs(*built, allow_gpu=True, allow_cpu_fused=True)
+        if fast_res is not None:
+            return fast_res
 
     has_image_layers = any(l.layer_kind == LAYER_KIND_IMAGE for l in mask_layers)
     if not has_image_layers:

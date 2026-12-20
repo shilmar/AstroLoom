@@ -85,18 +85,42 @@ def test_2b_shared_sharpening_luma():
     img = rng.uniform(0.05, 0.85, (96, 96, 3)).astype(np.float32)
     state = DeveloperState(sharp_amount=50, sharp_masking=20, sharp_radius=12, sharp_detail=25)
 
-    # Verifica un único cálculo de luminancia en el pipeline de sharpening
+    # Verifica que el fast path fusionado en Rust evita extraer luminancia en Python
+    import astroloom_rs
     import core.sharpening as sh
+
     orig_extract = sh._extract_sharpening_luma
     extract_calls = []
+    rust_edge_calls = []
+    rust_usm_calls = []
+    orig_edge_rs = astroloom_rs.compute_edge_mask_rs
+    orig_usm_rs = astroloom_rs.apply_unsharp_mask_rs
 
     def _spy_extract(arr):
         extract_calls.append(arr.shape)
         return orig_extract(arr)
 
-    with patch("core.sharpening._extract_sharpening_luma", side_effect=_spy_extract):
+    def _spy_edge_rs(*args, **kwargs):
+        rust_edge_calls.append(args[0].shape)
+        return orig_edge_rs(*args, **kwargs)
+
+    def _spy_usm_rs(*args, **kwargs):
+        rust_usm_calls.append(args[0].shape)
+        return orig_usm_rs(*args, **kwargs)
+
+    with (
+        patch("core.sharpening._extract_sharpening_luma", side_effect=_spy_extract),
+        patch.object(astroloom_rs, "compute_edge_mask_rs", side_effect=_spy_edge_rs),
+        patch.object(astroloom_rs, "apply_unsharp_mask_rs", side_effect=_spy_usm_rs),
+    ):
         out = apply_developer_pipeline(img, state, is_preview=True)
-    assert out.shape == img.shape and len(extract_calls) == 1
+    assert out.shape == img.shape
+    if sh.HAS_RUST:
+        assert len(extract_calls) == 0
+        assert len(rust_edge_calls) == 1
+        assert len(rust_usm_calls) == 1
+    else:
+        assert len(extract_calls) >= 1
 
 
 def test_2b_dust_visualize_cache_full_hash_invalidation():

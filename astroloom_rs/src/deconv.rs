@@ -12,6 +12,121 @@ use rayon::prelude::*;
 // DECONVOLUCIÓN ÓPTICA REGULARIZADA Y MODELADO PSF (core/deconvolution.py)
 // ============================================================================
 
+/// Detects if an odd square PSF is rank-1 separable (`K[y,x] ≈ ky[y] * kx[x]`).
+fn try_factor_separable(psf: &[f32], ksize: usize) -> Option<(Vec<f32>, Vec<f32>)> {
+    if ksize < 3 || ksize % 2 == 0 || ksize > 31 {
+        return None;
+    }
+    let rad = ksize / 2;
+    let center = psf[rad * ksize + rad] as f64;
+    if center <= 1e-12 {
+        return None;
+    }
+    let mut ky = vec![0.0f64; ksize];
+    let mut kx = vec![0.0f64; ksize];
+    let mut sum_y = 0.0f64;
+    let mut sum_x = 0.0f64;
+    for i in 0..ksize {
+        let vy = psf[i * ksize + rad] as f64;
+        let vx = psf[rad * ksize + i] as f64;
+        ky[i] = vy;
+        kx[i] = vx;
+        sum_y += vy;
+        sum_x += vx;
+    }
+    if sum_y.abs() <= 1e-12 || sum_x.abs() <= 1e-12 {
+        return None;
+    }
+    for i in 0..ksize {
+        ky[i] /= sum_y;
+        kx[i] /= sum_x;
+    }
+    let max_val = psf.iter().copied().fold(0.0f32, f32::max).max(1e-6) as f64;
+    let tol = 1e-6 * max_val;
+    for y in 0..ksize {
+        let ky_y = ky[y];
+        let row = y * ksize;
+        for x in 0..ksize {
+            let err = ((psf[row + x] as f64) - ky_y * kx[x]).abs();
+            if err > tol {
+                return None;
+            }
+        }
+    }
+    Some((
+        ky.into_iter().map(|v| v as f32).collect(),
+        kx.into_iter().map(|v| v as f32).collect(),
+    ))
+}
+
+/// Exact separable 1D+1D convolution with `BORDER_REFLECT` matching `convolve2d_reflect`.
+fn convolve_sep_reflect(
+    src: &[f32],
+    tmp: &mut [f32],
+    dst: &mut [f32],
+    h: usize,
+    w: usize,
+    ky: &[f32],
+    kx: &[f32],
+) {
+    let ksize = kx.len();
+    let rad = (ksize / 2) as isize;
+    let x_int_start = (rad as usize).min(w);
+    let x_int_end = w.saturating_sub(rad as usize);
+
+    // Horizontal pass (rows stay hot in L1)
+    tmp.par_chunks_exact_mut(w)
+        .enumerate()
+        .for_each(|(y, out_row)| {
+            let in_row = &src[y * w..(y + 1) * w];
+            for x in 0..x_int_start {
+                let mut sum = 0.0f32;
+                for (ki, &kv) in kx.iter().enumerate() {
+                    sum += in_row[reflect_index(x as isize + ki as isize - rad, w)] * kv;
+                }
+                out_row[x] = sum;
+            }
+            for x in x_int_start..x_int_end {
+                let base = (x as isize - rad) as usize;
+                let mut sum = 0.0f32;
+                for (ki, &kv) in kx.iter().enumerate() {
+                    sum += unsafe { *in_row.get_unchecked(base + ki) } * kv;
+                }
+                out_row[x] = sum;
+            }
+            for x in x_int_end..w {
+                let mut sum = 0.0f32;
+                for (ki, &kv) in kx.iter().enumerate() {
+                    sum += in_row[reflect_index(x as isize + ki as isize - rad, w)] * kv;
+                }
+                out_row[x] = sum;
+            }
+        });
+
+    // Vertical pass: outer loop over kernel taps, inner loop sequential over x for AVX2 FMA SIMD.
+    dst.par_chunks_exact_mut(w)
+        .enumerate()
+        .for_each(|(y, out_row)| {
+            let yi = y as isize;
+            let ry0 = reflect_index(yi - rad, h) * w;
+            let kv0 = ky[0];
+            let s0 = &tmp[ry0..ry0 + w];
+            for (o, &s) in out_row.iter_mut().zip(s0.iter()) {
+                *o = s * kv0;
+            }
+            for (ki, &kv) in ky.iter().enumerate().skip(1) {
+                if kv == 0.0 {
+                    continue;
+                }
+                let ry = reflect_index(yi + ki as isize - rad, h) * w;
+                let s_row = &tmp[ry..ry + w];
+                for (o, &s) in out_row.iter_mut().zip(s_row.iter()) {
+                    *o += s * kv;
+                }
+            }
+        });
+}
+
 fn convolve2d_reflect(
     src: &[f32],
     dst: &mut [f32],
@@ -420,8 +535,41 @@ fn copy_view2_flat(view: &ArrayView2<'_, f32>, h: usize, w: usize) -> scratch::B
     buf
 }
 
+struct SepConvolver {
+    ky: Vec<f32>,
+    kx: Vec<f32>,
+    ky_rev: Vec<f32>,
+    kx_rev: Vec<f32>,
+    tmp: scratch::Buf<f32>,
+}
+
+impl SepConvolver {
+    fn new(ky: Vec<f32>, kx: Vec<f32>, npix: usize) -> Self {
+        let mut ky_rev = ky.clone();
+        ky_rev.reverse();
+        let mut kx_rev = kx.clone();
+        kx_rev.reverse();
+        Self {
+            ky,
+            kx,
+            ky_rev,
+            kx_rev,
+            tmp: scratch::take::<f32>(npix),
+        }
+    }
+
+    fn convolve(&mut self, src: &[f32], dst: &mut [f32], h: usize, w: usize, flip: bool) {
+        if flip {
+            convolve_sep_reflect(src, &mut self.tmp, dst, h, w, &self.ky_rev, &self.kx_rev);
+        } else {
+            convolve_sep_reflect(src, &mut self.tmp, dst, h, w, &self.ky, &self.kx);
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn run_rl_2d_with_convolver(
+    sep_conv: &mut Option<SepConvolver>,
     fft_conv: &mut Option<Fft2dConvolver>,
     work_flat: &[f32],
     psf_flat: &[f32],
@@ -445,7 +593,9 @@ fn run_rl_2d_with_convolver(
 
     for it in 0..iterations {
         // 1. Convolución de est_buf con la PSF -> conv_buf
-        if let Some(ref mut fc) = fft_conv {
+        if let Some(ref mut sc) = sep_conv {
+            sc.convolve(est_buf, conv_buf, h, w, false);
+        } else if let Some(ref mut fc) = fft_conv {
             fc.convolve(est_buf, conv_buf, false);
         } else {
             convolve2d_reflect(est_buf, conv_buf, h, w, psf_flat, ksize);
@@ -464,7 +614,9 @@ fn run_rl_2d_with_convolver(
             });
 
         // 3. Convolución del ratio con la PSF invertida -> b_proj_buf
-        if let Some(ref mut fc) = fft_conv {
+        if let Some(ref mut sc) = sep_conv {
+            sc.convolve(conv_buf, b_proj_buf, h, w, true);
+        } else if let Some(ref mut fc) = fft_conv {
             fc.convolve(conv_buf, b_proj_buf, true);
         } else {
             convolve2d_reflect(conv_buf, b_proj_buf, h, w, psf_flipped, ksize);
@@ -601,13 +753,16 @@ pub fn richardson_lucy_deconv_rs<'py>(
 
         let mut conv_buf = scratch::take::<f32>(total_pixels);
         let mut b_proj_buf = scratch::take::<f32>(total_pixels);
-        let mut fft_conv = if ksize >= 11 && h >= 16 && w >= 16 {
+        let mut sep_conv = try_factor_separable(&psf_flat, ksize)
+            .map(|(ky, kx)| SepConvolver::new(ky, kx, total_pixels));
+        let mut fft_conv = if sep_conv.is_none() && ksize >= 11 && h >= 16 && w >= 16 {
             Some(Fft2dConvolver::new(h, w, &psf_flat, ksize))
         } else {
             None
         };
 
         run_rl_2d_with_convolver(
+            &mut sep_conv,
             &mut fft_conv,
             &work_flat,
             &psf_flat,
@@ -693,7 +848,9 @@ pub fn richardson_lucy_deconv_rgb_rs<'py>(
         let mut psf_flipped = psf_flat.clone();
         psf_flipped.reverse();
 
-        let mut fft_conv = if ksize >= 11 && h >= 16 && w >= 16 {
+        let mut sep_conv = try_factor_separable(&psf_flat, ksize)
+            .map(|(ky, kx)| SepConvolver::new(ky, kx, total_pixels));
+        let mut fft_conv = if sep_conv.is_none() && ksize >= 11 && h >= 16 && w >= 16 {
             Some(Fft2dConvolver::new(h, w, &psf_flat, ksize))
         } else {
             None
@@ -731,6 +888,7 @@ pub fn richardson_lucy_deconv_rgb_rs<'py>(
             }
 
             run_rl_2d_with_convolver(
+                &mut sep_conv,
                 &mut fft_conv,
                 &work_ch,
                 &psf_flat,

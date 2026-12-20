@@ -554,13 +554,17 @@ class TestWgpuComputeAndVramPool:
 
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         andro_path = os.path.join(root, "imagenes", "andromeda.tiff")
+        # >= 2 MP required to cross the WGPU RL dispatch threshold in core/deconvolution.py
         if os.path.isfile(andro_path):
             import tifffile
             raw_img = tifffile.imread(andro_path)
-            img = np.ascontiguousarray(np.clip(raw_img[:640, :640, :3], 0.0, 1.0), dtype=np.float32)
+            if raw_img.shape[0] >= 1280 and raw_img.shape[1] >= 1600:
+                img = np.ascontiguousarray(np.clip(raw_img[:1280, :1600, :3], 0.0, 1.0), dtype=np.float32)
+            else:
+                img = np.ascontiguousarray(np.clip(np.tile(raw_img[:, :, :3], (2, 2, 1))[:1280, :1600, :3], 0.0, 1.0), dtype=np.float32)
         else:
             rng = np.random.default_rng(702)
-            img = rng.uniform(0.04, 0.90, (640, 640, 3)).astype(np.float32)
+            img = rng.uniform(0.04, 0.90, (1280, 1600, 3)).astype(np.float32)
 
         psf = generate_moffat_psf(fwhm=3.2)
 

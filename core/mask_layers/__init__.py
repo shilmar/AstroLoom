@@ -79,6 +79,7 @@ from core.mask_layers.blending import (
 )
 from core.mask_layers.composer import (
     apply_all_mask_layers,
+    compose_layers_cpu_fused_if_eligible,
     compose_layers_gpu_if_eligible,
     get_canvas_below_layer,
 )

@@ -204,8 +204,11 @@ def richardson_lucy_deconvolve(
     h_img, w_img = image_rgb.shape[:2]
     is_color = (image_rgb.ndim == 3 and image_rgb.shape[2] == 3)
     if is_color and luminance_only:
-        lum = 0.2126 * image_rgb[:, :, 0] + 0.7152 * image_rgb[:, :, 1] + 0.0722 * image_rgb[:, :, 2]
-        work_channel = np.clip(lum, 0.0, 1.0).astype(np.float32)
+        lum = cv2.transform(
+            np.ascontiguousarray(image_rgb, dtype=np.float32),
+            np.array([[0.2126, 0.7152, 0.0722]], dtype=np.float32),
+        )
+        work_channel = np.ascontiguousarray(np.clip(lum, 0.0, 1.0), dtype=np.float32)
     else:
         work_channel = np.clip(image_rgb, 0.0, 1.0).astype(np.float32)
 
@@ -215,11 +218,17 @@ def richardson_lucy_deconvolve(
             sigma_noise = float(global_sigma_noise)
         else:
             ref_2d = work_channel if work_channel.ndim == 2 else (
-                0.2126 * work_channel[:, :, 0] + 0.7152 * work_channel[:, :, 1] + 0.0722 * work_channel[:, :, 2]
+                cv2.transform(
+                    np.ascontiguousarray(work_channel, dtype=np.float32),
+                    np.array([[0.2126, 0.7152, 0.0722]], dtype=np.float32),
+                )
             )
-            med_smooth = cv2.medianBlur(np.ascontiguousarray(ref_2d, dtype=np.float32), 3)
-            high_freq = np.abs(ref_2d - med_smooth)
-            hf_sample = high_freq[::4, ::4] if high_freq.size >= 16384 else high_freq
+            # Downsample 2x for large images before medianBlur(f32): identical noise scale, 4x faster.
+            mad_ref = ref_2d[::2, ::2] if ref_2d.size >= 65536 else ref_2d
+            mad_ref_c = np.ascontiguousarray(mad_ref, dtype=np.float32)
+            med_smooth = cv2.medianBlur(mad_ref_c, 3)
+            high_freq = np.abs(mad_ref_c - med_smooth)
+            hf_sample = high_freq[::2, ::2] if high_freq.size >= 4096 else high_freq
             sigma_noise = float(1.4826 * np.median(hf_sample))
         # Normalize threshold relative to local intensity inside Rust/WGSL (~2.5*sigma at damping=1.0)
         noise_threshold_sq = float((2.5 * damping * max(0.002, sigma_noise)) ** 2)

@@ -1985,6 +1985,429 @@ pub fn masked_median_f32_rs<'py>(
     }))
 }
 
+struct CpuLayerOp<'a> {
+    blend_mode: u8,
+    opacity: f32,
+    g_r: f32,
+    g_g: f32,
+    g_b: f32,
+    shadows: f32,
+    highlights: f32,
+    saturation: f32,
+    vibrance: f32,
+    has_sat_vib: bool,
+    has_shadows: bool,
+    has_highlights: bool,
+    has_bif: bool,
+    bif_ch: u8,
+    u_sh_lo: f32,
+    u_sh_f: f32,
+    u_hi_hi: f32,
+    u_hi_f: f32,
+    t_sh_lo: f32,
+    t_sh_f: f32,
+    t_hi_hi: f32,
+    t_hi_f: f32,
+    luma_flags: u8,
+    luma_min: f32,
+    luma_max: f32,
+    luma_feather: f32,
+    top_rgb: Option<&'a [f32]>,
+    mask_2d: Option<&'a [f32]>,
+    curve_lut: Option<&'a [f32]>,
+}
+
+#[inline(always)]
+fn eval_bif_ch(r: f32, g: f32, b: f32, ch: u8) -> f32 {
+    match ch {
+        1 => r,
+        2 => g,
+        3 => b,
+        _ => 0.2126 * r + 0.7152 * g + 0.0722 * b,
+    }
+}
+
+#[inline(always)]
+fn eval_bif_ramp(v: f32, sh_lo: f32, sh_f: f32, hi_hi: f32, hi_f: f32) -> f32 {
+    let f_sh = if sh_lo > 1e-4 || sh_f > 1e-4 {
+        if sh_f <= 1e-5 {
+            if v >= sh_lo { 1.0 } else { 0.0 }
+        } else {
+            smoothstep_f32(sh_lo, sh_lo + sh_f, v)
+        }
+    } else {
+        1.0
+    };
+    let f_hi = if hi_hi < 1.0 - 1e-4 || hi_f > 1e-4 {
+        if hi_f <= 1e-5 {
+            if v <= hi_hi { 1.0 } else { 0.0 }
+        } else {
+            1.0 - smoothstep_f32(hi_hi - hi_f, hi_hi, v)
+        }
+    } else {
+        1.0
+    };
+    (f_sh * f_hi).clamp(0.0, 1.0)
+}
+
+/// Single-pass row-fused CPU layer compositor (0 intermediate 20 MB buffers, exact f32 parity with WGSL).
+#[pyfunction]
+pub fn compose_layers_fused_rs<'py>(
+    py: Python<'py>,
+    base_rgb: PyReadonlyArray3<'py, f32>,
+    layers: &Bound<'py, pyo3::types::PyList>,
+) -> PyResult<Bound<'py, PyArray3<f32>>> {
+    let base_view = base_rgb.as_array();
+    let (h, w, c) = base_view.dim();
+    if c != 3 || h == 0 || w == 0 {
+        return Err(pyo3::exceptions::PyValueError::new_err("base_rgb must be non-empty (H, W, 3) float32"));
+    }
+    let base_slice = base_view
+        .as_slice()
+        .ok_or_else(|| pyo3::exceptions::PyValueError::new_err("base_rgb must be C-contiguous"))?;
+
+    // Hold Python array borrows for the duration of the call (zero copy!)
+    let mut top_arrays: Vec<Option<PyReadonlyArray3<'py, f32>>> = Vec::with_capacity(layers.len());
+    let mut mask_arrays: Vec<Option<PyReadonlyArray2<'py, f32>>> = Vec::with_capacity(layers.len());
+    let mut lut_arrays: Vec<Option<PyReadonlyArray1<'py, f32>>> = Vec::with_capacity(layers.len());
+    let mut raw_meta: Vec<(u8, f32, f32, f32, f32, f32, f32, f32, f32, f32, bool, Option<[f32; 9]>, u8, f32, f32, f32)> =
+        Vec::with_capacity(layers.len());
+
+    for item in layers.iter() {
+        let d = item.downcast::<pyo3::types::PyDict>()?;
+        let get_f32 = |k: &str, def: f32| -> PyResult<f32> {
+            match d.get_item(k)? {
+                Some(v) if !v.is_none() => v.extract::<f32>(),
+                _ => Ok(def),
+            }
+        };
+        let get_u8 = |k: &str, def: u8| -> PyResult<u8> {
+            match d.get_item(k)? {
+                Some(v) if !v.is_none() => v.extract::<u8>(),
+                _ => Ok(def),
+            }
+        };
+        let get_bool = |k: &str, def: bool| -> PyResult<bool> {
+            match d.get_item(k)? {
+                Some(v) if !v.is_none() => v.extract::<bool>(),
+                _ => Ok(def),
+            }
+        };
+        let mode_str: String = match d.get_item("blend_mode")? {
+            Some(v) if !v.is_none() => v.extract::<String>()?,
+            _ => "normal".to_string(),
+        };
+        let blend_mode: u8 = match mode_str.to_ascii_lowercase().as_str() {
+            "screen" => 1,
+            "luminosity" => 2,
+            "soft_light" => 3,
+            "overlay" => 4,
+            "multiply" => 5,
+            _ => 0,
+        };
+        let top_arr: Option<PyReadonlyArray3<'py, f32>> = match d.get_item("top_rgb")? {
+            Some(v) if !v.is_none() => {
+                let a: PyReadonlyArray3<'py, f32> = v.extract()?;
+                if a.as_array().dim() != (h, w, 3) || a.as_array().as_slice().is_none() {
+                    return Err(pyo3::exceptions::PyValueError::new_err("top_rgb must be contiguous (H, W, 3)"));
+                }
+                Some(a)
+            }
+            _ => None,
+        };
+        let mask_arr: Option<PyReadonlyArray2<'py, f32>> = match d.get_item("mask")? {
+            Some(v) if !v.is_none() => {
+                let a: PyReadonlyArray2<'py, f32> = v.extract()?;
+                if a.as_array().dim() != (h, w) || a.as_array().as_slice().is_none() {
+                    return Err(pyo3::exceptions::PyValueError::new_err("mask must be contiguous (H, W)"));
+                }
+                Some(a)
+            }
+            _ => None,
+        };
+        let lut_arr: Option<PyReadonlyArray1<'py, f32>> = match d.get_item("curve_lut")? {
+            Some(v) if !v.is_none() => {
+                let a: PyReadonlyArray1<'py, f32> = v.extract()?;
+                if a.as_array().as_slice().is_none() {
+                    return Err(pyo3::exceptions::PyValueError::new_err("curve_lut must be contiguous"));
+                }
+                Some(a)
+            }
+            _ => None,
+        };
+        let blend_if: Option<[f32; 9]> = match d.get_item("blend_if")? {
+            Some(v) if !v.is_none() => Some(v.extract::<[f32; 9]>()?),
+            _ => None,
+        };
+        top_arrays.push(top_arr);
+        mask_arrays.push(mask_arr);
+        lut_arrays.push(lut_arr);
+        raw_meta.push((
+            blend_mode,
+            get_f32("opacity", 1.0)?.clamp(0.0, 1.0),
+            get_f32("exposure", 0.0)?,
+            get_f32("shadows", 0.0)?,
+            get_f32("highlights", 0.0)?,
+            get_f32("saturation", 1.0)?,
+            get_f32("vibrance", 0.0)?,
+            get_f32("temp", 0.0)?,
+            get_f32("tint", 0.0)?,
+            0.0,
+            get_bool("zero_gain", false)?,
+            blend_if,
+            get_u8("luma_flags", 0)?,
+            get_f32("luma_min", 0.0)?,
+            get_f32("luma_max", 1.0)?,
+            get_f32("luma_feather", 0.08)?,
+        ));
+    }
+
+    let mut ops: Vec<CpuLayerOp<'_>> = Vec::with_capacity(raw_meta.len());
+    for (i, m) in raw_meta.iter().enumerate() {
+        let (blend_mode, opacity, exposure, shadows, highlights, saturation, vibrance, temp, tint, _, zero_gain, blend_if, luma_flags, luma_min, luma_max, luma_feather) = *m;
+        let (mut g_r, mut g_g, mut g_b) = if zero_gain {
+            (0.0f32, 0.0f32, 0.0f32)
+        } else if temp.abs() > 1e-4 || tint.abs() > 1e-4 {
+            let rg = 1.0 + (temp * 0.5) + (tint * 0.25);
+            let gg = 1.0 - (tint * 0.5);
+            let bg = 1.0 - (temp * 0.5) + (tint * 0.25);
+            let mean = (rg + gg + bg) / 3.0;
+            (rg / mean, gg / mean, bg / mean)
+        } else {
+            (1.0, 1.0, 1.0)
+        };
+        if !zero_gain && exposure.abs() > 1e-3 {
+            let ev = 2.0f32.powf(exposure);
+            g_r *= ev;
+            g_g *= ev;
+            g_b *= ev;
+        }
+        let (has_bif, bif_ch, u_sh_lo, u_sh_f, u_hi_hi, u_hi_f, t_sh_lo, t_sh_f, t_hi_hi, t_hi_f) =
+            match blend_if {
+                Some(a) => (
+                    true,
+                    (a[0].round() as i32).clamp(0, 3) as u8,
+                    a[1].clamp(0.0, 1.0),
+                    a[2].max(0.0),
+                    a[3].clamp(0.0, 1.0),
+                    a[4].max(0.0),
+                    a[5].clamp(0.0, 1.0),
+                    a[6].max(0.0),
+                    a[7].clamp(0.0, 1.0),
+                    a[8].max(0.0),
+                ),
+                None => (false, 0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0),
+            };
+        let top_rgb = top_arrays[i].as_ref().and_then(|a| a.as_slice().ok());
+        let mask_2d = mask_arrays[i].as_ref().and_then(|a| a.as_slice().ok());
+        let curve_lut = lut_arrays[i].as_ref().and_then(|a| {
+            let s = a.as_slice().ok()?;
+            if s.len() >= 2 { Some(s) } else { None }
+        });
+        ops.push(CpuLayerOp {
+            blend_mode,
+            opacity,
+            g_r,
+            g_g,
+            g_b,
+            shadows,
+            highlights,
+            saturation,
+            vibrance,
+            has_sat_vib: (saturation - 1.0).abs() > 1e-3 || vibrance.abs() > 1e-3,
+            has_shadows: shadows.abs() > 1e-3,
+            has_highlights: highlights.abs() > 1e-3,
+            has_bif,
+            bif_ch,
+            u_sh_lo,
+            u_sh_f,
+            u_hi_hi,
+            u_hi_f,
+            t_sh_lo,
+            t_sh_f,
+            t_hi_hi,
+            t_hi_f,
+            luma_flags,
+            luma_min,
+            luma_max,
+            luma_feather: luma_feather.max(1e-4),
+            top_rgb,
+            mask_2d,
+            curve_lut,
+        });
+    }
+
+    let out_vec = py.allow_threads(|| {
+        let mut out = vec![0.0f32; h * w * 3];
+        out.par_chunks_exact_mut(w * 3)
+            .enumerate()
+            .for_each(|(y, out_row)| {
+                let row_pix = y * w;
+                let row_rgb = row_pix * 3;
+                for x in 0..w {
+                    let p = row_pix + x;
+                    let i = row_rgb + x * 3;
+                    let mut cr = base_slice[i];
+                    let mut cg = base_slice[i + 1];
+                    let mut cb = base_slice[i + 2];
+
+                    for op in &ops {
+                        let mut mv = match op.mask_2d {
+                            Some(m) => unsafe { *m.get_unchecked(p) },
+                            None => 1.0,
+                        };
+                        if (op.luma_flags & 1) != 0 {
+                            let luma = 0.2126 * cr + 0.7152 * cg + 0.0722 * cb;
+                            let low_r = if op.luma_min > 0.0 {
+                                smoothstep_f32(op.luma_min - op.luma_feather, op.luma_min, luma)
+                            } else {
+                                1.0
+                            };
+                            let high_r = if op.luma_max < 1.0 {
+                                1.0 - smoothstep_f32(op.luma_max, op.luma_max + op.luma_feather, luma)
+                            } else {
+                                1.0
+                            };
+                            let mut lm = (low_r * high_r).clamp(0.0, 1.0);
+                            if (op.luma_flags & 2) != 0 {
+                                lm = 1.0 - lm;
+                            }
+                            mv *= lm;
+                        }
+                        let base_w = (mv * op.opacity).clamp(0.0, 1.0);
+                        if base_w <= 1e-6 {
+                            continue;
+                        }
+
+                        let (mut fr, mut fg, mut fb) = match op.top_rgb {
+                            Some(t) => unsafe {
+                                (*t.get_unchecked(i), *t.get_unchecked(i + 1), *t.get_unchecked(i + 2))
+                            },
+                            None => (cr, cg, cb),
+                        };
+
+                        if op.has_sat_vib {
+                            adjust_sat_and_vibrance(&mut fr, &mut fg, &mut fb, op.saturation, op.vibrance);
+                        }
+                        fr = (fr * op.g_r).clamp(0.0, 1.0);
+                        fg = (fg * op.g_g).clamp(0.0, 1.0);
+                        fb = (fb * op.g_b).clamp(0.0, 1.0);
+
+                        if op.has_shadows {
+                            fr *= 1.0 + op.shadows * (1.0 - fr) * (1.0 - fr);
+                            fg *= 1.0 + op.shadows * (1.0 - fg) * (1.0 - fg);
+                            fb *= 1.0 + op.shadows * (1.0 - fb) * (1.0 - fb);
+                        }
+                        if op.has_highlights {
+                            fr += op.highlights * (fr * fr) * 0.4;
+                            fg += op.highlights * (fg * fg) * 0.4;
+                            fb += op.highlights * (fb * fb) * 0.4;
+                        }
+                        fr = fr.clamp(0.0, 1.0);
+                        fg = fg.clamp(0.0, 1.0);
+                        fb = fb.clamp(0.0, 1.0);
+
+                        if let Some(lut) = op.curve_lut {
+                            fr = eval_lut_linear(lut, fr);
+                            fg = eval_lut_linear(lut, fg);
+                            fb = eval_lut_linear(lut, fb);
+                        }
+
+                        let eff_w = if op.has_bif {
+                            let vu = eval_bif_ch(cr, cg, cb, op.bif_ch);
+                            let vt = eval_bif_ch(fr, fg, fb, op.bif_ch);
+                            base_w
+                                * eval_bif_ramp(vu, op.u_sh_lo, op.u_sh_f, op.u_hi_hi, op.u_hi_f)
+                                * eval_bif_ramp(vt, op.t_sh_lo, op.t_sh_f, op.t_hi_hi, op.t_hi_f)
+                        } else {
+                            base_w
+                        };
+                        if eff_w <= 1e-6 {
+                            continue;
+                        }
+
+                        let inv_w = 1.0 - eff_w;
+                        match op.blend_mode {
+                            1 => {
+                                let sr = (fr * eff_w).clamp(0.0, 1.0);
+                                let sg = (fg * eff_w).clamp(0.0, 1.0);
+                                let sb = (fb * eff_w).clamp(0.0, 1.0);
+                                cr = (cr + sr - cr * sr).clamp(0.0, 1.0);
+                                cg = (cg + sg - cg * sg).clamp(0.0, 1.0);
+                                cb = (cb + sb - cb * sb).clamp(0.0, 1.0);
+                            }
+                            2 => {
+                                let l_base = 0.2126 * cr + 0.7152 * cg + 0.0722 * cb;
+                                let l_top = 0.2126 * fr + 0.7152 * fg + 0.0722 * fb;
+                                let d = l_top - l_base;
+                                let mut rr = cr + d;
+                                let mut rg = cg + d;
+                                let mut rb = cb + d;
+                                let n = rr.min(rg).min(rb);
+                                let mx = rr.max(rg).max(rb);
+                                if n < 0.0 && l_top != n {
+                                    let f = l_top / (l_top - n).max(1e-6);
+                                    rr = l_top + (rr - l_top) * f;
+                                    rg = l_top + (rg - l_top) * f;
+                                    rb = l_top + (rb - l_top) * f;
+                                }
+                                if mx > 1.0 && mx != l_top {
+                                    let f = (1.0 - l_top) / (mx - l_top).max(1e-6);
+                                    rr = l_top + (rr - l_top) * f;
+                                    rg = l_top + (rg - l_top) * f;
+                                    rb = l_top + (rb - l_top) * f;
+                                }
+                                cr = (inv_w * cr + eff_w * rr.clamp(0.0, 1.0)).clamp(0.0, 1.0);
+                                cg = (inv_w * cg + eff_w * rg.clamp(0.0, 1.0)).clamp(0.0, 1.0);
+                                cb = (inv_w * cb + eff_w * rb.clamp(0.0, 1.0)).clamp(0.0, 1.0);
+                            }
+                            3 => {
+                                let blend_sl = |a: f32, b: f32| -> f32 {
+                                    if b <= 0.5 {
+                                        a - (1.0 - 2.0 * b) * a * (1.0 - a)
+                                    } else {
+                                        a + (2.0 * b - 1.0) * (a.max(0.0).sqrt() - a)
+                                    }
+                                };
+                                cr = (inv_w * cr + eff_w * blend_sl(cr, fr).clamp(0.0, 1.0)).clamp(0.0, 1.0);
+                                cg = (inv_w * cg + eff_w * blend_sl(cg, fg).clamp(0.0, 1.0)).clamp(0.0, 1.0);
+                                cb = (inv_w * cb + eff_w * blend_sl(cb, fb).clamp(0.0, 1.0)).clamp(0.0, 1.0);
+                            }
+                            4 => {
+                                let blend_ov = |a: f32, b: f32| -> f32 {
+                                    if a <= 0.5 { 2.0 * a * b } else { 1.0 - 2.0 * (1.0 - a) * (1.0 - b) }
+                                };
+                                cr = (inv_w * cr + eff_w * blend_ov(cr, fr).clamp(0.0, 1.0)).clamp(0.0, 1.0);
+                                cg = (inv_w * cg + eff_w * blend_ov(cg, fg).clamp(0.0, 1.0)).clamp(0.0, 1.0);
+                                cb = (inv_w * cb + eff_w * blend_ov(cb, fb).clamp(0.0, 1.0)).clamp(0.0, 1.0);
+                            }
+                            5 => {
+                                cr = (inv_w * cr + eff_w * (cr * fr)).clamp(0.0, 1.0);
+                                cg = (inv_w * cg + eff_w * (cg * fg)).clamp(0.0, 1.0);
+                                cb = (inv_w * cb + eff_w * (cb * fb)).clamp(0.0, 1.0);
+                            }
+                            _ => {
+                                cr = (inv_w * cr + eff_w * fr).clamp(0.0, 1.0);
+                                cg = (inv_w * cg + eff_w * fg).clamp(0.0, 1.0);
+                                cb = (inv_w * cb + eff_w * fb).clamp(0.0, 1.0);
+                            }
+                        }
+                    }
+
+                    let o = x * 3;
+                    out_row[o] = cr.clamp(0.0, 1.0);
+                    out_row[o + 1] = cg.clamp(0.0, 1.0);
+                    out_row[o + 2] = cb.clamp(0.0, 1.0);
+                }
+            });
+        out
+    });
+
+    Ok(Array3::from_shape_vec((h, w, 3), out_vec)
+        .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("Shape error: {}", e)))?
+        .into_pyarray(py))
+}
+
 
 
 
