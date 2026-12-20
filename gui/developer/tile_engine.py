@@ -348,12 +348,17 @@ def compute_global_pipeline_stats(
 
         if ref_pre is not None and curve_luts:
             from core.stretch import apply_curve_lut, apply_hue_luma_curves_fused
+            curve_scope = int(getattr(state, "curve_scope_idx", 0))
+            m2_c = None
+            if preview_mask is not None and curve_scope != 0:
+                m2_c = preview_mask[..., 0] if preview_mask.ndim == 3 else preview_mask
+                if m2_c.shape[:2] != ref_pre.shape[:2]:
+                    m2_c = cv2.resize(m2_c, (ref_pre.shape[1], ref_pre.shape[0]), interpolation=cv2.INTER_LINEAR)
+                if curve_scope == 2:
+                    m2_c = np.ascontiguousarray(1.0 - np.clip(m2_c, 0.0, 1.0), dtype=np.float32)
             if "rgb" in curve_luts and curve_luts["rgb"] is not None:
                 curved = apply_curve_lut(ref_pre, curve_luts["rgb"])
-                if preview_mask is not None:
-                    m2_c = preview_mask[..., 0] if preview_mask.ndim == 3 else preview_mask
-                    if m2_c.shape[:2] != ref_pre.shape[:2]:
-                        m2_c = cv2.resize(m2_c, (ref_pre.shape[1], ref_pre.shape[0]), interpolation=cv2.INTER_LINEAR)
+                if m2_c is not None:
                     m2_3 = m2_c[..., np.newaxis]
                     ref_pre = ref_pre * (1.0 - m2_3) + curved * m2_3
                 else:
@@ -365,7 +370,7 @@ def compute_global_pipeline_stats(
                     ref_pre,
                     lut_hue_sat=curve_luts.get("hue_sat"),
                     lut_luma_sat=curve_luts.get("luma_sat"),
-                    sky_mask=preview_mask,
+                    sky_mask=m2_c,
                 )
 
         if ref_pre is not None and abs(state.contrast_starless_val) > 1e-4:
