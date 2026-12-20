@@ -1986,8 +1986,14 @@ def render_meteor_proxy_at_time(
     H_ref_to_t_full: Optional[np.ndarray],
     boost_flux: float = 1.0,
     include_sporadics: bool = True,
+    sky_src_override: Optional[np.ndarray] = None,
+    H_sky_override_full: Optional[np.ndarray] = None,
 ) -> np.ndarray:
-    """Renderiza en RAM el preview compuesto proxy en O(1) rotando el cielo y la capa precompuesta."""
+    """Renderiza en RAM el preview compuesto proxy en O(1) rotando el cielo y la capa precompuesta.
+
+    Si se pasa `sky_src_override` (toma real más cercana al instante virtual), el cielo se toma
+    de ese fotograma rotado con `H_sky_override_full` para evitar esquinas negras vacías.
+    """
     w_p, h_p = proxy_cache["size_p"]
     scale_p = float(proxy_cache["scale_p"])
     S_p = np.diag([scale_p, scale_p, 1.0])
@@ -1995,13 +2001,21 @@ def render_meteor_proxy_at_time(
 
     if H_ref_to_t_full is not None and not np.allclose(H_ref_to_t_full, np.eye(3, dtype=np.float32), atol=1e-4):
         H_sky_p = (S_p @ H_ref_to_t_full.astype(np.float64) @ S_p_inv)
-        out_img = cv2.warpPerspective(
-            proxy_cache["proxy_sky_src"], H_sky_p.astype(np.float32), (w_p, h_p),
-            flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=proxy_cache["border_fill"],
-        )
     else:
         H_sky_p = np.eye(3, dtype=np.float64)
-        out_img = proxy_cache["proxy_sky_src"].copy()
+
+    sky_src = sky_src_override if sky_src_override is not None else proxy_cache["proxy_sky_src"]
+    H_base_full = H_sky_override_full if sky_src_override is not None else H_ref_to_t_full
+    if H_base_full is not None and not np.allclose(H_base_full, np.eye(3, dtype=np.float32), atol=1e-4):
+        H_base_p = (S_p @ H_base_full.astype(np.float64) @ S_p_inv).astype(np.float32)
+        out_img = cv2.warpPerspective(
+            sky_src, H_base_p, (w_p, h_p),
+            flags=cv2.INTER_LINEAR,
+            borderMode=(cv2.BORDER_REPLICATE if sky_src_override is not None else cv2.BORDER_CONSTANT),
+            borderValue=proxy_cache["border_fill"],
+        )
+    else:
+        out_img = sky_src.copy()
 
     ox, oy = proxy_cache["pad_origin"]
     T_pad_to_ref_p = np.array([[1.0, 0.0, float(ox)], [0.0, 1.0, float(oy)], [0.0, 0.0, 1.0]], dtype=np.float64)

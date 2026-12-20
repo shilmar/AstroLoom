@@ -14,6 +14,7 @@ Implementa:
 
 import os
 import time
+from collections import OrderedDict
 from typing import Optional, List, Dict, Any, Callable, Tuple, Set
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import tifffile
@@ -506,6 +507,7 @@ class MeteorTab(QWidget):
         self._time_range: Optional[Tuple[float, float]] = None
         self._proxy_cache: Optional[Dict[str, Any]] = None
         self._sky_only_proxy: Optional[Dict[str, Any]] = None
+        self._anchor_sky_cache: "OrderedDict[int, np.ndarray]" = OrderedDict()
         self._effective_homographies: Optional[Dict[int, Optional[np.ndarray]]] = None
         self._display_reprojected: Dict[int, Tuple[Tuple[float, float], Tuple[float, float]]] = {}
         self._display_radiant_point: Optional[Tuple[float, float]] = None
@@ -514,7 +516,8 @@ class MeteorTab(QWidget):
         self._is_time_preview_active: bool = False
         self._time_preview_timer = QTimer(self)
         self._time_preview_timer.setSingleShot(True)
-        self._time_preview_timer.setInterval(16)
+        # Debounce durante el arrastre; al soltar el deslizador se renderiza de inmediato
+        self._time_preview_timer.setInterval(100)
         self._time_preview_timer.timeout.connect(self._render_time_preview_tick)
         self.worker: Optional[MeteorWorker] = None
         self.proxy_worker: Optional[MeteorWorker] = None
@@ -829,6 +832,7 @@ class MeteorTab(QWidget):
         self.slider_time.setEnabled(False)
         self.slider_time.setToolTip("Elige la hora virtual del cielo estrellado (preview instantáneo; pulsa Fusionar para resolución nativa).")
         self.slider_time.valueChanged.connect(self._on_time_slider_changed)
+        self.slider_time.sliderReleased.connect(self._on_time_slider_released)
         self.lbl_time_value = QLabel("--:--:--")
         self.lbl_time_value.setFixedWidth(68)
         self.lbl_time_value.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
@@ -1196,6 +1200,7 @@ class MeteorTab(QWidget):
         self._time_range = None
         self._proxy_cache = None
         self._sky_only_proxy = None
+        self._anchor_sky_cache.clear()
         self._effective_homographies = None
         self._display_reprojected = {}
         self._display_radiant_point = None
@@ -1803,6 +1808,7 @@ class MeteorTab(QWidget):
             self.proxy_worker.cancel()
         self._proxy_cache = None
         self._sky_only_proxy = None
+        self._anchor_sky_cache.clear()
 
     def _sync_time_slider_bounds(self) -> None:
         if not hasattr(self, "slider_time"):
@@ -1860,6 +1866,16 @@ class MeteorTab(QWidget):
         self._target_time_ts = t
         self.lbl_time_value.setText(time.strftime("%H:%M:%S", time.localtime(t)))
         self._time_preview_timer.start()
+
+    def _on_time_slider_released(self) -> None:
+        if not self._time_range or not self._astrometry:
+            return
+        self._time_preview_timer.stop()
+        t_min, t_max = self._time_range
+        t = t_min + (float(self.slider_time.value()) / 1000.0) * (t_max - t_min)
+        self._target_time_ts = t
+        self.lbl_time_value.setText(time.strftime("%H:%M:%S", time.localtime(t)))
+        self._render_time_preview_tick()
 
     def _on_preview_params_changed(self) -> None:
         if self._is_time_preview_active:
@@ -1935,6 +1951,8 @@ class MeteorTab(QWidget):
         self.progress_bar.setVisible(False)
         if hasattr(self, "canvas_footer"):
             self.canvas_footer.hide_progress()
+        if self._is_time_preview_active and hasattr(self, "lbl_view_status"):
+            self.lbl_view_status.setText("Error preparando preview de meteoros (mostrando solo cielo)")
         self.log(f"Aviso preparando preview rápido: {err_msg}")
 
     def _on_proxy_worker_cancelled(self) -> None:
@@ -2000,11 +2018,62 @@ class MeteorTab(QWidget):
         if H_ref_to_t is None:
             return
 
+        # Usar la toma real más cercana al instante virtual como cielo base para evitar esquinas negras
+        sky_src_override: Optional[np.ndarray] = None
+        H_sky_override: Optional[np.ndarray] = None
+        target_ts = float(self._target_time_ts)
+        timestamps = self._astrometry.get("timestamps") or {}
+        ref_idx = self._astrometry.get("ref_idx")
+        w_p, h_p = cache["size_p"]
+        if self.custom_stacked_sky is None and self.files_list and timestamps:
+            valid_indices = [
+                i for i, ts in timestamps.items()
+                if 0 <= i < len(self.files_list) and ts and float(ts) > 0.0
+            ]
+            if valid_indices:
+                anchor_idx = min(valid_indices, key=lambda i: abs(float(timestamps[i]) - target_ts))
+                if anchor_idx != ref_idx:
+                    cached_anchor = self._anchor_sky_cache.get(anchor_idx)
+                    if cached_anchor is not None and cached_anchor.shape[:2] == (h_p, w_p):
+                        self._anchor_sky_cache.move_to_end(anchor_idx)
+                        sky_src_override = cached_anchor
+                        H_sky_override, _ = compute_virtual_time_homographies(
+                            self._astrometry, self.homographies_map, target_ts, base_ts=float(timestamps[anchor_idx])
+                        )
+                    else:
+                        # Cargar la toma ancla más cercana fuera del hilo UI (solo cuenta la última)
+                        from gui.base_worker import run_latest_wins
+                        anchor_path = self.files_list[anchor_idx]
+                        lens_cfg, _ = self._build_lens_state()
+
+                        def _load_anchor():
+                            img_a, _ = load_fast_meteor_frame(anchor_path, max_dim=max(w_p, h_p))
+                            if lens_cfg is not None:
+                                from core.lens_profiles import apply_lens_correction_to_frame
+                                img_a = apply_lens_correction_to_frame(img_a, lens_cfg)
+                            if img_a.shape[:2] != (h_p, w_p):
+                                img_a = cv2.resize(img_a, (w_p, h_p), interpolation=cv2.INTER_AREA)
+                            return np.ascontiguousarray(np.clip(img_a, 0.0, 1.0), dtype=np.float32)
+
+                        def _on_anchor_ready(arr):
+                            if arr is None:
+                                return
+                            self._anchor_sky_cache[anchor_idx] = arr
+                            self._anchor_sky_cache.move_to_end(anchor_idx)
+                            while len(self._anchor_sky_cache) > 8:
+                                self._anchor_sky_cache.popitem(last=False)
+                            if self._is_time_preview_active and self._target_time_ts is not None:
+                                self._render_time_preview_tick()
+
+                        run_latest_wins(self, "meteor_anchor_sky", _load_anchor, _on_anchor_ready)
+
         proxy_img = render_meteor_proxy_at_time(
             proxy_cache=cache,
             H_ref_to_t_full=H_ref_to_t,
             boost_flux=self.slider_boost.float_value(),
             include_sporadics=self.chk_include_sporadics.isChecked(),
+            sky_src_override=sky_src_override,
+            H_sky_override_full=H_sky_override,
         )
 
         self._effective_homographies = eff_hmap
@@ -2296,6 +2365,12 @@ class MeteorTab(QWidget):
         self.canvas.set_multi_highlight_reticles(active_reticles)
 
     def _on_toggle_highlight_all(self, enabled: bool) -> None:
+        if self._is_time_preview_active:
+            rows = self.table_cull.selectionModel().selectedRows()
+            if rows and rows[0].row() < len(self.candidates):
+                self._update_highlight_reticle(self.candidates[rows[0].row()])
+            self._update_multi_highlight_reticles()
+            return
         if enabled:
             if self.composite_result is not None:
                 if hasattr(self, 'btn_view_composite') and not self.btn_view_composite.isChecked():
@@ -2350,7 +2425,7 @@ class MeteorTab(QWidget):
         self.canvas.set_radiant_overlay(pt, rays)
 
     def _on_toggle_radiant_overlay(self, enabled: bool) -> None:
-        if enabled:
+        if enabled and not self._is_time_preview_active:
             if self.composite_result is not None:
                 if hasattr(self, 'btn_view_composite') and not self.btn_view_composite.isChecked():
                     self.btn_view_composite.setChecked(True)

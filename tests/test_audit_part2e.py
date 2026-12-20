@@ -166,3 +166,96 @@ def test_stacker_reference_preview_loads_async(qapp, tmp_path, monkeypatch):
     assert _pump(qapp, lambda: bool(shown))
     assert shown[0] == (24, 32, 3)
     assert tids and tids[0] != threading.get_ident()
+
+
+def test_meteor_time_slider_debounce_and_release_auto_render(qapp, monkeypatch):
+    from gui.tab_meteors import MeteorTab
+
+    tab = MeteorTab()
+    try:
+        assert tab._time_preview_timer.interval() == 100
+        tab._astrometry = {"ref_idx": 0, "timestamps": {0: 1000.0, 1: 1100.0}}
+        tab._time_range = (1000.0, 1100.0)
+        tab.slider_time.setEnabled(True)
+
+        rendered = []
+        monkeypatch.setattr(tab, "_render_time_preview_tick", lambda: rendered.append(tab._target_time_ts))
+
+        tab.slider_time.setValue(500)
+        assert tab._time_preview_timer.isActive()
+        assert rendered == []
+
+        # Al soltar el deslizador debe parar el timer y renderizar de inmediato
+        tab.slider_time.sliderReleased.emit()
+        assert not tab._time_preview_timer.isActive()
+        assert len(rendered) == 1
+        assert np.isclose(rendered[0], 1050.0)
+    finally:
+        tab.shutdown()
+        tab.close()
+        qapp.processEvents()
+
+
+def test_meteor_radiant_and_highlight_toggles_keep_time_preview(qapp, monkeypatch):
+    from gui.tab_meteors import MeteorTab
+
+    tab = MeteorTab()
+    try:
+        tab.files_list = ["a.nef", "b.nef"]
+        tab.ref_idx = 0
+        tab.composite_result = None
+        tab._is_time_preview_active = True
+
+        preview_calls = []
+        monkeypatch.setattr(tab, "_preview_frame", lambda idx: preview_calls.append(idx))
+        monkeypatch.setattr(tab, "_update_radiant_overlay", lambda: None)
+        monkeypatch.setattr(tab, "_update_multi_highlight_reticles", lambda: None)
+
+        tab._on_toggle_radiant_overlay(True)
+        tab._on_toggle_highlight_all(True)
+        tab._on_toggle_highlight_all(False)
+
+        assert preview_calls == []
+        assert tab._is_time_preview_active is True
+    finally:
+        tab.shutdown()
+        tab.close()
+        qapp.processEvents()
+
+
+def test_meteor_proxy_uses_anchor_sky_override_without_black_corners():
+    from core.meteors import render_meteor_proxy_at_time
+
+    h, w = 80, 120
+    # Cielo de referencia con color bajo; cielo ancla cercano con valor uniforme 0.4
+    proxy_cache = {
+        "size_p": (w, h),
+        "scale_p": 1.0,
+        "proxy_sky_src": np.full((h, w, 3), 0.1, dtype=np.float32),
+        "proxy_base": np.zeros((h, w, 3), dtype=np.float32),
+        "border_fill": (0.0, 0.0, 0.0),
+        "pad_origin": (0, 0),
+        "has_shower": False,
+        "has_sporadics": False,
+        "gmask_p": None,
+    }
+    anchor_sky = np.full((h, w, 3), 0.4, dtype=np.float32)
+
+    # Rotación fuerte de 20° en H_ref_to_t_full vs identidad en H_sky_override_full
+    angle = np.deg2rad(20.0)
+    ca, sa = float(np.cos(angle)), float(np.sin(angle))
+    H_big = np.array([[ca, -sa, 20.0], [sa, ca, -10.0], [0.0, 0.0, 1.0]], dtype=np.float32)
+    H_small = np.eye(3, dtype=np.float32)
+
+    out_ref = render_meteor_proxy_at_time(proxy_cache, H_big)
+    out_anchor = render_meteor_proxy_at_time(
+        proxy_cache,
+        H_big,
+        sky_src_override=anchor_sky,
+        H_sky_override_full=H_small,
+    )
+
+    # Sin override, la esquina superior izquierda queda negra (0.0)
+    assert float(out_ref[0, 0].max()) == 0.0
+    # Con override del cielo ancla cercano, toda la imagen queda cubierta sin triángulos negros
+    assert np.allclose(out_anchor, 0.4, atol=1e-5)
