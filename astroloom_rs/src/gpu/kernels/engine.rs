@@ -11,7 +11,7 @@ use wgpu::{
 use super::super::gpu_context::{self, GpuContext};
 use super::super::prefix_cache::{PrefixCache, PrefixCacheStats};
 use super::super::vram_pool::{PoolStats, PooledBuffer, VramBufferPool};
-use super::{storage_entry, uniform_entry, ComputeEngine, ResidentImage};
+use super::{storage_entry, uniform_entry, ComputeEngine, LayerVramCache, ResidentImage};
 
 impl ComputeEngine {
     pub fn new(backend_pref: Option<&str>, vram_budget_bytes: u64) -> Result<Self, String> {
@@ -512,6 +512,7 @@ impl ComputeEngine {
             resident_images: Mutex::new(HashMap::new()),
             next_image_id: Mutex::new(1),
             prefix_cache: Mutex::new(PrefixCache::new((vram_budget_bytes / 4).max(128 * 1024 * 1024))),
+            layer_vram_cache: Mutex::new(LayerVramCache::new((vram_budget_bytes / 3).max(256 * 1024 * 1024) as usize)),
             scope_lock: Mutex::new(()),
         })
     }
@@ -562,11 +563,13 @@ impl ComputeEngine {
 
     pub fn clear_pool(&self) {
         self.prefix_cache.lock().unwrap().clear();
+        self.layer_vram_cache.lock().unwrap().clear();
         self.pool.clear();
     }
 
     pub fn clear_resident_images(&self) {
         self.resident_images.lock().unwrap().clear();
+        self.layer_vram_cache.lock().unwrap().clear();
     }
 
     pub fn prefix_stats(&self) -> PrefixCacheStats {

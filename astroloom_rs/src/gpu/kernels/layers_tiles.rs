@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use wgpu::{BindGroupDescriptor, BindGroupEntry, BufferUsages, ComputePassDescriptor};
 
 use super::super::vram_pool::PooledBuffer;
@@ -5,38 +7,82 @@ use super::BatchSubmitter;
 use super::{ComputeEngine, LayerComposeParams, LayerComposeSpec, ResidentChainParams};
 
 impl ComputeEngine {
-    /// 6C: Executes a sequence of GPU-eligible adjustment / raster / Blend-If layers in VRAM
-    /// with ping-pong buffers and a single readback at the end.
+    pub fn layer_vram_get(&self, key: u64, expected_elems: usize) -> Option<Arc<PooledBuffer>> {
+        self.layer_vram_cache.lock().unwrap().get(key, expected_elems)
+    }
+
+    /// 6C: Executes a sequence of GPU-eligible adjustment / image / luma / Blend-If layers in VRAM
+    /// with ping-pong buffers, cached static masks/top images, a single command submission, and one readback.
     pub fn compose_layers_gpu(
         &self,
-        base_rgb: &[f32],
+        base_rgb: Option<&[f32]>,
+        base_key: Option<u64>,
         h: usize,
         w: usize,
         layers: &[LayerComposeSpec],
     ) -> Result<Vec<f32>, String> {
-        self.with_error_scopes(|| self.compose_layers_gpu_inner(base_rgb, h, w, layers))
+        self.with_error_scopes(|| self.compose_layers_gpu_inner(base_rgb, base_key, h, w, layers))
     }
 
     fn compose_layers_gpu_inner(
         &self,
-        base_rgb: &[f32],
+        base_rgb: Option<&[f32]>,
+        base_key: Option<u64>,
         h: usize,
         w: usize,
         layers: &[LayerComposeSpec],
     ) -> Result<Vec<f32>, String> {
-        if layers.is_empty() {
-            return Ok(base_rgb.to_vec());
-        }
-        let full_bytes = (h * w * 3 * std::mem::size_of::<f32>()) as u64;
+        let n_pix = h * w;
+        let n_rgb = n_pix * 3;
+        let full_bytes = (n_rgb * std::mem::size_of::<f32>()) as u64;
         let rw_rgb = BufferUsages::STORAGE | BufferUsages::COPY_SRC | BufferUsages::COPY_DST;
 
-        let mut cur_buf = self.upload_f32(base_rgb, BufferUsages::COPY_SRC, "comp_base")?;
-        let mut next_buf = self.alloc_storage(full_bytes, rw_rgb, "comp_pong");
-        let mut keep_alive: Vec<PooledBuffer> = Vec::new();
-        let mut batch = BatchSubmitter::new(self, "compose_layers", 8);
+        let cached_base = base_key.and_then(|k| self.layer_vram_get(k, n_rgb));
+        let mut owned_base: Option<PooledBuffer> = None;
+        let mut keep_arc: Vec<Arc<PooledBuffer>> = Vec::new();
+        let initial_base_arc: Option<Arc<PooledBuffer>> = if let Some(b) = cached_base {
+            keep_arc.push(Arc::clone(&b));
+            Some(b)
+        } else if let Some(rgb) = base_rgb {
+            let up = self.upload_f32(rgb, BufferUsages::COPY_SRC, "comp_base")?;
+            if let Some(k) = base_key {
+                let arc = Arc::new(up);
+                self.layer_vram_cache.lock().unwrap().put(k, n_rgb, Arc::clone(&arc));
+                keep_arc.push(Arc::clone(&arc));
+                Some(arc)
+            } else {
+                owned_base = Some(up);
+                None
+            }
+        } else {
+            return Err("compose_layers_gpu: missing base_rgb on cache miss".to_string());
+        };
 
-        for layer in layers {
-            let (mut g_r, mut g_g, mut g_b) = if layer.temp.abs() > 1e-4 || layer.tint.abs() > 1e-4 {
+        if layers.is_empty() {
+            if let Some(rgb) = base_rgb {
+                return Ok(rgb.to_vec());
+            }
+            if let Some(ref b) = initial_base_arc {
+                return self.readback_f32(b.buffer(), n_rgb);
+            }
+            return self.readback_f32(owned_base.as_ref().unwrap().buffer(), n_rgb);
+        }
+
+        let mut ping_buf = self.alloc_storage(full_bytes, rw_rgb, "comp_ping");
+        let mut pong_buf = self.alloc_storage(full_bytes, rw_rgb, "comp_pong");
+        let mut keep_alive: Vec<PooledBuffer> = Vec::new();
+        let mut batch = BatchSubmitter::new(self, "compose_layers", 64);
+
+        let initial_raw: &wgpu::Buffer = if let Some(ref b) = initial_base_arc {
+            b.buffer()
+        } else {
+            owned_base.as_ref().unwrap().buffer()
+        };
+
+        for (li, layer) in layers.iter().enumerate() {
+            let (mut g_r, mut g_g, mut g_b) = if layer.zero_gain {
+                (0.0, 0.0, 0.0)
+            } else if layer.temp.abs() > 1e-4 || layer.tint.abs() > 1e-4 {
                 let rg = 1.0 + (layer.temp * 0.5) + (layer.tint * 0.25);
                 let gg = 1.0 - (layer.tint * 0.5);
                 let bg = 1.0 - (layer.temp * 0.5) + (layer.tint * 0.25);
@@ -45,21 +91,57 @@ impl ComputeEngine {
             } else {
                 (1.0, 1.0, 1.0)
             };
-            if layer.exposure.abs() > 1e-3 {
+            if !layer.zero_gain && layer.exposure.abs() > 1e-3 {
                 let ev = 2.0f32.powf(layer.exposure);
                 g_r *= ev;
                 g_g *= ev;
                 g_b *= ev;
             }
 
-            let top_buf = match layer.top_rgb.as_deref() {
-                Some(t) => Some(self.upload_f32(t, BufferUsages::empty(), "comp_top")?),
-                None => None,
+            let top_arc: Option<Arc<PooledBuffer>> = if let Some(tk) = layer.top_key {
+                if let Some(cached) = self.layer_vram_get(tk, n_rgb) {
+                    Some(cached)
+                } else if let Some(t) = layer.top_rgb.as_deref() {
+                    let up = Arc::new(self.upload_f32(t, BufferUsages::empty(), "comp_top")?);
+                    self.layer_vram_cache.lock().unwrap().put(tk, n_rgb, Arc::clone(&up));
+                    Some(up)
+                } else {
+                    return Err("compose_layers_gpu: missing top_rgb on VRAM cache miss".to_string());
+                }
+            } else {
+                None
             };
-            let mask_buf = match layer.mask_2d.as_deref() {
-                Some(m) => Some(self.upload_f32(m, BufferUsages::empty(), "comp_mask")?),
-                None => None,
+            let top_owned = if top_arc.is_none() {
+                match layer.top_rgb.as_deref() {
+                    Some(t) => Some(self.upload_f32(t, BufferUsages::empty(), "comp_top")?),
+                    None => None,
+                }
+            } else {
+                None
             };
+
+            let mask_arc: Option<Arc<PooledBuffer>> = if let Some(mk) = layer.mask_key {
+                if let Some(cached) = self.layer_vram_get(mk, n_pix) {
+                    Some(cached)
+                } else if let Some(m) = layer.mask_2d.as_deref() {
+                    let up = Arc::new(self.upload_f32(m, BufferUsages::empty(), "comp_mask")?);
+                    self.layer_vram_cache.lock().unwrap().put(mk, n_pix, Arc::clone(&up));
+                    Some(up)
+                } else {
+                    return Err("compose_layers_gpu: missing mask_2d on VRAM cache miss".to_string());
+                }
+            } else {
+                None
+            };
+            let mask_owned = if mask_arc.is_none() {
+                match layer.mask_2d.as_deref() {
+                    Some(m) => Some(self.upload_f32(m, BufferUsages::empty(), "comp_mask")?),
+                    None => None,
+                }
+            } else {
+                None
+            };
+
             let lut_buf = match layer.curve_lut.as_deref() {
                 Some(l) if l.len() >= 2 => Some(self.upload_f32(l, BufferUsages::empty(), "comp_lut")?),
                 _ => None,
@@ -82,11 +164,14 @@ impl ComputeEngine {
                     None => (0, 0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0),
                 };
 
+            let has_top = u32::from(top_arc.is_some() || top_owned.is_some());
+            let has_mask = u32::from(mask_arc.is_some() || mask_owned.is_some());
+
             let params = LayerComposeParams {
                 w: w as u32,
                 h: h as u32,
-                has_mask: u32::from(mask_buf.is_some()),
-                has_top: u32::from(top_buf.is_some()),
+                has_mask,
+                has_top,
                 blend_mode: layer.blend_mode,
                 lut_len: layer.curve_lut.as_ref().map_or(0, |l| l.len() as u32),
                 has_bif,
@@ -107,6 +192,26 @@ impl ComputeEngine {
                 t_sh_f,
                 t_hi_hi,
                 t_hi_f,
+                luma_flags: layer.luma_flags,
+                luma_min: layer.luma_min,
+                luma_max: layer.luma_max,
+                luma_feather: layer.luma_feather,
+            };
+
+            let cur_res = if li == 0 { initial_raw } else { ping_buf.buffer() };
+            let top_res = if let Some(ref b) = top_arc {
+                b.buffer()
+            } else if let Some(ref b) = top_owned {
+                b.buffer()
+            } else {
+                &self.dummy_ro_a
+            };
+            let mask_res = if let Some(ref b) = mask_arc {
+                b.buffer()
+            } else if let Some(ref b) = mask_owned {
+                b.buffer()
+            } else {
+                &self.dummy_ro_a
             };
 
             let u = self.make_uniform(&params, "comp_u");
@@ -115,11 +220,11 @@ impl ComputeEngine {
                 layout: &self.compose_bgl,
                 entries: &[
                     BindGroupEntry { binding: 0, resource: u.buffer().as_entire_binding() },
-                    BindGroupEntry { binding: 1, resource: cur_buf.buffer().as_entire_binding() },
-                    BindGroupEntry { binding: 2, resource: top_buf.as_ref().map_or(&self.dummy_ro_a, |b| b.buffer()).as_entire_binding() },
-                    BindGroupEntry { binding: 3, resource: mask_buf.as_ref().map_or(&self.dummy_ro_a, |b| b.buffer()).as_entire_binding() },
+                    BindGroupEntry { binding: 1, resource: cur_res.as_entire_binding() },
+                    BindGroupEntry { binding: 2, resource: top_res.as_entire_binding() },
+                    BindGroupEntry { binding: 3, resource: mask_res.as_entire_binding() },
                     BindGroupEntry { binding: 4, resource: lut_buf.as_ref().map_or(&self.dummy_ro_a, |b| b.buffer()).as_entire_binding() },
-                    BindGroupEntry { binding: 5, resource: next_buf.buffer().as_entire_binding() },
+                    BindGroupEntry { binding: 5, resource: pong_buf.buffer().as_entire_binding() },
                 ],
             });
             {
@@ -132,15 +237,17 @@ impl ComputeEngine {
                 pass.dispatch_workgroups(Self::wg_dim(w), Self::wg_dim(h), 1);
             }
             keep_alive.push(u);
-            if let Some(b) = top_buf { keep_alive.push(b); }
-            if let Some(b) = mask_buf { keep_alive.push(b); }
+            if let Some(b) = top_arc { keep_arc.push(b); }
+            if let Some(b) = top_owned { keep_alive.push(b); }
+            if let Some(b) = mask_arc { keep_arc.push(b); }
+            if let Some(b) = mask_owned { keep_alive.push(b); }
             if let Some(b) = lut_buf { keep_alive.push(b); }
-            std::mem::swap(&mut cur_buf, &mut next_buf);
+            std::mem::swap(&mut ping_buf, &mut pong_buf);
             batch.submit_batch(1);
         }
 
         batch.finish();
-        self.readback_f32(cur_buf.buffer(), h * w * 3)
+        self.readback_f32(ping_buf.buffer(), n_rgb)
     }
 
     /// 6D: Renders a single padded Zoom 1:1 tile directly in GPU using precomputed global stats

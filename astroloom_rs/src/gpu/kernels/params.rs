@@ -176,11 +176,17 @@ pub struct LayerComposeParams {
     pub t_sh_f: f32,
     pub t_hi_hi: f32,
     pub t_hi_f: f32,
+    pub luma_flags: u32,
+    pub luma_min: f32,
+    pub luma_max: f32,
+    pub luma_feather: f32,
 }
 
 pub struct LayerComposeSpec {
     pub top_rgb: Option<Vec<f32>>,
+    pub top_key: Option<u64>,
     pub mask_2d: Option<Vec<f32>>,
+    pub mask_key: Option<u64>,
     pub curve_lut: Option<Vec<f32>>,
     pub blend_mode: u32,
     pub opacity: f32,
@@ -192,6 +198,11 @@ pub struct LayerComposeSpec {
     pub temp: f32,
     pub tint: f32,
     pub blend_if: Option<[f32; 9]>,
+    pub luma_flags: u32,
+    pub luma_min: f32,
+    pub luma_max: f32,
+    pub luma_feather: f32,
+    pub zero_gain: bool,
 }
 
 pub struct ResidentChainParams<'a> {

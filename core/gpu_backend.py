@@ -148,6 +148,11 @@ def clear_wgpu_pool() -> None:
         if not _WGPU_AVAILABLE:
             return
     try:
+        from core.mask_layers.cache import clear_vram_token_map
+        clear_vram_token_map()
+    except Exception:
+        pass
+    try:
         import astroloom_rs
         if hasattr(astroloom_rs, "wgpu_clear_pool_rs"):
             astroloom_rs.wgpu_clear_pool_rs()

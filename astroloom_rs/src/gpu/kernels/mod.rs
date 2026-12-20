@@ -7,7 +7,7 @@ mod stages_fx;
 
 pub use params::*;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
 use wgpu::{
@@ -26,6 +26,68 @@ pub struct ResidentImage {
     pub c: usize,
     pub buffer: Arc<PooledBuffer>,
     pub mask_buffer: Option<Arc<PooledBuffer>>,
+}
+
+pub(super) struct LayerVramCache {
+    map: HashMap<u64, (usize, Arc<PooledBuffer>)>,
+    order: VecDeque<u64>,
+    bytes: usize,
+    max_bytes: usize,
+}
+
+impl LayerVramCache {
+    pub(super) fn new(max_bytes: usize) -> Self {
+        Self {
+            map: HashMap::new(),
+            order: VecDeque::new(),
+            bytes: 0,
+            max_bytes,
+        }
+    }
+
+    pub(super) fn get(&mut self, key: u64, expected_elems: usize) -> Option<Arc<PooledBuffer>> {
+        let (elems, buf) = self.map.get(&key)?;
+        if *elems != expected_elems {
+            return None;
+        }
+        let cloned = Arc::clone(buf);
+        if let Some(pos) = self.order.iter().position(|&k| k == key) {
+            self.order.remove(pos);
+        }
+        self.order.push_back(key);
+        Some(cloned)
+    }
+
+    pub(super) fn put(&mut self, key: u64, elems: usize, buf: Arc<PooledBuffer>) {
+        let nbytes = elems * std::mem::size_of::<f32>();
+        if nbytes > self.max_bytes / 2 {
+            return;
+        }
+        if let Some((old_e, _)) = self.map.remove(&key) {
+            self.bytes = self.bytes.saturating_sub(old_e * std::mem::size_of::<f32>());
+            if let Some(pos) = self.order.iter().position(|&k| k == key) {
+                self.order.remove(pos);
+            }
+        }
+        while self.bytes + nbytes > self.max_bytes {
+            if let Some(evicted_k) = self.order.pop_front() {
+                if let Some((ev_e, _)) = self.map.remove(&evicted_k) {
+                    self.bytes = self.bytes.saturating_sub(ev_e * std::mem::size_of::<f32>());
+                }
+            } else {
+                break;
+            }
+        }
+        self.map.insert(key, (elems, buf));
+        self.order.push_back(key);
+        self.bytes += nbytes;
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.map.clear();
+        self.order.clear();
+        self.bytes = 0;
+    }
 }
 
 pub struct ComputeEngine {
@@ -115,6 +177,7 @@ pub struct ComputeEngine {
     pub(super) resident_images: Mutex<HashMap<u64, ResidentImage>>,
     pub(super) next_image_id: Mutex<u64>,
     pub(super) prefix_cache: Mutex<PrefixCache>,
+    pub(super) layer_vram_cache: Mutex<LayerVramCache>,
     pub(super) scope_lock: Mutex<()>,
 }
 

@@ -28,9 +28,39 @@ _REFINED_MASK_CACHE: "OrderedDict[Tuple, np.ndarray]" = OrderedDict()
 _MAX_REFINED_MASK_CACHE = 32
 _MAX_REFINED_MASK_BYTES = 96 * 1024 * 1024
 _STATIC_MASK_CACHE: "OrderedDict[Tuple, np.ndarray]" = OrderedDict()
-_MAX_STATIC_MASK_CACHE = 64
-_MAX_STATIC_MASK_BYTES = 64 * 1024 * 1024
+_MAX_STATIC_MASK_CACHE = 128
+_MAX_STATIC_MASK_BYTES = 160 * 1024 * 1024
+_VRAM_KEY_MAP: "OrderedDict[Tuple, int]" = OrderedDict()
+_NEXT_VRAM_KEY = 1
+_MAX_VRAM_KEYS = 256
 _CACHE_BYTES = {"sub": 0, "ref": 0, "msk": 0}
+
+
+def vram_token_id(arr: Optional[np.ndarray]) -> Optional[int]:
+    """Asigna un id u64 monotónico estable por contenido muestreado para caché de buffers en VRAM."""
+    global _NEXT_VRAM_KEY
+    if arr is None:
+        return None
+    tok = _array_cache_token(arr)
+    if tok is None:
+        return None
+    with _MASK_CACHE_LOCK:
+        existing = _VRAM_KEY_MAP.get(tok)
+        if existing is not None:
+            _VRAM_KEY_MAP.move_to_end(tok)
+            return existing
+        kid = _NEXT_VRAM_KEY
+        _NEXT_VRAM_KEY += 1
+        _VRAM_KEY_MAP[tok] = kid
+        while len(_VRAM_KEY_MAP) > _MAX_VRAM_KEYS:
+            _VRAM_KEY_MAP.popitem(last=False)
+        return kid
+
+
+def clear_vram_token_map() -> None:
+    """Limpia el mapa Python de claves VRAM al vaciar el pool GPU."""
+    with _MASK_CACHE_LOCK:
+        _VRAM_KEY_MAP.clear()
 
 
 def _array_cache_token(arr: Optional[np.ndarray]) -> Optional[Tuple]:

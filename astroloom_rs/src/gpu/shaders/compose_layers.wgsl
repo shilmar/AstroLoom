@@ -23,6 +23,10 @@ struct LayerComposeParams {
     t_sh_f: f32,
     t_hi_hi: f32,
     t_hi_f: f32,
+    luma_flags: u32,
+    luma_min: f32,
+    luma_max: f32,
+    luma_feather: f32,
 };
 
 @group(0) @binding(0) var<uniform> lp: LayerComposeParams;
@@ -157,6 +161,17 @@ fn compose_layer_fused(@builtin(global_invocation_id) gid: vec3<u32>) {
     var mv: f32 = 1.0;
     if (lp.has_mask != 0u) {
         mv = mask_2d[p];
+    }
+    if ((lp.luma_flags & 1u) != 0u) {
+        let luma = 0.2126 * cv.x + 0.7152 * cv.y + 0.0722 * cv.z;
+        let f = max(lp.luma_feather, 1e-4);
+        let low_r = select(1.0, smooth_ramp(lp.luma_min - f, lp.luma_min, luma), lp.luma_min > 0.0);
+        let high_r = select(1.0, 1.0 - smooth_ramp(lp.luma_max, lp.luma_max + f, luma), lp.luma_max < 1.0);
+        var lm = clamp(low_r * high_r, 0.0, 1.0);
+        if ((lp.luma_flags & 2u) != 0u) {
+            lm = 1.0 - lm;
+        }
+        mv = mv * lm;
     }
     let base_w = clamp(mv * lp.opacity, 0.0, 1.0);
     if (base_w <= 1e-6) {

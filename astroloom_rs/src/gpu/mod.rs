@@ -892,20 +892,30 @@ impl WgpuSessionRs {
             .into_pyarray(py))
     }
 
+    #[pyo3(signature = (base_rgb, layers, base_key=None))]
     fn compose_layers_gpu<'py>(
         &self,
         py: Python<'py>,
         base_rgb: PyReadonlyArray3<'py, f32>,
         layers: &Bound<'py, PyList>,
+        base_key: Option<u64>,
     ) -> PyResult<Bound<'py, PyArray3<f32>>> {
         let view = base_rgb.as_array();
         let (h, w, c) = view.dim();
         if c != 3 {
             return Err(PyValueError::new_err("Expected (H, W, 3) float32 array"));
         }
-        let base_slice = view
-            .as_slice()
-            .ok_or_else(|| PyValueError::new_err("base_rgb must be C-contiguous"))?;
+        let n_pix = h * w;
+        let n_rgb = n_pix * 3;
+        let base_cached = base_key.is_some_and(|k| self.engine.layer_vram_get(k, n_rgb).is_some());
+        let base_slice = if base_cached {
+            None
+        } else {
+            Some(
+                view.as_slice()
+                    .ok_or_else(|| PyValueError::new_err("base_rgb must be C-contiguous"))?,
+            )
+        };
 
         let mut specs: Vec<LayerComposeSpec> = Vec::with_capacity(layers.len());
         for item in layers.iter() {
@@ -913,6 +923,24 @@ impl WgpuSessionRs {
             let get_f32 = |k: &str, def: f32| -> PyResult<f32> {
                 match d.get_item(k)? {
                     Some(v) if !v.is_none() => v.extract::<f32>(),
+                    _ => Ok(def),
+                }
+            };
+            let get_u32 = |k: &str, def: u32| -> PyResult<u32> {
+                match d.get_item(k)? {
+                    Some(v) if !v.is_none() => v.extract::<u32>(),
+                    _ => Ok(def),
+                }
+            };
+            let get_opt_u64 = |k: &str| -> PyResult<Option<u64>> {
+                match d.get_item(k)? {
+                    Some(v) if !v.is_none() => Ok(Some(v.extract::<u64>()?)),
+                    _ => Ok(None),
+                }
+            };
+            let get_bool = |k: &str, def: bool| -> PyResult<bool> {
+                match d.get_item(k)? {
+                    Some(v) if !v.is_none() => v.extract::<bool>(),
                     _ => Ok(def),
                 }
             };
@@ -928,39 +956,51 @@ impl WgpuSessionRs {
                 "multiply" => 5u32,
                 _ => 0u32,
             };
-            let top_rgb: Option<Vec<f32>> = match d.get_item("top_rgb")? {
-                Some(v) if !v.is_none() => {
-                    let arr: PyReadonlyArray3<'py, f32> = v.extract()?;
-                    let av = arr.as_array();
-                    if av.dim() != (h, w, 3) {
-                        return Err(PyValueError::new_err("top_rgb shape mismatch"));
-                    }
-                    Some(py.allow_threads(|| {
-                        if let Some(s) = av.as_slice() {
-                            s.to_vec()
-                        } else {
-                            av.iter().copied().collect()
+            let top_key = get_opt_u64("top_key")?;
+            let top_cached = top_key.is_some_and(|k| self.engine.layer_vram_get(k, n_rgb).is_some());
+            let top_rgb: Option<Vec<f32>> = if top_cached {
+                None
+            } else {
+                match d.get_item("top_rgb")? {
+                    Some(v) if !v.is_none() => {
+                        let arr: PyReadonlyArray3<'py, f32> = v.extract()?;
+                        let av = arr.as_array();
+                        if av.dim() != (h, w, 3) {
+                            return Err(PyValueError::new_err("top_rgb shape mismatch"));
                         }
-                    }))
+                        Some(py.allow_threads(|| {
+                            if let Some(s) = av.as_slice() {
+                                s.to_vec()
+                            } else {
+                                av.iter().copied().collect()
+                            }
+                        }))
+                    }
+                    _ => None,
                 }
-                _ => None,
             };
-            let mask_2d: Option<Vec<f32>> = match d.get_item("mask")? {
-                Some(v) if !v.is_none() => {
-                    let arr: PyReadonlyArray2<'py, f32> = v.extract()?;
-                    let av = arr.as_array();
-                    if av.dim() != (h, w) {
-                        return Err(PyValueError::new_err("mask shape mismatch"));
-                    }
-                    Some(py.allow_threads(|| {
-                        if let Some(s) = av.as_slice() {
-                            s.to_vec()
-                        } else {
-                            av.iter().copied().collect()
+            let mask_key = get_opt_u64("mask_key")?;
+            let mask_cached = mask_key.is_some_and(|k| self.engine.layer_vram_get(k, n_pix).is_some());
+            let mask_2d: Option<Vec<f32>> = if mask_cached {
+                None
+            } else {
+                match d.get_item("mask")? {
+                    Some(v) if !v.is_none() => {
+                        let arr: PyReadonlyArray2<'py, f32> = v.extract()?;
+                        let av = arr.as_array();
+                        if av.dim() != (h, w) {
+                            return Err(PyValueError::new_err("mask shape mismatch"));
                         }
-                    }))
+                        Some(py.allow_threads(|| {
+                            if let Some(s) = av.as_slice() {
+                                s.to_vec()
+                            } else {
+                                av.iter().copied().collect()
+                            }
+                        }))
+                    }
+                    _ => None,
                 }
-                _ => None,
             };
             let curve_lut: Option<Vec<f32>> = match d.get_item("curve_lut")? {
                 Some(v) if !v.is_none() => {
@@ -975,7 +1015,9 @@ impl WgpuSessionRs {
             };
             specs.push(LayerComposeSpec {
                 top_rgb,
+                top_key,
                 mask_2d,
+                mask_key,
                 curve_lut,
                 blend_mode,
                 opacity: get_f32("opacity", 1.0)?,
@@ -987,11 +1029,16 @@ impl WgpuSessionRs {
                 temp: get_f32("temp", 0.0)?,
                 tint: get_f32("tint", 0.0)?,
                 blend_if,
+                luma_flags: get_u32("luma_flags", 0)?,
+                luma_min: get_f32("luma_min", 0.0)?,
+                luma_max: get_f32("luma_max", 1.0)?,
+                luma_feather: get_f32("luma_feather", 0.08)?,
+                zero_gain: get_bool("zero_gain", false)?,
             });
         }
 
         let out_vec = py
-            .allow_threads(|| self.engine.compose_layers_gpu(base_slice, h, w, &specs))
+            .allow_threads(|| self.engine.compose_layers_gpu(base_slice, base_key, h, w, &specs))
             .map_err(PyRuntimeError::new_err)?;
         Ok(Array3::from_shape_vec((h, w, 3), out_vec)
             .map_err(|e| PyRuntimeError::new_err(format!("GPU output shape mismatch: {}", e)))?
