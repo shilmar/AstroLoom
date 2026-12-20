@@ -100,3 +100,19 @@ def load_raw_half_size(
     kwargs.update(postprocess_kwargs)
     with rawpy.imread(filepath) as raw:
         return raw.postprocess(**kwargs)
+
+
+def read_zip_entry_limited(zf, entry_name: str, max_bytes: int) -> bytes:
+    """Lee una entrada ZIP acotando el tamaño descomprimido para evitar zip bombs."""
+    info = zf.getinfo(entry_name)
+    if info.file_size > max_bytes:
+        raise ValueError(
+            f"La entrada ZIP '{entry_name}' excede el tamaño máximo permitido ({max_bytes} bytes)."
+        )
+    with zf.open(info, "r") as stream:
+        data = stream.read(max_bytes + 1)
+    if len(data) > max_bytes:
+        raise ValueError(
+            f"La entrada ZIP '{entry_name}' excede el tamaño máximo descomprimido ({max_bytes} bytes)."
+        )
+    return data

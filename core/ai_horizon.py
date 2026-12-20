@@ -23,7 +23,7 @@ try:
 except ImportError:
     HAS_RUST_AI = False
 
-from core.config_manager import get_config_val, open_url
+from core.config_manager import download_file_atomic, get_config_val, get_models_dir
 
 
 def get_model_path() -> Optional[str]:
@@ -87,63 +87,20 @@ def download_ai_model(
     Retorna:
         str: Ruta absoluta del modelo descargado.
     """
-    import urllib.request
-
     if not target_path:
-        root = (
-            os.path.dirname(sys.executable)
-            if getattr(sys, "frozen", False)
-            else os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-        )
-        models_dir = os.path.join(root, "models")
+        models_dir = get_models_dir()
         os.makedirs(models_dir, exist_ok=True)
         target_path = os.path.join(models_dir, DEFAULT_MODEL_FILENAME)
-    else:
-        os.makedirs(os.path.dirname(os.path.abspath(target_path)), exist_ok=True)
 
-    import tempfile
-
-    target_dir = os.path.dirname(os.path.abspath(target_path))
-    tmp_fd, temp_path = tempfile.mkstemp(dir=target_dir, prefix=".horizon_", suffix=".onnx.tmp")
-    os.close(tmp_fd)
-    url = DEFAULT_MODEL_URL
-
-    req = urllib.request.Request(
-        url,
-        headers={"User-Agent": "AstroLoom/1.0 SkySegmentationDownloader"}
+    return download_file_atomic(
+        DEFAULT_MODEL_URL,
+        target_path,
+        max_bytes=512 * 1024 * 1024,
+        headers={"User-Agent": "AstroLoom/1.0 SkySegmentationDownloader"},
+        default_total_mb=167.8,
+        progress_callback=progress_callback,
+        cancel_check=cancel_check,
     )
-
-    try:
-        with open_url(req, timeout=30) as response:
-            total_size = int(response.headers.get("Content-Length", 0))
-            total_mb = total_size / (1024 * 1024) if total_size > 0 else 167.8
-            chunk_size = 256 * 1024  # 256 KB
-            downloaded = 0
-
-            with open(temp_path, "wb") as f:
-                while True:
-                    if cancel_check and cancel_check():
-                        raise InterruptedError("Descarga cancelada por el usuario.")
-
-                    chunk = response.read(chunk_size)
-                    if not chunk:
-                        break
-                    f.write(chunk)
-                    downloaded += len(chunk)
-                    downloaded_mb = downloaded / (1024 * 1024)
-                    pct = int((downloaded / total_size) * 100) if total_size > 0 else 0
-
-                    if progress_callback:
-                        progress_callback(pct, downloaded_mb, total_mb)
-
-        os.replace(temp_path, target_path)
-    finally:
-        if os.path.exists(temp_path):
-            try:
-                os.remove(temp_path)
-            except OSError:
-                pass
-    return target_path
 
 
 

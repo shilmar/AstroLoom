@@ -427,17 +427,26 @@ class TestCanvasCowBrushAndSpillCleanup:
         assert cow_bytes < (h * w * 4) * 0.35
 
     def test_cleanup_temp_files_removes_astroloom_spill_dirs(self, tmp_path, monkeypatch):
+        import os
         import tempfile
+        import time
         from gui.main_window import MainWindow
 
-        spill_dir = tmp_path / "astroloom_spill_orphan123"
-        spill_dir.mkdir()
-        (spill_dir / "spill_000001.bin").write_bytes(b"1234")
+        orphan_dir = tmp_path / "astroloom_spill_orphan123"
+        orphan_dir.mkdir()
+        (orphan_dir / "spill_000001.bin").write_bytes(b"1234")
+        old_ts = time.time() - (25 * 3600)
+        os.utime(orphan_dir, (old_ts, old_ts))
+
+        active_dir = tmp_path / "astroloom_spill_active999"
+        active_dir.mkdir()
+        (active_dir / "spill_000001.bin").write_bytes(b"5678")
 
         monkeypatch.setattr(tempfile, "gettempdir", lambda: str(tmp_path))
         dummy = type("DummyWin", (), {})()
         MainWindow._cleanup_temp_files(dummy)
-        assert not spill_dir.exists()
+        assert not orphan_dir.exists()
+        assert active_dir.exists()
 
 
 # ===========================================================================

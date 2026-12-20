@@ -234,6 +234,7 @@ def save_config(config: dict) -> None:
             elif "kappa" in config and config.get("kappa") != prev.get("kappa"):
                 config["default_kappa"] = config["kappa"]
         disk_payload = _serialize_config_for_disk(config)
+        tmp_path = None
         try:
             cfg_dir = os.path.dirname(os.path.abspath(CONFIG_FILE)) or "."
             tmp_path = os.path.join(cfg_dir, f".config.{os.getpid()}.{threading.get_ident()}.tmp")
@@ -243,6 +244,11 @@ def save_config(config: dict) -> None:
             os.replace(tmp_path, CONFIG_FILE)
             _CACHED_CONFIG = config.copy()
         except Exception as e:
+            if tmp_path and os.path.exists(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
             logger.error(f"Error guardando '{CONFIG_FILE}': {e}")
             print(f"[ConfigManager] Error guardando config.json: {e}")
             return
@@ -356,6 +362,67 @@ def open_url(req_or_url, timeout: int = 30):
         )
         return opener.open(req_or_url, timeout=timeout)
     return urllib.request.urlopen(req_or_url, timeout=timeout)
+
+
+def download_file_atomic(
+    url: str,
+    target_path: str,
+    *,
+    max_bytes: int,
+    headers: dict | None = None,
+    chunk_size: int = 256 * 1024,
+    default_total_mb: float = 0.0,
+    timeout: int = 30,
+    progress_callback=None,
+    cancel_check=None,
+) -> str:
+    """Descarga un archivo remoto en streaming con límite estricto de bytes y reemplazo atómico."""
+    import tempfile
+    import urllib.request
+
+    target_dir = os.path.dirname(os.path.abspath(target_path))
+    os.makedirs(target_dir, exist_ok=True)
+    tmp_fd, temp_path = tempfile.mkstemp(
+        dir=target_dir, prefix=f".{os.path.basename(target_path)}.", suffix=".tmp"
+    )
+    os.close(tmp_fd)
+    req = urllib.request.Request(url, headers=headers or {"User-Agent": "AstroLoom/1.0"})
+    try:
+        with open_url(req, timeout=timeout) as response:
+            try:
+                total_size = int(response.headers.get("Content-Length", 0) or 0)
+            except (TypeError, ValueError):
+                total_size = 0
+            if total_size > max_bytes:
+                raise ValueError(
+                    f"El archivo remoto excede el límite seguro ({total_size} > {max_bytes} bytes)."
+                )
+            total_mb = total_size / (1024 * 1024) if total_size > 0 else default_total_mb
+            downloaded = 0
+            with open(temp_path, "wb") as f:
+                while True:
+                    if cancel_check and cancel_check():
+                        raise InterruptedError("Descarga cancelada por el usuario.")
+                    chunk = response.read(chunk_size)
+                    if not chunk:
+                        break
+                    downloaded += len(chunk)
+                    if downloaded > max_bytes:
+                        raise ValueError(
+                            f"La descarga excedió el límite seguro ({max_bytes} bytes)."
+                        )
+                    f.write(chunk)
+                    if progress_callback:
+                        pct = int((downloaded / total_size) * 100) if total_size > 0 else 0
+                        progress_callback(pct, downloaded / (1024 * 1024), total_mb)
+        os.replace(temp_path, target_path)
+    finally:
+        if os.path.exists(temp_path):
+            try:
+                os.remove(temp_path)
+            except OSError:
+                pass
+    return target_path
 
 
 def export_presets_to_portable(target_dir: str) -> dict:

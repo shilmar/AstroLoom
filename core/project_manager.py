@@ -11,6 +11,10 @@ import zipfile
 import cv2
 import numpy as np
 from core.config_manager import load_config
+from core.io_utils import read_zip_entry_limited
+
+_MAX_ZIP_JSON_BYTES = 64 * 1024 * 1024
+_MAX_ZIP_MASK_BYTES = 128 * 1024 * 1024
 
 
 def _decode_mask_array(raw: Optional[np.ndarray]) -> Optional[np.ndarray]:
@@ -123,14 +127,20 @@ class ProjectManager:
                 names = set(zf.namelist())
                 if "session.json" not in names:
                     raise ValueError("El archivo .stackloom no contiene un manifiesto session.json válido.")
-                self.data = json.loads(zf.read("session.json").decode("utf-8"))
+                self.data = json.loads(
+                    read_zip_entry_limited(zf, "session.json", _MAX_ZIP_JSON_BYTES).decode("utf-8")
+                )
                 raw_mask_path = self.data.get("mask_path", "")
                 if raw_mask_path and raw_mask_path in names:
-                    arr = np.frombuffer(zf.read(raw_mask_path), dtype=np.uint8)
+                    arr = np.frombuffer(
+                        read_zip_entry_limited(zf, raw_mask_path, _MAX_ZIP_MASK_BYTES), dtype=np.uint8
+                    )
                     mask_data = _decode_mask_array(cv2.imdecode(arr, cv2.IMREAD_UNCHANGED))
                 raw_refl_path = self.data.get("reflection_mask_path", "")
                 if raw_refl_path and raw_refl_path in names:
-                    arr_r = np.frombuffer(zf.read(raw_refl_path), dtype=np.uint8)
+                    arr_r = np.frombuffer(
+                        read_zip_entry_limited(zf, raw_refl_path, _MAX_ZIP_MASK_BYTES), dtype=np.uint8
+                    )
                     self.loaded_reflection_mask = _decode_mask_array(cv2.imdecode(arr_r, cv2.IMREAD_UNCHANGED))
             return self.data, mask_data
 

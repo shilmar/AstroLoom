@@ -2256,18 +2256,23 @@ def _read_meteor_masks_from_zip(
     zf: zipfile.ZipFile, data: Dict[str, Any]
 ) -> Tuple[Optional[np.ndarray], Dict[int, np.ndarray]]:
     """Extrae la máscara de referencia y las máscaras por fotograma desde un ZIP abierto."""
+    from core.io_utils import read_zip_entry_limited
+
+    max_mask_bytes = 128 * 1024 * 1024
     names = set(zf.namelist())
     ref_mask: Optional[np.ndarray] = None
     ref_entry = data.get("mask_path", "")
     if ref_entry and ref_entry in names:
-        ref_mask = _load_bw_mask_png_bytes(zf.read(ref_entry))
+        ref_mask = _load_bw_mask_png_bytes(read_zip_entry_limited(zf, ref_entry, max_mask_bytes))
 
     frame_masks: Dict[int, np.ndarray] = {}
     loaded_cache: Dict[str, Optional[np.ndarray]] = {}
     for k, entry in (data.get("frame_masks") or {}).items():
         if entry in names:
             if entry not in loaded_cache:
-                loaded_cache[entry] = _load_bw_mask_png_bytes(zf.read(entry))
+                loaded_cache[entry] = _load_bw_mask_png_bytes(
+                    read_zip_entry_limited(zf, entry, max_mask_bytes)
+                )
             if loaded_cache[entry] is not None:
                 frame_masks[int(k)] = loaded_cache[entry]
     return ref_mask, frame_masks
@@ -2370,10 +2375,14 @@ def load_meteor_session(
     frame_masks: Dict[int, np.ndarray] = {}
 
     if zipfile.is_zipfile(abs_path):
+        from core.io_utils import read_zip_entry_limited
+
         with zipfile.ZipFile(abs_path, "r") as zf:
             if "session.json" not in zf.namelist():
                 raise ValueError("El archivo .meteorloom no contiene un manifiesto session.json válido.")
-            data = json.loads(zf.read("session.json").decode("utf-8"))
+            data = json.loads(
+                read_zip_entry_limited(zf, "session.json", 64 * 1024 * 1024).decode("utf-8")
+            )
             if data.get("session_type") != "meteors":
                 raise ValueError("El archivo seleccionado no corresponde a una sesión de Lluvia de Meteoros.")
             ref_mask, frame_masks = _read_meteor_masks_from_zip(zf, data)

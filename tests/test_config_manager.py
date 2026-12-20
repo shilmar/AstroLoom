@@ -73,3 +73,18 @@ def test_save_config_logs_error_on_failure(tmp_path, monkeypatch, caplog):
         rec.levelno == logging.ERROR and str(bad_path) in rec.message
         for rec in caplog.records
     )
+
+
+def test_save_config_cleans_up_tmp_on_replace_failure(tmp_path, monkeypatch):
+    cfg_file = tmp_path / "config.json"
+    monkeypatch.setattr(cm, "CONFIG_FILE", str(cfg_file))
+    monkeypatch.setattr(cm, "_CACHED_CONFIG", None)
+    monkeypatch.setattr(cm, "ensure_workspace_directories", lambda cfg: False)
+
+    def _boom(src, dst):
+        raise OSError("locked")
+
+    monkeypatch.setattr(os, "replace", _boom)
+    cm.save_config({"language": "es"})
+
+    assert not list(tmp_path.glob(".config.*.tmp"))

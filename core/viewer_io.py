@@ -149,8 +149,12 @@ def extract_file_metadata(filepath: str) -> List[Tuple[str, str, str]]:
 
         elif ext == ".devloom":
             import zipfile
+            from core.io_utils import read_zip_entry_limited
+
             with zipfile.ZipFile(filepath, "r") as zf:
-                manifest = json.loads(zf.read("project.json").decode("utf-8"))
+                manifest = json.loads(
+                    read_zip_entry_limited(zf, "project.json", 64 * 1024 * 1024).decode("utf-8")
+                )
             src = manifest.get("source_image") or {}
             rows.append(("Proyecto .devloom", "Imagen origen", str(src.get("filename") or "—")))
             rows.append(("Proyecto .devloom", "Ruta origen", str(src.get("absolute_path") or src.get("relative_path") or "—")))

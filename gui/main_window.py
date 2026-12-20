@@ -559,9 +559,12 @@ class MainWindow(QMainWindow):
 
         event.accept()
 
-    def _cleanup_temp_files(self) -> None:
-        """Elimina carpetas temporales huérfanas creadas por procesos de AstroLoom en %TEMP%."""
+    def _cleanup_temp_files(self, max_age_sec: float = 24 * 3600) -> None:
+        """Elimina temporales huérfanos antiguos en %TEMP% sin tocar los de otras instancias activas."""
+        import time
+
         base_temp = tempfile.gettempdir()
+        cutoff = time.time() - max_age_sec
         patterns = [
             os.path.join(base_temp, "starnet_run_*"),
             os.path.join(base_temp, "astroloom_pano_burst_*"),
@@ -571,6 +574,11 @@ class MainWindow(QMainWindow):
         for pattern in patterns:
             try:
                 for match in glob.glob(pattern):
+                    try:
+                        if os.path.getmtime(match) >= cutoff:
+                            continue
+                    except OSError:
+                        continue
                     if os.path.isdir(match):
                         shutil.rmtree(match, ignore_errors=True)
                     elif os.path.isfile(match):
