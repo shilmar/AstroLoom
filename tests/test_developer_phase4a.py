@@ -83,6 +83,63 @@ def test_apply_layers_export_bypasses_subcomposite_cache():
     ml.clear_subcomposite_cache()
 
 
+def test_pipeline_3d_mask_and_horizon_reuse_subcomposite_cache():
+    import core.mask_layers as ml
+    from gui.developer.developer_state import DeveloperState
+    from gui.developer.pipeline import _PREPARED_MASK_CACHE, apply_developer_pipeline
+
+    arr = np.zeros((64, 64, 3), dtype=np.float32)
+    assert ml._array_cache_token(arr[..., 0]) == ml._array_cache_token(arr[..., 0])
+    assert ml._array_cache_token(arr[..., 0]) != ml._array_cache_token(arr[..., 1])
+
+    img = np.full((64, 64, 3), 0.25, dtype=np.float32)
+    mask_3d = np.full((64, 64, 3), 0.8, dtype=np.float32)
+    mask_3d[40:, :, :] = 0.2
+    layers = [
+        ml.MaskLayer(name="Top", mask_type=ml.MASK_TYPE_LUMA, luma_min=0.1, luma_max=0.9, exposure=0.1),
+        ml.MaskLayer(name="Mid", mask_type=ml.MASK_TYPE_LUMA, luma_min=0.1, luma_max=0.9, contrast=0.2),
+        ml.MaskLayer(name="Bot", layer_kind=ml.LAYER_KIND_IMAGE, mask_type=ml.MASK_TYPE_IMAGE_BASE),
+    ]
+
+    for edge_shift, feather_px in [(0, 0), (-1, 4)]:
+        ml.clear_subcomposite_cache()
+        _PREPARED_MASK_CACHE.clear()
+        state = DeveloperState(bp_val=0.0, mtf_val=0.5, gnd_edge_shift_val=edge_shift, gnd_feather_val=feather_px)
+        apply_developer_pipeline(
+            img, state, precomputed_mask=mask_3d, mask_layers=layers,
+            is_preview=True, is_scrubbing=False, precomputed_spatial_base=img,
+        )
+        cache_after_cold = len(ml._SUBCOMPOSITE_CACHE)
+        assert cache_after_cold == 2
+
+        snap = [l.shallow_snapshot() for l in layers]
+        snap[0].exposure = 0.35
+        apply_developer_pipeline(
+            img, state, precomputed_mask=mask_3d, mask_layers=snap,
+            is_preview=True, is_scrubbing=True, precomputed_spatial_base=img,
+        )
+        # Reutiliza la misma entrada de máscara y subcompuestos sin duplicar caché
+        assert len(ml._SUBCOMPOSITE_CACHE) == cache_after_cold
+        assert len(_PREPARED_MASK_CACHE) == (1 if (edge_shift or feather_px) else 0)
+
+    # Cambiar imagen guía debe invalidar/crear nueva entrada en la caché de máscara preparada
+    img2 = np.full((64, 64, 3), 0.6, dtype=np.float32)
+    apply_developer_pipeline(
+        img2, state, precomputed_mask=mask_3d, mask_layers=snap,
+        is_preview=True, is_scrubbing=True, precomputed_spatial_base=img2,
+    )
+    assert len(_PREPARED_MASK_CACHE) == 2
+
+    # Exportación full-res sin crop no añade entradas a _PREPARED_MASK_CACHE
+    _PREPARED_MASK_CACHE.clear()
+    apply_developer_pipeline(
+        img, state, precomputed_mask=mask_3d, mask_layers=layers,
+        is_preview=False, crop_rect=None,
+    )
+    assert len(_PREPARED_MASK_CACHE) == 0
+    ml.clear_subcomposite_cache()
+
+
 def test_devloom_batched_codec_roundtrip_5_arrays():
     import astroloom_rs
 

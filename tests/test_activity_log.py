@@ -197,6 +197,7 @@ def test_debug_mode_and_writable_logs_dir(tmp_path, monkeypatch, qapp):
 def test_get_logs_dir_prefers_app_dir_and_falls_back_when_readonly(tmp_path, monkeypatch):
     """Usa `<app_root>/logs` por defecto y cae a la carpeta de usuario si no es escribible."""
     import tempfile
+    import core.config_manager as cm
     import core.log_hub as lh
 
     app_root = tmp_path / "AppRoot"
@@ -204,7 +205,7 @@ def test_get_logs_dir_prefers_app_dir_and_falls_back_when_readonly(tmp_path, mon
     user_fallback = tmp_path / "UserFallbackLogs"
 
     monkeypatch.delenv("ASTROLOOM_LOGS_DIR", raising=False)
-    monkeypatch.setattr(lh, "_get_app_root", lambda: str(app_root))
+    monkeypatch.setattr(cm, "get_app_root", lambda: str(app_root))
     monkeypatch.setattr(lh, "_user_logs_dir", lambda: str(user_fallback))
 
     assert os.path.normpath(lh.get_logs_dir()) == os.path.normpath(str(app_root / "logs"))

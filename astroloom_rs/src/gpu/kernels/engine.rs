@@ -18,6 +18,11 @@ impl ComputeEngine {
         let ctx = Arc::new(GpuContext::new(backend_pref)?);
         let device = Arc::clone(&ctx.device);
         let pool = Arc::new(VramBufferPool::new(device, vram_budget_bytes));
+        // Skip Naga workgroup zero-init: avoids multi-minute FXC hangs on DX12; all workgroup arrays are initialized in-shader before barrier.
+        let no_wg_zero = wgpu::PipelineCompilationOptions {
+            zero_initialize_workgroup_memory: false,
+            ..Default::default()
+        };
 
         let dummy_ro_a = ctx.device.create_buffer(&BufferDescriptor {
             label: Some("dummy_ro_a"),
@@ -128,7 +133,7 @@ impl ComputeEngine {
                 layout: Some(&clarity_pl),
                 module: &clarity_shader,
                 entry_point: Some(entry),
-                compilation_options: Default::default(),
+                compilation_options: no_wg_zero.clone(),
                 cache: None,
             })
         };
@@ -207,7 +212,7 @@ impl ComputeEngine {
             layout: Some(&rl_pl),
             module: &rl_shader,
             entry_point: Some("rl_forward_ratio"),
-            compilation_options: Default::default(),
+            compilation_options: no_wg_zero.clone(),
             cache: None,
         });
         let rl_bwd_pipe = ctx.device.create_compute_pipeline(&ComputePipelineDescriptor {
@@ -215,7 +220,7 @@ impl ComputeEngine {
             layout: Some(&rl_pl),
             module: &rl_shader,
             entry_point: Some("rl_backproj_update"),
-            compilation_options: Default::default(),
+            compilation_options: no_wg_zero.clone(),
             cache: None,
         });
 
@@ -289,7 +294,7 @@ impl ComputeEngine {
             layout: Some(&quantile_pl),
             module: &quantile_shader,
             entry_point: Some("hist_sample_2d"),
-            compilation_options: Default::default(),
+            compilation_options: no_wg_zero.clone(),
             cache: None,
         });
         let quantile_rgb_hist_pipe = ctx.device.create_compute_pipeline(&ComputePipelineDescriptor {
@@ -297,7 +302,7 @@ impl ComputeEngine {
             layout: Some(&quantile_pl),
             module: &quantile_shader,
             entry_point: Some("hist_sample_rgb_masked"),
-            compilation_options: Default::default(),
+            compilation_options: no_wg_zero.clone(),
             cache: None,
         });
         let quantile_resolve_pipe = ctx.device.create_compute_pipeline(&ComputePipelineDescriptor {
@@ -375,7 +380,7 @@ impl ComputeEngine {
                 layout: Some(&fx_pl),
                 module: &fx_shader,
                 entry_point: Some(entry),
-                compilation_options: Default::default(),
+                compilation_options: no_wg_zero.clone(),
                 cache: None,
             })
         };
