@@ -175,12 +175,29 @@ class _AsyncRunnable(QRunnable):
 def run_latest_wins(owner, key: str, fn, on_ok, on_err=None) -> None:
     """Ejecuta `fn` en el pool global y entrega el resultado en el hilo UI.
 
-    Si se lanza otra llamada con la misma `key` antes de terminar, el resultado anterior se
-    descarta (p. ej. clics rápidos en una tabla de tomas).
+    Si se lanza otra llamada con la misma `key` antes de terminar, o si `owner` ya fue
+    destruido por Qt, el resultado se descarta (p. ej. clics rápidos o cierre de pestaña).
     """
+    import weakref
+    from shiboken6 import isValid
+
+    try:
+        owner_ref = weakref.ref(owner)
+    except TypeError:
+        owner_ref = lambda: owner
+
     tokens = owner.__dict__.setdefault("_async_tokens", {})
     tok = tokens.get(key, 0) + 1
     tokens[key] = tok
-    call = _AsyncCall(on_ok, on_err, lambda: tokens.get(key) == tok)
+
+    def _is_current() -> bool:
+        obj = owner_ref()
+        if obj is None:
+            return False
+        if isinstance(obj, QObject) and not isValid(obj):
+            return False
+        return tokens.get(key) == tok
+
+    call = _AsyncCall(on_ok, on_err, _is_current)
     _LIVE_ASYNC_CALLS.add(call)
     QThreadPool.globalInstance().start(_AsyncRunnable(fn, call))

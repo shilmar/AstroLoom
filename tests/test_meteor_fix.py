@@ -113,7 +113,8 @@ def test_meteor_table_scan_fuse_and_highlight(qapp, tmp_path):
         assert tab.current_preview_img is tab.composite_result
 
         tab.btn_view_composite.setChecked(False)
-        assert "Toma" in tab.lbl_view_status.text()
+        from conftest import wait_until
+        assert wait_until(lambda: "Toma" in tab.lbl_view_status.text(), timeout_s=3.0, app=qapp)
         tab.btn_view_composite.setChecked(True)
         assert "Compuesto final" in tab.lbl_view_status.text()
 
