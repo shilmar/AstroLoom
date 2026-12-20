@@ -40,7 +40,7 @@ pub(super) fn gaussian_blur_3x3(src: &[f32], h: usize, w: usize) -> Vec<f32> {
 
 
 /// 1D horizontal sliding-window box blur (O(1) per pixel regardless of radius), Rayon parallelized.
-pub(super) fn box_blur_h(src: &[f32], dst: &mut [f32], _h: usize, w: usize, r: usize) {
+pub(crate) fn box_blur_h(src: &[f32], dst: &mut [f32], _h: usize, w: usize, r: usize) {
     if r == 0 || w <= 1 {
         dst.copy_from_slice(src);
         return;
@@ -64,7 +64,7 @@ pub(super) fn box_blur_h(src: &[f32], dst: &mut [f32], _h: usize, w: usize, r: u
 }
 
 /// 1D vertical sliding-window box blur (O(1) per pixel regardless of radius), Rayon parallelized over column strips.
-pub(super) fn box_blur_v(src: &[f32], dst: &mut [f32], h: usize, w: usize, r: usize) {
+pub(crate) fn box_blur_v(src: &[f32], dst: &mut [f32], h: usize, w: usize, r: usize) {
     if r == 0 || h <= 1 {
         dst.copy_from_slice(src);
         return;
@@ -276,7 +276,7 @@ pub(super) fn gaussian_1ch_2d_exact(src: &[f32], h: usize, w: usize, sigma: f32)
     crate::common::gaussian_blur_2d_separable(src, h, w, 2 * r + 1, sigma.max(1e-2))
 }
 
-pub(super) fn box_blur_2d_scratch(src: &[f32], h: usize, w: usize, r: usize) -> scratch::Buf<f32> {
+pub(crate) fn box_blur_2d_scratch(src: &[f32], h: usize, w: usize, r: usize) -> scratch::Buf<f32> {
     let mut tmp = scratch::take::<f32>(h * w);
     let mut dst = scratch::take::<f32>(h * w);
     box_blur_h(src, &mut tmp, h, w, r);

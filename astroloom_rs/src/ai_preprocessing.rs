@@ -121,9 +121,6 @@ pub fn fast_guided_filter_rs<'py>(
 
     let r = radius.max(1);
     let epsilon = eps.max(1e-8);
-    let h_pad = h + 2 * r;
-    let w_pad = w + 2 * r;
-    let inv_area = 1.0 / ((2 * r + 1) * (2 * r + 1)) as f32;
 
     // Aplanar guía contigua
     let guide_flat: Vec<f32> = if let Some(slice) = g_view.as_slice() {
@@ -136,22 +133,24 @@ pub fn fast_guided_filter_rs<'py>(
     let mut out_vec = vec![0.0f32; total_pixels * c];
 
     py.allow_threads(|| {
-        let mut sat = vec![0.0f64; (h_pad + 1) * (w_pad + 1)];
+        use crate::spatial_filters::blur::{box_blur_h, box_blur_v};
+
+        let mut tmp = vec![0.0f32; total_pixels];
         let mut mean_i = vec![0.0f32; total_pixels];
         let mut mean_ii = vec![0.0f32; total_pixels];
         let mut var_i = vec![0.0f32; total_pixels];
 
-        // 1. mean_I = box_filter(I)
-        build_sat_reflected(&guide_flat, h, w, r, h_pad, w_pad, &mut sat);
-        query_box_filter(&sat, w_pad, h, w, r, inv_area, &mut mean_i);
+        // 1. mean_I = box_filter(I) (paralelo O(1) con acumulador f64)
+        box_blur_h(&guide_flat, &mut tmp, h, w, r);
+        box_blur_v(&tmp, &mut mean_i, h, w, r);
 
         // 2. mean_II = box_filter(I * I)
         let mut ii = vec![0.0f32; total_pixels];
         ii.par_iter_mut()
             .zip(guide_flat.par_iter())
             .for_each(|(val, &g)| *val = g * g);
-        build_sat_reflected(&ii, h, w, r, h_pad, w_pad, &mut sat);
-        query_box_filter(&sat, w_pad, h, w, r, inv_area, &mut mean_ii);
+        box_blur_h(&ii, &mut tmp, h, w, r);
+        box_blur_v(&tmp, &mut mean_ii, h, w, r);
 
         // 3. var_I = mean_II - mean_I * mean_I
         var_i
@@ -190,8 +189,8 @@ pub fn fast_guided_filter_rs<'py>(
             }
 
             // mean_p = box_filter(p)
-            build_sat_reflected(&p_ch, h, w, r, h_pad, w_pad, &mut sat);
-            query_box_filter(&sat, w_pad, h, w, r, inv_area, &mut mean_p);
+            box_blur_h(&p_ch, &mut tmp, h, w, r);
+            box_blur_v(&tmp, &mut mean_p, h, w, r);
 
             // mean_Ip = box_filter(I * p)
             ip_ch
@@ -199,8 +198,8 @@ pub fn fast_guided_filter_rs<'py>(
                 .zip(guide_flat.par_iter())
                 .zip(p_ch.par_iter())
                 .for_each(|((val, &g), &p)| *val = g * p);
-            build_sat_reflected(&ip_ch, h, w, r, h_pad, w_pad, &mut sat);
-            query_box_filter(&sat, w_pad, h, w, r, inv_area, &mut mean_ip);
+            box_blur_h(&ip_ch, &mut tmp, h, w, r);
+            box_blur_v(&tmp, &mut mean_ip, h, w, r);
 
             // a = (mean_Ip - mean_I * mean_p) / (var_I + eps)
             // b = mean_p - a * mean_I
@@ -218,12 +217,12 @@ pub fn fast_guided_filter_rs<'py>(
                 });
 
             // mean_a = box_filter(a)
-            build_sat_reflected(&a, h, w, r, h_pad, w_pad, &mut sat);
-            query_box_filter(&sat, w_pad, h, w, r, inv_area, &mut mean_a);
+            box_blur_h(&a, &mut tmp, h, w, r);
+            box_blur_v(&tmp, &mut mean_a, h, w, r);
 
             // mean_b = box_filter(b)
-            build_sat_reflected(&b, h, w, r, h_pad, w_pad, &mut sat);
-            query_box_filter(&sat, w_pad, h, w, r, inv_area, &mut mean_b);
+            box_blur_h(&b, &mut tmp, h, w, r);
+            box_blur_v(&tmp, &mut mean_b, h, w, r);
 
             // q = mean_a * I + mean_b
             if is_2d {

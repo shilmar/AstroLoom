@@ -1936,6 +1936,55 @@ pub fn apply_parametric_light_pollution_rs<'py>(
     Ok(out_arr.into_pyarray(py))
 }
 
+/// Mediana O(N) sin copias booleanas de NumPy sobre píxeles RGB filtrados por máscara opcional.
+#[pyfunction]
+#[pyo3(signature = (img_rgb, mask_2d=None, threshold=0.5, stride=1))]
+pub fn masked_median_f32_rs<'py>(
+    py: Python<'py>,
+    img_rgb: PyReadonlyArray3<'py, f32>,
+    mask_2d: Option<PyReadonlyArray2<'py, f32>>,
+    threshold: f32,
+    stride: usize,
+) -> PyResult<f32> {
+    let img = img_rgb.as_array();
+    let (h, w, c) = img.dim();
+    if h == 0 || w == 0 || c == 0 {
+        return Ok(0.0);
+    }
+    let mask = mask_2d.as_ref().map(|m| m.as_array());
+    if let Some(ref mv) = mask {
+        if mv.dim() != (h, w) {
+            return Err(pyo3::exceptions::PyValueError::new_err("mask_2d shape mismatch"));
+        }
+    }
+    let step = stride.max(1);
+    Ok(py.allow_threads(|| {
+        let cap = ((h / step + 1) * (w / step + 1)) * c;
+        let mut samples = Vec::with_capacity(cap);
+        if let Some(ref mv) = mask {
+            for y in (0..h).step_by(step) {
+                for x in (0..w).step_by(step) {
+                    if unsafe { *mv.uget((y, x)) } > threshold {
+                        for ch in 0..c {
+                            samples.push(unsafe { *img.uget((y, x, ch)) });
+                        }
+                    }
+                }
+            }
+        }
+        if samples.is_empty() {
+            for y in (0..h).step_by(step) {
+                for x in (0..w).step_by(step) {
+                    for ch in 0..c {
+                        samples.push(unsafe { *img.uget((y, x, ch)) });
+                    }
+                }
+            }
+        }
+        compute_median_in_place(&mut samples)
+    }))
+}
+
 
 
 

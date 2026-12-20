@@ -369,17 +369,30 @@ def run_tone_and_contrast_stage(
             sky_median = float(global_stats["sky_median"])
         else:
             stride = 8 if is_scrubbing else 4
-            sample_s = stretched[::stride, ::stride]
+            m2_med = None
             if precomputed_mask is not None:
-                sample_m = precomputed_mask[::stride, ::stride]
-                mask_m_2d = sample_m[..., 0] if sample_m.ndim == 3 else sample_m
-                sky_median = (
-                    float(np.median(sample_s[mask_m_2d > 0.5]))
-                    if np.any(mask_m_2d > 0.5)
-                    else float(np.median(sample_s))
+                m2_raw = precomputed_mask[..., 0] if precomputed_mask.ndim == 3 else precomputed_mask
+                m2_med = np.ascontiguousarray(m2_raw, dtype=np.float32)
+            if HAS_RUST and hasattr(astroloom_rs, "masked_median_f32_rs") and stretched.ndim == 3:
+                sky_median = float(
+                    astroloom_rs.masked_median_f32_rs(
+                        np.ascontiguousarray(stretched, dtype=np.float32),
+                        m2_med,
+                        threshold=0.5,
+                        stride=stride,
+                    )
                 )
             else:
-                sky_median = float(np.median(sample_s))
+                sample_s = stretched[::stride, ::stride]
+                if m2_med is not None:
+                    sample_m = m2_med[::stride, ::stride]
+                    sky_median = (
+                        float(np.median(sample_s[sample_m > 0.5]))
+                        if np.any(sample_m > 0.5)
+                        else float(np.median(sample_s))
+                    )
+                else:
+                    sky_median = float(np.median(sample_s))
         if HAS_RUST and hasattr(astroloom_rs, "adjust_contrast_masked_rs") and stretched.ndim == 3 and stretched.shape[2] == 3:
             m2_c = None
             if precomputed_mask is not None:
@@ -444,8 +457,8 @@ def run_tone_and_contrast_stage(
                 is_draft=is_scrubbing,
                 is_full_res=is_full_res,
             )
-        m_blend = precomputed_mask[..., np.newaxis] if precomputed_mask.ndim == 2 else precomputed_mask
-        stretched = (stretched * m_blend) + (denoised_gnd * (1.0 - m_blend))
+        m2_gnd = precomputed_mask[..., 0] if precomputed_mask.ndim == 3 else precomputed_mask
+        stretched = apply_blend_mode(denoised_gnd, stretched, BLEND_MODE_NORMAL, m2_gnd)
 
     return stretched
 
@@ -737,7 +750,7 @@ def run_composition_and_layers_stage(
     sharp_amt = getattr(state, "sharp_amount", 0)
     sharp_preview = getattr(state, "sharp_mask_preview", False)
     if sharp_amt > 0 or sharp_preview:
-        from core.sharpening import compute_edge_mask, apply_unsharp_mask, _extract_sharpening_luma
+        from core.sharpening import compute_edge_mask, apply_unsharp_mask
         scope_names = ["ground", "sky_starless", "global"]
         scope_idx = getattr(state, "sharp_scope_idx", 0)
         scope = scope_names[scope_idx] if 0 <= scope_idx < len(scope_names) else "ground"
@@ -746,7 +759,6 @@ def run_composition_and_layers_stage(
             if (scope == "sky_starless" and image_stars is not None)
             else None
         )
-        shared_luma = _extract_sharpening_luma(stretched)
         edge_mask = compute_edge_mask(
             stretched,
             masking=float(getattr(state, "sharp_masking", 0)),
@@ -754,24 +766,17 @@ def run_composition_and_layers_stage(
             stars_mask=star_mask_ref,
             scope=scope,
             global_p99=(float(global_stats["edge_p99"]) if (global_stats and "edge_p99" in global_stats) else None),
-            precomputed_luma=shared_luma,
             fit_scale=fit_scale,
         )
         if sharp_preview:
             stretched = np.repeat(edge_mask[..., np.newaxis], 3, axis=2)
         else:
-            raw_luma = (
-                shared_luma
-                if (float(np.min(stretched)) >= 0.0 and float(np.max(stretched)) <= 1.0)
-                else None
-            )
             stretched = apply_unsharp_mask(
                 stretched,
                 amount=float(sharp_amt),
                 radius=float(getattr(state, "sharp_radius", 10)) / 10.0,
                 detail=float(getattr(state, "sharp_detail", 25)),
                 edge_mask=edge_mask,
-                precomputed_luma=raw_luma,
                 fit_scale=fit_scale,
             )
 
@@ -960,8 +965,8 @@ def process_starless_base_array(
                     is_draft=is_draft,
                     is_full_res=(is_full_res and not is_draft),
                 )
-            if m_b is not None:
-                proc_starless = (denoised * m_b) + (proc_starless * (1.0 - m_b))
+            if proc_mask_2d is not None:
+                proc_starless = apply_blend_mode(proc_starless, denoised, BLEND_MODE_NORMAL, proc_mask_2d)
             else:
                 proc_starless = denoised
 
@@ -976,7 +981,7 @@ def process_starless_base_array(
                 scope=("sky" if proc_mask_2d is not None else "global"),
                 fit_scale=sl_fit_scale,
             )
-            proc_starless = (t_clarified * m_b) + (proc_starless * (1.0 - m_b)) if m_b is not None else t_clarified
+            proc_starless = apply_blend_mode(proc_starless, t_clarified, BLEND_MODE_NORMAL, proc_mask_2d) if proc_mask_2d is not None else t_clarified
 
         gstats = global_stats or {}
         ref_dim = int(gstats["ref_min_dim"]) if "ref_min_dim" in gstats else None
@@ -989,7 +994,7 @@ def process_starless_base_array(
                 global_airlight_p95=gstats.get("airlight_p95"),
                 sky_mask=proc_mask_2d,
             )
-            proc_starless = (dehazed * m_b) + (proc_starless * (1.0 - m_b)) if m_b is not None else dehazed
+            proc_starless = apply_blend_mode(proc_starless, dehazed, BLEND_MODE_NORMAL, proc_mask_2d) if proc_mask_2d is not None else dehazed
 
         if abs(multiescala_estructura) > 1e-4 or multiescala_fondo > 1e-4:
             sl_step_scale = max(1, min(3, int(round(sl_fit_scale))))

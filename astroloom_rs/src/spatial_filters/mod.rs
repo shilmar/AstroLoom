@@ -20,7 +20,9 @@ pub use wavelets_clarity::{
     apply_dehaze_rs,
     apply_guided_log_clarity_texture_rs,
     apply_log_luma_detail_rs,
+    apply_unsharp_mask_rs,
     atrous_wavelets_enhance_rs,
+    compute_edge_mask_rs,
     compute_log_luma_detail_rs,
     self_guided_filter_rs,
 };

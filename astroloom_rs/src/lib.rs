@@ -56,6 +56,7 @@ fn astroloom_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(developer::stamp_brush_stroke_rs, m)?)?;
     m.add_function(wrap_pyfunction!(developer::eval_developer_proxy_fused_rs, m)?)?;
     m.add_function(wrap_pyfunction!(developer::apply_parametric_light_pollution_rs, m)?)?;
+    m.add_function(wrap_pyfunction!(developer::masked_median_f32_rs, m)?)?;
 
     // 4. Estirado Hiperbólico Generalizado y Efectos Ópticos - Prioridad 2 (core/ghs.py, core/orton.py, core/star_diffusion.py)
     m.add_function(wrap_pyfunction!(developer::compute_ghs_lut_rs, m)?)?;
@@ -136,6 +137,8 @@ fn astroloom_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(spatial_filters::adjust_contrast_masked_rs, m)?)?;
     m.add_function(wrap_pyfunction!(spatial_filters::self_guided_filter_rs, m)?)?;
     m.add_function(wrap_pyfunction!(spatial_filters::apply_guided_log_clarity_texture_rs, m)?)?;
+    m.add_function(wrap_pyfunction!(spatial_filters::compute_edge_mask_rs, m)?)?;
+    m.add_function(wrap_pyfunction!(spatial_filters::apply_unsharp_mask_rs, m)?)?;
     m.add_function(wrap_pyfunction!(spatial_filters::manual_stretch_rs, m)?)?;
     m.add_function(wrap_pyfunction!(spatial_filters::astro_denoise_rs, m)?)?;
     m.add_function(wrap_pyfunction!(spatial_filters::prepare_star_diffusion_seed_rs, m)?)?;

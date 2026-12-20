@@ -50,6 +50,37 @@ def compute_edge_mask(
     if image is None:
         raise ValueError("image cannot be None")
 
+    # Fast path fusionado en Rust (evita 5+ asignaciones intermedias float32)
+    if (
+        precomputed_luma is None
+        and HAS_RUST
+        and hasattr(astroloom_rs, "compute_edge_mask_rs")
+        and image.ndim == 3
+        and image.shape[2] == 3
+    ):
+        h, w = image.shape[:2]
+        sm_c = None
+        if sky_mask is not None and scope in ("ground", "sky_starless"):
+            sm = sky_mask[..., 0] if sky_mask.ndim == 3 else sky_mask
+            if sm.shape[:2] != (h, w):
+                sm = cv2.resize(sm, (w, h), interpolation=cv2.INTER_LINEAR)
+            sm_c = np.ascontiguousarray(sm, dtype=np.float32)
+        stm_c = None
+        if stars_mask is not None and scope == "sky_starless":
+            stm = stars_mask[..., 0] if stars_mask.ndim == 3 else stars_mask
+            if stm.shape[:2] != (h, w):
+                stm = cv2.resize(stm, (w, h), interpolation=cv2.INTER_LINEAR)
+            stm_c = np.ascontiguousarray(stm, dtype=np.float32)
+        return astroloom_rs.compute_edge_mask_rs(
+            np.ascontiguousarray(image, dtype=np.float32),
+            float(masking),
+            sm_c,
+            stm_c,
+            str(scope),
+            float(global_p99) if global_p99 is not None else None,
+            float(fit_scale),
+        )
+
     # 1. Extracción de luminancia (reutilizable si ya se calculó para USM)
     if precomputed_luma is not None:
         luma = np.ascontiguousarray(precomputed_luma, dtype=np.float32)
@@ -137,6 +168,29 @@ def apply_unsharp_mask(
         return image
 
     is_rgb = image.ndim == 3 and image.shape[2] >= 3
+    if (
+        precomputed_luma is None
+        and is_rgb
+        and image.shape[2] == 3
+        and HAS_RUST
+        and hasattr(astroloom_rs, "apply_unsharp_mask_rs")
+    ):
+        h, w = image.shape[:2]
+        em_c = None
+        if edge_mask is not None:
+            em = edge_mask[..., 0] if edge_mask.ndim == 3 else edge_mask
+            if em.shape[:2] != (h, w):
+                em = cv2.resize(em, (w, h), interpolation=cv2.INTER_LINEAR)
+            em_c = np.ascontiguousarray(em, dtype=np.float32)
+        return astroloom_rs.apply_unsharp_mask_rs(
+            np.ascontiguousarray(image, dtype=np.float32),
+            float(amount),
+            float(radius),
+            float(detail),
+            em_c,
+            float(fit_scale),
+        )
+
     if precomputed_luma is not None:
         luma = np.ascontiguousarray(precomputed_luma, dtype=np.float32)
     elif is_rgb:

@@ -889,3 +889,260 @@ pub fn apply_guided_log_clarity_texture_rs<'py>(
         .unwrap()
         .into_pyarray(py))
 }
+
+#[inline]
+fn cv_gauss_ksize(sigma: f32) -> usize {
+    let r = (sigma * 3.0).ceil().max(1.0) as usize;
+    (2 * r + 1).max(3)
+}
+
+/// Máscara de bordes (Sobel 3x3 + suavizado gaussiano + smoothstep + scope) fusionada en Rust.
+#[pyfunction]
+#[pyo3(signature = (img_rgb, masking=0.0, sky_mask=None, stars_mask=None, scope="ground", global_p99=None, fit_scale=1.0))]
+pub fn compute_edge_mask_rs<'py>(
+    py: Python<'py>,
+    img_rgb: PyReadonlyArray3<'py, f32>,
+    masking: f32,
+    sky_mask: Option<PyReadonlyArray2<'py, f32>>,
+    stars_mask: Option<PyReadonlyArray2<'py, f32>>,
+    scope: &str,
+    global_p99: Option<f32>,
+    fit_scale: f32,
+) -> PyResult<Bound<'py, PyArray2<f32>>> {
+    let img_view = img_rgb.as_array();
+    let (h, w, c) = img_view.dim();
+    if h == 0 || w == 0 || c < 3 {
+        return Err(pyo3::exceptions::PyValueError::new_err("img_rgb must be non-empty (H, W, 3)"));
+    }
+    let img_slice = img_view
+        .as_slice()
+        .ok_or_else(|| pyo3::exceptions::PyValueError::new_err("img_rgb must be C-contiguous float32"))?;
+
+    let sky_view = sky_mask.as_ref().map(|m| m.as_array());
+    let stars_view = stars_mask.as_ref().map(|m| m.as_array());
+    if let Some(ref sv) = sky_view {
+        if sv.dim() != (h, w) {
+            return Err(pyo3::exceptions::PyValueError::new_err("sky_mask shape mismatch"));
+        }
+    }
+    if let Some(ref stv) = stars_view {
+        if stv.dim() != (h, w) {
+            return Err(pyo3::exceptions::PyValueError::new_err("stars_mask shape mismatch"));
+        }
+    }
+    let scope_code: u8 = match scope {
+        "ground" => 0,
+        "sky_starless" => 1,
+        _ => 2,
+    };
+
+    let out_vec = py.allow_threads(|| {
+        let npix = h * w;
+        let mut out = vec![1.0f32; npix];
+
+        if masking > 1e-4 {
+            let mut luma = scratch::take::<f32>(npix);
+            luma.par_chunks_exact_mut(w).enumerate().for_each(|(y, row)| {
+                let base = y * w * c;
+                for x in 0..w {
+                    let i = base + x * c;
+                    let l = 0.299 * img_slice[i] + 0.587 * img_slice[i + 1] + 0.114 * img_slice[i + 2];
+                    row[x] = l.clamp(0.0, 1.0);
+                }
+            });
+
+            let s_fit = fit_scale.max(0.25);
+            let luma_grad = if s_fit > 1.05 {
+                let sig = 0.55 * s_fit;
+                crate::common::gaussian_blur_2d_separable(&luma, h, w, cv_gauss_ksize(sig), sig)
+            } else {
+                luma
+            };
+            let mag_scale = if s_fit > 1.05 { s_fit } else { 1.0 };
+
+            let mut mag = scratch::take::<f32>(npix);
+            mag.par_chunks_exact_mut(w).enumerate().for_each(|(y, row)| {
+                let yi = y as isize;
+                let ym = reflect_idx(yi - 1, h) * w;
+                let yc = y * w;
+                let yp = reflect_idx(yi + 1, h) * w;
+                for x in 0..w {
+                    let xi = x as isize;
+                    let xm = reflect_idx(xi - 1, w);
+                    let xp = reflect_idx(xi + 1, w);
+                    let tl = luma_grad[ym + xm];
+                    let tc = luma_grad[ym + x];
+                    let tr = luma_grad[ym + xp];
+                    let ml = luma_grad[yc + xm];
+                    let mr = luma_grad[yc + xp];
+                    let bl = luma_grad[yp + xm];
+                    let bc = luma_grad[yp + x];
+                    let br = luma_grad[yp + xp];
+                    let gx = (tr - tl) + 2.0 * (mr - ml) + (br - bl);
+                    let gy = (bl - tl) + 2.0 * (bc - tc) + (br - tr);
+                    row[x] = (gx * gx + gy * gy).sqrt() * mag_scale;
+                }
+            });
+
+            let blur_sig = if s_fit > 1.05 { 0.8 * s_fit } else { 0.8 };
+            let mag_smooth =
+                crate::common::gaussian_blur_2d_separable(&mag, h, w, cv_gauss_ksize(blur_sig), blur_sig);
+
+            let p99 = if let Some(gp) = global_p99 {
+                gp
+            } else {
+                let step = if npix >= 16384 { 4 } else { 1 };
+                let mut sample = Vec::with_capacity((h / step + 1) * (w / step + 1));
+                for y in (0..h).step_by(step) {
+                    let row_off = y * w;
+                    for x in (0..w).step_by(step) {
+                        sample.push(mag_smooth[row_off + x]);
+                    }
+                }
+                if sample.is_empty() {
+                    0.5
+                } else {
+                    let pos = 0.995 * (sample.len() - 1) as f64;
+                    let k0 = pos.floor() as usize;
+                    let k1 = (k0 + 1).min(sample.len() - 1);
+                    let frac = (pos - k0 as f64) as f32;
+                    sample.select_nth_unstable_by(k0, |a, b| a.total_cmp(b));
+                    let v0 = sample[k0];
+                    if k1 == k0 {
+                        v0
+                    } else {
+                        let v1 = *sample[k0 + 1..]
+                            .iter()
+                            .min_by(|a, b| a.total_cmp(b))
+                            .unwrap_or(&v0);
+                        v0 + (v1 - v0) * frac
+                    }
+                }
+            };
+
+            let m_ref = p99.max(0.08);
+            let threshold = (masking / 100.0) * m_ref;
+            let trans_width = (0.15 * m_ref).max(1e-4);
+            let edge1 = threshold + trans_width;
+
+            out.par_iter_mut()
+                .zip(mag_smooth.par_iter())
+                .for_each(|(o, &mv)| {
+                    *o = smoothstep_f32(threshold, edge1, mv);
+                });
+        }
+
+        if scope_code == 0 {
+            if let Some(ref sv) = sky_view {
+                out.par_chunks_exact_mut(w).enumerate().for_each(|(y, row)| {
+                    for x in 0..w {
+                        let sm = unsafe { *sv.uget((y, x)) }.clamp(0.0, 1.0);
+                        row[x] = (row[x] * (1.0 - sm)).clamp(0.0, 1.0);
+                    }
+                });
+            }
+        } else if scope_code == 1 {
+            out.par_chunks_exact_mut(w).enumerate().for_each(|(y, row)| {
+                for x in 0..w {
+                    let mut v = row[x];
+                    if let Some(ref sv) = sky_view {
+                        v *= unsafe { *sv.uget((y, x)) }.clamp(0.0, 1.0);
+                    }
+                    if let Some(ref stv) = stars_view {
+                        v *= 1.0 - unsafe { *stv.uget((y, x)) }.clamp(0.0, 1.0);
+                    }
+                    row[x] = v.clamp(0.0, 1.0);
+                }
+            });
+        }
+        out
+    });
+
+    Ok(Array2::from_shape_vec((h, w), out_vec)
+        .unwrap()
+        .into_pyarray(py))
+}
+
+/// Máscara de enfoque USM sobre luminancia fusionada en una sola pasada Rust (sin buffers RGB intermedios).
+#[pyfunction]
+#[pyo3(signature = (img_rgb, amount=0.0, radius=1.0, detail=25.0, edge_mask=None, fit_scale=1.0))]
+pub fn apply_unsharp_mask_rs<'py>(
+    py: Python<'py>,
+    img_rgb: PyReadonlyArray3<'py, f32>,
+    amount: f32,
+    radius: f32,
+    detail: f32,
+    edge_mask: Option<PyReadonlyArray2<'py, f32>>,
+    fit_scale: f32,
+) -> PyResult<Bound<'py, PyArray3<f32>>> {
+    let img_view = img_rgb.as_array();
+    let (h, w, c) = img_view.dim();
+    if h == 0 || w == 0 || c < 3 {
+        return Err(pyo3::exceptions::PyValueError::new_err("img_rgb must be non-empty (H, W, 3)"));
+    }
+    let img_slice = img_view
+        .as_slice()
+        .ok_or_else(|| pyo3::exceptions::PyValueError::new_err("img_rgb must be C-contiguous float32"))?;
+
+    if amount <= 1e-4 {
+        return Ok(img_view.to_owned().into_pyarray(py));
+    }
+
+    let edge_view = edge_mask.as_ref().map(|m| m.as_array());
+    if let Some(ref ev) = edge_view {
+        if ev.dim() != (h, w) {
+            return Err(pyo3::exceptions::PyValueError::new_err("edge_mask shape mismatch"));
+        }
+    }
+
+    let out_vec = py.allow_threads(|| {
+        let npix = h * w;
+        let mut luma = scratch::take::<f32>(npix);
+        luma.par_chunks_exact_mut(w).enumerate().for_each(|(y, row)| {
+            let base = y * w * c;
+            for x in 0..w {
+                let i = base + x * c;
+                row[x] = 0.299 * img_slice[i] + 0.587 * img_slice[i + 1] + 0.114 * img_slice[i + 2];
+            }
+        });
+
+        let sigma = (radius * fit_scale.max(0.25)).clamp(0.1, 12.0);
+        let luma_blur =
+            crate::common::gaussian_blur_2d_separable(&luma, h, w, cv_gauss_ksize(sigma), sigma);
+
+        let noise_thresh = ((100.0 - detail) / 100.0) * 0.015;
+        let use_thresh = noise_thresh > 1e-5;
+        let inv_thresh = if use_thresh { 1.0 / noise_thresh } else { 0.0 };
+        let strength = amount / 50.0;
+
+        let mut out = vec![0.0f32; npix * c];
+        out.par_chunks_exact_mut(w * c).enumerate().for_each(|(y, out_row)| {
+            let row_pix = y * w;
+            let row_rgb = row_pix * c;
+            for x in 0..w {
+                let p = row_pix + x;
+                let mut diff = luma[p] - luma_blur[p];
+                if use_thresh {
+                    let ad = diff.abs();
+                    if ad < noise_thresh {
+                        diff *= ad * inv_thresh;
+                    }
+                }
+                let mut delta = diff * strength;
+                if let Some(ref ev) = edge_view {
+                    delta *= unsafe { *ev.uget((y, x)) }.clamp(0.0, 1.0);
+                }
+                let i = row_rgb + x * c;
+                let o = x * c;
+                out_row[o] = (img_slice[i] + delta).clamp(0.0, 1.0);
+                out_row[o + 1] = (img_slice[i + 1] + delta).clamp(0.0, 1.0);
+                out_row[o + 2] = (img_slice[i + 2] + delta).clamp(0.0, 1.0);
+            }
+        });
+        out
+    });
+
+    Ok(Array3::from_shape_vec((h, w, c), out_vec)
+        .unwrap()
+        .into_pyarray(py))
+}

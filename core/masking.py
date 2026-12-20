@@ -345,8 +345,8 @@ def refine_mask_guided_cross(
         else:
             lum = np.clip(ref_img, 0.0, 1.0).astype(np.float32)
 
-    # 2. Guía en escala logarítmica normalizada en [0.0, 1.0]
-    guide_log = np.log1p(255.0 * lum) / np.log(256.0)
+    # 2. Guía en escala logarítmica normalizada en [0.0, 1.0] (permanece en float32)
+    guide_log = np.log1p(np.float32(255.0) * lum) * np.float32(1.0 / np.log(256.0))
 
     # 3. Radio adaptativo proporcional al eje mayor (sigma ≈ 0.04 * long_edge)
     if radius is None or radius <= 0:

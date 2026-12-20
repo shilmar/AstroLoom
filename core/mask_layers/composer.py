@@ -230,9 +230,10 @@ def apply_all_mask_layers(
             )
             cached_sub = _lru_cache_get(_SUBCOMPOSITE_CACHE, ck)
             if cached_sub is not None:
-                canvas = cached_sub.copy()
+                canvas = cached_sub
                 start_cut = cut
                 break
+    hit_subcache = canvas is not None
     if canvas is None:
         canvas = composite_image.copy()
 
@@ -264,11 +265,13 @@ def apply_all_mask_layers(
         gnd_m = np.clip(1.0 - sky_m, 0.0, 1.0).astype(np.float32)
 
     # Iterar de fondo a cima desde start_cut - 1 hasta la cima (índice 0)
+    # Al arrastrar (fast_draft) con un hit previo, evitar contaminar la caché con frames transitorios
+    populate_subcache = use_cache and not (fast_draft and hit_subcache)
     for i in range(start_cut - 1, -1, -1):
         if abort_flag and abort_flag():
             return None
-        # Poblar la caché de subcomposición para consultas O(1) de capas superiores
-        if use_cache and i + 1 < len(mask_layers):
+        # Poblar la caché de subcomposición (sin copiar: ninguna etapa muta `canvas` in-place)
+        if populate_subcache and i + 1 < len(mask_layers):
             ck = _compute_subcomposite_key(
                 composite_image, mask_layers[i + 1:], master_sky_mask, starless_image, stars_image, crop_rect, fast_draft
             )
@@ -277,7 +280,7 @@ def apply_all_mask_layers(
                     _SUBCOMPOSITE_CACHE,
                     "sub",
                     ck,
-                    canvas.copy(),
+                    canvas,
                     _cache_limit('_MAX_SUBCOMPOSITE_CACHE', _MAX_SUBCOMPOSITE_CACHE),
                     _cache_limit('_MAX_SUBCOMPOSITE_BYTES', _MAX_SUBCOMPOSITE_BYTES),
                 )

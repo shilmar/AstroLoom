@@ -384,11 +384,22 @@ def compute_global_pipeline_stats(
                     m2_sub = m2[::4, ::4]
                 else:
                     m2_sub = cv2.resize(m2, (ref_pre.shape[1], ref_pre.shape[0]), interpolation=cv2.INTER_LINEAR)
-                stats["sky_median"] = (
-                    float(np.median(ref_pre[m2_sub > 0.5]))
-                    if np.any(m2_sub > 0.5)
-                    else float(np.median(ref_pre))
-                )
+                import astroloom_rs
+                if hasattr(astroloom_rs, "masked_median_f32_rs") and ref_pre.ndim == 3:
+                    stats["sky_median"] = float(
+                        astroloom_rs.masked_median_f32_rs(
+                            np.ascontiguousarray(ref_pre, dtype=np.float32),
+                            np.ascontiguousarray(m2_sub, dtype=np.float32),
+                            threshold=0.5,
+                            stride=1,
+                        )
+                    )
+                else:
+                    stats["sky_median"] = (
+                        float(np.median(ref_pre[m2_sub > 0.5]))
+                        if np.any(m2_sub > 0.5)
+                        else float(np.median(ref_pre))
+                    )
             else:
                 stats["sky_median"] = float(np.median(ref_pre))
 

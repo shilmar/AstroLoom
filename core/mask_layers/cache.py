@@ -22,12 +22,15 @@ def _cache_limit(attr: str, default: int) -> int:
 # Zoom 1:1 tiles ~10 MB/subcompuesto) evitando retener buffers full-res (24-60 MP: 275-684 MB c/u).
 _MASK_CACHE_LOCK = threading.Lock()
 _SUBCOMPOSITE_CACHE: "OrderedDict[Tuple, np.ndarray]" = OrderedDict()
-_MAX_SUBCOMPOSITE_CACHE = 64
-_MAX_SUBCOMPOSITE_BYTES = 256 * 1024 * 1024
+_MAX_SUBCOMPOSITE_CACHE = 128
+_MAX_SUBCOMPOSITE_BYTES = 384 * 1024 * 1024
 _REFINED_MASK_CACHE: "OrderedDict[Tuple, np.ndarray]" = OrderedDict()
 _MAX_REFINED_MASK_CACHE = 32
 _MAX_REFINED_MASK_BYTES = 96 * 1024 * 1024
-_CACHE_BYTES = {"sub": 0, "ref": 0}
+_STATIC_MASK_CACHE: "OrderedDict[Tuple, np.ndarray]" = OrderedDict()
+_MAX_STATIC_MASK_CACHE = 64
+_MAX_STATIC_MASK_BYTES = 64 * 1024 * 1024
+_CACHE_BYTES = {"sub": 0, "ref": 0, "msk": 0}
 
 
 def _array_cache_token(arr: Optional[np.ndarray]) -> Optional[Tuple]:
@@ -116,8 +119,10 @@ def clear_subcomposite_cache() -> None:
     with _MASK_CACHE_LOCK:
         _SUBCOMPOSITE_CACHE.clear()
         _REFINED_MASK_CACHE.clear()
+        _STATIC_MASK_CACHE.clear()
         _CACHE_BYTES["sub"] = 0
         _CACHE_BYTES["ref"] = 0
+        _CACHE_BYTES["msk"] = 0
     try:
         from core.stretch import clear_log_detail_cache
         clear_log_detail_cache()

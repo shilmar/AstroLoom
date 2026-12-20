@@ -590,12 +590,15 @@ fn guided_filter_pair_2d(
     let mut ii = scratch::take::<f32>(n);
     let mut ip_a = scratch::take::<f32>(n);
     let mut ip_b = scratch::take::<f32>(n);
-    for k in 0..n {
-        let g = guide[k];
-        ii[k] = g * g;
-        ip_a[k] = g * src_a[k];
-        ip_b[k] = g * src_b[k];
-    }
+    ii.par_iter_mut()
+        .zip(ip_a.par_iter_mut())
+        .zip(ip_b.par_iter_mut())
+        .zip(guide.par_iter().zip(src_a.par_iter().zip(src_b.par_iter())))
+        .for_each(|(((d_ii, d_a), d_b), (&g, (&sa, &sb)))| {
+            *d_ii = g * g;
+            *d_a = g * sa;
+            *d_b = g * sb;
+        });
     let mean_ii = box_blur_2d_scratch(&ii, h, w, r);
     let mean_pa = box_blur_2d_scratch(src_a, h, w, r);
     let mean_pb = box_blur_2d_scratch(src_b, h, w, r);
@@ -606,19 +609,28 @@ fn guided_filter_pair_2d(
     let mut ba = ip_a;
     let mut ab = ip_b;
     let mut bb = scratch::take::<f32>(n);
-    for k in 0..n {
-        let mi = mean_i[k];
-        let var_i = (mean_ii[k] - mi * mi).max(0.0);
-        let denom = var_i + eps;
-        let mpa = mean_pa[k];
-        let mpb = mean_pb[k];
-        let a_a = ((mean_ipa[k] - mi * mpa) / denom).clamp(-0.75, 0.75);
-        let a_b = ((mean_ipb[k] - mi * mpb) / denom).clamp(-0.75, 0.75);
-        aa[k] = a_a;
-        ba[k] = mpa - a_a * mi;
-        ab[k] = a_b;
-        bb[k] = mpb - a_b * mi;
-    }
+    aa.par_iter_mut()
+        .zip(ba.par_iter_mut())
+        .zip(ab.par_iter_mut())
+        .zip(bb.par_iter_mut())
+        .zip(
+            mean_i.par_iter()
+                .zip(mean_ii.par_iter())
+                .zip(mean_pa.par_iter())
+                .zip(mean_pb.par_iter())
+                .zip(mean_ipa.par_iter())
+                .zip(mean_ipb.par_iter()),
+        )
+        .for_each(|((((o_aa, o_ba), o_ab), o_bb), (((((&mi, &mii), &mpa), &mpb), &mipa), &mipb))| {
+            let var_i = (mii - mi * mi).max(0.0);
+            let denom = var_i + eps;
+            let a_a = ((mipa - mi * mpa) / denom).clamp(-0.75, 0.75);
+            let a_b = ((mipb - mi * mpb) / denom).clamp(-0.75, 0.75);
+            *o_aa = a_a;
+            *o_ba = mpa - a_a * mi;
+            *o_ab = a_b;
+            *o_bb = mpb - a_b * mi;
+        });
     let maa = box_blur_2d_scratch(&aa, h, w, r);
     let mba = box_blur_2d_scratch(&ba, h, w, r);
     let mab = box_blur_2d_scratch(&ab, h, w, r);
@@ -626,11 +638,20 @@ fn guided_filter_pair_2d(
 
     let mut out_a = vec![0.0f32; n];
     let mut out_b = vec![0.0f32; n];
-    for k in 0..n {
-        let g = guide[k];
-        out_a[k] = maa[k] * g + mba[k];
-        out_b[k] = mab[k] * g + mbb[k];
-    }
+    out_a
+        .par_iter_mut()
+        .zip(out_b.par_iter_mut())
+        .zip(
+            guide.par_iter()
+                .zip(maa.par_iter())
+                .zip(mba.par_iter())
+                .zip(mab.par_iter())
+                .zip(mbb.par_iter()),
+        )
+        .for_each(|((oa, ob), ((((&g, &a1), &b1), &a2), &b2))| {
+            *oa = a1 * g + b1;
+            *ob = a2 * g + b2;
+        });
     (out_a, out_b)
 }
 
@@ -716,23 +737,28 @@ pub fn suppress_horizon_halos_rs<'py>(
                 }
             });
 
-        let mut min_y = h;
-        let mut max_y = 0usize;
-        let mut min_x = w;
-        let mut max_x = 0usize;
-        let mut has_boundary = false;
-        for y in 0..h {
-            let row_off = y * w;
-            for x in 0..w {
-                if boundary[row_off + x] != 0 {
-                    has_boundary = true;
-                    if y < min_y { min_y = y; }
-                    if y > max_y { max_y = y; }
-                    if x < min_x { min_x = x; }
-                    if x > max_x { max_x = x; }
-                }
-            }
-        }
+        let (min_y, max_y, min_x, max_x, has_boundary) = boundary
+            .par_chunks(w)
+            .enumerate()
+            .fold(
+                || (h, 0usize, w, 0usize, false),
+                |(mut my0, mut my1, mut mx0, mut mx1, mut any_b), (y, row_b)| {
+                    for (x, &bv) in row_b.iter().enumerate() {
+                        if bv != 0 {
+                            any_b = true;
+                            if y < my0 { my0 = y; }
+                            if y > my1 { my1 = y; }
+                            if x < mx0 { mx0 = x; }
+                            if x > mx1 { mx1 = x; }
+                        }
+                    }
+                    (my0, my1, mx0, mx1, any_b)
+                },
+            )
+            .reduce(
+                || (h, 0usize, w, 0usize, false),
+                |a, b| (a.0.min(b.0), a.1.max(b.1), a.2.min(b.2), a.3.max(b.3), a.4 || b.4),
+            );
 
         if !has_boundary {
             return buf;
@@ -838,6 +864,7 @@ pub fn suppress_horizon_halos_rs<'py>(
                 let mut r_buf = Vec::with_capacity(max_nbrs);
                 let mut g_buf = Vec::with_capacity(max_nbrs);
                 let mut b_buf = Vec::with_capacity(max_nbrs);
+                let mut sky_lums = Vec::with_capacity(max_nbrs);
                 for sx in 0..sub_w {
                     let x = x1 + sx;
                     let idx = y * w + x;
@@ -855,7 +882,7 @@ pub fn suppress_horizon_halos_rs<'py>(
                         r_buf.clear();
                         g_buf.clear();
                         b_buf.clear();
-                        let mut sky_lums = Vec::with_capacity(max_nbrs);
+                        sky_lums.clear();
                         for &(dy, dx) in &offsets {
                             let ny = (yi + dy).clamp(0, h_max) as usize;
                             let nx = (xi + dx).clamp(0, w_max) as usize;
@@ -949,45 +976,54 @@ pub fn suppress_horizon_halos_rs<'py>(
             let mut roi_y = vec![0.0f32; sub_n];
             let mut roi_cr = vec![0.0f32; sub_n];
             let mut roi_cb = vec![0.0f32; sub_n];
-            for sy in 0..sub_h {
-                let y = y1 + sy;
-                for sx in 0..sub_w {
-                    let x = x1 + sx;
-                    let cidx = (y * w + x) * 3;
-                    let r_v = buf[cidx];
-                    let g_v = buf[cidx + 1];
-                    let b_v = buf[cidx + 2];
-                    let luma = 0.2126 * r_v + 0.7152 * g_v + 0.0722 * b_v;
-                    let k = sy * sub_w + sx;
-                    roi_y[k] = luma;
-                    roi_cr[k] = r_v - luma;
-                    roi_cb[k] = b_v - luma;
-                }
-            }
+            let buf_ref: &[f32] = &buf;
+            roi_y
+                .par_chunks_exact_mut(sub_w)
+                .zip(roi_cr.par_chunks_exact_mut(sub_w))
+                .zip(roi_cb.par_chunks_exact_mut(sub_w))
+                .enumerate()
+                .for_each(|(sy, ((ry_row, rcr_row), rcb_row))| {
+                    let y = y1 + sy;
+                    for sx in 0..sub_w {
+                        let x = x1 + sx;
+                        let cidx = (y * w + x) * 3;
+                        let r_v = buf_ref[cidx];
+                        let g_v = buf_ref[cidx + 1];
+                        let b_v = buf_ref[cidx + 2];
+                        let luma = 0.2126 * r_v + 0.7152 * g_v + 0.0722 * b_v;
+                        ry_row[sx] = luma;
+                        rcr_row[sx] = r_v - luma;
+                        rcb_row[sx] = b_v - luma;
+                    }
+                });
             let r_c = ((r as usize) * 2).max(3).min(sub_h.min(sub_w) / 2).max(1);
             // Higher eps + clamped slope avoids amplifying luma noise into color speckles in porous foliage
             let (cr_g, cb_g) = guided_filter_pair_2d(&roi_y, &roi_cr, &roi_cb, sub_h, sub_w, r_c, 0.01);
-            for sy in 0..sub_h {
-                let y = y1 + sy;
-                for sx in 0..sub_w {
-                    let x = x1 + sx;
-                    let idx = y * w + x;
-                    if boundary[idx] == 0 {
-                        continue;
+            buf[y1 * w * 3..y2 * w * 3]
+                .par_chunks_mut(w * 3)
+                .enumerate()
+                .for_each(|(sy, row_out)| {
+                    let y = y1 + sy;
+                    let k_row = sy * sub_w;
+                    for sx in 0..sub_w {
+                        let x = x1 + sx;
+                        let idx = y * w + x;
+                        if boundary[idx] == 0 {
+                            continue;
+                        }
+                        let m_val = mask_slice[idx];
+                        let edge_proximity = (1.0 - (m_val - 0.5).abs() * 2.0).clamp(0.75, 1.0);
+                        let cw = (edge_proximity * strength).clamp(0.0, 1.0);
+                        let k = k_row + sx;
+                        let luma = roi_y[k];
+                        let cr_new = roi_cr[k] * (1.0 - cw) + cr_g[k] * cw;
+                        let cb_new = roi_cb[k] * (1.0 - cw) + cb_g[k] * cw;
+                        let c_row = x * 3;
+                        row_out[c_row] = (luma + cr_new).clamp(0.0, 1.0);
+                        row_out[c_row + 1] = (luma - (0.2126 * cr_new + 0.0722 * cb_new) / 0.7152).clamp(0.0, 1.0);
+                        row_out[c_row + 2] = (luma + cb_new).clamp(0.0, 1.0);
                     }
-                    let m_val = mask_slice[idx];
-                    let edge_proximity = (1.0 - (m_val - 0.5).abs() * 2.0).clamp(0.75, 1.0);
-                    let cw = (edge_proximity * strength).clamp(0.0, 1.0);
-                    let k = sy * sub_w + sx;
-                    let luma = roi_y[k];
-                    let cr_new = roi_cr[k] * (1.0 - cw) + cr_g[k] * cw;
-                    let cb_new = roi_cb[k] * (1.0 - cw) + cb_g[k] * cw;
-                    let cidx = idx * 3;
-                    buf[cidx] = (luma + cr_new).clamp(0.0, 1.0);
-                    buf[cidx + 1] = (luma - (0.2126 * cr_new + 0.0722 * cb_new) / 0.7152).clamp(0.0, 1.0);
-                    buf[cidx + 2] = (luma + cb_new).clamp(0.0, 1.0);
-                }
-            }
+                });
         }
 
         buf

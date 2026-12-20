@@ -12,7 +12,10 @@ from core.masking import (
 from core.mask_layers.cache import (
     _MAX_REFINED_MASK_BYTES,
     _MAX_REFINED_MASK_CACHE,
+    _MAX_STATIC_MASK_BYTES,
+    _MAX_STATIC_MASK_CACHE,
     _REFINED_MASK_CACHE,
+    _STATIC_MASK_CACHE,
     _array_cache_token,
     _lru_cache_get,
     _lru_cache_put,
@@ -197,6 +200,19 @@ def compute_layer_mask(
         if tiled is None:
             return np.ones((h, w), dtype=np.float32) if default_one else np.zeros((h, w), dtype=np.float32)
         h_m, w_m = tiled.shape
+        bkey = (
+            "brush",
+            layer.id,
+            tiled.shape,
+            int(getattr(layer, "brush_mask_version", 0)),
+            h, w,
+            crop_rect,
+            full_image_shape,
+            default_one,
+        )
+        cached_b = _lru_cache_get(_STATIC_MASK_CACHE, bkey)
+        if cached_b is not None:
+            return cached_b
         if crop_rect is not None and full_image_shape is not None:
             x1, y1, x2, y2 = crop_rect
             h_f, w_f = full_image_shape
@@ -206,23 +222,39 @@ def compute_layer_mask(
             my1 = max(0, min(h_m, int(round(y1 * sy))))
             mx2 = max(mx1 + 1, min(w_m, int(round(x2 * sx))))
             my2 = max(my1 + 1, min(h_m, int(round(y2 * sy))))
-            return tiled.extract_region(my1, mx1, my2, mx2, h, w)
-        max_dim = max(h, w)
-        if max_dim <= 800:
-            proxy = layer.get_brush_proxy("draft")
-            if proxy is not None:
-                return _slice_or_resize_mask(proxy)
-        elif max_dim <= 1600:
-            proxy = layer.get_brush_proxy("preview")
-            if proxy is not None:
-                return _slice_or_resize_mask(proxy)
-        return tiled.extract_region(0, 0, h_m, w_m, h, w)
+            res_b = tiled.extract_region(my1, mx1, my2, mx2, h, w)
+        else:
+            max_dim = max(h, w)
+            res_b = None
+            if max_dim <= 800:
+                proxy = layer.get_brush_proxy("draft")
+                if proxy is not None:
+                    res_b = _slice_or_resize_mask(proxy)
+            elif max_dim <= 1600:
+                proxy = layer.get_brush_proxy("preview")
+                if proxy is not None:
+                    res_b = _slice_or_resize_mask(proxy)
+            if res_b is None:
+                res_b = tiled.extract_region(0, 0, h_m, w_m, h, w)
+        res_b = np.ascontiguousarray(np.clip(res_b, 0.0, 1.0), dtype=np.float32)
+        _lru_cache_put(
+            _STATIC_MASK_CACHE,
+            "msk",
+            bkey,
+            res_b,
+            _cache_limit("_MAX_STATIC_MASK_CACHE", _MAX_STATIC_MASK_CACHE),
+            _cache_limit("_MAX_STATIC_MASK_BYTES", _MAX_STATIC_MASK_BYTES),
+        )
+        return res_b
 
+    already_clipped = False
     if layer.mask_type == MASK_TYPE_BRUSH:
         m = _eval_brush_mask(default_one=False)
+        already_clipped = True
 
     elif layer.mask_type in (MASK_TYPE_IMAGE_RASTER, MASK_TYPE_IMAGE_STARS):
         m = _eval_brush_mask(default_one=True)
+        already_clipped = True
 
     elif layer.mask_type == MASK_TYPE_GROUND:
         if master_sky_mask is not None:
@@ -270,7 +302,8 @@ def compute_layer_mask(
             bool(getattr(layer, "linear_symmetric", True))
         )
         if getattr(layer, "_cached_grad_key", None) == grad_key and getattr(layer, "_cached_grad_mask", None) is not None:
-            m = layer._cached_grad_mask.copy()
+            m = layer._cached_grad_mask
+            already_clipped = True
         else:
             if _use_rust() and hasattr(astroloom_rs, "compute_linear_gradient_rs"):
                 try:
@@ -318,7 +351,8 @@ def compute_layer_mask(
             float(layer.radial_feather)
         )
         if getattr(layer, "_cached_grad_key", None) == grad_key and getattr(layer, "_cached_grad_mask", None) is not None:
-            m = layer._cached_grad_mask.copy()
+            m = layer._cached_grad_mask
+            already_clipped = True
         else:
             if _use_rust() and hasattr(astroloom_rs, "compute_radial_gradient_rs"):
                 try:
@@ -365,14 +399,17 @@ def compute_layer_mask(
         m_sky = master_sky_mask[..., 0] if master_sky_mask.ndim == 3 else master_sky_mask
         m_sky = _slice_or_resize_mask(m_sky)
         m = m * np.clip(m_sky, 0.0, 1.0)
+        already_clipped = False
     elif limit_mode == LIMIT_MASK_GROUND and master_sky_mask is not None:
         m_sky = master_sky_mask[..., 0] if master_sky_mask.ndim == 3 else master_sky_mask
         m_sky = _slice_or_resize_mask(m_sky)
         m = m * np.clip(1.0 - m_sky, 0.0, 1.0)
+        already_clipped = False
 
     # Inversión de máscara
     if layer.inverted:
         m = 1.0 - m
+        already_clipped = False
 
     # Máscara de capa secundaria opcional (recorte por pincel/horizonte sobre selección base)
     if (
@@ -385,6 +422,7 @@ def compute_layer_mask(
         and layer.has_brush_mask
     ):
         m = m * np.clip(_eval_brush_mask(default_one=True), 0.0, 1.0)
+        already_clipped = False
 
     # Refinamiento de bordes por Filtro Cruzado Guiado (guided_cross) con caché
     if getattr(layer, "refine_edges", False) and getattr(layer, "refine_strength", 0.0) > 1e-4:
@@ -431,12 +469,14 @@ def compute_layer_mask(
         cached_ref = _lru_cache_get(_REFINED_MASK_CACHE, ref_key)
         if cached_ref is not None:
             m = cached_ref
+            already_clipped = True
         else:
             m = refine_mask_guided_cross(
                 m, base_rgb,
                 strength=layer.refine_strength,
                 radius=getattr(layer, "refine_radius", None)
             )
+            already_clipped = True
             _lru_cache_put(
                 _REFINED_MASK_CACHE,
                 "ref",
@@ -446,6 +486,8 @@ def compute_layer_mask(
                 _cache_limit('_MAX_REFINED_MASK_BYTES', _MAX_REFINED_MASK_BYTES),
             )
 
+    if already_clipped and m.dtype == np.float32:
+        return m
     return np.clip(m, 0.0, 1.0).astype(np.float32)
 
 
