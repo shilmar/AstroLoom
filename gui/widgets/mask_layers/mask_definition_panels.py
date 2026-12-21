@@ -1380,13 +1380,15 @@ class MaskDefinitionWidget(QGroupBox):
         starless_img = self._starless_getter() if self._starless_getter else None
         layers = self._layers_getter() if self._layers_getter else [layer]
 
+        pv = int(self._pipeline_version_getter()) if getattr(self, "_pipeline_version_getter", None) else 2
         canvas_below = get_canvas_below_layer(
             base_img,
             layers,
             layer.id,
             master_sky_mask=master_mask,
             starless_image=starless_img,
-            stars_image=stars_img
+            stars_image=stars_img,
+            pipeline_version=pv,
         )
 
         m = compute_effective_layer_mask(

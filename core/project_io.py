@@ -24,6 +24,7 @@ def save_devloom_project(
     cropped_base_image: Optional[np.ndarray] = None,
     ai_denoise_data: Optional[Dict[str, Any]] = None,
     progress_callback: Optional[Callable[[int, str], None]] = None,
+    pipeline_version: int = 2,
 ) -> bool:
     """
     Guarda una sesión completa de desarrollo en un contenedor comprimido .devloom.
@@ -129,6 +130,7 @@ def save_devloom_project(
 
     manifest = {
         "version": "1.0",
+        "pipeline_version": int(pipeline_version),
         "app": "AstroLoom",
         "module": "developer",
         "source_image": source_info,
@@ -227,9 +229,13 @@ def load_devloom_project(
 
     cropped_base = images_dict.get("base/cropped_base.png")
 
+    raw_pv = manifest.get("pipeline_version")
+    pipeline_version = int(raw_pv) if raw_pv is not None else 1
+
     _notify(100, "Lectura de proyecto finalizada.")
     return {
         "manifest": manifest,
+        "pipeline_version": pipeline_version,
         "source_image": manifest.get("source_image", {}),
         "developer_state": manifest.get("developer_state", {}),
         "master_sky_mask": master_sky,

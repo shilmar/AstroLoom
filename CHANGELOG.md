@@ -5,6 +5,17 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/
 
 ## [Sin publicar]
 
+### Cambiado
+* **Tokens de Caché Estrictamente Versionados en Capas y VRAM (`core/mask_layers/cache.py`, `core/mask_layers/model.py`, `core/mask_layers/constants.py`, `core/mask_layers/masks.py`, `core/mask_layers/composer.py`, `gui/developer/`, `gui/tab_developer.py`, `tests/test_points_10_and_12.py`):**
+  - Eliminada la heurística de 5 píxeles y `id()` en `_array_cache_token` / `vram_token_id` (que podía generar *stale hits* en CPU y en `WgpuSessionRs.layer_vram_cache` ante mutaciones in-place o reutilización de direcciones tras GC). Sustituida por `next_array_version()` + `(shape, dtype, strides)` y el sentinela `_UNCACHEABLE` para buffers sin versión explícita.
+  - Añadidos contadores monotónicos `image_data_version` y `custom_mask_version` en `MaskLayer` (excluidos de JSON/`to_dict()`), `set_custom_mask()`, `_STATIC_MASK_VERSIONS` para máscaras estáticas en GPU y el descriptor `_VersionedArrayField` en `DeveloperTab` para los buffers propietarios.
+  - Añadidos `target_scope`, `full_image_shape` y `pipeline_version` a `_compute_subcomposite_key`, congelación `setflags(write=False)` en las salidas almacenadas en caché, y sustitución de `id(layer.image_data)` por `image_data_version` en `_cached_resized`.
+* **Unificación de Orden de Capas con `pipeline_version` en `.devloom` y Bloqueo de Fondo (`core/project_io.py`, `core/mask_layers/composer.py`, `gui/developer/developer_state.py`, `gui/developer/history_presets.py`, `gui/developer/io_project_manager.py`, `gui/widgets/mask_layers_widget.py`, `gui/tab_developer.py`, `tests/test_points_10_and_12.py`):**
+  - Añadido `pipeline_version` al manifiesto `.devloom` (`1` por defecto al abrir proyectos antiguos sin el campo, `2` en sesiones nuevas), `DeveloperState` y `DeveloperTab`.
+  - En **Revelador v2**, `_try_build_layer_specs`, `apply_all_mask_layers` y `get_canvas_below_layer` evalúan siempre de abajo hacia arriba (*bottom-up*, coincidiendo con la lista UI y la exportación PSD), con `_SUBCOMPOSITE_CACHE` y recorte `[0, 1]`. Los proyectos **v1** sin capas de imagen conservan el orden legado *top-down*.
+  - Añadido el botón **`Migrar a Revelador v2 (orden inferior→superior)...`** (visible solo cuando `pipeline_version < 2`) con diálogo de confirmación de posibles cambios visuales, reordenación de capas de ajuste situadas por debajo del fondo e integración completa con Deshacer/Rehacer (`Ctrl+Z` vuelve a `v1`).
+  - Bloqueado el fondo (`image_base` / `image_starless`) en la parte inferior de la pila en `_move_selected_up`, `_move_selected_down`, `_duplicate_selected` y `add_raster_layer` (manteniendo intacta la carga de proyectos `.devloom` antiguos).
+
 ### Añadido
 * **Auto-STF 1 Clic no Destructivo en el Revelador (`gui/developer/canvas_tools/toolbar.py`, `gui/developer/render_engine.py`, `gui/developer/io_project_manager.py`, `gui/developer/history_presets.py`, `gui/tab_developer.py`, `tests/test_developer_auto_stf.py`):**
   - Añadido el botón conmutable **`Auto-STF`** en la barra superior del lienzo del Revelador reutilizando `calculate_mtf_params(..., target_background=0.20)` y `compute_combined_stf_lut` sobre `canvas.update_display_u16_lut` para inspeccionar tomas lineales FITS/RAW solo en pantalla sin alterar los deslizadores, `DeveloperState`, el historial ni la exportación.

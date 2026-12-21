@@ -92,6 +92,7 @@ class MaskLayer:
 
     # Propiedades para capas de imagen ráster (layer_kind == "image")
     image_data: Optional[np.ndarray] = None     # Array Float32 RGB [0.0, 1.0] o 2D Mono
+    image_data_version: int = 0                 # Token monotónico global para invalidación exacta de cachés
     proxy_preview: Optional[np.ndarray] = None  # Mipmap Nivel 1 (<= 1600 px) para vista previa interactiva
     proxy_draft: Optional[np.ndarray] = None    # Mipmap Nivel 2 (<= 1000 px) para arrastre a 60 fps
     blend_mode: str = BLEND_MODE_NORMAL         # Modo de fusión ("normal", "screen", "luminosity", etc.)
@@ -168,11 +169,31 @@ class MaskLayer:
         if self.image_data is not None:
             self.image_data = self._sanitize_image_data(self.image_data)
             self._generate_proxies()
+            if self.image_data_version <= 0:
+                from core.mask_layers.cache import next_array_version
+                self.image_data_version = next_array_version()
+        if self.custom_mask is not None and self.custom_mask_version <= 0:
+            from core.mask_layers.cache import next_array_version
+            self.custom_mask_version = next_array_version()
 
     def set_image_data(self, img: Optional[np.ndarray]) -> None:
         """Asigna y sanea una nueva matriz de píxeles ráster, regenerando sus mipmaps."""
         self.image_data = self._sanitize_image_data(img)
         self._generate_proxies()
+        if self.image_data is not None:
+            from core.mask_layers.cache import next_array_version
+            self.image_data_version = next_array_version()
+        else:
+            self.image_data_version = 0
+
+    def set_custom_mask(self, mask: Optional[np.ndarray]) -> None:
+        """Asigna una nueva máscara personalizada y actualiza su token monotónico."""
+        self.custom_mask = mask
+        if mask is not None:
+            from core.mask_layers.cache import next_array_version
+            self.custom_mask_version = next_array_version()
+        else:
+            self.custom_mask_version = 0
 
     def is_transform_identity(self) -> bool:
         """Determina si la capa no tiene transformación espacial (offset 0, escala 1, rotación 0)."""
@@ -397,6 +418,7 @@ class MaskLayer:
 
     # Máscara rasterizada en memoria float32 [0.0, 1.0] (no serializable a JSON)
     custom_mask: Optional[np.ndarray] = None
+    custom_mask_version: int = 0
 
     @property
     def supports_layer_mask(self) -> bool:

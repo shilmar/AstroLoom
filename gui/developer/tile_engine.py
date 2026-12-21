@@ -183,6 +183,10 @@ class TileContext:
     graded_key: Any = None
     is_scrubbing: bool = False
     stats_job: Optional[Dict[str, Any]] = None
+    base_version: Optional[int] = None
+    mask_version: Optional[int] = None
+    starless_version: Optional[int] = None
+    stars_version: Optional[int] = None
     stats_callback: Optional[Callable[[Any, Dict[str, float]], None]] = None
 
 
@@ -729,6 +733,10 @@ def render_single_tile(
             return_milestones=want_ms,
             abort_flag=abort_flag,
             global_stats=ctx.global_stats,
+            base_version=ctx.base_version,
+            mask_version=ctx.mask_version,
+            starless_version=ctx.starless_version,
+            stars_version=ctx.stars_version,
         )
         if res is None:
             return None

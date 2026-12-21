@@ -70,7 +70,9 @@ MASK_TYPE_IMAGE_RASTER = "image_raster"      # 🎨 Capa Ráster de Imagen (Filt
 # Campos pesados o derivados que nunca deben clonarse al serializar a JSON
 _MASK_LAYER_EXCLUDED_FIELDS = frozenset({
     "custom_mask",
+    "custom_mask_version",
     "image_data",
+    "image_data_version",
     "proxy_preview",
     "proxy_draft",
     "brush_mask",

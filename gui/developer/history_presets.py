@@ -751,6 +751,7 @@ class HistoryPresetsMixin:
         state["curve_scope_idx"] = self.combo_curve_scope.currentIndex() if hasattr(self, 'combo_curve_scope') else 0
         state["mask_layers"] = self.mask_layers_widget.get_state() if (include_mask_layers and hasattr(self, 'mask_layers_widget')) else None
         state["starless_is_stretched"] = getattr(self, "starless_is_stretched", False)
+        state["pipeline_version"] = int(getattr(self, "pipeline_version", 2))
         state["geometry_corrected"] = getattr(self, "_geometry_corrected", False)
         state["lens_profile_name"] = getattr(self, "_lens_profile_name", "")
         self.developer_state = DeveloperState.from_dict(state)
@@ -1389,6 +1390,10 @@ class HistoryPresetsMixin:
             self.panel_dust.update_spot_count(len(spots))
         if "starless_is_stretched" in state:
             self.starless_is_stretched = bool(state["starless_is_stretched"])
+        if "pipeline_version" in state:
+            self.pipeline_version = int(state["pipeline_version"])
+            if hasattr(self, "mask_layers_widget"):
+                self.mask_layers_widget.set_pipeline_version(self.pipeline_version)
 
         self._sync_state_from_panels()
 

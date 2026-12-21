@@ -136,7 +136,99 @@ from gui.developer.render_engine import RenderMixin
 
 
 
+class _VersionedArrayField:
+    """Descriptor que asigna una versión monotónica global en cada asignación de buffer."""
+
+    def __init__(self, name: str):
+        self.val_key = f"_vbuf_{name}"
+        self.ver_key = f"_ver_{name}"
+
+    def __get__(self, instance, owner=None):
+        if instance is None:
+            return self
+        return instance.__dict__.get(self.val_key)
+
+    def __set__(self, instance, value):
+        instance.__dict__[self.val_key] = value
+        if value is not None:
+            from core.mask_layers.cache import next_array_version
+            instance.__dict__[self.ver_key] = next_array_version()
+        else:
+            instance.__dict__[self.ver_key] = 0
+
+
 class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasToolsMixin, LayerSyncMixin, AIWorkersMixin, QWidget):
+    image_32bit = _VersionedArrayField("image_32bit")
+    preview_proxy = _VersionedArrayField("preview_proxy")
+    image_starless = _VersionedArrayField("image_starless")
+    proxy_starless = _VersionedArrayField("proxy_starless")
+    image_stars = _VersionedArrayField("image_stars")
+    current_mask = _VersionedArrayField("current_mask")
+    proxy_mask = _VersionedArrayField("proxy_mask")
+    _cache_starless_ai = _VersionedArrayField("_cache_starless_ai")
+    _cache_ground_ai = _VersionedArrayField("_cache_ground_ai")
+
+    def _buf_ver(self, name: str) -> Optional[int]:
+        ver = int(self.__dict__.get(f"_ver_{name}", 0) or 0)
+        return ver if ver > 0 else None
+
+    def migrate_pipeline_to_v2(self, *, confirm: bool = True) -> bool:
+        """Migra un proyecto legado v1 (top-down sin capas de imagen) a v2 (bottom-up unificado)."""
+        if int(getattr(self, "pipeline_version", 2)) >= 2:
+            return False
+
+        has_stranded_below = False
+        if hasattr(self, "mask_layers_widget"):
+            layers = list(getattr(self.mask_layers_widget, "layers", []))
+            anchor_idx = self.mask_layers_widget._bottom_anchor_index()
+            if anchor_idx is not None:
+                has_stranded_below = any(
+                    not self.mask_layers_widget._is_bottom_anchor(l)
+                    for l in layers[anchor_idx + 1:]
+                )
+
+        if confirm:
+            extra_note = (
+                "\n\nAdemás, se moverán las capas de ajuste que estén por debajo del fondo "
+                "(Fondo Base / Starless) encima de él."
+                if has_stranded_below
+                else ""
+            )
+            reply = QMessageBox.warning(
+                self,
+                "Migrar a versión de revelador 2",
+                "Este proyecto usa la versión de revelador 1 (orden legado arriba→abajo cuando "
+                "no hay capas de imagen).\n\n"
+                "Al migrar a la versión 2, las capas se evaluarán siempre de abajo hacia arriba "
+                "(coincidiendo con la lista, la vista previa de máscaras y la exportación PSD). "
+                "Si tienes 2 o más capas de ajuste, el resultado visual puede cambiar."
+                f"{extra_note}\n\n"
+                "Puedes probar el resultado ahora, deshacer con Ctrl+Z y guardar el .devloom solo si te convence. "
+                "¿Continuar?",
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No,
+            )
+            if reply != QMessageBox.Yes:
+                return False
+
+        prev_state = self._capture_state()
+        self.pipeline_version = 2
+        if hasattr(self, "mask_layers_widget"):
+            self.mask_layers_widget.set_pipeline_version(2)
+            self.mask_layers_widget.move_anchors_to_bottom()
+        clear_subcomposite_cache()
+        prev_state["_hist_label"] = "Migrar a Revelador v2"
+        self.undo_stack.append(prev_state)
+        self.redo_stack.clear()
+        self._trim_history_stacks()
+        self._last_committed_state = self._capture_state()
+        self._mark_dirty()
+        self._update_undo_redo_buttons()
+        self._invalidate_pipeline_caches()
+        self.update_stretch_preview(immediate=True)
+        self.log_message("[PROYECTO] Migrado a versión de revelador 2 (composición bottom-up unificada). Guarda el proyecto para conservar el cambio.")
+        return True
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.image_32bit = None       # Imagen nativa base (float32)
@@ -230,6 +322,7 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
         
         self.star_intensity = 1.0    # 1.0 = 100%, 0.0 = Starless puro
         self.view_layer_mode = 0     # 0: Compuesta, 1: Solo Fondo, 2: Solo Estrellas
+        self.pipeline_version: int = 2  # 1: legado top-down sin capas de imagen, 2: bottom-up unificado
         self.contrast_starless_val = 0.0
         self.denoise_strength = 0.0  # <-- CORREGIDO: Inicialización obligatoria
         self.denoise_color_strength = 0.50
@@ -947,6 +1040,7 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
         self.mask_layers_widget.ground_ai_denoise_recalc_requested.connect(lambda: self.on_run_ground_ai_denoise_requested(force_recalc=True))
         self.mask_layers_widget.raster_layer_import_requested.connect(self._on_import_raster_layer)
         self.mask_layers_widget.stamp_visible_requested.connect(self.stamp_visible_layer)
+        self.mask_layers_widget.migrate_pipeline_v2_requested.connect(self.migrate_pipeline_to_v2)
         self.mask_layers_widget.sky_annotations_requested.connect(self._on_generate_sky_annotations)
         self.mask_layers_widget.master_mask_updated.connect(self._on_master_mask_updated_from_raster)
         self.mask_layers_widget.layer_move_tool_toggled.connect(self._on_layer_move_tool_toggled)

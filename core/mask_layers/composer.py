@@ -23,6 +23,9 @@ from core.mask_layers.cache import (
     _compute_subcomposite_key,
     _lru_cache_get,
     _lru_cache_put,
+    _static_mask_cache_get,
+    _static_mask_cache_put,
+    next_array_version,
     vram_token_id,
 )
 from core.mask_layers.constants import (
@@ -116,6 +119,12 @@ def _try_build_layer_specs(
     full_image_shape: Optional[Tuple[int, int]] = None,
     abort_flag: Optional[Callable[[], bool]] = None,
     min_pixels: int = 262_144,
+    *,
+    base_version: Optional[int] = None,
+    sky_mask_version: Optional[int] = None,
+    starless_version: Optional[int] = None,
+    stars_version: Optional[int] = None,
+    pipeline_version: int = 2,
 ) -> Optional[Tuple[np.ndarray, Optional[int], List[Dict[str, Any]]]]:
     """Valida elegibilidad y construye `specs` compartidos para GPU WGSL y CPU Rust fusionado."""
     if composite_image is None or composite_image.ndim != 3 or composite_image.shape[2] != 3:
@@ -124,10 +133,11 @@ def _try_build_layer_specs(
     if h * w < min_pixels:
         return None
     has_image_layers = any(l.layer_kind == LAYER_KIND_IMAGE for l in mask_layers)
+    legacy_top_down = (int(pipeline_version) < 2) and (not has_image_layers)
     ordered = (
-        [l for l in reversed(mask_layers) if l.enabled]
-        if has_image_layers
-        else [l for l in mask_layers if l.enabled and float(l.opacity) > 1e-4]
+        [l for l in mask_layers if l.enabled and float(l.opacity) > 1e-4]
+        if legacy_top_down
+        else [l for l in reversed(mask_layers) if l.enabled]
     )
     if not ordered:
         return np.ascontiguousarray(composite_image, dtype=np.float32), None, []
@@ -166,22 +176,24 @@ def _try_build_layer_specs(
 
         sky_m: Optional[np.ndarray] = None
         gnd_m: Optional[np.ndarray] = None
-        sky_tok = _array_cache_token(master_sky_mask) if master_sky_mask is not None else None
+        sky_ver: Optional[int] = None
+        gnd_ver: Optional[int] = None
+        sky_tok = _array_cache_token(master_sky_mask, sky_mask_version) if master_sky_mask is not None else None
         if master_sky_mask is not None:
             sk_key = ("gpu_sky", sky_tok, h, w, crop_rect, full_image_shape)
             gd_key = ("gpu_gnd", sky_tok, h, w, crop_rect, full_image_shape)
-            sky_m = _lru_cache_get(_STATIC_MASK_CACHE, sk_key)
-            gnd_m = _lru_cache_get(_STATIC_MASK_CACHE, gd_key)
+            sky_m, sky_ver = _static_mask_cache_get(sk_key)
+            gnd_m, gnd_ver = _static_mask_cache_get(gd_key)
             if sky_m is None or gnd_m is None:
                 sky_m = _slice_or_resize_2d(master_sky_mask, h, w, crop_rect, full_image_shape)
                 gnd_m = np.ascontiguousarray(np.clip(1.0 - sky_m, 0.0, 1.0), dtype=np.float32)
                 max_mc = _cache_limit("_MAX_STATIC_MASK_CACHE", _MAX_STATIC_MASK_CACHE)
                 max_mb = _cache_limit("_MAX_STATIC_MASK_BYTES", _MAX_STATIC_MASK_BYTES)
-                _lru_cache_put(_STATIC_MASK_CACHE, "msk", sk_key, sky_m, max_mc, max_mb)
-                _lru_cache_put(_STATIC_MASK_CACHE, "msk", gd_key, gnd_m, max_mc, max_mb)
+                sky_ver = _static_mask_cache_put(sk_key, sky_m, max_mc, max_mb)
+                gnd_ver = _static_mask_cache_put(gd_key, gnd_m, max_mc, max_mb)
 
         base_c = np.ascontiguousarray(composite_image, dtype=np.float32)
-        base_key = vram_token_id(base_c)
+        base_key = vram_token_id(base_c, base_version)
 
         specs: List[Dict[str, Any]] = []
         for layer in ordered:
@@ -191,6 +203,7 @@ def _try_build_layer_specs(
             if layer.mask_type in (MASK_TYPE_IMAGE_STARLESS, MASK_TYPE_IMAGE_BASE):
                 if _layer_has_tonal_adj(layer):
                     eff_m = sky_m if (layer.mask_type == MASK_TYPE_IMAGE_STARLESS and sky_m is not None) else None
+                    eff_ver = sky_ver if eff_m is not None else None
                     bif = layer.blend_if_tuple() if hasattr(layer, "blend_if_tuple") else None
                     specs.append({
                         "blend_mode": BLEND_MODE_NORMAL,
@@ -203,19 +216,20 @@ def _try_build_layer_specs(
                         "temp": float(layer.temp),
                         "tint": float(layer.tint),
                         "mask": eff_m,
-                        "mask_key": vram_token_id(eff_m) if eff_m is not None else None,
+                        "mask_key": vram_token_id(eff_m, eff_ver) if eff_m is not None else None,
                         "top_rgb": None,
                         "curve_lut": _build_layer_lut_c(layer),
                         "blend_if": list(bif) if bif is not None else None,
                     })
                 if layer.opacity < 0.999:
                     eff_m = sky_m if (layer.mask_type == MASK_TYPE_IMAGE_STARLESS and sky_m is not None) else None
+                    eff_ver = sky_ver if eff_m is not None else None
                     specs.append({
                         "blend_mode": BLEND_MODE_NORMAL,
                         "opacity": float(1.0 - layer.opacity),
                         "zero_gain": True,
                         "mask": eff_m,
-                        "mask_key": vram_token_id(eff_m) if eff_m is not None else None,
+                        "mask_key": vram_token_id(eff_m, eff_ver) if eff_m is not None else None,
                     })
                 continue
 
@@ -234,7 +248,7 @@ def _try_build_layer_specs(
                     "temp": 0.0,
                     "tint": 0.0,
                     "mask": gnd_m,
-                    "mask_key": vram_token_id(gnd_m),
+                    "mask_key": vram_token_id(gnd_m, gnd_ver),
                     "top_rgb": base_c,
                     "top_key": base_key,
                     "blend_if": list(bif) if bif is not None else None,
@@ -251,7 +265,7 @@ def _try_build_layer_specs(
                         "temp": float(layer.temp),
                         "tint": float(layer.tint),
                         "mask": gnd_m,
-                        "mask_key": vram_token_id(gnd_m),
+                        "mask_key": vram_token_id(gnd_m, gnd_ver),
                         "top_rgb": None,
                         "curve_lut": _build_layer_lut_c(layer),
                         "blend_if": list(bif) if bif is not None else None,
@@ -294,6 +308,7 @@ def _try_build_layer_specs(
                     )
                     m_st_c = np.ascontiguousarray(np.clip(m_stars, 0.0, 1.0), dtype=np.float32)
                 bif = layer.blend_if_tuple() if hasattr(layer, "blend_if_tuple") else None
+                st_key = vram_token_id(st_c, stars_version) if (st is stars_image) else None
                 specs.append({
                     "blend_mode": BLEND_MODE_SCREEN,
                     "opacity": float(layer.opacity),
@@ -305,9 +320,9 @@ def _try_build_layer_specs(
                     "temp": 0.0,
                     "tint": 0.0,
                     "mask": m_st_c,
-                    "mask_key": vram_token_id(m_st_c) if m_st_c is not None else None,
+                    "mask_key": None,
                     "top_rgb": st_c,
-                    "top_key": vram_token_id(st_c),
+                    "top_key": st_key,
                     "blend_if": list(bif) if bif is not None else None,
                 })
                 continue
@@ -321,6 +336,7 @@ def _try_build_layer_specs(
             luma_max = 1.0
             luma_feather = 0.08
             m_c: Optional[np.ndarray] = None
+            m_ver: Optional[int] = None
 
             if layer.mask_type == MASK_TYPE_LUMA:
                 luma_flags = 1 | (2 if layer.inverted else 0)
@@ -381,12 +397,12 @@ def _try_build_layer_specs(
                     layer.inverted,
                     getattr(layer, "limit_mask", LIMIT_MASK_NONE),
                     layer.target_scope,
-                    _array_cache_token(stars_image) if layer.target_scope == SCOPE_TARGET_STARS else None,
+                    _array_cache_token(stars_image, stars_version) if layer.target_scope == SCOPE_TARGET_STARS else None,
                     int(getattr(layer, "brush_mask_version", 0)),
-                    _array_cache_token(layer.custom_mask),
+                    _array_cache_token(layer.custom_mask, getattr(layer, "custom_mask_version", None)),
                     grad_sig,
                 ) if layer.mask_type != MASK_TYPE_COLOR else None
-                m_c = _lru_cache_get(_STATIC_MASK_CACHE, eff_key) if eff_key is not None else None
+                m_c, m_ver = _static_mask_cache_get(eff_key) if eff_key is not None else (None, None)
                 if m_c is None:
                     m_eff = compute_effective_layer_mask(
                         layer,
@@ -396,15 +412,15 @@ def _try_build_layer_specs(
                         stars_image=stars_image,
                         crop_rect=crop_rect,
                         full_image_shape=full_image_shape,
+                        base_version=base_version,
+                        sky_mask_version=sky_mask_version,
                     )
                     m2 = m_eff[..., 0] if m_eff.ndim == 3 else m_eff
                     if m2.shape[:2] != (h, w):
                         m2 = cv2.resize(m2, (w, h), interpolation=cv2.INTER_LINEAR)
                     m_c = np.ascontiguousarray(m2, dtype=np.float32)
                     if eff_key is not None:
-                        _lru_cache_put(
-                            _STATIC_MASK_CACHE,
-                            "msk",
+                        m_ver = _static_mask_cache_put(
                             eff_key,
                             m_c,
                             _cache_limit("_MAX_STATIC_MASK_CACHE", _MAX_STATIC_MASK_CACHE),
@@ -423,7 +439,7 @@ def _try_build_layer_specs(
                 "temp": float(layer.temp),
                 "tint": float(layer.tint),
                 "mask": m_c,
-                "mask_key": vram_token_id(m_c) if m_c is not None else None,
+                "mask_key": vram_token_id(m_c, m_ver) if (m_c is not None and m_ver is not None) else None,
                 "top_rgb": None,
                 "curve_lut": _build_layer_lut_c(layer),
                 "blend_if": list(bif) if bif is not None else None,
@@ -478,6 +494,12 @@ def compose_layers_gpu_if_eligible(
     full_image_shape: Optional[Tuple[int, int]] = None,
     abort_flag: Optional[Callable[[], bool]] = None,
     min_pixels: int = 262_144,
+    *,
+    base_version: Optional[int] = None,
+    sky_mask_version: Optional[int] = None,
+    starless_version: Optional[int] = None,
+    stars_version: Optional[int] = None,
+    pipeline_version: int = 2,
 ) -> Optional[np.ndarray]:
     """Compone pilas elegibles en GPU (`compose_layers.wgsl`) con caché VRAM de buffers estáticos."""
     built = _try_build_layer_specs(
@@ -485,6 +507,11 @@ def compose_layers_gpu_if_eligible(
         master_sky_mask=master_sky_mask, starless_image=starless_image, stars_image=stars_image,
         crop_rect=crop_rect, full_image_shape=full_image_shape, abort_flag=abort_flag,
         min_pixels=min_pixels,
+        base_version=base_version,
+        sky_mask_version=sky_mask_version,
+        starless_version=starless_version,
+        stars_version=stars_version,
+        pipeline_version=pipeline_version,
     )
     if built is None:
         return None
@@ -502,6 +529,12 @@ def compose_layers_cpu_fused_if_eligible(
     full_image_shape: Optional[Tuple[int, int]] = None,
     abort_flag: Optional[Callable[[], bool]] = None,
     min_pixels: int = 262_144,
+    *,
+    base_version: Optional[int] = None,
+    sky_mask_version: Optional[int] = None,
+    starless_version: Optional[int] = None,
+    stars_version: Optional[int] = None,
+    pipeline_version: int = 2,
 ) -> Optional[np.ndarray]:
     """Compone pilas elegibles en una sola pasada CPU Rust fusionada (fallback sin GPU)."""
     built = _try_build_layer_specs(
@@ -509,6 +542,11 @@ def compose_layers_cpu_fused_if_eligible(
         master_sky_mask=master_sky_mask, starless_image=starless_image, stars_image=stars_image,
         crop_rect=crop_rect, full_image_shape=full_image_shape, abort_flag=abort_flag,
         min_pixels=min_pixels,
+        base_version=base_version,
+        sky_mask_version=sky_mask_version,
+        starless_version=starless_version,
+        stars_version=stars_version,
+        pipeline_version=pipeline_version,
     )
     if built is None:
         return None
@@ -527,6 +565,12 @@ def apply_all_mask_layers(
     fast_draft: bool = False,
     abort_flag: Optional[Callable[[], bool]] = None,
     use_cache: bool = True,
+    *,
+    base_version: Optional[int] = None,
+    sky_mask_version: Optional[int] = None,
+    starless_version: Optional[int] = None,
+    stars_version: Optional[int] = None,
+    pipeline_version: int = 2,
 ) -> Optional[np.ndarray]:
     """
     Aplica secuencialmente la composición de capas,
@@ -548,6 +592,11 @@ def apply_all_mask_layers(
         crop_rect=crop_rect,
         full_image_shape=full_image_shape,
         abort_flag=abort_flag,
+        base_version=base_version,
+        sky_mask_version=sky_mask_version,
+        starless_version=starless_version,
+        stars_version=stars_version,
+        pipeline_version=pipeline_version,
     )
     if built is not None:
         fast_res = _dispatch_layer_specs(*built, allow_gpu=True, allow_cpu_fused=True)
@@ -555,8 +604,9 @@ def apply_all_mask_layers(
             return fast_res
 
     has_image_layers = any(l.layer_kind == LAYER_KIND_IMAGE for l in mask_layers)
-    if not has_image_layers:
-        # Modo clásico de solo máscaras de ajuste sobre la imagen compuesta
+    legacy_top_down = (int(pipeline_version) < 2) and (not has_image_layers)
+    if legacy_top_down:
+        # Compatibilidad v1 (sin capas de imagen): orden top-down legado sin subcomposite cache
         img = composite_image.copy()
         for layer in mask_layers:
             if abort_flag and abort_flag():
@@ -569,13 +619,15 @@ def apply_all_mask_layers(
                 starless_image=starless_image,
                 stars_image=stars_image,
                 crop_rect=crop_rect,
-                full_image_shape=full_image_shape
+                full_image_shape=full_image_shape,
+                base_version=base_version if (img is composite_image) else None,
+                sky_mask_version=sky_mask_version,
             )
             img = apply_local_adjustments_to_image(img, m_eff, layer, fast_draft=fast_draft)
-        return img
+        return np.ascontiguousarray(np.clip(img, 0.0, 1.0), dtype=np.float32)
 
     # =========================================================================
-    # MODO COMPOSITOR MULTICAPA COMPLETO (evaluación Bottom-Up)
+    # MODO COMPOSITOR MULTICAPA COMPLETO (evaluación Bottom-Up unificada v2)
     # =========================================================================
     # Aceleración incremental: reutilizar prefijo ya compuesto si está en caché (también en Zoom 1:1)
     start_cut = len(mask_layers)
@@ -585,7 +637,13 @@ def apply_all_mask_layers(
             if abort_flag and abort_flag():
                 return None
             ck = _compute_subcomposite_key(
-                composite_image, mask_layers[cut:], master_sky_mask, starless_image, stars_image, crop_rect, fast_draft
+                composite_image, mask_layers[cut:], master_sky_mask, starless_image, stars_image, crop_rect, fast_draft,
+                base_version=base_version,
+                sky_mask_version=sky_mask_version,
+                starless_version=starless_version,
+                stars_version=stars_version,
+                full_image_shape=full_image_shape,
+                pipeline_version=pipeline_version,
             )
             cached_sub = _lru_cache_get(_SUBCOMPOSITE_CACHE, ck)
             if cached_sub is not None:
@@ -632,7 +690,13 @@ def apply_all_mask_layers(
         # Poblar la caché de subcomposición (sin copiar: ninguna etapa muta `canvas` in-place)
         if populate_subcache and i + 1 < len(mask_layers):
             ck = _compute_subcomposite_key(
-                composite_image, mask_layers[i + 1:], master_sky_mask, starless_image, stars_image, crop_rect, fast_draft
+                composite_image, mask_layers[i + 1:], master_sky_mask, starless_image, stars_image, crop_rect, fast_draft,
+                base_version=base_version,
+                sky_mask_version=sky_mask_version,
+                starless_version=starless_version,
+                stars_version=stars_version,
+                full_image_shape=full_image_shape,
+                pipeline_version=pipeline_version,
             )
             if _lru_cache_get(_SUBCOMPOSITE_CACHE, ck) is None:
                 _lru_cache_put(
@@ -744,6 +808,7 @@ def apply_all_mask_layers(
                 if flt_img.dtype != np.float32 or flt_img.ndim != 3 or flt_img.shape[2] != 3:
                     flt_img = MaskLayer._sanitize_image_data(flt_img)
                     layer.image_data = flt_img
+                    layer.image_data_version = next_array_version()
                     layer._generate_proxies()
 
                 # Selección del mipmap óptimo (Fase 2: Mipmaps multi-escala por capa)
@@ -817,13 +882,15 @@ def apply_all_mask_layers(
                 else:
                     # Vista previa / ajuste sin transformación
                     if flt_img.shape[:2] != (img_h, img_w):
-                        cache_key = (id(layer.image_data), img_h, img_w)
+                        img_ver = int(getattr(layer, "image_data_version", 0))
+                        cache_key = (img_ver, img_h, img_w) if img_ver > 0 else None
                         cached = getattr(layer, "_cached_resized", None)
-                        if cached is not None and cached[0] == cache_key:
+                        if cache_key is not None and cached is not None and cached[0] == cache_key:
                             flt_img = cached[1]
                         else:
                             flt_img = cv2.resize(flt_img, (img_w, img_h), interpolation=cv2.INTER_LINEAR)
-                            layer._cached_resized = (cache_key, flt_img)
+                            if cache_key is not None:
+                                layer._cached_resized = (cache_key, flt_img)
 
                 # Ajustes locales tonales de la capa ráster si existen
                 has_adj = (abs(layer.temp) > 1e-4 or abs(layer.tint) > 1e-4 or 
@@ -954,7 +1021,13 @@ def get_canvas_below_layer(
     starless_image: Optional[np.ndarray] = None,
     stars_image: Optional[np.ndarray] = None,
     crop_rect: Optional[Tuple[int, int, int, int]] = None,
-    full_image_shape: Optional[Tuple[int, int]] = None
+    full_image_shape: Optional[Tuple[int, int]] = None,
+    *,
+    base_version: Optional[int] = None,
+    sky_mask_version: Optional[int] = None,
+    starless_version: Optional[int] = None,
+    stars_version: Optional[int] = None,
+    pipeline_version: int = 2,
 ) -> np.ndarray:
     """
     Calcula el estado del lienzo directamente por debajo de la capa indicada (target_layer_id).
@@ -968,15 +1041,23 @@ def get_canvas_below_layer(
     if idx < 0:
         return composite_image
 
-    # En la lista de UI (fila 0 = TOP, fila N-1 = BOTTOM):
-    # Las capas estrictamente por debajo de 'target_layer_id' son las que tienen índice > idx
-    layers_below = mask_layers[idx + 1 :]
+    has_image_layers = any(l.layer_kind == LAYER_KIND_IMAGE for l in mask_layers)
+    legacy_top_down = (int(pipeline_version) < 2) and (not has_image_layers)
+    # En v2 (UI fila 0 = TOP, fila N-1 = BOTTOM), las capas aplicadas antes tienen índice > idx.
+    # En v1 sin capas de imagen (legacy top-down), las aplicadas antes tienen índice < idx.
+    layers_below = mask_layers[:idx] if legacy_top_down else mask_layers[idx + 1 :]
     if not layers_below:
         return composite_image
 
     # Consulta O(1) en caché de subcomposición incremental (<0.05 ms)
     ck = _compute_subcomposite_key(
-        composite_image, layers_below, master_sky_mask, starless_image, stars_image, crop_rect
+        composite_image, layers_below, master_sky_mask, starless_image, stars_image, crop_rect,
+        base_version=base_version,
+        sky_mask_version=sky_mask_version,
+        starless_version=starless_version,
+        stars_version=stars_version,
+        full_image_shape=full_image_shape,
+        pipeline_version=pipeline_version,
     )
     cached = _lru_cache_get(_SUBCOMPOSITE_CACHE, ck)
     if cached is not None:
@@ -989,7 +1070,12 @@ def get_canvas_below_layer(
         starless_image=starless_image,
         stars_image=stars_image,
         crop_rect=crop_rect,
-        full_image_shape=full_image_shape
+        full_image_shape=full_image_shape,
+        base_version=base_version,
+        sky_mask_version=sky_mask_version,
+        starless_version=starless_version,
+        stars_version=stars_version,
+        pipeline_version=pipeline_version,
     )
     _lru_cache_put(
         _SUBCOMPOSITE_CACHE,

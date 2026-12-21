@@ -143,18 +143,21 @@ class TestPhase2SubcompositeCache:
         # Lista de capas en orden UI (0: top, 1: mid, 2: bottom)
         layers = [layer_top, layer_mid, layer_bottom]
 
+        from core.mask_layers import next_array_version
+        base_ver = next_array_version()
+
         # 1. Primera composición completa (puebla la caché)
-        res1 = apply_all_mask_layers(base, layers)
+        res1 = apply_all_mask_layers(base, layers, base_version=base_ver)
         assert len(_SUBCOMPOSITE_CACHE) > 0
 
         # 2. Consultar get_canvas_below_layer para layer_top debe devolver caché idéntica
-        below_top = get_canvas_below_layer(base, layers, "layer_top")
+        below_top = get_canvas_below_layer(base, layers, "layer_top", base_version=base_ver)
         assert below_top is not None
         assert below_top.shape == (h, w, 3)
 
         # 3. Modificar la capa superior no debe recalcular ni invalidar el buffer en caché inferior
         layer_top.opacity = 0.5
-        below_top_again = get_canvas_below_layer(base, layers, "layer_top")
+        below_top_again = get_canvas_below_layer(base, layers, "layer_top", base_version=base_ver)
         assert below_top_again is below_top
         assert np.array_equal(below_top, below_top_again)
 

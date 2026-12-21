@@ -120,6 +120,7 @@ class MaskLayersWidget(QWidget):
     layer_move_tool_toggled = Signal(bool)       # (activo) conmuta el modo interactivo de mover en el lienzo
     gradient_tool_toggled = Signal(bool, object) # (activo, layer) activa manipulación de gradiente en el lienzo
     master_mask_updated = Signal(object)        # (np.ndarray float32) máscara maestra de horizonte sincronizada desde capa ráster
+    migrate_pipeline_v2_requested = Signal()    # Petición para migrar proyecto v1 (top-down) a v2 (bottom-up)
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
@@ -127,6 +128,7 @@ class MaskLayersWidget(QWidget):
         self._selected_layer_id: Optional[str] = None
         self._updating_ui: bool = False
         self._is_scrubbing: bool = False
+        self._pipeline_version: int = 2
 
         self._image_reference_getter: Optional[Callable[[], Any]] = None
         self._master_mask_getter: Optional[Callable[[], Any]] = None
@@ -179,6 +181,36 @@ class MaskLayersWidget(QWidget):
             selected_layer_getter=self.get_selected_layer
         )
         self.grp_transform.set_layer_getter(self.get_selected_layer)
+        self.grp_mask_def._pipeline_version_getter = lambda: self._pipeline_version
+        self.grp_local_adj._pipeline_version_getter = lambda: self._pipeline_version
+
+    def set_pipeline_version(self, version: int) -> None:
+        """Actualiza la versión de composición mostrada y la visibilidad del botón de migración."""
+        self._pipeline_version = int(version) if version is not None else 2
+        if hasattr(self, "btn_migrate_pipeline_v2"):
+            self.btn_migrate_pipeline_v2.setVisible(self._pipeline_version < 2)
+
+    @staticmethod
+    def _is_bottom_anchor(layer: Optional[MaskLayer]) -> bool:
+        return layer is not None and layer.mask_type in (MASK_TYPE_IMAGE_BASE, MASK_TYPE_IMAGE_STARLESS)
+
+    def _bottom_anchor_index(self) -> Optional[int]:
+        for idx in range(len(self.layers) - 1, -1, -1):
+            if self._is_bottom_anchor(self.layers[idx]):
+                return idx
+        return None
+
+    def move_anchors_to_bottom(self) -> bool:
+        """Coloca `image_base`/`image_starless` al final de la pila preservando orden relativo."""
+        non_anchors = [l for l in self.layers if not self._is_bottom_anchor(l)]
+        anchors = [l for l in self.layers if self._is_bottom_anchor(l)]
+        new_order = non_anchors + anchors
+        if new_order == self.layers:
+            return False
+        self.layers = new_order
+        clear_subcomposite_cache()
+        self._rebuild_list_items(select_layer_id=self._selected_layer_id)
+        return True
 
     @staticmethod
     def _make_resettable_label(lbl: QLabel, reset_action, default_desc: str = "") -> QLabel:
@@ -563,6 +595,21 @@ class MaskLayersWidget(QWidget):
         row_actions.addWidget(self.btn_stamp_visible)
 
         top_layout.addLayout(row_actions)
+
+        self.btn_migrate_pipeline_v2 = QPushButton("Migrar a Revelador v2 (orden inferior→superior)...")
+        self.btn_migrate_pipeline_v2.setToolTip(
+            "Este proyecto usa el orden legado v1 (arriba→abajo sin capas de imagen). "
+            "Migra a v2 para unificar el orden con la lista, vistas previas y exportación PSD."
+        )
+        self.btn_migrate_pipeline_v2.setStyleSheet(
+            "QPushButton { background-color: #3a2f16; border: 1px solid #d97706; color: #fbbf24; "
+            "border-radius: 4px; padding: 4px 8px; font-weight: 600; }"
+            "QPushButton:hover { background-color: #4a3b1b; }"
+        )
+        self.btn_migrate_pipeline_v2.setVisible(False)
+        self.btn_migrate_pipeline_v2.clicked.connect(self.migrate_pipeline_v2_requested.emit)
+        top_layout.addWidget(self.btn_migrate_pipeline_v2)
+
         main_layout.addWidget(top_container)
 
         # Tirador interactivo de altura de lista
@@ -1041,6 +1088,9 @@ class MaskLayersWidget(QWidget):
             brush_mode=getattr(self.grp_mask_def, '_last_brush_mode', "paint")
         )
         pos = max(0, min(position, len(self.layers)))
+        anchor_idx = self._bottom_anchor_index()
+        if anchor_idx is not None:
+            pos = min(pos, anchor_idx)
         self.layers.insert(pos, layer)
         self._rebuild_list_items(select_layer_id=layer.id)
         self.layers_changed.emit()
@@ -1074,28 +1124,38 @@ class MaskLayersWidget(QWidget):
         dup.id = str(uuid.uuid4())
         dup.name = f"{layer.name} (Copia)"
         row = self.list_layers.currentRow()
-        self.layers.insert(row + 1, dup)
+        insert_pos = row + 1
+        anchor_idx = self._bottom_anchor_index()
+        if anchor_idx is not None and insert_pos > anchor_idx:
+            insert_pos = anchor_idx
+        self.layers.insert(insert_pos, dup)
         self._rebuild_list_items(select_layer_id=dup.id)
         self.layers_changed.emit()
         self._notify_action_committed()
 
     def _move_selected_up(self) -> None:
         row = self.list_layers.currentRow()
-        if row > 0:
-            self.layers[row], self.layers[row - 1] = self.layers[row - 1], self.layers[row]
-            clear_subcomposite_cache()
-            self._rebuild_list_items(select_layer_id=self.layers[row - 1].id)
-            self.layers_changed.emit()
-            self._notify_action_committed()
+        if row <= 0 or row >= len(self.layers):
+            return
+        if self._is_bottom_anchor(self.layers[row]):
+            return
+        self.layers[row], self.layers[row - 1] = self.layers[row - 1], self.layers[row]
+        clear_subcomposite_cache()
+        self._rebuild_list_items(select_layer_id=self.layers[row - 1].id)
+        self.layers_changed.emit()
+        self._notify_action_committed()
 
     def _move_selected_down(self) -> None:
         row = self.list_layers.currentRow()
-        if 0 <= row < len(self.layers) - 1:
-            self.layers[row], self.layers[row + 1] = self.layers[row + 1], self.layers[row]
-            clear_subcomposite_cache()
-            self._rebuild_list_items(select_layer_id=self.layers[row + 1].id)
-            self.layers_changed.emit()
-            self._notify_action_committed()
+        if not (0 <= row < len(self.layers) - 1):
+            return
+        if self._is_bottom_anchor(self.layers[row]) or self._is_bottom_anchor(self.layers[row + 1]):
+            return
+        self.layers[row], self.layers[row + 1] = self.layers[row + 1], self.layers[row]
+        clear_subcomposite_cache()
+        self._rebuild_list_items(select_layer_id=self.layers[row + 1].id)
+        self.layers_changed.emit()
+        self._notify_action_committed()
 
     def get_selected_layer(self) -> Optional[MaskLayer]:
         """Obtiene la instancia de MaskLayer actualmente seleccionada."""
@@ -1330,8 +1390,17 @@ class MaskLayersWidget(QWidget):
         self.sec_blend_if.setVisible(has_sel)
         self.resize_handle.setVisible(len(self.layers) > 0)
 
-        self.btn_move_up.setEnabled(has_sel)
-        self.btn_move_down.setEnabled(has_sel)
+        row = self.list_layers.currentRow() if hasattr(self, "list_layers") else -1
+        is_anchor = self._is_bottom_anchor(layer)
+        can_move_up = has_sel and row > 0 and not is_anchor
+        can_move_down = (
+            has_sel
+            and 0 <= row < len(self.layers) - 1
+            and not is_anchor
+            and not self._is_bottom_anchor(self.layers[row + 1])
+        )
+        self.btn_move_up.setEnabled(can_move_up)
+        self.btn_move_down.setEnabled(can_move_down)
         self.btn_duplicate.setEnabled(has_sel and not is_sys)
         self.btn_delete.setEnabled(has_sel and not is_sys)
 

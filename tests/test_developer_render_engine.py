@@ -141,19 +141,20 @@ def test_phase1_zoom_crop_and_draft_cache(qapp):
 def test_phase3_refined_mask_cache_and_roi_spatial(qapp):
     from core.mask_layers import (
         MaskLayer, compute_layer_mask, apply_local_adjustments_to_image,
-        clear_subcomposite_cache, _REFINED_MASK_CACHE, MASK_TYPE_BRUSH
+        clear_subcomposite_cache, _REFINED_MASK_CACHE, MASK_TYPE_BRUSH, next_array_version
     )
     clear_subcomposite_cache()
     img = np.random.default_rng(42).uniform(0.1, 0.9, (256, 256, 3)).astype(np.float32)
+    img_ver = next_array_version()
     mask = np.zeros((256, 256), dtype=np.float32)
     mask[80:140, 80:140] = 1.0  # ~5.5% ROI
 
     # 1. Refined mask cache hit
     l = MaskLayer(name="Refined", mask_type=MASK_TYPE_BRUSH, refine_edges=True, refine_strength=0.6)
     l.set_brush_mask(mask)
-    m1 = compute_layer_mask(l, img)
+    m1 = compute_layer_mask(l, img, base_version=img_ver)
     assert len(_REFINED_MASK_CACHE) == 1
-    m2 = compute_layer_mask(l, img)
+    m2 = compute_layer_mask(l, img, base_version=img_ver)
     assert np.array_equal(m1, m2)
 
     # 2. ROI spatial filter modifies inside ROI and leaves outside untouched

@@ -707,6 +707,11 @@ def run_composition_and_layers_stage(
     abort_flag: Optional[Callable[[], bool]],
     global_stats: Optional[Dict[str, float]],
     use_layer_cache: bool = True,
+    *,
+    base_version: Optional[int] = None,
+    sky_mask_version: Optional[int] = None,
+    starless_version: Optional[int] = None,
+    stars_version: Optional[int] = None,
 ) -> Optional[Tuple[np.ndarray, np.ndarray, Optional[np.ndarray], Optional[np.ndarray]]]:
     """Etapas 13-16: capa de estrellas, capas/máscaras locales, USM, ondículas, anti-halo y manchas."""
     # 13. Preparación de la capa de estrellas para composición
@@ -738,6 +743,11 @@ def run_composition_and_layers_stage(
             fast_draft=is_scrubbing,
             abort_flag=abort_flag,
             use_cache=use_layer_cache,
+            base_version=base_version,
+            sky_mask_version=sky_mask_version,
+            starless_version=starless_version,
+            stars_version=stars_version if (st_stretched is image_stars) else None,
+            pipeline_version=int(getattr(state, "pipeline_version", 2)),
         )
         if res_layers is None:
             return None

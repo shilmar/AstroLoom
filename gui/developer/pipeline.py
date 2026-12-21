@@ -115,7 +115,10 @@ def _get_or_prepare_mask(
     crop_rect: Optional[Tuple[int, int, int, int]],
     full_shape: Optional[Tuple[int, int]],
     use_cache: bool,
-) -> np.ndarray:
+    *,
+    mask_version: Optional[int] = None,
+    guide_version: Optional[int] = None,
+) -> Tuple[np.ndarray, Optional[int]]:
     """Normaliza precomputed_mask a 2D (th, tw) y aplica ajuste de horizonte con caché acotada."""
     th, tw = target_img.shape[:2]
     m = precomputed_mask[..., 0] if precomputed_mask.ndim == 3 else precomputed_mask
@@ -125,7 +128,7 @@ def _get_or_prepare_mask(
     needs_horizon = edge_shift != 0 or feather_px > 0
 
     if not needs_resize and not needs_horizon:
-        return m
+        return m, mask_version
 
     mask_scale = 1.0
     if needs_horizon:
@@ -134,14 +137,19 @@ def _get_or_prepare_mask(
 
     cache_key = None
     if use_cache:
-        from core.mask_layers.cache import _array_cache_token
-        guide_tok = _array_cache_token(target_img) if needs_horizon else None
-        cache_key = (_array_cache_token(m), th, tw, edge_shift, feather_px, round(mask_scale, 4), guide_tok)
-        with _PREPARED_MASK_LOCK:
-            cached = _PREPARED_MASK_CACHE.get(cache_key)
-            if cached is not None:
-                _PREPARED_MASK_CACHE.move_to_end(cache_key)
-                return cached
+        from core.mask_layers.cache import _array_cache_token, _key_is_cacheable, next_array_version
+        guide_tok = _array_cache_token(target_img, guide_version) if needs_horizon else None
+        cand_key = (
+            _array_cache_token(m, mask_version),
+            th, tw, edge_shift, feather_px, round(mask_scale, 4), guide_tok,
+        )
+        if _key_is_cacheable(cand_key):
+            cache_key = cand_key
+            with _PREPARED_MASK_LOCK:
+                cached = _PREPARED_MASK_CACHE.get(cache_key)
+                if cached is not None:
+                    _PREPARED_MASK_CACHE.move_to_end(cache_key)
+                    return cached[0], cached[1]
 
     if needs_resize:
         m = cv2.resize(m, (tw, th), interpolation=cv2.INTER_LINEAR)
@@ -155,13 +163,17 @@ def _get_or_prepare_mask(
             scale=mask_scale,
         )
 
+    out_ver: Optional[int] = None
     if cache_key is not None:
+        from core.mask_layers.cache import _freeze_cached_array, next_array_version
+        out_ver = next_array_version()
+        _freeze_cached_array(m)
         with _PREPARED_MASK_LOCK:
-            _PREPARED_MASK_CACHE[cache_key] = m
+            _PREPARED_MASK_CACHE[cache_key] = (m, out_ver)
             _PREPARED_MASK_CACHE.move_to_end(cache_key)
             while len(_PREPARED_MASK_CACHE) > _MAX_PREPARED_MASK_CACHE:
                 _PREPARED_MASK_CACHE.popitem(last=False)
-    return m
+    return m, out_ver
 
 
 def apply_developer_pipeline(
@@ -191,6 +203,12 @@ def apply_developer_pipeline(
     abort_flag: Optional[Callable[[], bool]] = None,
     global_stats: Optional[Dict[str, float]] = None,
     is_full_res: Optional[bool] = None,
+    *,
+    base_version: Optional[int] = None,
+    mask_version: Optional[int] = None,
+    starless_version: Optional[int] = None,
+    stars_version: Optional[int] = None,
+    spatial_base_version: Optional[int] = None,
 ) -> Union[np.ndarray, Tuple[Any, ...]]:
     """Pure Python headless non-destructive photo development pipeline.
 
@@ -203,14 +221,20 @@ def apply_developer_pipeline(
     th, tw = target_img.shape[:2]
     is_full_res = (not is_preview) if is_full_res is None else bool(is_full_res)
     use_layer_cache = (not is_full_res) or (crop_rect is not None)
+    eff_mask_version = mask_version
     if precomputed_mask is not None:
-        precomputed_mask = _get_or_prepare_mask(
-            precomputed_mask, target_img, state, crop_rect, full_shape, use_cache=use_layer_cache
+        precomputed_mask, eff_mask_version = _get_or_prepare_mask(
+            precomputed_mask, target_img, state, crop_rect, full_shape, use_cache=use_layer_cache,
+            mask_version=mask_version, guide_version=base_version,
         )
+    eff_starless_version = starless_version
     if image_starless is not None and image_starless.shape[:2] != (th, tw):
         image_starless = cv2.resize(image_starless, (tw, th), interpolation=cv2.INTER_AREA)
+        eff_starless_version = None
+    eff_stars_version = stars_version
     if image_stars is not None and image_stars.shape[:2] != (th, tw):
         image_stars = cv2.resize(image_stars, (tw, th), interpolation=cv2.INTER_AREA)
+        eff_stars_version = None
     st_stretched = precomputed_stretched_stars
     milestone_pre_lp = precomputed_pre_lp_base
     milestone_linear = precomputed_linear_base
@@ -284,6 +308,7 @@ def apply_developer_pipeline(
             return None
         milestone_spatial = stretched
 
+    eff_comp_base_version = spatial_base_version if (precomputed_spatial_base is not None) else None
     comp_res = run_composition_and_layers_stage(
         stretched=stretched,
         state=state,
@@ -299,6 +324,10 @@ def apply_developer_pipeline(
         abort_flag=abort_flag,
         global_stats=global_stats,
         use_layer_cache=use_layer_cache,
+        base_version=eff_comp_base_version,
+        sky_mask_version=eff_mask_version,
+        starless_version=eff_starless_version,
+        stars_version=eff_stars_version,
     )
     if comp_res is None:
         return None

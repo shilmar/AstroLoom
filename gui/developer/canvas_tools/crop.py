@@ -475,9 +475,9 @@ class CropToolMixin:
                     elif res_l.get("clear_brush_mask"):
                         l.set_brush_mask(None)
                     if "custom_mask" in res_l:
-                        l.custom_mask = res_l["custom_mask"]
+                        l.set_custom_mask(res_l["custom_mask"])
                     elif res_l.get("clear_custom_mask"):
-                        l.custom_mask = None
+                        l.set_custom_mask(None)
 
                 # 4. Gradientes vectoriales (remapear coordenadas al marco recortado)
                 if getattr(l, 'mask_type', None) == "gradient_radial":

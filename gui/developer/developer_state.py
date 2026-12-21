@@ -112,6 +112,7 @@ class DeveloperState:
 
     # Layer & Canvas view mode
     layer_idx: int = 0
+    pipeline_version: int = 2  # 1: legado top-down sin capas de imagen, 2: bottom-up unificado
 
     # Complex sub-states (Curves, Mask Layers, and Sensor Dust Spots)
     curves: Optional[Dict[str, Any]] = None

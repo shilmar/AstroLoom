@@ -256,10 +256,20 @@ class RenderMixin:
         crop_rect: Optional[tuple[int, int, int, int]],
         params: Dict[str, Any],
     ) -> Tuple[tuple, tuple]:
+        sl_ver = (
+            self._buf_ver("proxy_starless")
+            if starless is getattr(self, "proxy_starless", None)
+            else (self._buf_ver("image_starless") if starless is getattr(self, "image_starless", None) else id(starless))
+        )
+        m_ver = (
+            self._buf_ver("proxy_mask")
+            if mask_3d is getattr(self, "proxy_mask", None)
+            else (self._buf_ver("current_mask") if mask_3d is getattr(self, "current_mask", None) else (id(mask_3d) if mask_3d is not None else None))
+        )
         cache_key_pre = (
-            _array_cache_token(starless),
-            _array_cache_token(mask_3d),
-            _array_cache_token(getattr(self, "_cache_starless_ai", None)),
+            sl_ver,
+            m_ver,
+            self._buf_ver("_cache_starless_ai"),
             crop_rect,
             is_full_res,
             is_draft,
@@ -954,6 +964,42 @@ class RenderMixin:
             if wgpu_export is not None:
                 return wgpu_export
 
+        # Resolve mask/image monotonic versions for strict cache & VRAM keys
+        eff_mask_ver = (
+            self._buf_ver("proxy_mask")
+            if (precomputed_mask is not None and precomputed_mask is getattr(self, "proxy_mask", None))
+            else self._buf_ver("current_mask")
+            if (precomputed_mask is not None and (precomputed_mask is getattr(self, "current_mask", None) or is_zoomed))
+            else None
+        )
+        eff_sl_ver = (
+            self._buf_ver("proxy_starless")
+            if (sl_img is not None and sl_img is getattr(self, "proxy_starless", None))
+            else (self._buf_ver("image_starless") if (sl_img is not None and sl_img is getattr(self, "image_starless", None)) else None)
+        )
+        eff_st_ver = (
+            self._buf_ver("image_stars")
+            if (st_img is not None and st_img is getattr(self, "image_stars", None))
+            else None
+        )
+        eff_base_ver = (
+            self._buf_ver("preview_proxy")
+            if target_img is getattr(self, "preview_proxy", None)
+            else (self._buf_ver("image_32bit") if target_img is getattr(self, "image_32bit", None) else None)
+        )
+
+        eff_spatial_ver: Optional[int] = None
+        if pre_spatial is not None:
+            from core.mask_layers.cache import next_array_version
+            sv_map = self.__dict__.setdefault("_spatial_ver_map", {})
+            sv_key = (key_spatial, t_shape)
+            eff_spatial_ver = sv_map.get(sv_key)
+            if eff_spatial_ver is None:
+                eff_spatial_ver = next_array_version()
+                if len(sv_map) > 32:
+                    sv_map.clear()
+                sv_map[sv_key] = eff_spatial_ver
+
         final_img, out_pre_lp, out_lin, out_str, out_grd, out_spt, out_stars = apply_developer_pipeline(
             target_img=target_img,
             state=state,
@@ -977,6 +1023,11 @@ class RenderMixin:
             return_milestones=True,
             is_dragging_deconv=getattr(self, '_is_dragging_deconv', False),
             is_dragging_antihalo=is_dragging_antihalo,
+            base_version=eff_base_ver,
+            mask_version=eff_mask_ver,
+            starless_version=eff_sl_ver,
+            stars_version=eff_st_ver,
+            spatial_base_version=eff_spatial_ver,
         )
 
         if is_preview:
@@ -1521,6 +1572,8 @@ class RenderMixin:
                         active_layers,
                         master_sky_mask=mask_fit,
                         full_image_shape=self.image_32bit.shape[:2],
+                        sky_mask_version=self._buf_ver("proxy_mask" if proxy_img is not None else "current_mask"),
+                        pipeline_version=int(getattr(self, "pipeline_version", 2)),
                     )
                 if wgpu_fit is not None:
                     if getattr(self, 'async_pipeline', None) is not None:
@@ -1711,13 +1764,14 @@ class RenderMixin:
         cached_gnd_ai = self._cache_ground_ai if getattr(self, 'gnd_ai_denoise_enabled', False) else None
 
         state_key = (
-            id(self.image_32bit),
-            id(self.image_starless),
-            id(self.image_stars),
-            id(self.current_mask),
-            id(cached_sl_ai),
-            id(cached_gnd_ai),
+            self._buf_ver("image_32bit"),
+            self._buf_ver("image_starless"),
+            self._buf_ver("image_stars"),
+            self._buf_ver("current_mask"),
+            self._buf_ver("_cache_starless_ai") if starless_ai_enabled else 0,
+            self._buf_ver("_cache_ground_ai") if cached_gnd_ai is not None else 0,
             int(getattr(self, 'view_layer_mode', 0)),
+            int(getattr(state, 'pipeline_version', 2)),
             has_image_layers,
             self._freeze_for_key(state_dict),
             curve_state,
@@ -1755,7 +1809,7 @@ class RenderMixin:
             int(state.contrast_val),
             int(state.gnd_dn_val),
             bool(getattr(self, 'gnd_ai_denoise_enabled', False)),
-            _array_cache_token(cached_gnd_ai),
+            self._buf_ver("_cache_ground_ai") if cached_gnd_ai is not None else 0,
         )
         cached_pre_deconv = (
             getattr(self, '_cache_ms_graded_img', None)
@@ -1763,13 +1817,13 @@ class RenderMixin:
             else None
         )
         stats_key = (
-            _array_cache_token(getattr(self, 'preview_proxy', None)),
-            _array_cache_token(getattr(self, 'proxy_starless', None)),
-            _array_cache_token(getattr(self, 'proxy_mask', None)),
+            self._buf_ver("preview_proxy"),
+            self._buf_ver("proxy_starless"),
+            self._buf_ver("proxy_mask"),
             bool(self.image_starless is not None),
-            _array_cache_token(getattr(self, '_cached_base_stretched', None)),
-            _array_cache_token(cached_pre_contrast),
-            _array_cache_token(cached_pre_deconv),
+            getattr(self, '_cache_ms_stretch_sig', None) if getattr(self, '_cached_base_stretched', None) is not None else None,
+            getattr(self, '_cache_ms_stretch_sig', None) if cached_pre_contrast is not None else None,
+            getattr(self, '_cache_ms_graded_sig', None) if cached_pre_deconv is not None else None,
             cur_stretch_sig,
             curve_state,
             state.contrast_starless_val,
@@ -1811,24 +1865,25 @@ class RenderMixin:
         # Claves de hitos por tesela derivadas desde DeveloperState.stage_keys() (SSOT)
         sp_frozen = self._freeze_for_key(starless_params)
         tile_base_key = (
-            id(self.image_32bit),
-            id(self.image_starless),
-            id(self.image_stars) if (not has_image_layers and self.view_layer_mode == 0) else 0,
-            id(cached_sl_ai),
+            self._buf_ver("image_32bit"),
+            self._buf_ver("image_starless"),
+            self._buf_ver("image_stars") if (not has_image_layers and self.view_layer_mode == 0) else 0,
+            self._buf_ver("_cache_starless_ai") if starless_ai_enabled else 0,
             int(getattr(self, 'view_layer_mode', 0)),
+            int(getattr(state, 'pipeline_version', 2)),
             has_image_layers,
             sp_frozen,
             state.stars_val if (not has_image_layers and self.view_layer_mode == 0) else 0,
         )
         tile_stage_keys = state.stage_keys(
             base_key=tile_base_key,
-            mask_key=id(self.current_mask),
+            mask_key=self._buf_ver("current_mask"),
             curve_state=curve_state,
             has_starless=(self.image_starless is not None),
             has_mask_layers=bool(mask_layers and len(mask_layers) > 0),
-            stars_base_key=id(self.image_stars),
+            stars_base_key=self._buf_ver("image_stars"),
             gnd_ai_enabled=bool(getattr(self, 'gnd_ai_denoise_enabled', False)),
-            cached_gnd_ai_id=id(cached_gnd_ai) if cached_gnd_ai is not None else 0,
+            cached_gnd_ai_id=self._buf_ver("_cache_ground_ai") if cached_gnd_ai is not None else 0,
             extra_linear=(pad_margin,),
             extra_stars=(pad_margin,),
         )
@@ -1867,6 +1922,10 @@ class RenderMixin:
             linear_key=linear_key,
             stretch_key=stretch_key,
             graded_key=graded_key,
+            base_version=self._buf_ver("image_32bit"),
+            mask_version=self._buf_ver("current_mask"),
+            starless_version=self._buf_ver("image_starless"),
+            stars_version=self._buf_ver("image_stars"),
             is_scrubbing=bool(
                 getattr(self, '_is_scrubbing_layer_slider', False)
                 or getattr(self, '_is_scrubbing_heavy_slider', False)

@@ -47,13 +47,22 @@ def test_subcomposite_cache_lru_and_byte_budget(monkeypatch):
 
 
 def test_array_cache_token_detects_content_changes():
-    from core.mask_layers import _array_cache_token
+    from core.mask_layers import _UNCACHEABLE, _array_cache_token, next_array_version
 
     arr = np.zeros((64, 64, 3), dtype=np.float32)
-    t1 = _array_cache_token(arr)
-    arr[32, 32, 0] = 0.75
-    t2 = _array_cache_token(arr)
+    # Opción B estricta: sin versión explícita no es cacheable
+    assert _array_cache_token(arr) is _UNCACHEABLE
+    assert _array_cache_token(None) is None
+
+    v1 = next_array_version()
+    v2 = next_array_version()
+    t1 = _array_cache_token(arr, version=v1)
+    t2 = _array_cache_token(arr, version=v2)
+    assert t1 is not _UNCACHEABLE
     assert t1 != t2
+    # Vistas con distintos strides pero misma versión tampoco colisionan
+    big = np.zeros((128, 128), dtype=np.float32)
+    assert _array_cache_token(big[:64, :64], version=v1) != _array_cache_token(big[::2, ::2], version=v1)
 
 
 def test_apply_layers_export_bypasses_subcomposite_cache():
@@ -69,16 +78,23 @@ def test_apply_layers_export_bypasses_subcomposite_cache():
     ]
 
     # use_cache=False o is_preview=False sin crop_rect no retiene subcompuestos
-    res_no_cache = ml.apply_all_mask_layers(img, layers, use_cache=False)
+    bv = ml.next_array_version()
+    res_no_cache = ml.apply_all_mask_layers(img, layers, use_cache=False, base_version=bv)
     assert len(ml._SUBCOMPOSITE_CACHE) == 0
 
     state = DeveloperState(bp_val=0.0, mtf_val=0.5)
-    res_export = apply_developer_pipeline(img, state, is_preview=False, mask_layers=layers, crop_rect=None)
+    res_export = apply_developer_pipeline(
+        img, state, is_preview=False, mask_layers=layers, crop_rect=None,
+        precomputed_spatial_base=img, spatial_base_version=bv,
+    )
     assert np.allclose(res_export, res_no_cache, atol=1e-5)
     assert len(ml._SUBCOMPOSITE_CACHE) == 0
 
-    # Preview sí puebla la caché incremental
-    _ = apply_developer_pipeline(img, state, is_preview=True, mask_layers=layers, crop_rect=None)
+    # Preview sí puebla la caché incremental cuando recibe un hito versionado
+    _ = apply_developer_pipeline(
+        img, state, is_preview=True, mask_layers=layers, crop_rect=None,
+        precomputed_spatial_base=img, spatial_base_version=bv,
+    )
     assert len(ml._SUBCOMPOSITE_CACHE) > 0
     ml.clear_subcomposite_cache()
 
@@ -89,12 +105,16 @@ def test_pipeline_3d_mask_and_horizon_reuse_subcomposite_cache():
     from gui.developer.pipeline import _PREPARED_MASK_CACHE, apply_developer_pipeline
 
     arr = np.zeros((64, 64, 3), dtype=np.float32)
-    assert ml._array_cache_token(arr[..., 0]) == ml._array_cache_token(arr[..., 0])
-    assert ml._array_cache_token(arr[..., 0]) != ml._array_cache_token(arr[..., 1])
+    va = ml.next_array_version()
+    vb = ml.next_array_version()
+    assert ml._array_cache_token(arr[..., 0], version=va) == ml._array_cache_token(arr[..., 0], version=va)
+    assert ml._array_cache_token(arr[..., 0], version=va) != ml._array_cache_token(arr[..., 0], version=vb)
 
     img = np.full((64, 64, 3), 0.25, dtype=np.float32)
+    img_ver = ml.next_array_version()
     mask_3d = np.full((64, 64, 3), 0.8, dtype=np.float32)
     mask_3d[40:, :, :] = 0.2
+    mask_ver = ml.next_array_version()
     layers = [
         ml.MaskLayer(name="Top", mask_type=ml.MASK_TYPE_LUMA, luma_min=0.1, luma_max=0.9, exposure=0.1),
         ml.MaskLayer(name="Mid", mask_type=ml.MASK_TYPE_LUMA, luma_min=0.1, luma_max=0.9, contrast=0.2),
@@ -108,6 +128,7 @@ def test_pipeline_3d_mask_and_horizon_reuse_subcomposite_cache():
         apply_developer_pipeline(
             img, state, precomputed_mask=mask_3d, mask_layers=layers,
             is_preview=True, is_scrubbing=False, precomputed_spatial_base=img,
+            base_version=img_ver, mask_version=mask_ver, spatial_base_version=img_ver,
         )
         cache_after_cold = len(ml._SUBCOMPOSITE_CACHE)
         assert cache_after_cold == 2
@@ -117,16 +138,19 @@ def test_pipeline_3d_mask_and_horizon_reuse_subcomposite_cache():
         apply_developer_pipeline(
             img, state, precomputed_mask=mask_3d, mask_layers=snap,
             is_preview=True, is_scrubbing=True, precomputed_spatial_base=img,
+            base_version=img_ver, mask_version=mask_ver, spatial_base_version=img_ver,
         )
         # Reutiliza la misma entrada de máscara y subcompuestos sin duplicar caché
         assert len(ml._SUBCOMPOSITE_CACHE) == cache_after_cold
         assert len(_PREPARED_MASK_CACHE) == (1 if (edge_shift or feather_px) else 0)
 
-    # Cambiar imagen guía debe invalidar/crear nueva entrada en la caché de máscara preparada
+    # Cambiar imagen guía (nueva versión) debe invalidar/crear nueva entrada en la caché de máscara preparada
     img2 = np.full((64, 64, 3), 0.6, dtype=np.float32)
+    img2_ver = ml.next_array_version()
     apply_developer_pipeline(
         img2, state, precomputed_mask=mask_3d, mask_layers=snap,
         is_preview=True, is_scrubbing=True, precomputed_spatial_base=img2,
+        base_version=img2_ver, mask_version=mask_ver, spatial_base_version=img2_ver,
     )
     assert len(_PREPARED_MASK_CACHE) == 2
 
@@ -135,6 +159,7 @@ def test_pipeline_3d_mask_and_horizon_reuse_subcomposite_cache():
     apply_developer_pipeline(
         img, state, precomputed_mask=mask_3d, mask_layers=layers,
         is_preview=False, crop_rect=None,
+        base_version=img_ver, mask_version=mask_ver,
     )
     assert len(_PREPARED_MASK_CACHE) == 0
     ml.clear_subcomposite_cache()

@@ -46,13 +46,18 @@ from core.mask_layers.cache import (
     _MAX_SUBCOMPOSITE_BYTES,
     _MAX_SUBCOMPOSITE_CACHE,
     _REFINED_MASK_CACHE,
+    _STATIC_MASK_CACHE,
+    _STATIC_MASK_VERSIONS,
     _SUBCOMPOSITE_CACHE,
+    _UNCACHEABLE,
     _array_cache_token,
     _compute_mask_roi,
     _compute_subcomposite_key,
+    _key_is_cacheable,
     _lru_cache_get,
     _lru_cache_put,
     clear_subcomposite_cache,
+    next_array_version,
 )
 from core.mask_layers.adjustments import (
     _numpy_fused_layer_adjust,

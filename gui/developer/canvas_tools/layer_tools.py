@@ -338,7 +338,11 @@ class LayerCanvasToolsMixin:
                 layer.id,
                 master_sky_mask=sky_m,
                 starless_image=starless_img,
-                stars_image=stars_img
+                stars_image=stars_img,
+                sky_mask_version=self._buf_ver("proxy_mask" if self.proxy_mask is not None else "current_mask"),
+                starless_version=self._buf_ver("proxy_starless" if self.proxy_starless is not None else "image_starless"),
+                stars_version=self._buf_ver("image_stars") if stars_img is self.image_stars else None,
+                pipeline_version=int(getattr(self, "pipeline_version", 2)),
             )
         else:
             img = getattr(self, '_last_rendered_preview', None) or getattr(self, '_cached_base_stretched', None)

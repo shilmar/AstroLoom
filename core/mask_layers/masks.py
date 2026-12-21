@@ -165,7 +165,10 @@ def compute_layer_mask(
     base_rgb: np.ndarray,
     master_sky_mask: Optional[np.ndarray] = None,
     crop_rect: Optional[Tuple[int, int, int, int]] = None,
-    full_image_shape: Optional[Tuple[int, int]] = None
+    full_image_shape: Optional[Tuple[int, int]] = None,
+    *,
+    base_version: Optional[int] = None,
+    sky_mask_version: Optional[int] = None,
 ) -> np.ndarray:
     """
     Calcula o evalúa la máscara 2D [0.0, 1.0] correspondiente a la capa.
@@ -428,22 +431,25 @@ def compute_layer_mask(
     if getattr(layer, "refine_edges", False) and getattr(layer, "refine_strength", 0.0) > 1e-4:
         brush_tiled = getattr(layer, "brush_tiled", None)
         if brush_tiled is not None:
-            brush_token = (id(brush_tiled), brush_tiled.shape)
+            brush_token = (layer.id, int(getattr(layer, "brush_mask_version", 0)), brush_tiled.shape)
         elif hasattr(layer, "has_brush_mask"):
             brush_token = (bool(layer.has_brush_mask), getattr(layer, "brush_mask_shape", None))
         else:
-            brush_token = _array_cache_token(getattr(layer, "brush_mask", None))
+            brush_token = _array_cache_token(
+                getattr(layer, "brush_mask", None),
+                getattr(layer, "brush_mask_version", None),
+            )
 
         ref_key = (
             layer.id,
-            _array_cache_token(base_rgb),
+            _array_cache_token(base_rgb, base_version),
             (h, w),
             crop_rect,
             layer.mask_type,
             getattr(layer, "brush_mask_version", 0),
             brush_token,
-            _array_cache_token(layer.custom_mask),
-            _array_cache_token(master_sky_mask),
+            _array_cache_token(layer.custom_mask, getattr(layer, "custom_mask_version", None)),
+            _array_cache_token(master_sky_mask, sky_mask_version),
             layer.inverted,
             limit_mode,
             round(float(layer.luma_min), 4),
@@ -499,7 +505,10 @@ def compute_effective_layer_mask(
     starless_image: Optional[np.ndarray] = None,
     stars_image: Optional[np.ndarray] = None,
     crop_rect: Optional[Tuple[int, int, int, int]] = None,
-    full_image_shape: Optional[Tuple[int, int]] = None
+    full_image_shape: Optional[Tuple[int, int]] = None,
+    *,
+    base_version: Optional[int] = None,
+    sky_mask_version: Optional[int] = None,
 ) -> np.ndarray:
     """
     Calcula la máscara final efectiva considerando su tipo, parámetros e inversión.
@@ -510,7 +519,9 @@ def compute_effective_layer_mask(
         layer, composite_image,
         master_sky_mask=master_sky_mask,
         crop_rect=crop_rect,
-        full_image_shape=full_image_shape
+        full_image_shape=full_image_shape,
+        base_version=base_version,
+        sky_mask_version=sky_mask_version,
     )
 
     # La máscara espacial de la Capa de Estrellas se aplica sobre stars_image ya aislado, sin star_gate

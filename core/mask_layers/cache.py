@@ -1,13 +1,14 @@
 """Caché LRU por bytes para subcomposiciones de capas y máscaras refinadas."""
 from collections import OrderedDict
+import itertools
 import sys
 import threading
-from typing import List, Optional, Tuple
+from typing import Any, List, Optional, Tuple
 
 import cv2
 import numpy as np
 
-from core.mask_layers.constants import LIMIT_MASK_NONE, MASK_TYPE_IMAGE_RASTER
+from core.mask_layers.constants import LIMIT_MASK_NONE, MASK_TYPE_IMAGE_RASTER, SCOPE_TARGET_ALL
 from core.mask_layers.model import MaskLayer
 
 
@@ -21,6 +22,8 @@ def _cache_limit(attr: str, default: int) -> int:
 # Presupuesto LRU en bytes dimensionado para cargas interactivas (Preview <=1600px ~20 MB/subcompuesto,
 # Zoom 1:1 tiles ~10 MB/subcompuesto) evitando retener buffers full-res (24-60 MP: 275-684 MB c/u).
 _MASK_CACHE_LOCK = threading.Lock()
+_ARRAY_VERSION_COUNTER = itertools.count(1)
+_UNCACHEABLE = object()
 _SUBCOMPOSITE_CACHE: "OrderedDict[Tuple, np.ndarray]" = OrderedDict()
 _MAX_SUBCOMPOSITE_CACHE = 128
 _MAX_SUBCOMPOSITE_BYTES = 384 * 1024 * 1024
@@ -28,6 +31,7 @@ _REFINED_MASK_CACHE: "OrderedDict[Tuple, np.ndarray]" = OrderedDict()
 _MAX_REFINED_MASK_CACHE = 32
 _MAX_REFINED_MASK_BYTES = 96 * 1024 * 1024
 _STATIC_MASK_CACHE: "OrderedDict[Tuple, np.ndarray]" = OrderedDict()
+_STATIC_MASK_VERSIONS: dict = {}
 _MAX_STATIC_MASK_CACHE = 128
 _MAX_STATIC_MASK_BYTES = 160 * 1024 * 1024
 _VRAM_KEY_MAP: "OrderedDict[Tuple, int]" = OrderedDict()
@@ -36,13 +40,33 @@ _MAX_VRAM_KEYS = 256
 _CACHE_BYTES = {"sub": 0, "ref": 0, "msk": 0}
 
 
-def vram_token_id(arr: Optional[np.ndarray]) -> Optional[int]:
-    """Asigna un id u64 monotónico estable por contenido muestreado para caché de buffers en VRAM."""
+def next_array_version() -> int:
+    """Devuelve una versión monotónica global (>0) para identificar buffers sin heurísticas."""
+    with _MASK_CACHE_LOCK:
+        return next(_ARRAY_VERSION_COUNTER)
+
+
+def _key_is_cacheable(key: Any) -> bool:
+    if key is _UNCACHEABLE or key is None:
+        return False
+    if isinstance(key, tuple):
+        return all(_key_is_cacheable(item) if item is not None else True for item in key)
+    return True
+
+
+def _freeze_cached_array(val: Any) -> Any:
+    if isinstance(val, np.ndarray) and val.flags.writeable:
+        val.setflags(write=False)
+    return val
+
+
+def vram_token_id(arr: Optional[np.ndarray], version: Optional[int] = None) -> Optional[int]:
+    """Asigna un id u64 monotónico estable solo para arrays con versión explícita (>0)."""
     global _NEXT_VRAM_KEY
-    if arr is None:
+    if arr is None or version is None or int(version) <= 0:
         return None
-    tok = _array_cache_token(arr)
-    if tok is None:
+    tok = _array_cache_token(arr, version=version)
+    if tok is None or tok is _UNCACHEABLE:
         return None
     with _MASK_CACHE_LOCK:
         existing = _VRAM_KEY_MAP.get(tok)
@@ -63,41 +87,72 @@ def clear_vram_token_map() -> None:
         _VRAM_KEY_MAP.clear()
 
 
-def _array_cache_token(arr: Optional[np.ndarray]) -> Optional[Tuple]:
-    """Token compacto O(1) con muestreo de píxeles para evitar colisiones de id() tras GC."""
+def _array_cache_token(arr: Optional[np.ndarray], version: Optional[int] = None) -> Any:
+    """Token exacto O(1) basado únicamente en versión monotónica, forma, dtype y strides.
+
+    Arrays no nulos sin versión explícita (>0) devuelven `_UNCACHEABLE` para impedir
+    stale cache hits por mutación in-place o reutilización de direcciones tras GC.
+    """
     if arr is None:
         return None
+    if version is None or int(version) <= 0:
+        return _UNCACHEABLE
     if not isinstance(arr, np.ndarray):
-        return (id(arr), type(arr).__name__)
-    if arr.size == 0:
-        return (id(arr), arr.shape, arr.dtype.str, b"")
-    if arr.ndim >= 2:
-        h, w = arr.shape[:2]
-        samples = (
-            np.asarray(arr[0, 0]).tobytes(),
-            np.asarray(arr[h // 4, w // 4]).tobytes(),
-            np.asarray(arr[h // 2, w // 2]).tobytes(),
-            np.asarray(arr[(3 * h) // 4, (3 * w) // 4]).tobytes(),
-            np.asarray(arr[h - 1, w - 1]).tobytes(),
-        )
-    else:
-        n = arr.shape[0]
-        samples = (
-            np.asarray(arr[0]).tobytes(),
-            np.asarray(arr[n // 2]).tobytes(),
-            np.asarray(arr[n - 1]).tobytes(),
-        )
-    data_info = getattr(arr, "__array_interface__", {}).get("data")
-    buf_key = data_info[0] if (data_info and data_info[0]) else id(arr)
-    return (buf_key, arr.shape, arr.dtype.str, samples)
+        return ("v", int(version), type(arr).__name__)
+    return ("v", int(version), arr.shape, arr.dtype.str, arr.strides)
 
 
 def _lru_cache_get(cache: OrderedDict, key: Tuple) -> Optional[np.ndarray]:
+    if not _key_is_cacheable(key):
+        return None
     with _MASK_CACHE_LOCK:
         val = cache.get(key)
         if val is not None:
             cache.move_to_end(key)
         return val
+
+
+def _static_mask_cache_get(key: Tuple) -> Tuple[Optional[np.ndarray], Optional[int]]:
+    if not _key_is_cacheable(key):
+        return None, None
+    with _MASK_CACHE_LOCK:
+        val = _STATIC_MASK_CACHE.get(key)
+        if val is not None:
+            _STATIC_MASK_CACHE.move_to_end(key)
+            return val, _STATIC_MASK_VERSIONS.get(key)
+        return None, None
+
+
+def _static_mask_cache_put(key: Tuple, val: np.ndarray, max_entries: int, max_bytes: int) -> Optional[int]:
+    if val is None or max_entries <= 0 or max_bytes <= 0 or not _key_is_cacheable(key):
+        return None
+    nbytes = int(getattr(val, "nbytes", 0))
+    if nbytes > (max_bytes // 2):
+        return None
+    _freeze_cached_array(val)
+    with _MASK_CACHE_LOCK:
+        old = _STATIC_MASK_CACHE.get(key)
+        if old is not None:
+            _CACHE_BYTES["msk"] = max(0, _CACHE_BYTES["msk"] - int(getattr(old, "nbytes", 0)))
+            _STATIC_MASK_CACHE[key] = val
+            _STATIC_MASK_CACHE.move_to_end(key)
+            _CACHE_BYTES["msk"] += nbytes
+            ver = _STATIC_MASK_VERSIONS.get(key)
+            if ver is None:
+                ver = next(_ARRAY_VERSION_COUNTER)
+                _STATIC_MASK_VERSIONS[key] = ver
+            return ver
+        while len(_STATIC_MASK_CACHE) > 0 and (
+            len(_STATIC_MASK_CACHE) >= max_entries or _CACHE_BYTES["msk"] + nbytes > max_bytes
+        ):
+            ev_key, evicted = _STATIC_MASK_CACHE.popitem(last=False)
+            _STATIC_MASK_VERSIONS.pop(ev_key, None)
+            _CACHE_BYTES["msk"] = max(0, _CACHE_BYTES["msk"] - int(getattr(evicted, "nbytes", 0)))
+        ver = next(_ARRAY_VERSION_COUNTER)
+        _STATIC_MASK_CACHE[key] = val
+        _STATIC_MASK_VERSIONS[key] = ver
+        _CACHE_BYTES["msk"] += nbytes
+        return ver
 
 
 def _lru_cache_put(
@@ -108,12 +163,13 @@ def _lru_cache_put(
     max_entries: int,
     max_bytes: int,
 ) -> None:
-    if val is None or max_entries <= 0 or max_bytes <= 0:
+    if val is None or max_entries <= 0 or max_bytes <= 0 or not _key_is_cacheable(key):
         return
     nbytes = int(getattr(val, "nbytes", 0))
     # Omitir tensores full-res (>50% del presupuesto) para no expulsar la caché interactiva de preview/tiles.
     if nbytes > (max_bytes // 2):
         return
+    _freeze_cached_array(val)
     with _MASK_CACHE_LOCK:
         old = cache.get(key)
         if old is not None:
@@ -123,7 +179,9 @@ def _lru_cache_put(
             _CACHE_BYTES[byte_slot] += nbytes
             return
         while len(cache) > 0 and (len(cache) >= max_entries or _CACHE_BYTES[byte_slot] + nbytes > max_bytes):
-            _, evicted = cache.popitem(last=False)
+            ev_key, evicted = cache.popitem(last=False)
+            if cache is _STATIC_MASK_CACHE:
+                _STATIC_MASK_VERSIONS.pop(ev_key, None)
             _CACHE_BYTES[byte_slot] = max(0, _CACHE_BYTES[byte_slot] - int(getattr(evicted, "nbytes", 0)))
         cache[key] = val
         _CACHE_BYTES[byte_slot] += nbytes
@@ -150,6 +208,7 @@ def clear_subcomposite_cache() -> None:
         _SUBCOMPOSITE_CACHE.clear()
         _REFINED_MASK_CACHE.clear()
         _STATIC_MASK_CACHE.clear()
+        _STATIC_MASK_VERSIONS.clear()
         _CACHE_BYTES["sub"] = 0
         _CACHE_BYTES["ref"] = 0
         _CACHE_BYTES["msk"] = 0
@@ -159,6 +218,7 @@ def clear_subcomposite_cache() -> None:
     except Exception:
         pass
 
+
 def _compute_subcomposite_key(
     composite_image: np.ndarray,
     layers_below: List[MaskLayer],
@@ -166,7 +226,14 @@ def _compute_subcomposite_key(
     starless_image: Optional[np.ndarray] = None,
     stars_image: Optional[np.ndarray] = None,
     crop_rect: Optional[Tuple[int, int, int, int]] = None,
-    fast_draft: bool = False
+    fast_draft: bool = False,
+    *,
+    base_version: Optional[int] = None,
+    sky_mask_version: Optional[int] = None,
+    starless_version: Optional[int] = None,
+    stars_version: Optional[int] = None,
+    full_image_shape: Optional[Tuple[int, int]] = None,
+    pipeline_version: int = 2,
 ) -> Tuple:
     layer_signatures = tuple(
         (
@@ -174,6 +241,7 @@ def _compute_subcomposite_key(
             l.enabled,
             float(l.opacity),
             l.mask_type,
+            getattr(l, "target_scope", SCOPE_TARGET_ALL),
             getattr(l, "blend_mode", "normal"),
             float(l.exposure),
             float(l.contrast),
@@ -196,10 +264,10 @@ def _compute_subcomposite_key(
             float(getattr(l, "scale_x", 1.0)),
             float(getattr(l, "scale_y", 1.0)),
             float(getattr(l, "angle", 0.0)),
-            _array_cache_token(l.image_data),
+            _array_cache_token(l.image_data, getattr(l, "image_data_version", None)),
             (bool(getattr(l, "has_brush_mask", False)), getattr(l, "brush_mask_shape", None)),
             getattr(l, "brush_mask_version", 0),
-            _array_cache_token(l.custom_mask),
+            _array_cache_token(l.custom_mask, getattr(l, "custom_mask_version", None)),
             l.inverted,
             getattr(l, "linear_p0", None),
             getattr(l, "linear_p1", None),
@@ -229,13 +297,16 @@ def _compute_subcomposite_key(
     draft_matters = bool(fast_draft) and (crop_rect is None) and any(
         l.mask_type == MASK_TYPE_IMAGE_RASTER for l in layers_below
     )
+    pv_norm = 1 if int(pipeline_version) < 2 else 2
     return (
-        _array_cache_token(composite_image),
+        _array_cache_token(composite_image, base_version),
         composite_image.shape,
-        _array_cache_token(master_sky_mask),
-        _array_cache_token(starless_image),
-        _array_cache_token(stars_image),
+        _array_cache_token(master_sky_mask, sky_mask_version),
+        _array_cache_token(starless_image, starless_version),
+        _array_cache_token(stars_image, stars_version),
         crop_rect,
+        full_image_shape,
+        pv_norm,
         draft_matters,
-        layer_signatures
+        layer_signatures,
     )

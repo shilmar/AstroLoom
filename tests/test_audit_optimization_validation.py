@@ -44,8 +44,9 @@ class TestAuditOptimizationsAndRisks:
         )
 
         excluded = {
-            "custom_mask", "image_data", "proxy_preview", "proxy_draft",
-            "brush_mask", "curve_lut", "brush_mask_preview", "brush_mask_draft"
+            "custom_mask", "custom_mask_version", "image_data", "image_data_version",
+            "proxy_preview", "proxy_draft", "brush_mask", "curve_lut",
+            "brush_mask_preview", "brush_mask_draft"
         }
 
         # 1. Medir serialización con dataclasses.asdict
@@ -112,21 +113,21 @@ class TestAuditOptimizationsAndRisks:
             close_widget(tab, qapp)
 
     def test_risk_analysis_id_cache_hazard(self):
-        """Verifica que _array_cache_token detecta mutaciones y reasignaciones de arrays."""
-        from core.mask_layers import _array_cache_token
+        """Verifica que _array_cache_token exige versión monotónica y evita colisiones por id()/GC."""
+        from core.mask_layers import _UNCACHEABLE, _array_cache_token, next_array_version
 
         arr_a = np.ones((50, 50), dtype=np.float32)
-        tok_a = _array_cache_token(arr_a)
+        # Sin versión explícita el array no es cacheable (evita stale hits por mutación in-place)
+        assert _array_cache_token(arr_a) is _UNCACHEABLE
 
-        # Mutación in-place en esquina muestreada debe invalidar el token aunque id() sea idéntico
-        arr_a[0, 0] = 0.0
-        tok_a_mut = _array_cache_token(arr_a)
-        assert tok_a_mut != tok_a
+        ver_a = next_array_version()
+        tok_a = _array_cache_token(arr_a, version=ver_a)
 
-        # Distintas dimensiones / contenido tras GC tampoco colisionan
+        # Reasignación / nueva versión genera token distinto incluso tras GC y misma forma/contenido
         del arr_a
-        arr_b = np.zeros((50, 50), dtype=np.float32)
-        assert _array_cache_token(arr_b) != tok_a
+        arr_b = np.ones((50, 50), dtype=np.float32)
+        ver_b = next_array_version()
+        assert _array_cache_token(arr_b, version=ver_b) != tok_a
 
     def test_bug_gnd_denoise_truncation(self, qapp):
         """Verifica que gnd_denoise_val (0..1) no se trunca a 0 al mover controles de suelo en DeveloperTab."""

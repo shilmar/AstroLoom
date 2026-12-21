@@ -379,6 +379,10 @@ class ProjectIOMixin:
         self.draft_stars = None
         self.draft_mask = None
 
+        self.current_project_path = None
+        self.pipeline_version = 2
+        if hasattr(self, "mask_layers_widget"):
+            self.mask_layers_widget.set_pipeline_version(2)
         self._cache_ground_ai = None
         self._cache_starless_ai = None
         self.gnd_ai_denoise_enabled = False
@@ -1326,6 +1330,8 @@ class ProjectIOMixin:
                     "ground_ai_enabled": bool(getattr(self, 'gnd_ai_denoise_enabled', False)),
                 }
 
+            proj_pipeline_version = int(getattr(self, "pipeline_version", 2))
+
             def _save_job(emit_progress) -> bool:
                 cropped_base = None
                 if active_filepath and os.path.exists(active_filepath) and img_32 is not None and starnet_data is None:
@@ -1349,6 +1355,7 @@ class ProjectIOMixin:
                     cropped_base_image=cropped_base,
                     ai_denoise_data=ai_denoise_data,
                     progress_callback=emit_progress,
+                    pipeline_version=proj_pipeline_version,
                 ))
 
             def _on_prog(pct: int, msg: str):
@@ -1592,9 +1599,14 @@ class ProjectIOMixin:
 
             # 4. Restaurar capas de ajuste y máscaras locales
             on_progress(80, "Restaurando pila de capas y máscaras...")
+            loaded_pv = int(proj_data.get("pipeline_version", 1))
+            self.pipeline_version = loaded_pv
             raw_layers = proj_data.get("mask_layers", [])
             dev_state = proj_data.get("developer_state", {})
             dev_state["mask_layers"] = raw_layers
+            dev_state["pipeline_version"] = loaded_pv
+            if hasattr(self, "mask_layers_widget"):
+                self.mask_layers_widget.set_pipeline_version(loaded_pv)
 
             # 5. Restaurar estado de controles y paneles
             on_progress(90, "Restaurando parámetros de revelado y curvas...")
