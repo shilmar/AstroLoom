@@ -600,6 +600,7 @@ El compositor multicapa de AstroLoom ofrece un flujo de composición por capas n
 * **Orden de Pila y Bloqueo de Fondo (Revelador v2):** En sesiones nuevas (y proyectos migrados a v2), las capas se evalúan siempre de **abajo hacia arriba** (coincidiendo con la lista visual, la vista previa de máscaras y la exportación PSD). Además, las capas base (`Fondo Base` / `Fondo Nebular (Starless)`) quedan ancladas al fondo de la pila para evitar que capas de ajuste o ráster queden por debajo.
 * **Estampar Visible (`Ctrl + Alt + Shift + E`):** Fusiona el resultado actual de la pila (a resolución nativa) en una nueva capa ráster superior sin eliminar las capas originales, ideal para aplicar procesos destructivos o máscaras sobre la mezcla conservando el historial editable.
 * **Auto-STF no Destructivo en la Barra del Lienzo:** El botón **`Auto-STF`** aplica un estirado automático MTF solo en pantalla para inspeccionar tomas FITS/RAW lineales (en vista Fit, Zoom 1:1 y comparador Antes/Después) sin tocar deslizadores, historial ni exportación; se desactiva al pulsar de nuevo o al realizar cualquier ajuste real de revelado.
+* **Inspector Flotante FITS / EXIF / `.devloom`:** Disponible sin decodificar la imagen desde el **Revelador** (botón **`Info`** o **`Alt + I`**, con conmutador entre la imagen origen y el manifiesto `.devloom`), el **Apilador** (botón **`Info / FITS`** para la pestaña activa: `Lights`, `Darks`, `Flats`, `Bias` o `Suelo`) y el **Visor Blink** (botón **`Info / FITS`** o tecla **`I`**). Incluye tira resumen con claves clave (`EXPTIME`, `GAIN`, `CCD-TEMP`, `FILTER`, `DATE-OBS`, `RA`/`DEC`, ISO/apertura/focal), filtro instantáneo y botón **Copiar**.
 * **Exportación Profesional y Redes Sociales (Novedad v0.18.0):**
   - **Botón de Exportación Unificado (`ExportButton`):** Disponible de manera consistente en todos los módulos creativos (Revelador, Eclipses HDR, Eclipses Collage, Startrails, Meteoros y Panorámicas). Al pulsar sobre el icono principal ejecuta la exportación por defecto, y mediante su flecha desplegable permite elegir entre:
     - *Exportación Maestra:* Archivo TIFF de 16 bits sin pérdidas o proyecto PSD multicapa con máscaras reales editables.
@@ -897,6 +898,7 @@ AstroLoom incorpora un visor de inspección secuencial (*Blink Viewer*) diseñad
 | `Ctrl + Z` | Deshacer el último cambio de parámetros o pincel. |
 | `Ctrl + Y` / `Ctrl + Shift + Z` | Rehacer la acción deshecha. |
 | `Ctrl + Alt + Shift + E` | Estampar visible: fusiona la pila actual en una nueva capa ráster superior. |
+| `Alt + I` | Abre el inspector flotante de metadatos FITS / EXIF / `.devloom` (`I` dentro del Visor Blink). |
 | `Espacio` | Conmutar inclusión / descarte del fotograma activo en el visor Blink Viewer. |
 | `←` / `→` | Fotograma anterior / siguiente en el visor Blink Viewer. |
 | `J` | Alternar advertencia de recorte (Clipping: sombras azules, luces rojas). |

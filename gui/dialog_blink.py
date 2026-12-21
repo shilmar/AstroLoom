@@ -572,6 +572,12 @@ class BlinkDialog(QDialog):
         self.btn_toggle_timeline.clicked.connect(self._toggle_timeline)
         h_layout.addWidget(self.btn_toggle_timeline)
 
+        self.btn_inspect_metadata = QPushButton("Info / FITS")
+        self.btn_inspect_metadata.setIcon(get_icon("info", size=13))
+        self.btn_inspect_metadata.setToolTip("Abre el inspector flotante de cabeceras FITS / EXIF del fotograma actual (Atajo: I)")
+        self.btn_inspect_metadata.clicked.connect(self.open_metadata_inspector)
+        h_layout.addWidget(self.btn_inspect_metadata)
+
         self.chk_auto_stretch = QCheckBox("Auto-Estirado (LUT)")
         self.chk_auto_stretch.setChecked(False)
         self.chk_auto_stretch.setToolTip("Aplica un estirado temporal para ver tomas lineales oscuras con brillo óptimo")
@@ -1459,6 +1465,10 @@ class BlinkDialog(QDialog):
 
         self._update_badges()
 
+        meta_dlg = getattr(self, "_meta_inspector_dlg", None)
+        if meta_dlg is not None and meta_dlg.isVisible():
+            meta_dlg.set_filepath(path)
+
         # Sincronizar selección y scroll en la tabla lateral
         if hasattr(self, 'table_blink') and self.table_blink.rowCount() > self.current_idx:
             self.table_blink.blockSignals(True)
@@ -1854,6 +1864,8 @@ class BlinkDialog(QDialog):
             self._toggle_timeline()
         elif key == Qt.Key_L:
             self._toggle_side_panel()
+        elif key == Qt.Key_I:
+            self.open_metadata_inspector()
         elif key == Qt.Key_Up:
             if hasattr(self, 'table_blink') and self.table_blink.hasFocus():
                 super().keyPressEvent(event)
@@ -1869,7 +1881,23 @@ class BlinkDialog(QDialog):
         else:
             super().keyPressEvent(event)
 
+    def open_metadata_inspector(self) -> None:
+        if not self.file_list:
+            return
+        from gui.dialog_metadata_inspector import MetadataInspectorDialog
+        dlg = getattr(self, "_meta_inspector_dlg", None)
+        if dlg is None:
+            dlg = MetadataInspectorDialog(parent=self)
+            self._meta_inspector_dlg = dlg
+        dlg.set_filepath(self.file_list[self.current_idx])
+        dlg.show()
+        dlg.raise_()
+        dlg.activateWindow()
+
     def _shutdown_executor(self) -> None:
+        meta_dlg = getattr(self, "_meta_inspector_dlg", None)
+        if meta_dlg is not None:
+            meta_dlg.close()
         if self._is_shutting_down:
             return
         self._is_shutting_down = True

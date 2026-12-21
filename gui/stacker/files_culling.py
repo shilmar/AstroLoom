@@ -84,6 +84,48 @@ class StackerFilesCullingMixin:
         """Muestra la barra de análisis de calidad únicamente en la pestaña de Lights."""
         if hasattr(self, 'culling_bar'):
             self.culling_bar.setVisible(idx == 0)
+        self._refresh_metadata_inspector_if_open()
+
+    def _get_active_table_widget(self):
+        idx = self.tabs_files.currentIndex() if hasattr(self, "tabs_files") else 0
+        tables = (
+            getattr(self, "table_widget_lights", None),
+            getattr(self, "table_widget_darks", None),
+            getattr(self, "table_widget_flats", None),
+            getattr(self, "table_widget_bias", None),
+            getattr(self, "table_widget_ground", None),
+        )
+        return tables[idx] if 0 <= idx < len(tables) else tables[0]
+
+    def _get_active_inspect_path(self):
+        tbl = self._get_active_table_widget()
+        if tbl is None:
+            return None
+        sel = tbl.selected_file()
+        if sel:
+            return sel
+        return tbl.files_list[0] if tbl.files_list else None
+
+    def open_metadata_inspector(self):
+        path = self._get_active_inspect_path()
+        if not path:
+            if hasattr(self, "canvas_footer"):
+                self.canvas_footer.show_notice("No hay ninguna toma en la pestaña activa para inspeccionar.")
+            return
+        from gui.dialog_metadata_inspector import MetadataInspectorDialog
+        dlg = getattr(self, "_meta_inspector_dlg", None)
+        if dlg is None:
+            dlg = MetadataInspectorDialog(parent=self)
+            self._meta_inspector_dlg = dlg
+        dlg.set_filepath(path)
+        dlg.show()
+        dlg.raise_()
+        dlg.activateWindow()
+
+    def _refresh_metadata_inspector_if_open(self):
+        dlg = getattr(self, "_meta_inspector_dlg", None)
+        if dlg is not None and dlg.isVisible():
+            dlg.set_filepath(self._get_active_inspect_path() or "")
 
     def _refresh_list_view(self, tab_name: str):
         if tab_name == "Lights":

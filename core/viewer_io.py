@@ -42,6 +42,26 @@ def _format_file_size(size_bytes: int) -> str:
     return f"{size_bytes / (1024.0 * 1024.0):.2f} MB"
 
 
+def _parse_fits_value(rest: str) -> Tuple[str, bool]:
+    """Parsea el valor de una tarjeta FITS y devuelve (valor, es_cadena_entre_comillas)."""
+    stripped = rest.lstrip()
+    if stripped.startswith("'"):
+        idx = 1
+        chars: List[str] = []
+        while idx < len(stripped):
+            ch = stripped[idx]
+            if ch == "'":
+                if idx + 1 < len(stripped) and stripped[idx + 1] == "'":
+                    chars.append("'")
+                    idx += 2
+                    continue
+                return "".join(chars).rstrip(), True
+            chars.append(ch)
+            idx += 1
+        return "".join(chars).rstrip(), True
+    return rest.split("/", 1)[0].strip(), False
+
+
 def _read_fits_header_cards(filepath: str) -> List[Tuple[str, str, str]]:
     """Lee todas las tarjetas de cabecera FITS (bloques de 2880 bytes, 80 chars/tarjeta)."""
     rows: List[Tuple[str, str, str]] = []
@@ -51,6 +71,7 @@ def _read_fits_header_cards(filepath: str) -> List[Tuple[str, str, str]]:
             cards: List[Tuple[str, str, str]] = []
             naxis = None
             found_end = False
+            pending_continue_idx: Optional[int] = None
             while not found_end:
                 block = f.read(2880)
                 if len(block) < 2880:
@@ -63,27 +84,40 @@ def _read_fits_header_cards(filepath: str) -> List[Tuple[str, str, str]]:
                         break
                     if not key:
                         continue
+                    if card.startswith("CONTINUE  ") and pending_continue_idx is not None:
+                        cont_val, is_quoted = _parse_fits_value(card[10:])
+                        if is_quoted:
+                            prev_cat, prev_key, prev_val = cards[pending_continue_idx]
+                            merged = prev_val[:-1] + cont_val
+                            cards[pending_continue_idx] = (prev_cat, prev_key, merged)
+                            if not cont_val.endswith("&"):
+                                pending_continue_idx = None
+                            continue
+                        pending_continue_idx = None
+                    elif card.startswith("HIERARCH ") and "=" in card[9:]:
+                        h_body = card[9:]
+                        eq_pos = h_body.find("=")
+                        h_key = h_body[:eq_pos].strip()
+                        val, is_quoted = _parse_fits_value(h_body[eq_pos + 1:])
+                        cards.append((f"FITS (HDU {hdu_idx})", h_key, val))
+                        pending_continue_idx = len(cards) - 1 if (is_quoted and val.endswith("&")) else None
+                        continue
                     if card[8:10] == "= ":
-                        rest = card[10:]
-                        if rest.lstrip().startswith("'"):
-                            # Cadena FITS entre comillas simples
-                            q_start = rest.find("'")
-                            q_end = rest.find("'", q_start + 1)
-                            while q_end != -1 and q_end + 1 < len(rest) and rest[q_end + 1] == "'":
-                                q_end = rest.find("'", q_end + 2)
-                            val = rest[q_start + 1:q_end].strip() if q_end != -1 else rest.strip()
-                        else:
-                            val = rest.split("/", 1)[0].strip()
+                        val, is_quoted = _parse_fits_value(card[10:])
                         if key == "NAXIS":
                             try:
                                 naxis = int(val)
                             except ValueError:
                                 pass
                         cards.append((f"FITS (HDU {hdu_idx})", key, val))
+                        pending_continue_idx = len(cards) - 1 if (is_quoted and val.endswith("&")) else None
                     elif key in ("COMMENT", "HISTORY"):
                         val = card[8:].strip()
                         if val:
                             cards.append((f"FITS (HDU {hdu_idx})", key, val))
+                        pending_continue_idx = None
+                    else:
+                        pending_continue_idx = None
             rows.extend(cards)
             if not found_end or (naxis is not None and naxis > 0):
                 break
@@ -158,6 +192,7 @@ def extract_file_metadata(filepath: str) -> List[Tuple[str, str, str]]:
             src = manifest.get("source_image") or {}
             rows.append(("Proyecto .devloom", "Imagen origen", str(src.get("filename") or "—")))
             rows.append(("Proyecto .devloom", "Ruta origen", str(src.get("absolute_path") or src.get("relative_path") or "—")))
+            rows.append(("Proyecto .devloom", "Versión pipeline", f"v{int(manifest.get('pipeline_version', 1))}"))
             rows.append(("Proyecto .devloom", "StarNet++", "Sí" if manifest.get("has_starnet") else "No"))
             rows.append(("Proyecto .devloom", "Corrección geométrica", "Sí" if manifest.get("geometry_corrected") else "No"))
             if manifest.get("lens_profile_name"):
@@ -253,6 +288,50 @@ def extract_file_metadata(filepath: str) -> List[Tuple[str, str, str]]:
         rows.append(("Metadatos", "Aviso", f"Lectura parcial ({exc})"))
 
     return rows
+
+
+_SUMMARY_KEY_SPECS: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
+    ("Exp.", ("EXPTIME", "EXPOSURE", "Exposición", "ExposureTime")),
+    ("Gain", ("GAIN",)),
+    ("ISO", ("ISO", "ISOSpeedRatings", "PhotographicSensitivity")),
+    ("Temp.", ("CCD-TEMP", "SET-TEMP")),
+    ("Filtro", ("FILTER",)),
+    ("Apertura", ("Apertura", "FNumber")),
+    ("Focal", ("Focal", "FocalLength")),
+    ("UTC", ("DATE-OBS",)),
+    ("Fecha", ("Fecha", "DateTimeOriginal")),
+    ("RA", ("RA",)),
+    ("DEC", ("DEC",)),
+    ("Telescopio", ("TELESCOP",)),
+    ("Cámara", ("INSTRUME", "Cámara", "Model")),
+    ("Lente", ("Lente", "LensModel")),
+    ("Origen", ("Imagen origen",)),
+    ("Pipeline", ("Versión pipeline",)),
+    ("StarNet++", ("StarNet++",)),
+    ("Capas", ("Capas locales",)),
+)
+
+
+def extract_metadata_summary(rows: List[Tuple[str, str, str]]) -> List[Tuple[str, str]]:
+    """Devuelve pares (etiqueta, valor) con las claves astronómicas/EXIF más útiles para la tira resumen."""
+    by_key: Dict[str, str] = {}
+    for _, key, val in rows:
+        k = key.strip().upper()
+        v = str(val).strip()
+        if v and k not in by_key:
+            by_key[k] = v
+
+    summary: List[Tuple[str, str]] = []
+    has_fits_utc = "DATE-OBS" in by_key
+    for label, candidates in _SUMMARY_KEY_SPECS:
+        if label == "Fecha" and has_fits_utc:
+            continue
+        for cand in candidates:
+            val = by_key.get(cand.upper())
+            if val:
+                summary.append((label, val))
+                break
+    return summary
 
 
 def _downsample_for_proxy(arr: np.ndarray, max_dim: int) -> np.ndarray:

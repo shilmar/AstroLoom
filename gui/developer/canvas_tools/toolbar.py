@@ -161,6 +161,17 @@ class CanvasToolbarMixin:
         self.btn_auto_stf.toggled.connect(self.on_auto_stf_toggled)
         tb_layout.addWidget(self.btn_auto_stf)
 
+        # 3c. Botón Inspector flotante de metadatos FITS / EXIF / .devloom
+        self.btn_meta_inspector = QPushButton("Info")
+        self.btn_meta_inspector.setIcon(get_icon("info", color=TEXT_SECONDARY, hover_color=ON_PRIMARY, active_color=ACCENT_COBALT, size=13))
+        self.btn_meta_inspector.setCursor(Qt.PointingHandCursor)
+        self.btn_meta_inspector.setToolTip(
+            "Abre el inspector flotante de cabeceras FITS / EXIF / .devloom.\n"
+            "Atajo de teclado: Alt+I"
+        )
+        self.btn_meta_inspector.clicked.connect(self.open_metadata_inspector)
+        tb_layout.addWidget(self.btn_meta_inspector)
+
         # Separador vertical
         sep2 = QFrame()
         sep2.setFrameShape(QFrame.VLine)

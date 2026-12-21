@@ -496,6 +496,8 @@ class ProjectIOMixin:
                 self.current_project_path = None
                 self._is_dirty = bool(mark_as_new_project)
                 self._update_project_ui_status()
+            if hasattr(self, "_refresh_metadata_inspector_if_open"):
+                self._refresh_metadata_inspector_if_open()
 
             self.log_message(f"Imagen en memoria ({self.image_32bit.shape[1]}x{self.image_32bit.shape[0]} px). Vista acelerada activa.")
         except Exception as e:
@@ -1642,6 +1644,8 @@ class ProjectIOMixin:
             self.current_project_path = os.path.abspath(filepath)
             self._is_dirty = False
             self._update_project_ui_status()
+            if hasattr(self, "_refresh_metadata_inspector_if_open"):
+                self._refresh_metadata_inspector_if_open()
 
             # 8. Forzar renderizado y refresco inmediato
             on_progress(98, "Renderizando vista previa...")

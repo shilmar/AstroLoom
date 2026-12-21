@@ -146,6 +146,13 @@ class StackerUiBuilderMixin(StackerSettingsUiMixin):
         self.btn_clear_files.clicked.connect(self.clear_current_tab_files)
         btn_box.addWidget(self.btn_add_files)
         btn_box.addWidget(self.btn_clear_files)
+        self.btn_inspect_metadata = QPushButton("Info / FITS")
+        self.btn_inspect_metadata.setIcon(get_icon("info", size=13, color=TEXT_SECONDARY))
+        self.btn_inspect_metadata.setCursor(Qt.PointingHandCursor)
+        self.btn_inspect_metadata.setStyleSheet(STYLE_SECONDARY_BTN)
+        self.btn_inspect_metadata.setToolTip("Inspecciona cabeceras FITS / EXIF del archivo seleccionado en la pestaña activa")
+        self.btn_inspect_metadata.clicked.connect(self.open_metadata_inspector)
+        btn_box.addWidget(self.btn_inspect_metadata)
         files_layout.addLayout(btn_box)
 
         self.tabs_files = QTabWidget()
@@ -191,12 +198,14 @@ class StackerUiBuilderMixin(StackerSettingsUiMixin):
         self.table_widget_lights.file_double_clicked.connect(self._on_light_file_double_clicked)
         self.table_widget_lights.reference_changed.connect(self._on_reference_changed)
         self.table_widget_lights.file_removed.connect(self._on_light_file_removed)
+        self.table_widget_lights.file_selected.connect(lambda *_: self._refresh_metadata_inspector_if_open())
         self.table_widget_lights.files_dropped.connect(lambda paths: self.add_files_to_tab("Lights", paths))
         self.list_lights = self.table_widget_lights.table
         self.tabs_files.addTab(self.table_widget_lights, get_icon("star", size=14, color=TEXT_SECONDARY), "Lights")
 
         self.table_widget_darks = SeriesFilesTableWidget(mode="darks", allow_delete=True)
         self.table_widget_darks.setMinimumHeight(150)
+        self.table_widget_darks.file_selected.connect(lambda *_: self._refresh_metadata_inspector_if_open())
         self.table_widget_darks.files_dropped.connect(lambda paths: self.add_files_to_tab("Darks", paths))
         self.table_widget_darks.file_removed.connect(lambda p: self.log_message(f"Eliminado Dark: {os.path.basename(p)}"))
         self.list_darks = self.table_widget_darks.table
@@ -204,6 +213,7 @@ class StackerUiBuilderMixin(StackerSettingsUiMixin):
 
         self.table_widget_flats = SeriesFilesTableWidget(mode="flats", allow_delete=True)
         self.table_widget_flats.setMinimumHeight(150)
+        self.table_widget_flats.file_selected.connect(lambda *_: self._refresh_metadata_inspector_if_open())
         self.table_widget_flats.files_dropped.connect(lambda paths: self.add_files_to_tab("Flats", paths))
         self.table_widget_flats.file_removed.connect(lambda p: self.log_message(f"Eliminado Flat: {os.path.basename(p)}"))
         self.list_flats = self.table_widget_flats.table
@@ -211,6 +221,7 @@ class StackerUiBuilderMixin(StackerSettingsUiMixin):
 
         self.table_widget_bias = SeriesFilesTableWidget(mode="bias", allow_delete=True)
         self.table_widget_bias.setMinimumHeight(150)
+        self.table_widget_bias.file_selected.connect(lambda *_: self._refresh_metadata_inspector_if_open())
         self.table_widget_bias.files_dropped.connect(lambda paths: self.add_files_to_tab("Bias", paths))
         self.table_widget_bias.file_removed.connect(lambda p: self.log_message(f"Eliminado Bias: {os.path.basename(p)}"))
         self.list_bias = self.table_widget_bias.table
@@ -218,6 +229,7 @@ class StackerUiBuilderMixin(StackerSettingsUiMixin):
 
         self.table_widget_ground = SeriesFilesTableWidget(mode="ground", allow_delete=True)
         self.table_widget_ground.setMinimumHeight(150)
+        self.table_widget_ground.file_selected.connect(lambda *_: self._refresh_metadata_inspector_if_open())
         self.table_widget_ground.file_double_clicked.connect(self._on_ground_file_double_clicked)
         self.table_widget_ground.files_dropped.connect(lambda paths: self.add_files_to_tab("Suelo", paths))
         self.table_widget_ground.file_removed.connect(lambda p: self.log_message(f"Eliminado Suelo: {os.path.basename(p)}"))

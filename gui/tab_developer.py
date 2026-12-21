@@ -1364,7 +1364,42 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
         self.shortcut_stamp_visible.setContext(Qt.WindowShortcut)
         self.shortcut_stamp_visible.activated.connect(self.stamp_visible_layer)
 
+        self.shortcut_meta_inspector = QShortcut(QKeySequence("Alt+I"), self)
+        self.shortcut_meta_inspector.setContext(Qt.WindowShortcut)
+        self.shortcut_meta_inspector.activated.connect(self.open_metadata_inspector)
+
         layout.addWidget(splitter)
+
+    def _get_metadata_inspector_sources(self):
+        sources = []
+        active_fp = getattr(self, "active_filepath", None)
+        proj_fp = getattr(self, "current_project_path", None)
+        if active_fp:
+            sources.append(("Imagen origen", active_fp))
+        if proj_fp and proj_fp != active_fp:
+            sources.append(("Proyecto .devloom", proj_fp))
+        return sources
+
+    def open_metadata_inspector(self) -> None:
+        sources = self._get_metadata_inspector_sources()
+        if not sources:
+            if hasattr(self, "show_canvas_notice"):
+                self.show_canvas_notice("No hay ninguna imagen cargada para inspeccionar metadatos.")
+            return
+        from gui.dialog_metadata_inspector import MetadataInspectorDialog
+        dlg = getattr(self, "_meta_inspector_dlg", None)
+        if dlg is None:
+            dlg = MetadataInspectorDialog(parent=self)
+            self._meta_inspector_dlg = dlg
+        dlg.set_sources(sources, active_index=0)
+        dlg.show()
+        dlg.raise_()
+        dlg.activateWindow()
+
+    def _refresh_metadata_inspector_if_open(self) -> None:
+        dlg = getattr(self, "_meta_inspector_dlg", None)
+        if dlg is not None and dlg.isVisible():
+            dlg.set_sources(self._get_metadata_inspector_sources(), active_index=0)
 
     def retranslate_ui(self) -> None:
         """Actualiza todos los textos visibles del Revelador según el idioma activo."""
