@@ -946,6 +946,7 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
         self.mask_layers_widget.ground_ai_denoise_requested.connect(self.on_run_ground_ai_denoise_requested)
         self.mask_layers_widget.ground_ai_denoise_recalc_requested.connect(lambda: self.on_run_ground_ai_denoise_requested(force_recalc=True))
         self.mask_layers_widget.raster_layer_import_requested.connect(self._on_import_raster_layer)
+        self.mask_layers_widget.stamp_visible_requested.connect(self.stamp_visible_layer)
         self.mask_layers_widget.sky_annotations_requested.connect(self._on_generate_sky_annotations)
         self.mask_layers_widget.master_mask_updated.connect(self._on_master_mask_updated_from_raster)
         self.mask_layers_widget.layer_move_tool_toggled.connect(self._on_layer_move_tool_toggled)
@@ -1265,6 +1266,10 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
         self.shortcut_zoom_100.setContext(Qt.WindowShortcut)
         self.shortcut_zoom_100.activated.connect(self._on_zoom_100_shortcut)
 
+        self.shortcut_stamp_visible = QShortcut(QKeySequence("Ctrl+Alt+Shift+E"), self)
+        self.shortcut_stamp_visible.setContext(Qt.WindowShortcut)
+        self.shortcut_stamp_visible.activated.connect(self.stamp_visible_layer)
+
         layout.addWidget(splitter)
 
     def retranslate_ui(self) -> None:
@@ -1316,6 +1321,8 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
             self.btn_set_before.setText(tr("developer.toolbar.set_as_before", "Fijar ref."))
         if hasattr(self, 'btn_toggle_clipping'):
             self.btn_toggle_clipping.setText(tr("developer.toolbar.clipping", "Aviso recorte"))
+        if hasattr(self, 'btn_auto_stf'):
+            self.btn_auto_stf.setText(tr("developer.toolbar.auto_stf", "Auto-STF"))
         if hasattr(self, 'btn_toggle_zoom'):
             self.btn_toggle_zoom.setText(tr("developer.toolbar.zoom_100", "1:1"))
         if hasattr(self, 'btn_magnifier'):

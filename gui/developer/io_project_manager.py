@@ -48,21 +48,16 @@ def _prepare_export_sky_mask(
     return clean_m, np.ascontiguousarray(sm, dtype=np.float32)
 
 
-def _execute_export_job(job: Dict[str, Any], emit_progress) -> tuple[str, str, List[str]]:
-    """Ejecuta de forma thread-safe el renderizado full-res y guardado de exportación (TIFF/PNG/JPEG/PSD)."""
-    from concurrent.futures import ThreadPoolExecutor, as_completed
-
-    logs: List[str] = []
-    p = job["path"]
-    ext = job["ext"]
-    selected_filter = job["selected_filter"]
+def _compose_export_base_and_mask(
+    job: Dict[str, Any],
+) -> tuple[np.ndarray, Optional[np.ndarray], Optional[np.ndarray], int, int]:
+    """Compone la base full-res (incl. mezcla StarNet) y prepara la máscara cielo/suelo."""
     base_img = job["image_32bit"]
     sl_img = job["image_starless"]
     st_img = job["image_stars"]
     cur_mask = job["current_mask"]
     h_full, w_full = base_img.shape[:2]
 
-    emit_progress(10, "Componiendo base...")
     raw_mask_3d = None
     if cur_mask is not None:
         m_clean0 = cur_mask[..., 0] if cur_mask.ndim == 3 else cur_mask
@@ -73,6 +68,7 @@ def _execute_export_job(job: Dict[str, Any], emit_progress) -> tuple[str, str, L
         m_f0 = cv2.resize(m_clean0, (w_full, h_full), interpolation=cv2.INTER_LINEAR) if m_clean0.shape[:2] != (h_full, w_full) else m_clean0
         raw_mask_3d = np.ascontiguousarray(m_f0, dtype=np.float32)
 
+    proc_sl = None
     view_mode = job["view_layer_mode"]
     if sl_img is None or st_img is None:
         full_base = base_img
@@ -98,6 +94,58 @@ def _execute_export_job(job: Dict[str, Any], emit_progress) -> tuple[str, str, L
             full_base = proc_sl
 
     clean_m, full_mask = _prepare_export_sky_mask(cur_mask, (h_full, w_full))
+    return full_base, proc_sl, raw_mask_3d, clean_m, full_mask, h_full, w_full
+
+
+def compute_stamp_visible_image(job: Dict[str, Any]) -> np.ndarray:
+    """
+    Compone a resolución nativa el estado visible hasta el final de la etapa 14 (capas),
+    omitiendo etapas post-capa (14b–16) para evitar doble aplicación al insertar la capa ráster.
+    """
+    full_base, _, _, _, full_mask, h_full, w_full = _compose_export_base_and_mask(job)
+    state_stamp = DeveloperState.from_dict(job["state"].to_dict())
+    state_stamp.sharp_amount = 0
+    state_stamp.sharp_mask_preview = False
+    state_stamp.ond_est_val = 0
+    state_stamp.ond_bg_val = 0
+    state_stamp.clarity_log_val = 0
+    state_stamp.texture_log_val = 0
+    state_stamp.gnd_antihalo_val = 0
+    state_stamp.dust_visualize = False
+
+    stamped = apply_developer_pipeline(
+        target_img=full_base,
+        state=state_stamp,
+        precomputed_mask=full_mask,
+        image_stars=job["image_stars"],
+        image_starless=job["image_starless"],
+        mask_layers=job["mask_layers"],
+        curve_luts=job["curve_luts"],
+        psf_kernel=job["psf_kernel"],
+        is_preview=False,
+        is_scrubbing=False,
+        full_shape=(h_full, w_full),
+        return_milestones=False,
+        cached_ground_ai=job["cached_ground_ai"],
+    )
+    return np.ascontiguousarray(np.clip(stamped, 0.0, 1.0), dtype=np.float32)
+
+
+def _execute_export_job(job: Dict[str, Any], emit_progress) -> tuple[str, str, List[str]]:
+    """Ejecuta de forma thread-safe el renderizado full-res y guardado de exportación (TIFF/PNG/JPEG/PSD)."""
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
+    logs: List[str] = []
+    p = job["path"]
+    ext = job["ext"]
+    selected_filter = job["selected_filter"]
+    base_img = job["image_32bit"]
+    sl_img = job["image_starless"]
+    st_img = job["image_stars"]
+    cur_mask = job["current_mask"]
+
+    emit_progress(10, "Componiendo base...")
+    full_base, proc_sl, raw_mask_3d, clean_m, full_mask, h_full, w_full = _compose_export_base_and_mask(job)
 
     emit_progress(18, "Renderizando compuesto base...")
 
@@ -340,6 +388,8 @@ class ProjectIOMixin:
         self.is_zoomed_100 = False
         self.zoom_rel_coords = (0.5, 0.5)
         self._zoom_crop_rect = None
+        if hasattr(self, '_reset_auto_stf_ui'):
+            self._reset_auto_stf_ui()
 
         if hasattr(self, 'canvas') and self.canvas is not None:
             self.canvas.is_zoomed = False
@@ -739,6 +789,97 @@ class ProjectIOMixin:
             import traceback
             traceback.print_exc()
             QMessageBox.critical(self, "Error al Cargar Capa Ráster", f"Error inesperado al importar la imagen:\n{str(e)}")
+
+    def stamp_visible_layer(self) -> None:
+        """Fusiona la pila visible a resolución nativa en una nueva capa ráster arriba (Ctrl+Alt+Shift+E)."""
+        if self.image_32bit is None:
+            if hasattr(self, "show_canvas_notice"):
+                self.show_canvas_notice("Abre primero una imagen antes de estampar la vista visible.")
+            return
+        if getattr(self, "_stamp_worker", None) is not None:
+            return
+
+        h_full, w_full = self.image_32bit.shape[:2]
+        est_mb = (h_full * w_full * 3 * 4) / (1024.0 * 1024.0)
+        if est_mb > 500.0:
+            self.log_message(
+                f"[CAPAS] Estampando capa visible full-res (~{est_mb:.0f} MB en RAM). "
+                "Elimínala si notas presión de memoria."
+            )
+
+        curve_luts = {}
+        if hasattr(self, "curve_widget"):
+            for key_c in ("rgb", "hue_sat", "luma_sat"):
+                if not self.curve_widget.is_identity(key_c):
+                    curve_luts[key_c] = self.curve_widget.get_lut(key_c)
+
+        raw_layers = (
+            self.mask_layers_widget.layers
+            if (hasattr(self, "mask_layers_widget") and self.mask_layers_widget.layers)
+            else None
+        )
+        mask_layers = [l.shallow_snapshot() for l in raw_layers] if raw_layers else None
+        has_img_layers = hasattr(self, "mask_layers_widget") and self.mask_layers_widget.has_image_layers()
+
+        job = {
+            "image_32bit": self.image_32bit,
+            "image_starless": self.image_starless,
+            "image_stars": self.image_stars,
+            "current_mask": self.current_mask,
+            "view_layer_mode": int(self.view_layer_mode),
+            "star_intensity": float(self.star_intensity),
+            "starless_params": self._starless_filter_params(),
+            "cached_starless_ai": getattr(self, "_cache_starless_ai", None),
+            "starless_ai_enabled": bool(getattr(self, "starless_ai_denoise_enabled", False)),
+            "cached_ground_ai": self._cache_ground_ai if getattr(self, "gnd_ai_denoise_enabled", False) else None,
+            "state": DeveloperState.from_dict(self._capture_state(include_mask_layers=False)),
+            "curve_luts": curve_luts,
+            "psf_kernel": self._get_current_deconv_psf() if hasattr(self, "_get_current_deconv_psf") else None,
+            "mask_layers": mask_layers,
+            "has_image_layers": has_img_layers,
+        }
+
+        if hasattr(self, "_set_ai_processing_state"):
+            self._set_ai_processing_state(True, "Estampando capa visible...")
+        else:
+            self.set_canvas_progress(25, "Estampando capa visible...")
+
+        worker = CallableTaskWorker(lambda: compute_stamp_visible_image(job), parent=self)
+        self._stamp_worker = worker
+
+        def _cleanup():
+            self._stamp_worker = None
+            if hasattr(self, "_set_ai_processing_state"):
+                self._set_ai_processing_state(False)
+
+        def _on_done(stamped: np.ndarray):
+            _cleanup()
+            existing_count = sum(
+                1 for l in getattr(self.mask_layers_widget, "layers", [])
+                if str(getattr(l, "name", "")).startswith("Sello visible")
+            )
+            layer_name = f"Sello visible {existing_count + 1}" if existing_count > 0 else "Sello visible"
+            self.mask_layers_widget.add_raster_layer(
+                name=layer_name,
+                image_data=stamped,
+                blend_mode="normal",
+                opacity=1.0,
+                position=0,
+            )
+            self.update_stretch_preview(immediate=True)
+            self._commit_action()
+            self.log_message(
+                f"[CAPAS] Capa '{layer_name}' ({stamped.shape[1]}×{stamped.shape[0]} px, ~{est_mb:.0f} MB) añadida arriba."
+            )
+
+        def _on_err(err_msg: str):
+            _cleanup()
+            self.log_message(f"[ERROR] No se pudo estampar la vista visible: {err_msg}")
+            QMessageBox.warning(self, "Error al Estampar Capas", f"No se pudo crear la capa estampada:\n{err_msg}")
+
+        worker.finished_success.connect(_on_done)
+        worker.error_occurred.connect(_on_err)
+        worker.start()
 
     def _on_master_mask_updated_from_raster(self, new_mask: np.ndarray) -> None:
         """Actualiza la máscara maestra de horizonte de la escena a partir de la detección realizada en una capa ráster."""

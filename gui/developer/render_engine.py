@@ -1383,6 +1383,11 @@ class RenderMixin:
     def _do_update_stretch_preview(self, synchronous: bool = False):
         if getattr(self, '_is_rendering_preview', False):
             return
+        # Cualquier cambio real de revelado desactiva Auto-STF solo pantalla para evitar mostrar una vista desfasada.
+        if getattr(self, '_auto_stf_enabled', False):
+            self._reset_auto_stf_ui()
+            if getattr(self, 'canvas', None) is not None and getattr(self.canvas, 'split_view_enabled', False):
+                self._generate_before_reference()
         self._is_rendering_preview = True
         try:
             # === RUTA ULTRARRÁPIDA DE VISUALIZACIÓN POR LUT (Display Transfer / STF >500 FPS) ===
@@ -2126,6 +2131,9 @@ class RenderMixin:
             return
         if hasattr(self, '_pan_refine_timer'):
             self._pan_refine_timer.stop()
+        if getattr(self, '_auto_stf_enabled', False):
+            self._apply_auto_stf_display()
+            return
         if hasattr(self, 'tile_manager'):
             self._request_zoom_100_tiles(emit_incomplete=False, force=True)
         else:
@@ -2153,6 +2161,13 @@ class RenderMixin:
                 self.btn_toggle_zoom.setChecked(False)
                 self.btn_toggle_zoom.blockSignals(False)
 
+            if getattr(self, '_auto_stf_enabled', False):
+                self._fit_view_pixmap = None
+                self._fit_view_orig_rgb = None
+                self._fit_view_mask_overlay = None
+                self._fit_view_display_u8 = None
+                self._apply_auto_stf_display()
+                return
             # Restauración 100% instantánea (0 ms) del mapa general si no se tocaron sliders durante el zoom
             if not getattr(self, '_slider_changed_during_zoom', False) and getattr(self, '_fit_view_pixmap', None) is not None:
                 mask_overlay = getattr(self, '_fit_view_mask_overlay', None)
@@ -2232,6 +2247,9 @@ class RenderMixin:
             self.btn_toggle_zoom.blockSignals(True)
             self.btn_toggle_zoom.setChecked(True)
             self.btn_toggle_zoom.blockSignals(False)
+        if getattr(self, '_auto_stf_enabled', False):
+            self._apply_auto_stf_display()
+            return
         if hasattr(self, 'tile_manager') and self.image_32bit is not None:
             self._request_zoom_100_tiles(emit_incomplete=True, force=True)
         else:

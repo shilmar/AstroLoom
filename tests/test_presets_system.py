@@ -762,6 +762,42 @@ def test_builtin_presets_use_texture_clarity_only():
     assert res_legacy["texture_clarity_val"] == 10
 
 
+def test_builtin_adaptive_v12_presets_resolve_cleanly():
+    """Verifica que los 4 presets adaptativos v1.2 de fábrica resuelvan todas sus capas y claves sin pérdidas."""
+    from core.developer_presets import (
+        LAYER_PARAM_SPECS,
+        PARAM_BOUNDS,
+        get_builtin_presets,
+        resolve_prepared_layers,
+    )
+
+    builtins = {p.id: p for p in get_builtin_presets()}
+    expected_ids = {
+        "builtin_milky_way_adaptive": True,
+        "builtin_sagittarius_core_gold": True,
+        "builtin_nightscape_balanced": False,
+        "builtin_winter_milky_way_cool": True,
+    }
+    for pid, req_starnet in expected_ids.items():
+        assert pid in builtins, f"Falta preset integrado {pid}"
+        p = builtins[pid]
+        assert p.is_builtin is True
+        assert p.auto_mtf is True
+        assert p.requires_sky_mask is True
+        assert p.requires_starnet is req_starnet
+        assert p.to_dict()["version"] == "1.2"
+        assert len(p.prepared_layers) >= 2
+        for k in p.params:
+            assert k == "curves" or k in PARAM_BOUNDS, f"{pid}: parámetro desconocido {k}"
+        for spec in p.prepared_layers:
+            assert spec["target_scope"] == "all"
+            for lk in (spec.get("params") or {}):
+                assert lk in LAYER_PARAM_SPECS, f"{pid}: parámetro local desconocido {lk}"
+        resolved_no_sn = resolve_prepared_layers(p.prepared_layers, intensity_pct=100.0, has_starnet=False)
+        assert len(resolved_no_sn) == len(p.prepared_layers)
+        assert all(l.target_scope == "all" for l in resolved_no_sn)
+
+
 
 
 

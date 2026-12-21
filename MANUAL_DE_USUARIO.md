@@ -572,7 +572,7 @@ El compositor multicapa de AstroLoom ofrece un flujo de composición por capas n
 
 * **Gestor Avanzado de Presets con Modulación de Intensidad y Capas Preparadas (v0.15.0 / v0.19.4):**
   - Abre el diálogo interactivo de presets de revelado (`DeveloperPreset v1.2`) desde el botón de la barra superior.
-  - **Presets Adaptativos y Capas Preparadas (v0.19.4):** Al guardar un preset puedes elegir qué bloques incluir (*Tono y Suelo*, *Color*, *Estrellas y Detalles*), activar **Auto-MTF si es lineal** y adjuntar capas de máscara preparadas sin sobrescribir las máscaras locales del usuario.
+  - **Presets Adaptativos y Capas Preparadas (v0.19.4 / v0.23+):** Al guardar un preset puedes elegir qué bloques incluir (*Tono y Suelo*, *Color*, *Estrellas y Detalles*), activar **Auto-MTF si es lineal** y adjuntar capas de máscara preparadas sin sobrescribir las máscaras locales del usuario. De fábrica se incluyen 4 presets adaptativos v1.2: *Vía Láctea Adaptativa (Banda Reflejada)*, *Núcleo Sagitario Dorado*, *Paisaje Nocturno Equilibrado* (sin requerir StarNet++) y *Vía Láctea Invernal / Cygnus*.
   - **Galería Visual de Tarjetas (*Cards*, v0.16.0):** Visualización interactiva y limpia mediante tarjetas gráficas estilizadas con previsualización para una selección intuitiva.
   - **Guardado Seguro sin Máscaras (v0.16.0):** Los presets guardados omiten automáticamente las máscaras locales de pincel o vectoriales de usuario para no alterar ni sobreescribir las máscaras propias de la fotografía receptora.
   - **Deslizador de Intensidad (0% a 150%):** Permite modular la fuerza del preset de forma continua mediante interpolación lineal segura (*lerp*):
@@ -597,6 +597,8 @@ El compositor multicapa de AstroLoom ofrece un flujo de composición por capas n
     - **Máscara de Pincel Espacial Integrada:** Puedes pintar o borrar sobre la capa ráster con el pincel interactivo (`[ / ]` para tamaño, `Shift` para borrar) para aplicar el filtro coronal exclusivamente en las regiones de interés (por ejemplo, protegiendo las protuberancias o aislando los streamers exteriores).
     - **Ajustes y Curvas Dedicadas:** Cada capa ráster cuenta con sus propios controles tonales (EV, contraste, sombras, luces, balance) y su propia curva spline LUT independiente.
 * **Capas de Ajuste Personalizadas:** Crea capas locales para iluminar un árbol, apagar una farola o dar volumen a una nube.
+* **Estampar Visible (`Ctrl + Alt + Shift + E`):** Fusiona el resultado actual de la pila (a resolución nativa) en una nueva capa ráster superior sin eliminar las capas originales, ideal para aplicar procesos destructivos o máscaras sobre la mezcla conservando el historial editable.
+* **Auto-STF no Destructivo en la Barra del Lienzo:** El botón **`Auto-STF`** aplica un estirado automático MTF solo en pantalla para inspeccionar tomas FITS/RAW lineales (en vista Fit, Zoom 1:1 y comparador Antes/Después) sin tocar deslizadores, historial ni exportación; se desactiva al pulsar de nuevo o al realizar cualquier ajuste real de revelado.
 * **Exportación Profesional y Redes Sociales (Novedad v0.18.0):**
   - **Botón de Exportación Unificado (`ExportButton`):** Disponible de manera consistente en todos los módulos creativos (Revelador, Eclipses HDR, Eclipses Collage, Startrails, Meteoros y Panorámicas). Al pulsar sobre el icono principal ejecuta la exportación por defecto, y mediante su flecha desplegable permite elegir entre:
     - *Exportación Maestra:* Archivo TIFF de 16 bits sin pérdidas o proyecto PSD multicapa con máscaras reales editables.
@@ -891,6 +893,7 @@ AstroLoom incorpora un visor de inspección secuencial (*Blink Viewer*) diseñad
 | `Ctrl + O` | Abrir proyecto `.devloom` o imagen base en el Revelador. |
 | `Ctrl + Z` | Deshacer el último cambio de parámetros o pincel. |
 | `Ctrl + Y` / `Ctrl + Shift + Z` | Rehacer la acción deshecha. |
+| `Ctrl + Alt + Shift + E` | Estampar visible: fusiona la pila actual en una nueva capa ráster superior. |
 | `Espacio` | Conmutar inclusión / descarte del fotograma activo en el visor Blink Viewer. |
 | `←` / `→` | Fotograma anterior / siguiente en el visor Blink Viewer. |
 | `J` | Alternar advertencia de recorte (Clipping: sombras azules, luces rojas). |

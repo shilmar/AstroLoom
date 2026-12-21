@@ -149,6 +149,18 @@ class CanvasToolbarMixin:
         self.btn_toggle_clipping.toggled.connect(self.on_toolbar_clipping_toggled)
         tb_layout.addWidget(self.btn_toggle_clipping)
 
+        # 3b. Botón Auto-STF no destructivo (solo pantalla)
+        self.btn_auto_stf = QPushButton("Auto-STF")
+        self.btn_auto_stf.setIcon(get_icon("sparkles", color=TEXT_SECONDARY, hover_color=ON_PRIMARY, active_color=STATUS_WARNING, size=13))
+        self.btn_auto_stf.setCheckable(True)
+        self.btn_auto_stf.setCursor(Qt.PointingHandCursor)
+        self.btn_auto_stf.setToolTip(
+            "Previsualiza la imagen lineal con un estirado automático (MTF) solo en pantalla,\n"
+            "sin modificar los deslizadores, el historial ni la exportación."
+        )
+        self.btn_auto_stf.toggled.connect(self.on_auto_stf_toggled)
+        tb_layout.addWidget(self.btn_auto_stf)
+
         # Separador vertical
         sep2 = QFrame()
         sep2.setFrameShape(QFrame.VLine)
@@ -318,6 +330,108 @@ class CanvasToolbarMixin:
         estado = "ACTIVADOS (Azul=Negros, Rojo=Blancos)" if checked else "DESACTIVADOS"
         self.log_message(f"[CANVAS] Indicadores de recorte: {estado}")
 
+    def _reset_auto_stf_ui(self) -> None:
+        """Desactiva silenciosamente el modo Auto-STF de pantalla y libera su caché uint16."""
+        self._auto_stf_enabled = False
+        self._auto_stf_src_key = None
+        self._auto_stf_params = None
+        self._auto_stf_u16_cache = None
+        self._auto_stf_id_lut = None
+        if hasattr(self, 'btn_auto_stf'):
+            self.btn_auto_stf.blockSignals(True)
+            self.btn_auto_stf.setChecked(False)
+            self.btn_auto_stf.blockSignals(False)
+
+    def _apply_auto_stf_display(self) -> bool:
+        """Muestra la imagen lineal con Auto-MTF solo en pantalla sin tocar sliders ni exportación."""
+        import numpy as np
+        from core.display_transfer import compute_combined_stf_lut
+        from core.stretch import calculate_mtf_params
+
+        raw_full = getattr(self, 'image_32bit', None)
+        if raw_full is None or raw_full.size == 0:
+            return False
+
+        src_key = (id(raw_full), raw_full.shape)
+        if getattr(self, '_auto_stf_src_key', None) != src_key or getattr(self, '_auto_stf_params', None) is None:
+            stats_src = getattr(self, 'preview_proxy', None)
+            if stats_src is None or stats_src.size == 0:
+                stats_src = raw_full
+            bp, mtf = calculate_mtf_params(stats_src, target_background=0.20)
+            self._auto_stf_src_key = src_key
+            self._auto_stf_params = (float(bp), float(np.clip(mtf, 0.005, 0.9999)))
+            self._auto_stf_u16_cache = None
+
+        bp, mtf = self._auto_stf_params
+        h_f, w_f = raw_full.shape[:2]
+        if getattr(self, 'is_zoomed_100', False):
+            rx, ry = getattr(self, 'zoom_rel_coords', (0.5, 0.5))
+            cx, cy = rx * w_f, ry * h_f
+            vw = max(100, int(self.canvas.width()))
+            vh = max(100, int(self.canvas.height()))
+            x1 = max(0, min(w_f - 1, int(round(cx - vw * 0.5))))
+            y1 = max(0, min(h_f - 1, int(round(cy - vh * 0.5))))
+            x2 = max(x1 + 1, min(w_f, x1 + vw))
+            y2 = max(y1 + 1, min(h_f, y1 + vh))
+            rect = (x1, y1, x2, y2)
+            cache_tag = ("zoom", src_key, rect)
+            self._zoom_crop_rect = rect
+            self.canvas.set_external_crop(rect, (h_f, w_f), sensor_center=(cx, cy))
+            src_arr = raw_full[y1:y2, x1:x2]
+        else:
+            proxy = getattr(self, 'preview_proxy', None)
+            src_arr = proxy if (proxy is not None and proxy.size > 0) else raw_full
+            cache_tag = ("fit", src_key, src_arr.shape)
+            self.canvas.set_external_crop(None, (h_f, w_f))
+
+        cached = getattr(self, '_auto_stf_u16_cache', None)
+        if cached is not None and cached[0] == cache_tag:
+            src_u16 = cached[1]
+        else:
+            src_u16 = np.ascontiguousarray(np.clip(src_arr, 0.0, 1.0) * 65535.0, dtype=np.uint16)
+            self._auto_stf_u16_cache = (cache_tag, src_u16)
+
+        lut = compute_combined_stf_lut(stretch_mode="mtf", bp=bp, mtf=mtf)
+        split_on = bool(getattr(self.canvas, 'split_view_enabled', False))
+        lut_before = None
+        if split_on:
+            lut_before = getattr(self, '_auto_stf_id_lut', None)
+            if lut_before is None:
+                lut_before = (np.arange(65536, dtype=np.uint32) >> 8).astype(np.uint8)
+                self._auto_stf_id_lut = lut_before
+
+        self.canvas.update_display_u16_lut(
+            src_u16,
+            lut,
+            before_u16=(src_u16 if split_on else None),
+            lut_before=lut_before,
+        )
+        self._update_canvas_info_label()
+        return True
+
+    def on_auto_stf_toggled(self, checked: bool) -> None:
+        """Conmuta el estirado automático de pantalla (STF) sin alterar sliders ni exportación."""
+        if checked and getattr(self, 'image_32bit', None) is None:
+            self._reset_auto_stf_ui()
+            self.show_canvas_notice("No hay ninguna imagen cargada para aplicar Auto-STF.")
+            return
+        self._auto_stf_enabled = bool(checked)
+        if checked:
+            if getattr(self, 'async_pipeline', None) is not None:
+                self.async_pipeline.cancel_pending()
+            if self._apply_auto_stf_display():
+                bp, mtf = self._auto_stf_params
+                self.log_message(f"[CANVAS] Auto-STF solo pantalla activado (BP={bp:.4f}, MTF={mtf:.4f}).")
+        else:
+            self._auto_stf_u16_cache = None
+            self.log_message("[CANVAS] Auto-STF desactivado; restaurando vista de revelado.")
+            if getattr(self, 'image_32bit', None) is not None:
+                if getattr(self, 'canvas', None) is not None and getattr(self.canvas, 'split_view_enabled', False):
+                    self._generate_before_reference()
+                self.update_stretch_preview(immediate=True)
+            else:
+                self._update_canvas_info_label()
+
     def toggle_left_panel(self, visible: Optional[bool] = None) -> None:
         """Muestra u oculta el panel lateral izquierdo de ajustes."""
         if not hasattr(self, 'left_container'):
@@ -434,6 +548,12 @@ class CanvasToolbarMixin:
 
     def on_split_view_toggled(self, checked: bool) -> None:
         """Manejador al conmutar el modo comparador Antes / Después."""
+        if checked and getattr(self, '_auto_stf_enabled', False):
+            self.canvas.set_split_view_enabled(True)
+            self._update_split_orientation_ui()
+            self._apply_auto_stf_display()
+            self.log_message("[CANVAS] Modo Comparador Antes / Después: ACTIVADO (Lineal vs Auto-STF)")
+            return
         if checked:
             size_mismatch = (
                 self.canvas.before_pixmap is None
@@ -516,6 +636,10 @@ class CanvasToolbarMixin:
             elif getattr(self.canvas, 'magnifier_active', False):
                 self.lbl_tool_badge.setText("● Modo: Lupa de Inspección (Z)")
                 self.lbl_tool_badge.setStyleSheet(f"color: {STATUS_INFO}; font-size: 12px; font-weight: 600;")
+            elif getattr(self, '_auto_stf_enabled', False):
+                split_tag = " + Split" if getattr(self.canvas, 'split_view_enabled', False) else ""
+                self.lbl_tool_badge.setText(f"● Modo: Auto-STF{split_tag} (solo pantalla)")
+                self.lbl_tool_badge.setStyleSheet(f"color: {STATUS_WARNING}; font-size: 12px; font-weight: 600;")
             elif getattr(self.canvas, 'split_view_enabled', False):
                 ori_txt = "Vertical" if self.canvas.split_orientation == "vertical" else "Horizontal"
                 self.lbl_tool_badge.setText(f"● Modo: Comparación Split ({ori_txt})")

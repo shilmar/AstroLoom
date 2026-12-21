@@ -115,6 +115,7 @@ class MaskLayersWidget(QWidget):
     interaction_started = Signal()
     interaction_finished = Signal()
     raster_layer_import_requested = Signal()     # Petición para importar capa de imagen ráster externa
+    stamp_visible_requested = Signal()           # Petición para fusionar la pila visible en una nueva capa ráster
     sky_annotations_requested = Signal()         # Petición para generar capa de constelaciones/estrellas vía plate solving
     layer_move_tool_toggled = Signal(bool)       # (activo) conmuta el modo interactivo de mover en el lienzo
     gradient_tool_toggled = Signal(bool, object) # (activo, layer) activa manipulación de gradiente en el lienzo
@@ -551,6 +552,15 @@ class MaskLayersWidget(QWidget):
         self.btn_delete.setToolTip("Elimina la capa seleccionada")
         self.btn_delete.clicked.connect(self._delete_selected)
         row_actions.addWidget(self.btn_delete)
+
+        self.btn_stamp_visible = QPushButton()
+        self.btn_stamp_visible.setIcon(get_icon("layers", size=13))
+        self.btn_stamp_visible.setFixedWidth(30)
+        self.btn_stamp_visible.setToolTip(
+            "Estampar visible: fusiona el resultado actual en una nueva capa ráster sin borrar las capas originales (Ctrl+Alt+Shift+E)"
+        )
+        self.btn_stamp_visible.clicked.connect(self.stamp_visible_requested.emit)
+        row_actions.addWidget(self.btn_stamp_visible)
 
         top_layout.addLayout(row_actions)
         main_layout.addWidget(top_container)

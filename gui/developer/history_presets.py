@@ -479,6 +479,8 @@ class HistoryPresetsMixin:
             self.btn_toggle_clipping.blockSignals(True)
             self.btn_toggle_clipping.setChecked(False)
             self.btn_toggle_clipping.blockSignals(False)
+        if hasattr(self, '_reset_auto_stf_ui'):
+            self._reset_auto_stf_ui()
         if hasattr(self, 'btn_toggle_zoom'):
             self.btn_toggle_zoom.blockSignals(True)
             self.btn_toggle_zoom.setChecked(False)
