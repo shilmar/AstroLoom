@@ -851,7 +851,6 @@ class MaskToolsMixin:
             "new_mask": new_mask.copy() if new_mask is not None else None,
         }
         self.undo_stack.append(undo_item)
-        if len(self.undo_stack) > self.MAX_UNDO_STEPS:
-            self.undo_stack.pop(0)
         self.redo_stack.clear()
+        self._trim_history_stacks()
         self._update_undo_redo_buttons()

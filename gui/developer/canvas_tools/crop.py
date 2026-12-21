@@ -422,9 +422,8 @@ class CropToolMixin:
             self.unsetCursor()
 
         self.undo_stack.append(crop_res["undo_item"])
-        if len(self.undo_stack) > self.MAX_UNDO_STEPS:
-            self.undo_stack.pop(0)
         self.redo_stack.clear()
+        self._trim_history_stacks()
 
         self.image_32bit = crop_res["new_32"]
         new_h, new_w = crop_res["new_h"], crop_res["new_w"]
