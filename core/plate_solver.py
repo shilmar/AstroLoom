@@ -184,7 +184,8 @@ def download_catalog(
 
 
 def clear_solve_cache() -> None:
-    _SOLVE_CACHE.clear()
+    with _SOLVE_CACHE_LOCK:
+        _SOLVE_CACHE.clear()
 
 
 def _to_linear_green_f32(img: np.ndarray) -> np.ndarray:

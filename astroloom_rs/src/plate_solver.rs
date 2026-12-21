@@ -1076,7 +1076,6 @@ pub fn plate_solve_stars_rs<'py>(
         return Ok(None);
     }
 
-    let cat = get_or_load_catalog(catalog_path).map_err(PyValueError::new_err)?;
     let stars_vec: Vec<[f32; 4]> = (0..n)
         .map(|i| {
             [
@@ -1102,25 +1101,30 @@ pub fn plate_solve_stars_rs<'py>(
         ],
     };
 
-    let sol_opt = py.allow_threads(|| {
-        let mut best: Option<SolveSolution> = None;
-        for f_guess in guesses {
-            if let Some(sol) = solve_with_focal_guess(&cat, &stars_vec, wf, hf, f_guess, scale_tol, quad_tol) {
-                let good_enough = sol.reliable && sol.matches.len() >= 28 && sol.rms_px < 2.4;
-                let better = match &best {
-                    None => true,
-                    Some(prev) => sol.matches.len() > prev.matches.len(),
-                };
-                if better {
-                    best = Some(sol);
-                }
-                if good_enough {
-                    break;
+    let (cat, sol_opt) = py
+        .allow_threads(|| -> Result<(Arc<PlateCatalog>, Option<SolveSolution>), String> {
+            let cat = get_or_load_catalog(catalog_path)?;
+            let mut best: Option<SolveSolution> = None;
+            for f_guess in guesses {
+                if let Some(sol) =
+                    solve_with_focal_guess(&cat, &stars_vec, wf, hf, f_guess, scale_tol, quad_tol)
+                {
+                    let good_enough = sol.reliable && sol.matches.len() >= 28 && sol.rms_px < 2.4;
+                    let better = match &best {
+                        None => true,
+                        Some(prev) => sol.matches.len() > prev.matches.len(),
+                    };
+                    if better {
+                        best = Some(sol);
+                    }
+                    if good_enough {
+                        break;
+                    }
                 }
             }
-        }
-        best
-    });
+            Ok((cat, best))
+        })
+        .map_err(PyValueError::new_err)?;
 
     let Some(sol) = sol_opt else {
         return Ok(None);

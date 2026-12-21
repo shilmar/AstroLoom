@@ -896,24 +896,80 @@ class AIWorkersMixin:
         self.update_stretch_preview()
 
     def apply_pcc_calibration(self):
-        """Calcula y aplica la Calibración Fotométrica del Color (PCC) contra Gaia/Locus estelar."""
+        """Calcula y aplica la Calibración Fotométrica del Color (PCC) contra Gaia BP-RP o locus estelar."""
         target = self.preview_proxy if self.preview_proxy is not None else self.image_32bit
-        if target is None:
+        if target is None or getattr(self, "_pcc_worker", None) is not None:
             return
 
-        from core.pcc import detect_stars_photometry, fit_theil_sen_pcc
-        stars = detect_stars_photometry(target)
-        if len(stars) < 10:
-            self.log_message("PCC: Estrellas insuficientes no saturadas para calibración fotométrica (< 10).")
-            return
+        from core.pcc import calibrate_pcc
 
-        kr, kg, kb = fit_theil_sen_pcc(stars)
-        if hasattr(self, 'panel_color_wb'):
-            self.panel_color_wb.set_pcc_gains(kr, kb)
-            self.panel_color_wb.action_committed.emit()
-        self._on_color_wb_parameter_changed()
-        self.update_stretch_preview(immediate=True)
-        self.log_message(f"PCC completado con {len(stars)} estrellas. Ganancias: R={kr:.3f}, G=1.000, B={kb:.3f}")
+        img_ref = self.image_32bit
+        # Evita colisionar con claves de caché de resolución nativa si corremos sobre proxy reescalado
+        fp_ref = (
+            (getattr(self, "active_filepath", None) or getattr(self, "current_filepath", None))
+            if target is self.image_32bit
+            else None
+        )
+        mask_ref = self.current_mask
+        panel = getattr(self, "panel_color_wb", None)
+        if panel is not None and hasattr(panel, "btn_pcc"):
+            panel.btn_pcc.setEnabled(False)
+        if panel is not None and hasattr(panel, "lbl_pcc_status"):
+            panel.lbl_pcc_status.setText("PCC: Resolviendo campo estelar...")
+
+        worker = CallableTaskWorker(
+            lambda: calibrate_pcc(target, sky_mask=mask_ref, filepath=fp_ref),
+            parent=self,
+        )
+        self._pcc_worker = worker
+
+        def _restore_btn():
+            self._pcc_worker = None
+            if panel is not None and hasattr(panel, "btn_pcc"):
+                panel.btn_pcc.setEnabled(True)
+
+        def _on_done(result: dict):
+            _restore_btn()
+            if self.image_32bit is not img_ref:
+                return
+
+            mode = result.get("mode", "insufficient")
+            n_stars = int(result.get("num_stars", 0))
+            reason = result.get("reason", "")
+            if mode == "insufficient":
+                if panel is not None and hasattr(panel, "lbl_pcc_status"):
+                    panel.lbl_pcc_status.setText("PCC: Estrellas insuficientes (< 10)")
+                self.log_message("PCC: Estrellas insuficientes no saturadas para calibración fotométrica (< 10).")
+                return
+
+            kr = float(result["kr"])
+            kb = float(result["kb"])
+            label = "Gaia" if mode == "gaia" else "Locus"
+            if panel is not None:
+                panel.set_pcc_gains(kr, kb, source_label=label)
+                panel.action_committed.emit()
+            self._on_color_wb_parameter_changed()
+            self.update_stretch_preview(immediate=True)
+            if mode == "gaia":
+                self.log_message(
+                    f"PCC (Gaia BP-RP) completado con {n_stars} estrellas. Ganancias: R={kr:.3f}, G=1.000, B={kb:.3f}"
+                )
+            else:
+                self.log_message(
+                    f"PCC (fallback locus mediano: {reason}) con {n_stars} estrellas. "
+                    f"Ganancias: R={kr:.3f}, G=1.000, B={kb:.3f}"
+                )
+
+        def _on_err(err_msg: str):
+            _restore_btn()
+            if panel is not None and hasattr(panel, "lbl_pcc_status"):
+                panel.lbl_pcc_status.setText("PCC: Error en calibración")
+            self.log_message(f"[ERROR] PCC: {err_msg}")
+
+        worker.finished_success.connect(_on_done)
+        worker.error_occurred.connect(_on_err)
+        worker.finished.connect(worker.deleteLater)
+        worker.start()
 
     def start_astro_reveal(self) -> None:
         """

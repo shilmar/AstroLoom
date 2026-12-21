@@ -124,7 +124,11 @@ class ColorWbPanel(BaseDeveloperPanel):
         self.btn_pcc = QPushButton("Calibración PCC (Gaia)")
         self.btn_pcc.setIcon(get_icon("star", color=ACCENT_COBALT, size=13))
         self.btn_pcc.setCursor(Qt.PointingHandCursor)
-        self.btn_pcc.setToolTip("Calibra el color físico exacto de las estrellas contra el estándar solar Gaia G2V (BP - RP = 0.82)")
+        self.btn_pcc.setToolTip(
+            "Calibra el color estelar contra el estándar solar Gaia G2V (BP - RP = 0.82) "
+            "cuando hay catálogo y solución astrométrica fiable.\n"
+            "Si no, usa el locus estelar empírico por mediana como respaldo."
+        )
         self.btn_pcc.setStyleSheet(STYLE_SPECIAL_ACTION_BTN)
         self.btn_pcc.clicked.connect(self._on_pcc_clicked)
 
@@ -352,12 +356,13 @@ class ColorWbPanel(BaseDeveloperPanel):
     def _on_pcc_clicked(self) -> None:
         self.pcc_requested.emit()
 
-    def set_pcc_gains(self, kr: float, kb: float) -> None:
+    def set_pcc_gains(self, kr: float, kb: float, source_label: str = "") -> None:
         self.pcc_kr = float(kr)
         self.pcc_kb = float(kb)
         if hasattr(self, 'lbl_pcc_status'):
             if abs(self.pcc_kr - 1.0) > 1e-4 or abs(self.pcc_kb - 1.0) > 1e-4:
-                self.lbl_pcc_status.setText(f"PCC Activo: R={self.pcc_kr:.3f}, B={self.pcc_kb:.3f}")
+                tag = f" ({source_label})" if source_label else ""
+                self.lbl_pcc_status.setText(f"PCC Activo{tag}: R={self.pcc_kr:.3f}, B={self.pcc_kb:.3f}")
                 self.lbl_pcc_status.setStyleSheet(f"color: {STATUS_SUCCESS}; font-size: 12px; font-weight: bold;")
             else:
                 self.lbl_pcc_status.setText("PCC: Inactivo (Ganancias 1.000)")
