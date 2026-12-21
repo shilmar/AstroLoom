@@ -329,8 +329,8 @@ def test_should_embed_base_image_for_temp_and_embedded_sessions():
     with tempfile.TemporaryDirectory() as tmpdir:
         eclipse_tif = os.path.join(tmpdir, "eclipse_hdr_base_32bit.tif")
         normal_tif = os.path.join(tmpdir, "andromeda.tif")
-        tifffile.imwrite(eclipse_tif, img)
-        tifffile.imwrite(normal_tif, img)
+        tifffile.imwrite(eclipse_tif, img, photometric="rgb")
+        tifffile.imwrite(normal_tif, img, photometric="rgb")
 
         assert _should_embed_base_image(eclipse_tif, img) is True
         assert _should_embed_base_image(os.path.join(tmpdir, "eclipse_processed_32bit.tif"), img) is True

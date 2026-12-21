@@ -429,6 +429,11 @@ class ProjectIOMixin:
         self.is_zoomed_100 = False
         self.zoom_rel_coords = (0.5, 0.5)
         self._zoom_crop_rect = None
+        self.has_custom_snapshot = False
+        self.snapshot_before_pixmap = None
+        self.initial_bp = 0.0
+        self.initial_mtf = 0.15
+        self.initial_stretch_mode = "mtf"
         if hasattr(self, '_reset_auto_stf_ui'):
             self._reset_auto_stf_ui()
 
@@ -441,6 +446,17 @@ class ProjectIOMixin:
             self.canvas.set_layer_brush_enabled(False)
             self.canvas.set_active_layer_mask(None)
             self.canvas.clear_all_masking()
+            if hasattr(self.canvas, 'set_before_pixmap'):
+                self.canvas.set_before_pixmap(None)
+            if hasattr(self.canvas, 'set_split_view_enabled'):
+                self.canvas.set_split_view_enabled(False)
+
+        if hasattr(self, 'btn_split_view') and self.btn_split_view is not None:
+            self.btn_split_view.blockSignals(True)
+            self.btn_split_view.setChecked(False)
+            self.btn_split_view.blockSignals(False)
+        if hasattr(self, '_update_split_orientation_ui'):
+            self._update_split_orientation_ui()
 
         self.reset_all_parameters()
         self._set_starnet_tools_enabled(False)
@@ -1706,6 +1722,17 @@ class ProjectIOMixin:
             self._is_loading_project = False
             self._invalidate_pipeline_caches()
             self.update_stretch_preview(immediate=True)
+            self.initial_bp = self.panel_stretch.bp_val if hasattr(self, 'panel_stretch') else 0.0
+            self.initial_mtf = self.panel_stretch.mtf_val if hasattr(self, 'panel_stretch') else 0.15
+            self.initial_stretch_mode = getattr(self, "stretch_mode", "mtf")
+            self.initial_ghs_sp = self.spin_ghs_sp.value() if hasattr(self, 'spin_ghs_sp') else 0.02
+            self.initial_ghs_d = self.spin_ghs_d.value() if hasattr(self, 'spin_ghs_d') else 5.0
+            self.initial_ghs_b = self.spin_ghs_b.value() if hasattr(self, 'spin_ghs_b') else 2.0
+            self.initial_ghs_hp = self.spin_ghs_hp.value() if hasattr(self, 'spin_ghs_hp') else 0.0
+            self.initial_ghs_lp = self.spin_ghs_lp.value() if hasattr(self, 'spin_ghs_lp') else 0.0
+            self.initial_ghs_bp = self.spin_ghs_bp.value() if hasattr(self, 'spin_ghs_bp') else 0.0
+            self.initial_ghs_color_mode = getattr(self, "ghs_color_mode", "luma")
+            self._generate_before_reference()
             if hasattr(self, 'mask_layers_widget'):
                 self.mask_layers_widget.invalidate_layer_thumbnail(None, rebuild_now=True)
 

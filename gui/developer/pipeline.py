@@ -141,7 +141,7 @@ def _get_or_prepare_mask(
         guide_tok = _array_cache_token(target_img, guide_version) if needs_horizon else None
         cand_key = (
             _array_cache_token(m, mask_version),
-            th, tw, edge_shift, feather_px, round(mask_scale, 4), guide_tok,
+            th, tw, crop_rect, full_shape, edge_shift, feather_px, round(mask_scale, 4), guide_tok,
         )
         if _key_is_cacheable(cand_key):
             cache_key = cand_key

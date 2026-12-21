@@ -1,6 +1,12 @@
 <div align="center">
 
-# AstroLoom
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="assets/banner-light.svg">
+  <img alt="AstroLoom — Suite integral de posprocesado para astrofotografía" src="assets/banner-dark.svg" width="100%">
+</picture>
+
+<br>
 
 **Suite integral de posprocesado para astrofotografía de paisaje, cielo profundo y eventos astronómicos**
 
@@ -9,6 +15,8 @@
 [![Rust](https://img.shields.io/badge/rust-2021%20edition-orange.svg)](https://www.rust-lang.org/)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-lightgrey.svg)]()
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
+🇪🇸 **Español** · [🇬🇧 English](README.en.md)
 
 [Descargar Releases](https://github.com/shilmar/AstroLoom/releases) · [Manual de Usuario](MANUAL_DE_USUARIO.md) · [Registro de Cambios](CHANGELOG.md) · [Contribuir](CONTRIBUTING.md)
 
@@ -41,23 +49,75 @@ Su arquitectura híbrida combina una interfaz reactiva en **Python (`PySide6`)**
 
 ## Módulos especializados
 
-| Módulo | Capacidades principales |
+| | |
 | :--- | :--- |
-| **Apilador** | Apilado dual cielo/suelo, *Focus Stack* de primer plano (pirámide Laplaciana en Rust sobre `1 - sky_mask` con alineación ECC) y 3.ª región opcional para reflejos en agua con alineación estelar subpíxel, TPS y rechazo Kappa-Sigma. |
-| **Revelador** | Edición no destructiva de 32 bits: Estirado Hiperbólico (GHS), capas y máscaras algorítmicas, supresión de contaminación lumínica (RBF 2D / elíptica), balance fotométrico Gaia (PCC), paletas Dual-Band OSC y presets adaptativos. |
-| **Eclipses HDR** | Fusión HDR de series de bracketing solar y lunar con transición gradual anti-anillos, filtros coronales (Steerable G2, Larson-Sekanina, SWAP, WOW Bilateral, NAFE, NRGF, MGN) y exportación PSD multicapa de 16 bits. |
-| **Eclipses Collage** | Composición cronológica automatizada de fases sobre paisajes con trayectorias geométricas (diagonal, arco, romboide), espaciado regular y fusión transparente. |
-| **Startrails** | Circumpolares continuas o efecto cometa en streaming *O*(1), supresión de satélites y aviones, relleno de pausas (*gap filling*), recuperación cromática estelar y exportación de vídeo 4K. |
-| **Lluvias de Meteoros** | Detección algorítmica de bólidos, corrección óptica `.lcp`/Lensfun, cribado en galería interactiva, filtrado anti-tráfico aéreo y alineación astrométrica en 3 niveles con reproyección al radiante celeste. |
-| **Panorámicas** | Cosido 2D multifila con alineación por asterismos en Rust, ajuste radial conjunto, nivelación en SO(3), fusión multibanda *Dual-Zone* y auto-recorte rectangular. |
-| **Visor** | Visor rápido multi-formato y `.devloom` (acabado final), tabla filtrable de metadatos (EXIF, FITS, XISF, TIFF), estirado STF en GPU, zoom continuo y comparador A/B sincronizado. |
+| **Apilador**<br>Apilado dual cielo/suelo, *Focus Stack* de primer plano (pirámide Laplaciana en Rust), 3.ª región para reflejos en agua, alineación subpíxel, TPS y Kappa-Sigma. | **Revelador**<br>Edición no destructiva de 32 bits: Estirado Hiperbólico (GHS), capas en orden inferior→superior (`v2`), supresión de contaminación lumínica (RBF 2D), Gaia PCC y Dual-Band OSC. |
+| **Eclipses HDR**<br>Fusión HDR de bracketing solar y lunar anti-anillos, filtros coronales (Steerable G2, Larson-Sekanina, SWAP, WOW, NAFE, NRGF, MGN) y PSD/PSB de 16 bits. | **Eclipses Collage**<br>Composición cronológica automatizada de fases sobre paisajes con trayectorias geométricas (diagonal, arco, romboide) y fusión transparente. |
+| **Startrails**<br>Circumpolares continuas o efecto cometa en streaming *O*(1), supresión de satélites/aviones, relleno de pausas, color estelar y vídeo 4K. | **Lluvias de Meteoros**<br>Detección de bólidos, corrección `.lcp`/Lensfun, cribado interactivo, `Instante Cielo` por `SO(3)`, anti-tráfico aéreo y reproyección al radiante. |
+| **Panorámicas**<br>Cosido 2D multifila con asterismos en Rust, ajuste radial conjunto, nivelación `SO(3)`, fusión *Dual-Zone* y auto-recorte rectangular. | **Visor**<br>Visor rápido multi-formato y `.devloom`, inspector de metadatos (EXIF, FITS, XISF, TIFF), estirado STF en GPU, zoom continuo y comparador A/B. |
+
+> [!TIP]
+> Puedes alternar **`Auto-STF`** (solo pantalla, sin alterar deslizadores ni exportación) en el Revelador para inspeccionar tomas FITS/RAW lineales antes de estirarlas, e inspeccionar cabeceras en cualquier momento con **`Alt+I`** (`Info / FITS` en Apilador y tecla **`I`** en Blink).
+
+---
+
+## Galería de resultados
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="assets/gallery/mojacar_50.webp" alt="Comparativa 50/50 en Mojácar: toma única vs apilado y revelado 32-bit en AstroLoom" width="100%">
+      <br><sub><b>Antes / Después (50/50)</b> · Apilado dual y revelado 32-bit en Mojácar</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="assets/gallery/eclipse_hdr.webp" alt="Eclipse solar total fusionado en HDR y filtros coronales en AstroLoom" width="100%">
+      <br><sub><b>Eclipse HDR</b> · Fusión multibanda y detalle coronal</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="assets/gallery/startrail_castillo.webp" alt="Startrails circumpolar sobre castillo medieval procesado en AstroLoom" width="100%">
+      <br><sub><b>Startrails</b> · Circumpolar con supresión de satélites</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="assets/gallery/via_lactea_shilmar.webp" alt="Vía Láctea revelada en coma flotante de 32 bits en AstroLoom" width="100%">
+      <br><sub><b>Vía Láctea 32-bit</b> · Estirado GHS y capas separadas</sub>
+    </td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center">
+      <img src="assets/gallery/astroloom_panorama.webp" alt="Panorámica nocturna 2D de la Vía Láctea cosida en AstroLoom" width="100%">
+      <br><sub><b>Panorámica 2D</b> · Cosido multifila, alineación por asterismos y fusión <i>Dual-Zone</i></sub>
+    </td>
+  </tr>
+</table>
+
+<p align="center">
+  <sub>Fotografías de muestra © 2026 Oscar Muñoz — Todos los derechos reservados. Excluidas de la licencia MIT del código fuente (<a href="assets/gallery/NOTICE.md">NOTICE</a>).</sub>
+</p>
+
+---
+
+## Rendimiento en cifras (v0.23.0)
+
+| `3,84×` más rápido | `6,24×` más rápido | `98,3 → 33,5 ms` | `~65 MB` más ligero |
+| :---: | :---: | :---: | :---: |
+| Compositor CPU fusionado en Rust (`67,2 → 17,5 ms`) | Composición GPU con caché VRAM (`10,8 ms`) | *Scrub* interactivo en Zoom `1:1` | `_internal` en portable Windows (`411,7 → 346,9 MB`) |
 
 ---
 
 ## Novedades de la versión v0.23.0
 
+- **Inspector flotante de metadatos FITS / EXIF / `.devloom`**: Ventana no modal de solo lectura (`Info` / `Alt+I` en Revelador, `Info / FITS` en Apilador y tecla `I` en Blink) con tira resumen (`EXPTIME`, `GAIN`, `ISO`, `CCD-TEMP`, filtro, `RA`/`DEC`), buscador en vivo, copia TSV y soporte FITS `HIERARCH`/`CONTINUE`.
+- **Auto-STF no destructivo, *Stamp Visible* y nuevos presets adaptativos**: Botón `Auto-STF` (solo pantalla, sin alterar deslizadores ni exportación; compatible con Fit, `1:1` y Split View), acción `Estampar visible` (`Ctrl+Alt+Shift+E`) para fusionar la pila en una capa ráster a resolución nativa y 3 presets de fábrica v1.2 (*Núcleo Sagitario Dorado*, *Paisaje Nocturno Equilibrado* sin StarNet++ y *Vía Láctea Invernal / Cygnus*).
+- **Orden unificado de capas (`Revelador v2`) y fondo bloqueado**: Los proyectos nuevos evalúan las capas de abajo hacia arriba (coincidiendo con la UI y PSD) con el fondo fijo en la base; los `.devloom` antiguos conservan el comportamiento previo y ofrecen migración reversible con `Ctrl+Z`.
 - **Auto-nivelación de horizonte y regla interactiva en el Recorte**: Nuevo botón `Auto-nivelar` (ajuste RANSAC sobre máscara de cielo o detección Hough de líneas) y herramienta `Regla` (`Ctrl + arrastrar`) con detección automática de eje `H`/`V` para nivelar en uno o varios trazos.
 - **Salto de rendimiento en el Revelador Multicapa**: Compositor CPU fusionado en Rust (`compose_layers_fused_rs`, `3,84×` más rápido), composición GPU en un único envío con caché VRAM (`6,24×`), deconvolución Richardson-Lucy separable SIMD y optimización de filtros/cachés (scrub en Zoom `1:1` de `98,3` a `33,5 ms`).
+
+<details>
+<summary>Ver las otras 10 novedades de v0.23.0</summary>
+
+- **Visor Blink más fluido y asíncrono**: Carga proxy previa con LUT de 4096 entradas, reproducción no bloqueante con precarga ampliada (`+8 / -2`), caché de fondo en la línea de tiempo, selector `1 / 3 / 5 / 10 fps` (`1 fps` por defecto) y Auto-Estirado desactivado por defecto.
 - **Panel de Historial Visual y salto multi-paso**: Sección colapsable `Historial` encima del histograma con etiquetas legibles por operación, fusión de ajustes consecutivos y salto directo atrás o adelante (`Deshacer / Rehacer N pasos hasta aquí`).
 - **Focus Stack de Suelo en el Apilador**: Apilado de enfoque para primer plano en `Trípode Fijo` usando las tomas marcadas (`Usar`) de la pestaña **Suelo**, con compensación de *focus breathing* mediante ECC en `1 - sky_mask` y fusión piramidal Laplaciana en Rust.
 - **Alineación de reflejos en agua (3.ª región en el Apilador)**: Registro y apilado opcional de estrellas reflejadas en lagos o mar mediante prior especular, asterismos en Rust, deformación TPS local y máscara independiente cian/magenta.
@@ -67,6 +127,8 @@ Su arquitectura híbrida combina una interfaz reactiva en **Python (`PySide6`)**
 - **Mejoras Eclipse HDR**: Igualación fotométrica entre exposiciones, límite interno automático para proteger limbo y protuberancias H-alfa, MGN de orden 2 sin halos, rechazo temporal de píxeles calientes y centrado subpíxel más estable.
 - **Exportación PSB v2 en streaming y sesiones ZIP autocontenidas**: Escritura PSD directa a disco con promoción automática a **PSB v2** (>1,95 GB o 30 000 px) y capas proyectadas en Panorámicas; formatos `.meteorloom` y `.stackloom` unificados en un único ZIP (con retrocompatibilidad).
 - **Traducción ES ↔ EN en caliente, portable más ligero y actualizaciones**: Cambio de idioma sin reiniciar, modo portable autocontenido ~65 MB más ligero en `_internal`, lector EXIF rápido compartido, proxy HTTP/HTTPS para descargas, preparación offline en un clic y comprobador discreto de nuevas versiones.
+
+</details>
 
 Para ver el historial completo de cambios, consulta [CHANGELOG.md](CHANGELOG.md).
 
@@ -82,7 +144,11 @@ En la página de [Releases](https://github.com/shilmar/AstroLoom/releases) tiene
 - **Windows (Portable)**: `AstroLoom-windows-x64-portable.zip` (descomprimir y ejecutar `AstroLoom.exe`; incluye `portable.flag` para conservar `config.json`, `logs/`, `models/`, `presets/` y sesiones dentro de su propia carpeta, admite apertura directa vía línea de comandos / *«Abrir con...»* y migración de ajustes/presets desde `9. Configuración`).
 - **Linux (`x86_64`)**: `AstroLoom-linux-x86_64.tar.gz` (extraer y ejecutar `./AstroLoom`).
 
-### Opción 2: Ejecutar desde el código fuente
+> [!NOTE]
+> El paquete **portable** incluye `portable.flag` y guarda configuración, logs, modelos, presets y sesiones dentro de su propia carpeta. La aceleración GPU (`wgpu` sobre Vulkan/DX12/Metal) viene integrada en `astroloom_rs` y **no requiere CUDA ni CuPy**.
+
+<details>
+<summary><b>Opción 2: Ejecutar desde el código fuente</b></summary>
 
 Para arranque rápido tras clonar el repositorio, usa `astroloom.bat` en Windows o `./astroloom.sh` en Linux/macOS. Si prefieres configurar el entorno paso a paso:
 
@@ -104,12 +170,13 @@ Para arranque rápido tras clonar el repositorio, usa `astroloom.bat` en Windows
    maturin develop --release
    cd ..
    ```
-   > La aceleración GPU (`wgpu` sobre Vulkan/DX12/Metal) viene integrada en `astroloom_rs` y no requiere instalar CUDA ni CuPy.
 
 4. **Iniciar la aplicación:**
    ```bash
    python run_app.py
    ```
+
+</details>
 
 ---
 
@@ -117,10 +184,38 @@ Para arranque rápido tras clonar el repositorio, usa `astroloom.bat` en Windows
 
 ```mermaid
 flowchart LR
-    A["1. Captura RAW"] --> B["2. Apilador (Cielo/Suelo)"]
-    B --> C["3. Revelador (GHS + StarNet AI)"]
-    C --> D["4. Capas y Curvas Tonales"]
-    D --> E["5. Exportar (TIFF 16/32-bit o PSD)"]
+    RAW["Captura RAW / FITS"]
+
+    subgraph MOD["Módulos de entrada y fusión"]
+        STK["Apilador Dual / Focus / Agua"]
+        ECL["Eclipses HDR / Collage"]
+        MET["Lluvias de Meteoros"]
+        STR["Startrails"]
+        PAN["Panorámicas 2D"]
+    end
+
+    DEV["Revelador 32-bit (GHS, capas v2, PCC)"]
+    AI["IA ONNX (StarNet++, NAFNet, U2-Net)"]
+    VIS["Visor / Blink (STF, A/B, Metadatos)"]
+    EXP["Exportación (TIFF 16/32, PSD/PSB, Web)"]
+
+    RAW --> STK & ECL & MET & STR & PAN
+    STK & ECL & MET & STR & PAN --> DEV
+    AI -.-> DEV
+    DEV --> VIS & EXP
+
+    classDef input fill:#1a1a1e,stroke:#3f3f46,color:#e4e4e7,stroke-width:1.5px
+    classDef module fill:#222226,stroke:#2e2e35,color:#e4e4e7,stroke-width:1px
+    classDef core fill:#1f6feb,stroke:#2f81f7,color:#ffffff,stroke-width:2px
+    classDef ai fill:#6d28d9,stroke:#8b5cf6,color:#ffffff,stroke-width:1.5px
+    classDef output fill:#1a1a1e,stroke:#2f81f7,color:#e4e4e7,stroke-width:1.5px
+
+    class RAW input
+    class STK,ECL,MET,STR,PAN module
+    class DEV core
+    class AI ai
+    class VIS,EXP output
+    style MOD fill:#121214,stroke:#2e2e35,color:#a1a1aa
 ```
 
 Para una guía detallada de cada módulo, parámetros y atajos de teclado, consulta el [Manual de Usuario](MANUAL_DE_USUARIO.md).
@@ -128,6 +223,9 @@ Para una guía detallada de cada módulo, parámetros y atajos de teclado, consu
 ---
 
 ## Estructura del proyecto
+
+<details>
+<summary>Ver árbol de carpetas</summary>
 
 ```text
 AstroLoom/
@@ -149,6 +247,8 @@ AstroLoom/
 ├── CHANGELOG.md             # Historial de versiones
 └── run_app.py               # Punto de entrada de la aplicación
 ```
+
+</details>
 
 ---
 
@@ -180,4 +280,6 @@ AstroLoom integra algoritmos, catálogos y modelos inspirados en proyectos refer
 
 ## Licencia
 
-Distribuido bajo la licencia **MIT**. Consulta [LICENSE](LICENSE) para más detalles.
+El código fuente de AstroLoom se distribuye bajo la licencia **MIT** (consulta [LICENSE](LICENSE)).
+
+Las fotografías de muestra en `assets/gallery/` y la animación `assets/astroloom_demo.webp` son **© 2026 Oscar Muñoz (todos los derechos reservados)** y quedan expresamente **excluidas de la licencia MIT** (consulta [assets/gallery/NOTICE.md](assets/gallery/NOTICE.md)).

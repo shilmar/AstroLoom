@@ -152,3 +152,44 @@ def test_stacker_canvas_footer_progress(qapp):
         close_widget(tab, qapp)
 
 
+def test_load_project_resets_split_view_and_before_reference(qapp):
+    """Al abrir otro proyecto del mismo tamaño, se limpia la referencia 'Antes' y se desactiva Comparar."""
+    import tempfile
+    import numpy as np
+    from core.project_io import save_devloom_project
+    from gui.tab_developer import DeveloperTab
+
+    tab = DeveloperTab()
+    try:
+        h, w = 64, 96
+        img_a = np.full((h, w, 3), 0.20, dtype=np.float32)
+        img_a[:, :, 0] = 0.85  # rojo
+        img_b = np.full((h, w, 3), 0.10, dtype=np.float32)
+        img_b[:, :, 2] = 0.80  # azul (mismas dimensiones)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            proj_a = os.path.join(tmpdir, "a.devloom")
+            proj_b = os.path.join(tmpdir, "b.devloom")
+            save_devloom_project(proj_a, {"stretch_mode": "mtf", "bp_val": 0.0, "mtf_val": 0.5}, [], cropped_base_image=img_a)
+            save_devloom_project(proj_b, {"stretch_mode": "mtf", "bp_val": 0.0, "mtf_val": 0.5}, [], cropped_base_image=img_b)
+
+            assert tab.load_project(proj_a) is True
+            tab.on_set_before_clicked()
+            assert tab.has_custom_snapshot is True
+            assert tab.canvas.split_view_enabled is True
+            assert tab.btn_split_view.isChecked() is True
+
+            assert tab.load_project(proj_b) is True
+            assert tab.has_custom_snapshot is False
+            assert tab.snapshot_before_pixmap is None
+            assert tab.canvas.split_view_enabled is False
+            assert tab.btn_split_view.isChecked() is False
+
+            tab.btn_split_view.setChecked(True)
+            qapp.processEvents()
+            c = tab.canvas.before_pixmap.toImage().pixelColor(w // 2, h // 2)
+            assert c.blue() > c.red() + 80
+    finally:
+        close_widget(tab, qapp)
+
+

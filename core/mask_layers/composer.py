@@ -193,7 +193,7 @@ def _try_build_layer_specs(
                 gnd_ver = _static_mask_cache_put(gd_key, gnd_m, max_mc, max_mb)
 
         base_c = np.ascontiguousarray(composite_image, dtype=np.float32)
-        base_key = vram_token_id(base_c, base_version)
+        base_key = vram_token_id(base_c, base_version) if crop_rect is None else None
 
         specs: List[Dict[str, Any]] = []
         for layer in ordered:
@@ -308,7 +308,7 @@ def _try_build_layer_specs(
                     )
                     m_st_c = np.ascontiguousarray(np.clip(m_stars, 0.0, 1.0), dtype=np.float32)
                 bif = layer.blend_if_tuple() if hasattr(layer, "blend_if_tuple") else None
-                st_key = vram_token_id(st_c, stars_version) if (st is stars_image) else None
+                st_key = vram_token_id(st_c, stars_version) if (st is stars_image and crop_rect is None) else None
                 specs.append({
                     "blend_mode": BLEND_MODE_SCREEN,
                     "opacity": float(layer.opacity),

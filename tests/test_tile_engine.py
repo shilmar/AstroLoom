@@ -514,6 +514,43 @@ def test_zoom_100_reentry_preserves_tile_cache_with_brush_layer():
     _ = app
 
 
+def test_prepared_mask_cache_and_vram_keys_isolate_tiles():
+    """Tiles of identical shape with shared global versions must not collide in prepared mask or VRAM caches."""
+    from core.mask_layers.composer import _try_build_layer_specs
+    from core.mask_layers.constants import LAYER_KIND_IMAGE, MASK_TYPE_IMAGE_STARS
+    from core.mask_layers.model import MaskLayer
+    from gui.developer.pipeline import _PREPARED_MASK_CACHE, _get_or_prepare_mask
+
+    _PREPARED_MASK_CACHE.clear()
+    h_f, w_f = 2000, 2000
+    state = DeveloperState(gnd_edge_shift_val=1, gnd_feather_val=3)
+    img_a = np.full((640, 640, 3), 0.1, dtype=np.float32)
+    mask_a = np.ones((640, 640), dtype=np.float32)
+    img_b = np.full((640, 640, 3), 0.6, dtype=np.float32)
+    mask_b = np.zeros((640, 640), dtype=np.float32)
+
+    ma, va = _get_or_prepare_mask(mask_a, img_a, state, (0, 0, 640, 640), (h_f, w_f), use_cache=True, mask_version=5, guide_version=3)
+    mb, vb = _get_or_prepare_mask(mask_b, img_b, state, (512, 512, 1152, 1152), (h_f, w_f), use_cache=True, mask_version=5, guide_version=3)
+    assert va != vb
+    assert float(ma.mean()) > 0.99
+    assert float(mb.mean()) < 0.01
+
+    stars_layer = MaskLayer(name="Estrellas", layer_kind=LAYER_KIND_IMAGE, mask_type=MASK_TYPE_IMAGE_STARS, opacity=1.0)
+    built = _try_build_layer_specs(
+        img_a,
+        [stars_layer],
+        stars_image=img_a,
+        crop_rect=(0, 0, 640, 640),
+        full_image_shape=(h_f, w_f),
+        base_version=7,
+        stars_version=9,
+    )
+    assert built is not None
+    _, base_key, specs = built
+    assert base_key is None
+    assert specs[0]["top_key"] is None
+
+
 if __name__ == "__main__":
     test_tile_cache_lru_and_budget()
     test_tile_grid_visible_sorting_and_prefetch_ring()
