@@ -107,3 +107,72 @@ def test_blink_dialog_phase1_components(qapp, tmp_path):
     finally:
         close_widget(dlg, qapp)
         dlg._executor.shutdown(wait=True)
+
+
+def test_blink_perf_caches_and_async_play(qapp, tmp_path):
+    import tifffile
+    from core.viewer_io import load_raster_float01
+    from gui.dialog_blink import _fast_load_and_stretch
+    from gui.widgets.session_timeline_widget import SessionTimelineWidget
+
+    # 1. Downsample previo + LUT auto-stretch
+    p0 = tmp_path / "big_0.tif"
+    p1 = tmp_path / "big_1.tif"
+    arr = np.linspace(0, 40000, 400 * 600, dtype=np.uint16).reshape(400, 600)
+    tifffile.imwrite(str(p0), arr)
+    tifffile.imwrite(str(p1), arr)
+
+    f32, full_shape, _ = load_raster_float01(str(p0), fast_proxy=True, max_dim=200)
+    assert full_shape == (400, 600)
+    assert max(f32.shape[:2]) == 200
+    assert f32.shape[2] == 3
+
+    stretched = _fast_load_and_stretch(str(p0), auto_stretch=True, max_dim=200)
+    assert stretched is not None and stretched.dtype == np.uint8 and max(stretched.shape[:2]) == 200
+
+    # 2. Caché de QPixmap escalado en BlinkCanvas (modo Fit)
+    canvas = BlinkCanvas()
+    try:
+        canvas.resize(400, 300)
+        canvas.set_image(stretched)
+        canvas.grab()
+        pm1 = canvas._scaled_pixmap
+        assert pm1 is not None
+        canvas.grab()
+        assert canvas._scaled_pixmap is pm1
+        canvas.resize(500, 350)
+        canvas.grab()
+        assert canvas._scaled_pixmap is not pm1
+    finally:
+        close_widget(canvas, qapp)
+
+    # 3. Play no avanza ni bloquea si el siguiente frame no está en caché
+    dlg = BlinkDialog(file_list=[str(p0), str(p1)])
+    try:
+        with dlg._cache_lock:
+            dlg._cache.clear()
+        dlg._on_play_step()
+        assert dlg.current_idx == 0
+    finally:
+        close_widget(dlg, qapp)
+        dlg._executor.shutdown(wait=True)
+
+    # 4. Timeline reutiliza fondo cacheado al mover playhead y busca en O(log N)
+    tl = SessionTimelineWidget()
+    try:
+        cache = {
+            str(p0): {"timestamp": 100.0, "time_str": "00:01:40"},
+            str(p1): {"timestamp": 200.0, "time_str": "00:03:20"},
+        }
+        tl.set_data([str(p0), str(p1)], metadata_cache=cache)
+        tl.resize(500, 108)
+        tl.grab()
+        bg1 = tl._bg_pixmap
+        assert bg1 is not None
+        tl.set_current_index(1)
+        tl.grab()
+        assert tl._bg_pixmap is bg1
+        assert tl._find_closest_frame(190.0) == 1
+        assert tl._find_closest_frame(110.0) == 0
+    finally:
+        close_widget(tl, qapp)

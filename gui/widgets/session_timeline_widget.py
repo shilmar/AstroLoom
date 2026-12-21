@@ -9,6 +9,7 @@ Inspirado en la maquetación temporal de EclipZe:
 - Regla de tiempo continua inmune al cruce de medianoche (timestamps continuos en epoch).
 - Aguja de tiempo (Playhead) interactiva con scrubbing, zoom/pan y tooltips enriquecidos.
 """
+import bisect
 import os
 import math
 from typing import List, Set, Dict, Any, Optional, Tuple
@@ -17,7 +18,7 @@ from datetime import datetime
 from PySide6.QtCore import Qt, Signal, QRectF, QPointF, QTimer
 from PySide6.QtWidgets import QWidget, QToolTip, QMenu
 from PySide6.QtGui import (
-    QPainter, QColor, QPen, QBrush, QFont, QPolygonF,
+    QPainter, QColor, QPen, QBrush, QFont, QPolygonF, QPixmap,
     QLinearGradient, QMouseEvent, QWheelEvent, QPaintEvent
 )
 
@@ -78,11 +79,26 @@ class SessionTimelineWidget(QWidget):
 
         # Actualizaciones de metadatos coalescidas: N escaneos -> 1 recálculo (evita O(N^2 log N))
         self._item_map: Optional[Dict[str, Dict[str, Any]]] = None
+        self._sorted_times: List[float] = []
+        self._sorted_indices: List[int] = []
+        self._bg_pixmap: Optional[QPixmap] = None
+        self._bg_dirty: bool = True
+        self._bg_key: Optional[Tuple[int, int, float]] = None
+        self._last_hover_key: Optional[Tuple[Any, ...]] = None
         self._derived_dirty: bool = False
         self._derived_timer = QTimer(self)
         self._derived_timer.setSingleShot(True)
         self._derived_timer.setInterval(80)
         self._derived_timer.timeout.connect(self.flush_pending_updates)
+
+    def _invalidate_bg(self) -> None:
+        self._bg_dirty = True
+        self.update()
+
+    def _rebuild_time_index(self) -> None:
+        pairs = sorted(((it["t"], it["idx"]) for it in self._items), key=lambda p: p[0])
+        self._sorted_times = [p[0] for p in pairs]
+        self._sorted_indices = [p[1] for p in pairs]
 
     # =========================================================================
     # API PÚBLICA DE CONFIGURACIÓN
@@ -104,7 +120,7 @@ class SessionTimelineWidget(QWidget):
         self.ref_idx = ref_idx
         self.current_idx = max(0, min(current_idx, len(self.files_list) - 1)) if self.files_list else 0
         self._recompute_timeline()
-        self.update()
+        self._invalidate_bg()
 
     def set_current_index(self, idx: int) -> None:
         """Actualiza la posición del cabezal/aguja de tiempo sin disparar señales recursivas."""
@@ -117,14 +133,14 @@ class SessionTimelineWidget(QWidget):
         self.excluded_files = set(excluded)
         for it in self._items:
             it["is_excluded"] = (it["path"] in self.excluded_files)
-        self.update()
+        self._invalidate_bg()
 
     def set_reference_index(self, idx: int) -> None:
         """Actualiza la toma de referencia."""
         self.ref_idx = idx
         for it in self._items:
             it["is_ref"] = (it["idx"] == self.ref_idx)
-        self.update()
+        self._invalidate_bg()
 
     def update_item_metadata(self, path: str, meta: Dict[str, Any]) -> None:
         """Actualiza reactivamente los metadatos de una toma analizada en background."""
@@ -145,7 +161,6 @@ class SessionTimelineWidget(QWidget):
         self._derived_dirty = True
         if not self._derived_timer.isActive():
             self._derived_timer.start()
-        self.update()
 
     def flush_pending_updates(self) -> None:
         """Aplica de una sola vez el recálculo de tiempos, ráfagas HDR y gaps pendientes."""
@@ -162,12 +177,13 @@ class SessionTimelineWidget(QWidget):
         if self.mode == "eclipse":
             self._hdr_bursts = self._detect_hdr_bursts()
         self._recompute_gaps()
-        self.update()
+        self._rebuild_time_index()
+        self._invalidate_bg()
 
     def set_eclipse_contacts(self, contacts: Dict[str, float]) -> None:
         """Configura los instantes clave del eclipse (C1, C2, MAX, C3, C4 en epoch timestamp)."""
         self._eclipse_contacts = dict(contacts)
-        self.update()
+        self._invalidate_bg()
 
     def get_gaps(self) -> List[Dict[str, Any]]:
         """Retorna la lista de discontinuidades temporales detectadas."""
@@ -291,7 +307,7 @@ class SessionTimelineWidget(QWidget):
             return False
         self._zoom_range = (t_start, t_end)
         self.zoom_changed.emit(True)
-        self.update()
+        self._invalidate_bg()
         return True
 
     def reset_zoom(self) -> None:
@@ -299,7 +315,7 @@ class SessionTimelineWidget(QWidget):
         if self._zoom_range is not None:
             self._zoom_range = None
             self.zoom_changed.emit(False)
-            self.update()
+            self._invalidate_bg()
 
     # =========================================================================
     # CÁLCULOS INTERNOS DE TIEMPO Y GAPS
@@ -316,6 +332,8 @@ class SessionTimelineWidget(QWidget):
             self._min_time = 0.0
             self._max_time = 1.0
             self._hdr_bursts = []
+            self._sorted_times = []
+            self._sorted_indices = []
             return
 
         has_any_ts = False
@@ -346,6 +364,7 @@ class SessionTimelineWidget(QWidget):
             self._max_time = max(1.0, float((len(self.files_list) - 1) * 30.0))
             self._median_exp = 15.0
             self._hdr_bursts = []
+            self._rebuild_time_index()
             return
 
         # Rellenar tomas intermedias sin timestamp interpolando
@@ -389,6 +408,7 @@ class SessionTimelineWidget(QWidget):
             self._hdr_bursts = []
 
         self._recompute_gaps()
+        self._rebuild_time_index()
 
     def _calc_bar_height(self, exp_s: Optional[float]) -> float:
         """Calcula la altura del tallo vertical codificando logarítmicamente el tiempo de exposición (EV).
@@ -556,47 +576,52 @@ class SessionTimelineWidget(QWidget):
     def _find_closest_frame(self, t: float) -> int:
         if not self._items:
             return 0
-        best_idx = 0
-        min_diff = float("inf")
-        for it in self._items:
-            diff = abs(it["t"] - t)
-            if diff < min_diff:
-                min_diff = diff
-                best_idx = it["idx"]
-        return best_idx
+        if not self._sorted_times or len(self._sorted_times) != len(self._items):
+            self._rebuild_time_index()
+        pos = bisect.bisect_left(self._sorted_times, t)
+        if pos <= 0:
+            return self._sorted_indices[0]
+        if pos >= len(self._sorted_times):
+            return self._sorted_indices[-1]
+        left_t = self._sorted_times[pos - 1]
+        right_t = self._sorted_times[pos]
+        if abs(t - left_t) <= abs(right_t - t):
+            return self._sorted_indices[pos - 1]
+        return self._sorted_indices[pos]
 
     # =========================================================================
     # RENDERIZADO CON QPAINTER
     # =========================================================================
 
-    def paintEvent(self, event: QPaintEvent) -> None:
-        painter = QPainter(self)
+    def _render_static_background(self, w_i: int, h_i: int, dpr: float) -> QPixmap:
+        pm = QPixmap(max(1, int(round(w_i * dpr))), max(1, int(round(h_i * dpr))))
+        pm.setDevicePixelRatio(dpr)
+        pm.fill(Qt.transparent)
+
+        painter = QPainter(pm)
         painter.setRenderHint(QPainter.Antialiasing, True)
         painter.setRenderHint(QPainter.TextAntialiasing, True)
 
-        w = float(self.width())
-        h = float(self.height())
+        w = float(w_i)
+        h = float(h_i)
         margin = 14.0
         usable_w = max(1.0, w - (2 * margin))
 
         # 1. Fondo contenedor
         painter.fillRect(QRectF(0, 0, w, h), QColor(BG_CANVAS))
-        pen_border = QPen(QColor(BORDER_BASE), 1)
-        painter.setPen(pen_border)
+        painter.setPen(QPen(QColor(BORDER_BASE), 1))
         painter.drawRoundedRect(QRectF(0.5, 0.5, w - 1, h - 1), 4, 4)
 
         if not self._items:
             painter.setPen(QColor(TEXT_MUTED))
             painter.setFont(QFont("Segoe UI", 9))
             painter.drawText(QRectF(0, 0, w, h), Qt.AlignCenter, translate_text("Sin tomas cargadas para la línea de tiempo"))
-            return
+            painter.end()
+            return pm
 
         t_start, t_end = self._get_active_bounds()
 
-        # Fondos estructurados de las 3 Franjas Horizontales (108px de alto total, +58%):
-        # Franja 1 (Cabecera de Fases / Cobertura): Y = 0..18, alto 18px, fondo #14171D
-        # Franja 2 (Pista Principal de Tomas / Gaps): Y = 18..90, alto 72px, fondo #0F1115
-        # Franja 3 (Regla Temporal): Y = 90..108, alto 18px, fondo #181B22
+        # Fondos estructurados de las 3 Franjas Horizontales (108px de alto total)
         painter.fillRect(QRectF(margin, 0.0, usable_w, 18.0), QColor(BG_CARD_HEADER))
         painter.fillRect(QRectF(margin, 18.0, usable_w, 72.0), QColor(BG_CANVAS))
         painter.fillRect(QRectF(margin, 90.0, usable_w, 18.0), QColor(BG_CARD_HEADER))
@@ -613,13 +638,36 @@ class SessionTimelineWidget(QWidget):
         self._draw_gaps(painter, 18.0, 72.0, w, margin)
 
         # 4. FRANJA 2: Pista de tomas (centro en Y: 54.0 para modos continuos)
-        y_track = 54.0
-        self._draw_frame_markers(painter, y_track, w, margin)
+        self._draw_frame_markers(painter, 54.0, w, margin)
 
         # 5. FRANJA 3: Regla horaria inferior (Y: 90..108, alto 18px)
         self._draw_time_ruler(painter, 90.0, w, margin, t_start, t_end)
 
-        # 6. AGUJA DE TIEMPO (PLAYHEAD) (2px cian con tirador triangular 10x8)
+        painter.end()
+        return pm
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        w_i = self.width()
+        h_i = self.height()
+        dpr = float(self.devicePixelRatioF()) if hasattr(self, "devicePixelRatioF") else 1.0
+        cur_key = (w_i, h_i, dpr)
+        if self._bg_pixmap is None or self._bg_dirty or self._bg_key != cur_key:
+            self._bg_pixmap = self._render_static_background(w_i, h_i, dpr)
+            self._bg_key = cur_key
+            self._bg_dirty = False
+
+        painter = QPainter(self)
+        painter.drawPixmap(0, 0, self._bg_pixmap)
+
+        if not self._items:
+            return
+
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        w = float(w_i)
+        h = float(h_i)
+        margin = 14.0
+
+        # 6. AGUJA DE TIEMPO (PLAYHEAD)
         self._draw_playhead(painter, h, w, margin)
 
         # 7. MINIMAPA / SCROLLBAR FINO EN ZOOM ACTIVO
@@ -826,11 +874,6 @@ class SessionTimelineWidget(QWidget):
                     painter.setPen(Qt.NoPen)
                     painter.drawRect(bar_rect)
 
-                if is_cur:
-                    painter.setPen(QPen(QColor(ON_PRIMARY), 1.5))
-                    painter.setBrush(Qt.NoBrush)
-                    painter.drawRect(QRectF(x1 - 1, y - 4.5, block_w + 2, 9.0))
-
         elif self.mode == "meteors":
             # Línea base continua
             painter.setPen(QPen(QColor(BORDER_BASE), 1))
@@ -842,9 +885,7 @@ class SessionTimelineWidget(QWidget):
                     continue
 
                 x = self._time_to_x(t, w, margin)
-                is_cur = (it["idx"] == self.current_idx)
                 is_exc = it.get("is_excluded", False)
-                is_ref = it.get("is_ref", False)
 
                 if is_exc:
                     # Descartada: Puntito muy tenue gris (#374151, radio 1.5px)
@@ -853,9 +894,8 @@ class SessionTimelineWidget(QWidget):
                     painter.drawEllipse(QPointF(x, y), 1.5, 1.5)
                 else:
                     # INCLUIDA / CONSERVAR (Meteoro detectado): Rombo / Pin prominente Verde Esmeralda (#10B981)
-                    col_fill = QColor(STATUS_SUCCESS) if not is_cur else QColor(STATUS_SUCCESS)
-                    painter.setPen(QPen(QColor(ON_PRIMARY) if is_cur else QColor("#059669"), 1))
-                    painter.setBrush(col_fill)
+                    painter.setPen(QPen(QColor("#059669"), 1))
+                    painter.setBrush(QColor(STATUS_SUCCESS))
                     # Diamante que sobresale 4px por encima y debajo (alto 12px, ancho 8px)
                     poly = QPolygonF([
                         QPointF(x, y - 6.0),
@@ -864,11 +904,6 @@ class SessionTimelineWidget(QWidget):
                         QPointF(x - 4.0, y)
                     ])
                     painter.drawPolygon(poly)
-
-                if is_cur and is_exc:
-                    painter.setPen(QColor(ON_PRIMARY))
-                    painter.setBrush(QColor(ON_PRIMARY))
-                    painter.drawEllipse(QPointF(x, y), 2.5, 2.5)
 
         elif self.mode == "eclipse":
             y_base = 88.0
@@ -894,7 +929,6 @@ class SessionTimelineWidget(QWidget):
             # Clasificación de tomas visibles para Z-order en dos pasadas
             exc_items = []
             col_items = []
-            cur_item = None
 
             for it in self._items:
                 t = it["t"]
@@ -905,9 +939,6 @@ class SessionTimelineWidget(QWidget):
                 stem_h = self._calc_bar_height(it.get("exp"))
                 y_top = y_base - stem_h
                 data = (it, x, y_top)
-
-                if it["idx"] == self.current_idx:
-                    cur_item = data
 
                 if it.get("is_excluded", False):
                     exc_items.append(data)
@@ -981,27 +1012,6 @@ class SessionTimelineWidget(QWidget):
                     painter.setBrush(QColor(ACCENT_COBALT))
                 painter.drawEllipse(QPointF(x, y_top), 3.2, 3.2)
 
-            # =================================================================
-            # REMATE: Fotograma Activo Seleccionado (en la cima de todo el Z-order)
-            # =================================================================
-            if cur_item is not None:
-                it, x, y_top = cur_item
-                # Tallo destacado de 1.5px
-                painter.setRenderHint(QPainter.Antialiasing, False)
-                painter.setPen(QPen(QColor(ACCENT_COBALT), 1.5))
-                rx = round(x)
-                painter.drawLine(QPointF(rx, y_base), QPointF(rx, y_top))
-
-                # Halo activo más amplio y cabeza blanca brillante con borde cian
-                painter.setRenderHint(QPainter.Antialiasing, True)
-                painter.setPen(Qt.NoPen)
-                painter.setBrush(QColor(56, 189, 248, 90))
-                painter.drawEllipse(QPointF(x, y_top), 7.0, 7.0)
-
-                painter.setPen(QPen(QColor(ACCENT_COBALT), 1.5))
-                painter.setBrush(QColor(ON_PRIMARY))
-                painter.drawEllipse(QPointF(x, y_top), 4.0, 4.0)
-
             # Restaurar Antialiasing a True para el resto de elementos
             painter.setRenderHint(QPainter.Antialiasing, True)
         else:
@@ -1014,13 +1024,12 @@ class SessionTimelineWidget(QWidget):
                 if t < t_start or t > t_end:
                     continue
                 x = self._time_to_x(t, w, margin)
-                is_cur = (it["idx"] == self.current_idx)
                 is_ref = it.get("is_ref", False)
                 is_exc = it.get("is_excluded", False)
 
                 if is_exc:
                     # Toma descartada: Gris pizarra sobrio (#475569) en vez de rojo chillón
-                    color = QColor(BORDER_HOVER) if not is_cur else QColor(ON_PRIMARY)
+                    color = QColor(BORDER_HOVER)
                     painter.setPen(color)
                     painter.setBrush(color)
                     painter.drawEllipse(QPointF(x, y), 2.0, 2.0)
@@ -1035,7 +1044,7 @@ class SessionTimelineWidget(QWidget):
                     ])
                     painter.drawPolygon(poly)
                 else:
-                    color = QColor(ACCENT_COBALT) if not is_cur else QColor(ON_PRIMARY)
+                    color = QColor(ACCENT_COBALT)
                     painter.setPen(color)
                     painter.setBrush(color)
                     painter.drawEllipse(QPointF(x, y), 2.5, 2.5)
@@ -1116,7 +1125,8 @@ class SessionTimelineWidget(QWidget):
         if not self._items or not (0 <= self.current_idx < len(self._items)):
             return
 
-        cur_t = self._items[self.current_idx]["t"]
+        cur_it = self._items[self.current_idx]
+        cur_t = cur_it["t"]
         x = self._time_to_x(cur_t, w, margin)
 
         # Línea vertical de 2px en cian (#38BDF8) atravesando hasta la regla
@@ -1134,11 +1144,50 @@ class SessionTimelineWidget(QWidget):
         painter.drawPolygon(tri)
 
         if self.mode == "eclipse":
-            # Círculo base brillante sobre la línea de base (Y: 88.0) como ancla de la toma activa
+            # Tallo/cabeza activa sobre la caché estática
             y_base = 88.0
+            y_top = y_base - self._calc_bar_height(cur_it.get("exp"))
+            painter.setRenderHint(QPainter.Antialiasing, False)
+            painter.setPen(QPen(QColor(ACCENT_COBALT), 1.5))
+            rx = round(x)
+            painter.drawLine(QPointF(rx, y_base), QPointF(rx, y_top))
+            painter.setRenderHint(QPainter.Antialiasing, True)
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor(56, 189, 248, 90))
+            painter.drawEllipse(QPointF(x, y_top), 7.0, 7.0)
+            painter.setPen(QPen(QColor(ACCENT_COBALT), 1.5))
+            painter.setBrush(QColor(ON_PRIMARY))
+            painter.drawEllipse(QPointF(x, y_top), 4.0, 4.0)
+
+            # Círculo base brillante sobre la línea de base (Y: 88.0) como ancla de la toma activa
             painter.setPen(QPen(QColor(ON_PRIMARY), 1.5))
             painter.setBrush(QColor(OVERLAY_ACTIVE))
             painter.drawEllipse(QPointF(x, y_base), 4.5, 4.5)
+        elif self.mode == "startrails":
+            y_track = 54.0
+            exp_s = cur_it.get("exp") or self._median_exp or 15.0
+            x2 = self._time_to_x(cur_t + exp_s, w, margin)
+            block_w = max(2.5, x2 - x)
+            painter.setPen(QPen(QColor(ON_PRIMARY), 1.5))
+            painter.setBrush(Qt.NoBrush)
+            painter.drawRect(QRectF(x - 1, y_track - 4.5, block_w + 2, 9.0))
+            painter.setBrush(QColor(ACCENT_COBALT_PRESSED))
+            painter.drawEllipse(QPointF(x, y_track), 4.5, 4.5)
+        elif self.mode == "meteors":
+            y_track = 54.0
+            if cur_it.get("is_excluded", False):
+                painter.setPen(QColor(ON_PRIMARY))
+                painter.setBrush(QColor(ON_PRIMARY))
+                painter.drawEllipse(QPointF(x, y_track), 2.5, 2.5)
+            else:
+                painter.setPen(QPen(QColor(ON_PRIMARY), 1.5))
+                painter.setBrush(QColor(STATUS_SUCCESS))
+                painter.drawPolygon(QPolygonF([
+                    QPointF(x, y_track - 6.0),
+                    QPointF(x + 4.0, y_track),
+                    QPointF(x, y_track + 6.0),
+                    QPointF(x - 4.0, y_track)
+                ]))
         else:
             # Halo en el punto de la toma activa sobre la pista (centro Franja 2: Y = 54.0)
             y_track = 54.0
@@ -1217,7 +1266,7 @@ class SessionTimelineWidget(QWidget):
                 new_start = new_end - span
 
             self._zoom_range = (new_start, new_end)
-            self.update()
+            self._invalidate_bg()
         else:
             self._update_hover_tooltip(event)
 
@@ -1248,7 +1297,7 @@ class SessionTimelineWidget(QWidget):
             new_end = self._max_time
             new_start = max(self._min_time, new_end - span)
         self._zoom_range = (new_start, new_end)
-        self.update()
+        self._invalidate_bg()
 
     def _show_context_menu(self, global_pos) -> None:
         menu = QMenu(self)
@@ -1327,7 +1376,7 @@ class SessionTimelineWidget(QWidget):
             self._zoom_range = (new_start, new_end)
             self.zoom_changed.emit(True)
 
-        self.update()
+        self._invalidate_bg()
         event.accept()
 
     def _handle_scrub(self, x: float) -> None:
@@ -1337,6 +1386,10 @@ class SessionTimelineWidget(QWidget):
             self.current_idx = idx
             self.frame_selected.emit(self.current_idx)
             self.update()
+
+    def leaveEvent(self, event) -> None:
+        self._last_hover_key = None
+        super().leaveEvent(event)
 
     def _update_hover_tooltip(self, event: QMouseEvent) -> None:
         """Muestra tooltip con información del fotograma, fase o discontinuidad bajo el cursor."""
@@ -1355,31 +1408,47 @@ class SessionTimelineWidget(QWidget):
             c4 = contacts.get("C4", self._max_time)
 
             if t < c1:
+                zone_key = ("band", "pre_c1")
                 tip = "<b>Antes de C1</b><br>Sesión previa al inicio del eclipse."
             elif c2 and c3 and c1 <= t < c2:
+                zone_key = ("band", "c1_c2")
                 tip = f"<font color='{STATUS_INFO}'>●</font> <b>Fase Parcial C1-C2 (Entrada)</b><br>La Luna cubre progresivamente el disco solar."
             elif c2 and c3 and abs(t - c2) <= 15:
+                zone_key = ("band", "c2")
                 tip = f"<font color='{STATUS_WARNING}'>●</font> <b>Segundo Contacto (C2)</b><br>Anillo de Diamante y Perlas de Baily de entrada."
             elif c2 and c3 and c2 <= t <= c3:
+                zone_key = ("band", "totality")
                 tip = f"<font color='{DOMAIN_AI}'>●</font> <b>Totalidad (C2 a C3)</b><br>Disco solar 100% oculto. Corona solar y cromosfera visibles."
             elif c2 and c3 and abs(t - c3) <= 15:
+                zone_key = ("band", "c3")
                 tip = f"<font color='{STATUS_WARNING}'>●</font> <b>Tercer Contacto (C3)</b><br>Perlas de Baily y Anillo de Diamante de salida."
             elif c2 and c3 and c3 < t <= c4:
+                zone_key = ("band", "c3_c4")
                 tip = f"<font color='{DOMAIN_GROUND}'>●</font> <b>Fase Parcial C3-C4 (Salida)</b><br>La Luna se retira progresivamente del disco solar."
             elif not (c2 and c3) and t <= (c1 + c4) / 2.0:
+                zone_key = ("band", "c1_max")
                 tip = f"<font color='{STATUS_INFO}'>●</font> <b>Fase Parcial C1-MAX (Entrada)</b><br>Creciente hacia el máximo del eclipse."
             elif not (c2 and c3) and t > (c1 + c4) / 2.0:
+                zone_key = ("band", "max_c4")
                 tip = f"<font color='{DOMAIN_GROUND}'>●</font> <b>Fase Parcial MAX-C4 (Salida)</b><br>Decreciente hacia el fin del eclipse."
             else:
+                zone_key = ("band", "post_c4")
                 tip = "<b>Fin del eclipse (Post-C4)</b>"
+            if zone_key == self._last_hover_key:
+                return
+            self._last_hover_key = zone_key
             QToolTip.showText(event.globalPosition().toPoint(), tip, self)
             return
 
         # 2. Comprobar si está sobre un Gap
-        for g in self._gaps:
+        for g_idx, g in enumerate(self._gaps):
             x1 = self._time_to_x(g["from_t"], w, margin)
             x2 = self._time_to_x(g["to_t"], w, margin)
             if x1 <= x <= x2:
+                zone_key = ("gap", g_idx)
+                if zone_key == self._last_hover_key:
+                    return
+                self._last_hover_key = zone_key
                 mins = g["gap_seconds"] / 60.0
                 f_from = os.path.basename(g["from_path"])
                 f_to = os.path.basename(g["to_path"])
@@ -1396,6 +1465,10 @@ class SessionTimelineWidget(QWidget):
         idx = self._find_closest_frame(t)
         if 0 <= idx < len(self._items):
             it = self._items[idx]
+            zone_key = ("frame", idx, bool(it.get("is_excluded", False)))
+            if zone_key == self._last_hover_key:
+                return
+            self._last_hover_key = zone_key
             fname = os.path.basename(it["path"])
             if self.mode == "eclipse":
                 status = f"<font color='{TEXT_SECONDARY}'>DISPONIBLE</font>" if it["is_excluded"] else f"<font color='{STATUS_INFO}'>EN COLLAGE</font>"

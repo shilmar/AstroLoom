@@ -86,7 +86,7 @@ def test_session_timeline_eclipse_mode(qapp):
 
 
 def test_blink_dialog_fps_and_timeline_integration(qapp):
-    """Verifica la configuración de FPS (1-5 fps, default 1) e integración del timeline en BlinkDialog."""
+    """Verifica la configuración de FPS (1, 3, 5, 10 fps, default 1), auto-estirado apagado e integración del timeline en BlinkDialog."""
     files = [
         "d:/photos/blink_01.nef",
         "d:/photos/blink_02.nef",
@@ -103,11 +103,12 @@ def test_blink_dialog_fps_and_timeline_integration(qapp):
 
     dlg = BlinkDialog(file_list=files, metadata_cache=cache)
     try:
-        # 1. Verificar combo FPS
+        # 1. Verificar combo FPS y auto-estirado desactivado por defecto
         fps_items = [dlg.combo_fps.itemText(i) for i in range(dlg.combo_fps.count())]
-        assert fps_items == ["1 fps", "2 fps", "3 fps", "4 fps", "5 fps"]
+        assert fps_items == ["1 fps", "3 fps", "5 fps", "10 fps"]
         assert dlg.combo_fps.currentIndex() == 0  # 1 fps por defecto
         assert dlg.combo_fps.currentText() == "1 fps"
+        assert dlg.chk_auto_stretch.isChecked() is False
 
         # 2. Verificar existencia del widget timeline y sincronización
         assert hasattr(dlg, "timeline")

@@ -35,6 +35,11 @@ from gui.theme import (
 from gui.icons import get_icon
 
 
+_STRETCH_GAMMA_LUT_4096 = (
+    np.power(np.linspace(0.0, 1.0, 4096, dtype=np.float32), 0.45) * 255.0
+).astype(np.uint8)
+
+
 def _fast_load_and_stretch(filepath: str, auto_stretch: bool = True, max_dim: int = 1280) -> Optional[np.ndarray]:
     """Carga y procesa un subframe a resolución proxy usando `core.viewer_io` con estirado de previsualización."""
     if not os.path.exists(filepath):
@@ -43,37 +48,28 @@ def _fast_load_and_stretch(filepath: str, auto_stretch: bool = True, max_dim: in
     from core.viewer_io import load_raster_float01
 
     try:
-        img_rgb, _, _ = load_raster_float01(filepath, fast_proxy=True)
+        img_rgb, _, _ = load_raster_float01(filepath, fast_proxy=True, max_dim=max_dim)
     except Exception:
         return None
 
     if img_rgb is None:
         return None
 
-    # Redimensionar al tamaño proxy si supera max_dim
-    h, w = img_rgb.shape[:2]
-    max_side = max(h, w)
-    if max_side > max_dim:
-        scale = max_dim / float(max_side)
-        nw, nh = int(round(w * scale)), int(round(h * scale))
-        img_rgb = cv2.resize(img_rgb, (nw, nh), interpolation=cv2.INTER_AREA)
-
     # Estirado automático de histograma / MTF para tomas lineales oscuras
     if auto_stretch:
         sample = img_rgb[::4, ::4]
-        bp = float(np.percentile(sample, 1.0))
-        wp = float(np.percentile(sample, 99.8))
+        bp_arr = np.percentile(sample, [1.0, 99.8])
+        bp, wp = float(bp_arr[0]), float(bp_arr[1])
         if wp > bp + 1e-4:
-            norm = np.clip((img_rgb - bp) / (wp - bp), 0.0, 1.0)
-            # Curva gamma de realce para medios tonos astronómicos
-            stretched = np.power(norm, 0.45)
-            out_u8 = (stretched * 255.0).astype(np.uint8)
+            inv_span = 4095.0 / (wp - bp)
+            idx = np.clip((img_rgb - bp) * inv_span, 0.0, 4095.0).astype(np.int32)
+            out_u8 = _STRETCH_GAMMA_LUT_4096[idx]
         else:
-            out_u8 = np.clip(img_rgb * 255.0, 0, 255).astype(np.uint8)
+            out_u8 = np.clip(img_rgb * 255.0, 0.0, 255.0).astype(np.uint8)
     else:
-        out_u8 = np.clip(img_rgb * 255.0, 0, 255).astype(np.uint8)
+        out_u8 = np.clip(img_rgb * 255.0, 0.0, 255.0).astype(np.uint8)
 
-    return out_u8
+    return np.ascontiguousarray(out_u8)
 
 
 class BlinkCanvas(QWidget):
@@ -84,9 +80,11 @@ class BlinkCanvas(QWidget):
         self.setMinimumSize(400, 300)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.setStyleSheet(f"background-color: {BG_CANVAS}; border: 1px solid #1a2233; border-radius: 6px;")
-        self.setMouseTracking(True)
 
         self._pixmap: Optional[QPixmap] = None
+        self._scaled_pixmap: Optional[QPixmap] = None
+        self._scaled_cache_key: Optional[int] = None
+        self._scaled_size: Optional[QSize] = None
         self._fit_mode: bool = True
         self._zoom_scale: float = 1.0
         self._pan_offset: QPointF = QPointF(0.0, 0.0)
@@ -103,14 +101,19 @@ class BlinkCanvas(QWidget):
         self._show_limb_guide = bool(visible)
         self.update()
 
-    def set_image(self, img_u8: Optional[np.ndarray]):
-        if img_u8 is None:
+    def set_image(self, img_u8: Optional[np.ndarray], pixmap: Optional[QPixmap] = None):
+        if pixmap is not None and not pixmap.isNull():
+            self._pixmap = pixmap
+        elif img_u8 is None:
             self._pixmap = None
         else:
             h, w = img_u8.shape[:2]
-            img_contig = np.ascontiguousarray(img_u8)
+            img_contig = img_u8 if img_u8.flags.c_contiguous else np.ascontiguousarray(img_u8)
             qimg = QImage(img_contig.data, w, h, w * 3, QImage.Format_RGB888)
             self._pixmap = QPixmap.fromImage(qimg)
+        self._scaled_pixmap = None
+        self._scaled_cache_key = None
+        self._scaled_size = None
         self.update()
 
     def reset_view(self):
@@ -218,6 +221,7 @@ class BlinkCanvas(QWidget):
         if self._is_panning:
             self._is_panning = False
             self.setCursor(Qt.ArrowCursor if self._fit_mode else Qt.OpenHandCursor)
+            self.update()
         super().mouseReleaseEvent(event)
 
     def paintEvent(self, event):
@@ -228,13 +232,25 @@ class BlinkCanvas(QWidget):
             pw, ph = float(self._pixmap.width()), float(self._pixmap.height())
 
             if self._fit_mode:
-                scaled = self._pixmap.scaled(self.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation)
+                cur_size = self.size()
+                cur_key = self._pixmap.cacheKey()
+                if (
+                    self._scaled_pixmap is None
+                    or self._scaled_cache_key != cur_key
+                    or self._scaled_size != cur_size
+                ):
+                    self._scaled_pixmap = self._pixmap.scaled(
+                        cur_size, Qt.KeepAspectRatio, Qt.SmoothTransformation
+                    )
+                    self._scaled_cache_key = cur_key
+                    self._scaled_size = cur_size
+                scaled = self._scaled_pixmap
                 x = (self.width() - scaled.width()) // 2
                 y = (self.height() - scaled.height()) // 2
                 painter.drawPixmap(x, y, scaled)
                 target_rect = QRectF(float(x), float(y), float(scaled.width()), float(scaled.height()))
             else:
-                painter.setRenderHint(QPainter.SmoothPixmapTransform, True)
+                painter.setRenderHint(QPainter.SmoothPixmapTransform, not self._is_panning)
                 draw_w = pw * self._zoom_scale
                 draw_h = ph * self._zoom_scale
                 cx = (w / 2.0) + self._pan_offset.x()
@@ -449,6 +465,7 @@ class BlinkDialog(QDialog):
     selection_applied = Signal(set)           # set de archivos excluidos
     order_changed = Signal(list)              # (reordered_file_list)
     _meta_scanned = Signal(int, str, dict)    # (row, filepath, metadata_dict)
+    _frame_loaded = Signal(str, object, int)  # (filepath, img_u8, cache_gen)
 
     def __init__(
         self,
@@ -484,13 +501,17 @@ class BlinkDialog(QDialog):
         self._shutdown_event = threading.Event()
 
         self._meta_scanned.connect(self._on_meta_scanned)
+        self._frame_loaded.connect(self._on_frame_loaded)
 
         # Caché de memoria protegida por lock (hilo UI + pool de precarga)
         self._cache_lock = threading.Lock()
         self._cache: Dict[str, np.ndarray] = {}
+        self._pixmap_cache: Dict[str, QPixmap] = {}  # Solo hilo UI
         self._in_flight: Set[str] = set()
         self._cache_gen: int = 0
-        self._executor = ThreadPoolExecutor(max_workers=2)
+        self._cache_limit: int = 120
+        self._executor = ThreadPoolExecutor(max_workers=min(4, max(2, (os.cpu_count() or 2) // 2)))
+        self._meta_executor = ThreadPoolExecutor(max_workers=1)
 
         # Temporizador para reproducción continua
         self._timer = QTimer(self)
@@ -552,7 +573,7 @@ class BlinkDialog(QDialog):
         h_layout.addWidget(self.btn_toggle_timeline)
 
         self.chk_auto_stretch = QCheckBox("Auto-Estirado (LUT)")
-        self.chk_auto_stretch.setChecked(True)
+        self.chk_auto_stretch.setChecked(False)
         self.chk_auto_stretch.setToolTip("Aplica un estirado temporal para ver tomas lineales oscuras con brillo óptimo")
         self.chk_auto_stretch.toggled.connect(self._on_stretch_toggled)
         h_layout.addWidget(self.chk_auto_stretch)
@@ -797,10 +818,10 @@ class BlinkDialog(QDialog):
         self.btn_next.clicked.connect(self.next_frame)
         row_ctrl.addWidget(self.btn_next)
 
-        # Velocidad FPS: 1 a 5 fps, 1 por defecto
+        # Velocidad FPS: 1, 3, 5 y 10 fps (1 por defecto)
         row_ctrl.addWidget(QLabel("Velocidad:"))
         self.combo_fps = QComboBox()
-        self.combo_fps.addItems(["1 fps", "2 fps", "3 fps", "4 fps", "5 fps"])
+        self.combo_fps.addItems(["1 fps", "3 fps", "5 fps", "10 fps"])
         self.combo_fps.setCurrentIndex(0)  # 1 fps default
         self.combo_fps.currentIndexChanged.connect(self._on_fps_changed)
         row_ctrl.addWidget(self.combo_fps)
@@ -954,7 +975,7 @@ class BlinkDialog(QDialog):
         root_layout.addWidget(footer)
 
     def _on_fps_changed(self):
-        fps_map = {0: 1, 1: 2, 2: 3, 3: 4, 4: 5}
+        fps_map = {0: 1, 1: 3, 2: 5, 3: 10}
         fps = fps_map.get(self.combo_fps.currentIndex(), 1)
         interval_ms = int(1000.0 / fps)
         if self._timer.isActive():
@@ -967,7 +988,7 @@ class BlinkDialog(QDialog):
             self.btn_play.setIcon(get_icon("play", size=13))
             self.btn_play.setStyleSheet(f"font-weight: bold; color: {STATUS_INFO};")
         else:
-            fps_map = {0: 1, 1: 2, 2: 3, 3: 4, 4: 5}
+            fps_map = {0: 1, 1: 3, 2: 5, 3: 10}
             fps = fps_map.get(self.combo_fps.currentIndex(), 1)
             self._timer.start(int(1000.0 / fps))
             self.btn_play.setText(translate_text("Pausar (Espacio)"))
@@ -1183,10 +1204,17 @@ class BlinkDialog(QDialog):
                 return
             next_included = [i for i in included if i > self.current_idx]
             next_idx = next_included[0] if next_included else included[0]
-            self.set_current_index(next_idx)
         else:
             next_idx = (self.current_idx + 1) % len(self.file_list)
-            self.set_current_index(next_idx)
+        next_path = self.file_list[next_idx]
+        with self._cache_lock:
+            is_ready = next_path in self._cache
+        if not is_ready:
+            # Esperar a que el precargador termine en vez de bloquear la UI
+            self._request_frame_load(next_path)
+            self._preload_neighbors()
+            return
+        self.set_current_index(next_idx)
 
     def prev_frame(self):
         if not self.file_list:
@@ -1236,6 +1264,7 @@ class BlinkDialog(QDialog):
             self._cache.clear()
             self._in_flight.clear()
             self._cache_gen += 1
+        self._pixmap_cache.clear()
         self._update_current_frame()
         self._preload_neighbors()
 
@@ -1438,21 +1467,48 @@ class BlinkDialog(QDialog):
             if item:
                 self.table_blink.scrollToItem(item)
             self.table_blink.blockSignals(False)
-            self.table_blink.viewport().update()
 
-        # Obtener imagen de caché o cargar
+        # Obtener imagen de caché o solicitar carga asíncrona (nunca bloquear hilo UI)
         self.canvas.set_limb_guide(self._limb_guides.get(path))
         with self._cache_lock:
             cached = self._cache.get(path)
         if cached is not None:
-            self.canvas.set_image(cached)
+            self._show_cached_frame(path, cached)
         else:
-            auto_stretch = self.chk_auto_stretch.isChecked()
-            img_u8 = _fast_load_and_stretch(path, auto_stretch=auto_stretch)
-            if img_u8 is not None:
-                with self._cache_lock:
-                    self._cache[path] = img_u8
-            self.canvas.set_image(img_u8)
+            self._request_frame_load(path)
+
+    def _show_cached_frame(self, path: str, img_u8: np.ndarray) -> None:
+        pm = self._pixmap_cache.get(path)
+        if pm is None or pm.isNull():
+            h, w = img_u8.shape[:2]
+            img_contig = img_u8 if img_u8.flags.c_contiguous else np.ascontiguousarray(img_u8)
+            qimg = QImage(img_contig.data, w, h, w * 3, QImage.Format_RGB888)
+            pm = QPixmap.fromImage(qimg)
+            self._pixmap_cache[path] = pm
+        self.canvas.set_image(img_u8, pixmap=pm)
+
+    def _request_frame_load(self, path: str) -> None:
+        if self._is_shutting_down:
+            return
+        auto_stretch = self.chk_auto_stretch.isChecked()
+        with self._cache_lock:
+            if path in self._cache or path in self._in_flight:
+                return
+            self._in_flight.add(path)
+            gen = self._cache_gen
+        try:
+            self._executor.submit(self._worker_load, path, auto_stretch, gen)
+        except RuntimeError:
+            with self._cache_lock:
+                self._in_flight.discard(path)
+
+    def _on_frame_loaded(self, path: str, img_u8: object, gen: int) -> None:
+        if self._is_shutting_down or gen != self._cache_gen:
+            return
+        if not self.file_list or self.file_list[self.current_idx] != path:
+            return
+        if isinstance(img_u8, np.ndarray):
+            self._show_cached_frame(path, img_u8)
 
     def _toggle_side_panel(self):
         """Muestra u oculta el panel lateral de tomas para dar más espacio al lienzo."""
@@ -1619,7 +1675,7 @@ class BlinkDialog(QDialog):
                     break
 
         try:
-            self._executor.submit(_scan_worker)
+            self._meta_executor.submit(_scan_worker)
         except RuntimeError:
             pass
 
@@ -1728,47 +1784,54 @@ class BlinkDialog(QDialog):
         if not self.file_list or self._is_shutting_down:
             return
         total = len(self.file_list)
-        auto_stretch = self.chk_auto_stretch.isChecked()
+        filtered = bool(getattr(self, 'chk_play_filtered', None) and self.chk_play_filtered.isChecked())
+        if filtered:
+            nav_indices = [i for i, p in enumerate(self.file_list) if p not in self.excluded_files]
+            if not nav_indices:
+                nav_indices = list(range(total))
+        else:
+            nav_indices = list(range(total))
 
-        indices_to_preload = [
-            (self.current_idx + 1) % total,
-            (self.current_idx + 2) % total,
-            (self.current_idx - 1 + total) % total
-        ]
+        if self.current_idx in nav_indices:
+            pos = nav_indices.index(self.current_idx)
+        else:
+            pos = 0
+        n_nav = len(nav_indices)
+        fwd_count = min(8, max(0, n_nav - 1))
+        bwd_count = min(2, max(0, n_nav - 1))
+        indices_to_preload = [nav_indices[(pos + off) % n_nav] for off in range(1, fwd_count + 1)]
+        indices_to_preload.extend(nav_indices[(pos - off) % n_nav] for off in range(1, bwd_count + 1))
 
         for idx in indices_to_preload:
             if self._is_shutting_down:
                 return
-            p = self.file_list[idx]
-            with self._cache_lock:
-                if p in self._cache or p in self._in_flight:
-                    continue
-                self._in_flight.add(p)
-                gen = self._cache_gen
-            try:
-                self._executor.submit(self._worker_load, p, auto_stretch, gen)
-            except RuntimeError:
-                with self._cache_lock:
-                    self._in_flight.discard(p)
-                return
+            self._request_frame_load(self.file_list[idx])
 
-        # Poda de caché para evitar saturación de RAM (máx 30 imágenes en caché)
+        # Poda de caché para evitar saturación de RAM
         with self._cache_lock:
-            if len(self._cache) > 30:
-                keep_paths = {self.file_list[(self.current_idx + i) % total] for i in range(-5, 6)}
+            if len(self._cache) > self._cache_limit:
+                keep_paths = {self.file_list[(self.current_idx + i) % total] for i in range(-20, 41)}
                 for k in list(self._cache.keys()):
                     if k not in keep_paths:
                         del self._cache[k]
+                        self._pixmap_cache.pop(k, None)
 
     def _worker_load(self, path: str, auto_stretch: bool, gen: Optional[int] = None):
         try:
             if self._is_shutting_down or self._shutdown_event.is_set():
                 return
             img = _fast_load_and_stretch(path, auto_stretch=auto_stretch)
+            stored_gen: Optional[int] = None
             if img is not None and not self._is_shutting_down and not self._shutdown_event.is_set():
                 with self._cache_lock:
                     if gen is None or gen == self._cache_gen:
                         self._cache[path] = img
+                        stored_gen = self._cache_gen
+            if stored_gen is not None and not self._is_shutting_down and not self._shutdown_event.is_set():
+                try:
+                    self._frame_loaded.emit(path, img, stored_gen)
+                except (RuntimeError, Exception):
+                    pass
         except Exception:
             pass
         finally:
@@ -1818,9 +1881,14 @@ class BlinkDialog(QDialog):
         except (RuntimeError, TypeError):
             pass
         try:
-            self._executor.shutdown(wait=False, cancel_futures=True)
-        except Exception:
+            self._frame_loaded.disconnect(self._on_frame_loaded)
+        except (RuntimeError, TypeError):
             pass
+        for pool in (self._executor, self._meta_executor):
+            try:
+                pool.shutdown(wait=False, cancel_futures=True)
+            except Exception:
+                pass
 
     def accept(self):
         self._shutdown_executor()

@@ -255,9 +255,32 @@ def extract_file_metadata(filepath: str) -> List[Tuple[str, str, str]]:
     return rows
 
 
-def _to_float01_rgb(arr: np.ndarray) -> np.ndarray:
+def _downsample_for_proxy(arr: np.ndarray, max_dim: int) -> np.ndarray:
+    """Reduce una imagen (2D, HWC o CHW) si supera max_dim antes de convertir a float32."""
+    if max_dim <= 0:
+        return arr
+    if arr.ndim == 3 and arr.shape[0] in (3, 4) and arr.shape[2] not in (3, 4):
+        arr = np.transpose(arr[:3], (1, 2, 0))
+    h, w = arr.shape[:2]
+    max_side = max(h, w)
+    if max_side <= max_dim:
+        return arr
+    if arr.dtype not in (np.uint8, np.uint16, np.int16, np.float32, np.float64):
+        arr = arr.astype(np.float32)
+    scale = max_dim / float(max_side)
+    nw = max(1, int(round(w * scale)))
+    nh = max(1, int(round(h * scale)))
+    return cv2.resize(arr, (nw, nh), interpolation=cv2.INTER_AREA)
+
+
+def _to_float01_rgb(arr: np.ndarray, max_dim: int = 0) -> np.ndarray:
     """Normaliza una matriz 2D o 3D a float32 RGB [0.0, 1.0]."""
-    data = np.nan_to_num(arr.astype(np.float32), nan=0.0, posinf=1.0, neginf=0.0)
+    src_dtype = arr.dtype
+    if max_dim > 0:
+        arr = _downsample_for_proxy(arr, max_dim)
+    data = arr.astype(np.float32, copy=True)
+    if src_dtype in (np.float32, np.float64):
+        np.nan_to_num(data, copy=False, nan=0.0, posinf=1.0, neginf=0.0)
     if data.ndim == 2:
         data = np.repeat(data[..., np.newaxis], 3, axis=2)
     elif data.ndim == 3 and data.shape[0] in (3, 4) and data.shape[2] not in (3, 4):
@@ -265,21 +288,23 @@ def _to_float01_rgb(arr: np.ndarray) -> np.ndarray:
     elif data.ndim == 3 and data.shape[2] == 4:
         data = data[..., :3]
 
-    d_min = float(np.min(data))
-    d_max = float(np.max(data))
-    if arr.dtype == np.uint8:
+    if src_dtype == np.uint8:
         data /= 255.0
-    elif arr.dtype == np.uint16:
+    elif src_dtype == np.uint16:
         data /= 65535.0
-    elif d_max > 1.05 or d_min < 0.0:
-        if d_max > d_min:
-            data = (data - d_min) / (d_max - d_min)
-        else:
-            data = np.zeros_like(data, dtype=np.float32)
-    return np.ascontiguousarray(np.clip(data, 0.0, 1.0), dtype=np.float32)
+    else:
+        d_min = float(np.min(data))
+        d_max = float(np.max(data))
+        if d_max > 1.05 or d_min < 0.0:
+            if d_max > d_min:
+                data = (data - d_min) / (d_max - d_min)
+            else:
+                data = np.zeros_like(data, dtype=np.float32)
+    np.clip(data, 0.0, 1.0, out=data)
+    return np.ascontiguousarray(data, dtype=np.float32)
 
 
-def load_raster_float01(filepath: str, fast_proxy: bool = True) -> Tuple[np.ndarray, Tuple[int, int], bool]:
+def load_raster_float01(filepath: str, fast_proxy: bool = True, max_dim: int = 0) -> Tuple[np.ndarray, Tuple[int, int], bool]:
     """Carga cualquier imagen compatible en float32 RGB [0, 1], devolviendo (img, full_shape, is_linear)."""
     ext = os.path.splitext(filepath)[1].lower()
     is_linear = ext in FITS_EXTENSIONS or ext == ".xisf"
@@ -287,40 +312,50 @@ def load_raster_float01(filepath: str, fast_proxy: bool = True) -> Tuple[np.ndar
     if ext in FITS_EXTENSIONS:
         from core.fits_io import read_fits
         raw = read_fits(filepath)
-        img = _to_float01_rgb(raw)
-        return img, img.shape[:2], True
+        full_shape = raw.shape[:2] if raw.ndim == 2 or raw.shape[2] in (3, 4) else raw.shape[1:3]
+        img = _to_float01_rgb(raw, max_dim=max_dim)
+        return img, full_shape, True
 
     if ext == ".xisf":
         from xisf import XISF
         raw = XISF.read(filepath)
-        img = _to_float01_rgb(raw)
-        return img, img.shape[:2], True
+        full_shape = raw.shape[:2] if raw.ndim == 2 or raw.shape[2] in (3, 4) else raw.shape[1:3]
+        img = _to_float01_rgb(raw, max_dim=max_dim)
+        return img, full_shape, True
 
     if ext in RAW_EXTENSIONS:
         import rawpy
         with rawpy.imread(filepath) as raw:
             full_shape = (int(raw.sizes.height), int(raw.sizes.width))
-            rgb = raw.postprocess(half_size=fast_proxy, use_camera_wb=True, output_bps=16)
-            img = np.ascontiguousarray(rgb.astype(np.float32) / 65535.0, dtype=np.float32)
+            bps = 8 if (fast_proxy and max_dim > 0) else 16
+            rgb = raw.postprocess(half_size=fast_proxy, use_camera_wb=True, output_bps=bps)
+            if max_dim > 0:
+                rgb = _downsample_for_proxy(rgb, max_dim)
+            scale = 255.0 if bps == 8 else 65535.0
+            img = np.ascontiguousarray(rgb.astype(np.float32) / scale, dtype=np.float32)
             return img, full_shape, False
 
     if ext in TIFF_EXTENSIONS:
         import tifffile
         raw = tifffile.imread(filepath)
-        img = _to_float01_rgb(raw)
-        return img, img.shape[:2], False
+        full_shape = raw.shape[:2] if raw.ndim == 2 or raw.shape[2] in (3, 4) else raw.shape[1:3]
+        img = _to_float01_rgb(raw, max_dim=max_dim)
+        return img, full_shape, False
 
     bgr = _safe_cv2_imdecode(filepath)
     if bgr is None:
         raise ValueError(f"No se pudo decodificar la imagen: {filepath}")
+    full_shape = bgr.shape[:2]
+    if max_dim > 0:
+        bgr = _downsample_for_proxy(bgr, max_dim)
     if bgr.ndim == 2:
         rgb = cv2.cvtColor(bgr, cv2.COLOR_GRAY2RGB)
     elif bgr.shape[2] == 4:
         rgb = cv2.cvtColor(bgr, cv2.COLOR_BGRA2RGB)
     else:
         rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
-    img = _to_float01_rgb(rgb)
-    return img, img.shape[:2], False
+    img = _to_float01_rgb(rgb, max_dim=0)
+    return img, full_shape, False
 
 
 _load_raster_float01 = load_raster_float01
