@@ -318,3 +318,29 @@ def test_roundtrip_ai_denoise_caches_and_raster_layers():
         }
 
 
+def test_should_embed_base_image_for_temp_and_embedded_sessions():
+    """Incrusta siempre la base en temporales de transferencia o sesiones ya incrustadas, sin afectar imágenes normales."""
+    import tifffile
+    from gui.developer.io_project_manager import _should_embed_base_image
+
+    img = np.zeros((20, 30, 3), dtype=np.float32)
+    cropped = np.zeros((10, 15, 3), dtype=np.float32)
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        eclipse_tif = os.path.join(tmpdir, "eclipse_hdr_base_32bit.tif")
+        normal_tif = os.path.join(tmpdir, "andromeda.tif")
+        tifffile.imwrite(eclipse_tif, img)
+        tifffile.imwrite(normal_tif, img)
+
+        assert _should_embed_base_image(eclipse_tif, img) is True
+        assert _should_embed_base_image(os.path.join(tmpdir, "eclipse_processed_32bit.tif"), img) is True
+        assert _should_embed_base_image(os.path.join(tmpdir, "eclipse_collage_temp_developer.tif"), img) is True
+        assert _should_embed_base_image(os.path.join(tmpdir, "startrail_processed_32bit.tif"), img) is True
+        assert _should_embed_base_image(os.path.join(tmpdir, "meteoros_transferencia_dev.tif"), img) is True
+        assert _should_embed_base_image(os.path.join(tmpdir, "astroloom_panorama_1795703074.tif"), img) is True
+        assert _should_embed_base_image(normal_tif, img) is False
+        assert _should_embed_base_image(normal_tif, cropped) is True
+        assert _should_embed_base_image(normal_tif, img, has_embedded_base=True) is True
+        assert _should_embed_base_image(normal_tif, None, has_embedded_base=True) is False
+
+

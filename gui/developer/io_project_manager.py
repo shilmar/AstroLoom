@@ -27,6 +27,42 @@ from gui.developer.pipeline_stages import process_starless_base_array, render_st
 from gui.developer.async_worker import CallableTaskWorker, run_callable_task_modal
 
 
+# Los temporales de transferencia se sobrescriben con el mismo nombre o viven en %TEMP%;
+# incrustar la base en .devloom evita que futuras ejecuciones o limpiezas rompan sesiones guardadas.
+_TEMP_EMBED_BASE_FILENAMES = frozenset({
+    "eclipse_hdr_base_32bit.tif",
+    "eclipse_processed_32bit.tif",
+    "eclipse_collage_temp_developer.tif",
+    "startrail_processed_32bit.tif",
+    "meteoros_transferencia_dev.tif",
+})
+
+
+def _should_embed_base_image(
+    active_filepath: Optional[str],
+    img_32: Optional[np.ndarray],
+    has_embedded_base: bool = False,
+) -> bool:
+    if img_32 is None:
+        return False
+    if has_embedded_base:
+        return True
+    if active_filepath:
+        base_name = os.path.basename(active_filepath).lower()
+        if base_name in _TEMP_EMBED_BASE_FILENAMES or (
+            base_name.startswith("astroloom_panorama_") and base_name.endswith(".tif")
+        ):
+            return True
+    if active_filepath and os.path.exists(active_filepath):
+        try:
+            with tifffile.TiffFile(active_filepath) as tf:
+                orig_shape = tf.pages[0].shape[:2]
+            return img_32.shape[:2] != orig_shape
+        except Exception:
+            return False
+    return False
+
+
 def _prepare_export_sky_mask(
     cur_mask: Optional[np.ndarray],
     target_shape: tuple[int, int],
@@ -380,6 +416,7 @@ class ProjectIOMixin:
         self.draft_mask = None
 
         self.current_project_path = None
+        self._has_embedded_base = False
         self.pipeline_version = 2
         if hasattr(self, "mask_layers_widget"):
             self.mask_layers_widget.set_pipeline_version(2)
@@ -1333,18 +1370,14 @@ class ProjectIOMixin:
                 }
 
             proj_pipeline_version = int(getattr(self, "pipeline_version", 2))
+            has_embedded_base = bool(getattr(self, "_has_embedded_base", False))
 
             def _save_job(emit_progress) -> bool:
-                cropped_base = None
-                if active_filepath and os.path.exists(active_filepath) and img_32 is not None and starnet_data is None:
-                    try:
-                        import tifffile
-                        with tifffile.TiffFile(active_filepath) as tf:
-                            orig_shape = tf.pages[0].shape[:2]
-                        if img_32.shape[:2] != orig_shape:
-                            cropped_base = img_32
-                    except Exception:
-                        pass
+                cropped_base = (
+                    img_32
+                    if (starnet_data is None and _should_embed_base_image(active_filepath, img_32, has_embedded_base))
+                    else None
+                )
 
                 from core.project_io import save_devloom_project
                 return bool(save_devloom_project(
@@ -1470,11 +1503,12 @@ class ProjectIOMixin:
 
             source_info = proj_data.get("source_image", {})
             img_filename = source_info.get("filename") or "desconocida"
+            cropped_base = proj_data.get("cropped_base_image")
 
             # 1. Resolver ruta de la imagen base
             on_progress(30, f"Localizando imagen base: {img_filename}...")
             resolved_img_path = resolve_source_image_path(source_info, filepath)
-            if not resolved_img_path:
+            if not resolved_img_path and cropped_base is None:
                 if progress:
                     progress.hide()
                 self.unsetCursor()
@@ -1510,10 +1544,9 @@ class ProjectIOMixin:
                     progress.show()
                 self.setCursor(Qt.WaitCursor)
 
-            # 2. Cargar imagen base en segundo plano (ICC + FITS/TIFF/RAW) para no congelar UI
-            on_progress(45, f"Cargando imagen en memoria ({img_filename})...")
-
-            def _load_base_job(worker):
+            # 2. Cargar imagen base (incrustada si existe, si no desde disco en segundo plano)
+            if cropped_base is not None:
+                on_progress(45, f"Restaurando imagen base incrustada ({img_filename})...")
                 from core.icc_manager import (
                     extract_icc_profile,
                     identify_colorspace_from_icc,
@@ -1522,43 +1555,64 @@ class ProjectIOMixin:
                 configured_cs = normalize_colorspace_name(get_config_val("icc_profile", "srgb"))
                 embedded_icc = (
                     extract_icc_profile(resolved_img_path)
-                    if resolved_img_path.lower().endswith((".tif", ".tiff"))
+                    if (resolved_img_path and resolved_img_path.lower().endswith((".tif", ".tiff")))
                     else None
                 )
                 cs_loaded = identify_colorspace_from_icc(embedded_icc) if embedded_icc else configured_cs
-                raw_img = load_image_as_float32(resolved_img_path, color_space=cs_loaded)
-                if worker.is_cancelled():
-                    raise InterruptedError("Carga de proyecto cancelada.")
+                raw_img = np.ascontiguousarray(cropped_base, dtype=np.float32)
                 had_nan = bool(np.isnan(raw_img).any() or np.isinf(raw_img).any())
                 if had_nan:
                     raw_img = np.nan_to_num(raw_img, nan=0.0, posinf=1.0, neginf=0.0)
                 raw_clip = np.clip(raw_img, 0.0, 1.0).astype(np.float32)
-                return raw_clip, cs_loaded, had_nan
+                base_display_path = resolved_img_path or source_info.get("absolute_path") or img_filename
+            else:
+                on_progress(45, f"Cargando imagen en memoria ({img_filename})...")
 
-            raw_clip, cs_loaded, had_nan = run_callable_task_modal(
-                self,
-                _load_base_job,
-                pass_worker=True,
-                worker_holder=(self, "_load_worker"),
-            )
-            if cancel_flag[0] or (progress is not None and progress.wasCanceled()):
-                raise InterruptedError("Carga de proyecto cancelada.")
+                def _load_base_job(worker):
+                    from core.icc_manager import (
+                        extract_icc_profile,
+                        identify_colorspace_from_icc,
+                        normalize_colorspace_name,
+                    )
+                    configured_cs = normalize_colorspace_name(get_config_val("icc_profile", "srgb"))
+                    embedded_icc = (
+                        extract_icc_profile(resolved_img_path)
+                        if resolved_img_path.lower().endswith((".tif", ".tiff"))
+                        else None
+                    )
+                    cs_loaded = identify_colorspace_from_icc(embedded_icc) if embedded_icc else configured_cs
+                    raw_img = load_image_as_float32(resolved_img_path, color_space=cs_loaded)
+                    if worker.is_cancelled():
+                        raise InterruptedError("Carga de proyecto cancelada.")
+                    had_nan = bool(np.isnan(raw_img).any() or np.isinf(raw_img).any())
+                    if had_nan:
+                        raw_img = np.nan_to_num(raw_img, nan=0.0, posinf=1.0, neginf=0.0)
+                    raw_clip = np.clip(raw_img, 0.0, 1.0).astype(np.float32)
+                    return raw_clip, cs_loaded, had_nan
+
+                raw_clip, cs_loaded, had_nan = run_callable_task_modal(
+                    self,
+                    _load_base_job,
+                    pass_worker=True,
+                    worker_holder=(self, "_load_worker"),
+                )
+                if cancel_flag[0] or (progress is not None and progress.wasCanceled()):
+                    raise InterruptedError("Carga de proyecto cancelada.")
+                base_display_path = resolved_img_path
             if had_nan:
                 self.log_message("[AVISO] La imagen contenía píxeles indefinidos (NaN/Inf). Han sido saneados automáticamente.")
 
             master_mask = proj_data.get("master_sky_mask")
             self.load_image_direct(
-                resolved_img_path,
+                base_display_path,
                 mask=master_mask,
                 preloaded_raw=(raw_clip, cs_loaded),
             )
 
-            # Restaurar base recortada previa si existía en el contenedor
-            cropped_base = proj_data.get("cropped_base_image")
+            # Conservar marca de base incrustada si existía en el contenedor
             if cropped_base is not None:
-                self.image_32bit = np.ascontiguousarray(cropped_base, dtype=np.float32)
-                self.canvas.set_native_image_size((self.image_32bit.shape[1], self.image_32bit.shape[0]))
                 self._is_cropped = True
+                self._has_embedded_base = True
 
             # 3. Restaurar capas StarNet si estaban empaquetadas
             starnet_dict = proj_data.get("starnet", {})

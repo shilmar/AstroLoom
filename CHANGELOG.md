@@ -5,6 +5,11 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/
 
 ## [Sin publicar]
 
+### Corregido
+* **Incrustación Automática de Imagen Base en `.devloom` para Temporales de Transferencia (`gui/developer/io_project_manager.py`, `tests/test_project_io.py`):**
+  - Añadidos `_TEMP_EMBED_BASE_FILENAMES` y `_should_embed_base_image()` para incrustar `image_32bit` en el hueco existente `base/cropped_base.png` (PNG de 16 bits, sin cambios de esquema) cuando la sesión procede de temporales de transferencia sobrescribibles o en `%TEMP%`: `eclipse_hdr_base_32bit.tif`, `eclipse_processed_32bit.tif`, `eclipse_collage_temp_developer.tif`, `startrail_processed_32bit.tif`, `meteoros_transferencia_dev.tif` y `astroloom_panorama_*.tif` (evitando desalineaciones o estiramientos al sobrescribir el TIFF externo o limpiar `%TEMP%`).
+  - Añadido `_has_embedded_base` en `DeveloperTab` para conservar la base incrustada al re-guardar; al abrir un `.devloom` con `base/cropped_base.png`, `load_project()` la usa directamente sin leer el TIFF externo ni solicitarlo si fue eliminado o movido.
+
 ### Cambiado
 * **Tokens de Caché Estrictamente Versionados en Capas y VRAM (`core/mask_layers/cache.py`, `core/mask_layers/model.py`, `core/mask_layers/constants.py`, `core/mask_layers/masks.py`, `core/mask_layers/composer.py`, `gui/developer/`, `gui/tab_developer.py`, `tests/test_points_10_and_12.py`):**
   - Eliminada la heurística de 5 píxeles y `id()` en `_array_cache_token` / `vram_token_id` (que podía generar *stale hits* en CPU y en `WgpuSessionRs.layer_vram_cache` ante mutaciones in-place o reutilización de direcciones tras GC). Sustituida por `next_array_version()` + `(shape, dtype, strides)` y el sentinela `_UNCACHEABLE` para buffers sin versión explícita.
