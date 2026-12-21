@@ -36,7 +36,7 @@ CATALOG_PROFILES: Dict[str, Dict[str, Any]] = {
         "mag_limit": 8.5,
         "filename": "alcat_lite_hip_v1.bin",
         "url": "https://github.com/shilmar/AstroLoom/releases/download/catalogs-v1/alcat_lite_hip_v1.bin.gz",
-        "sha256": "",
+        "sha256": "e276d66c005bf67d55c4f00a27ea92607d40d29bef8a63b61af8c3a1223ccf5b",
     },
     "standard": {
         "id": "standard",
