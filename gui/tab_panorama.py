@@ -1643,6 +1643,10 @@ class PanoramaTab(QWidget):
         if self.current_result is None:
             return
 
+        win = self.window()
+        if hasattr(win, "confirm_developer_replace") and not win.confirm_developer_replace():
+            return
+
         is_cropped = self.btn_toggle_crop.isChecked() and self.current_result.cropped_image is not None
         img_to_export = (
             self.current_result.cropped_image
@@ -1677,6 +1681,8 @@ class PanoramaTab(QWidget):
             mode_crop = "recortada" if is_cropped else "completa"
             self.log(f"Panorámica ({mode_crop}, {w}x{h} px) exportada exitosamente al Revelador: {temp_path}")
         except Exception as e:
+            if hasattr(win, "cancel_developer_replace"):
+                win.cancel_developer_replace()
             self.log(f"❌ [ERROR TRANSFERENCIA REVELADOR] {e}")
             QMessageBox.critical(self, "Error de Transferencia", f"No se pudo transferir la panorámica al Revelador:\n{e}")
 

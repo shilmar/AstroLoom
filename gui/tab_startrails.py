@@ -1789,6 +1789,10 @@ class StartrailsTab(QWidget):
                 self.canvas_footer.show_notice("No hay imagen disponible para transferir.")
             return
 
+        win = self.window()
+        if hasattr(win, "confirm_developer_replace") and not win.confirm_developer_replace():
+            return
+
         out_dir = os.path.join(os.getcwd(), "exportaciones")
         os.makedirs(out_dir, exist_ok=True)
         temp_path = os.path.join(out_dir, "startrail_processed_32bit.tif")
@@ -1799,6 +1803,8 @@ class StartrailsTab(QWidget):
             self.log(f"Imagen transferida al Revelador: {temp_path}")
             self.export_to_developer.emit(temp_path)
         except Exception as e:
+            if hasattr(win, "cancel_developer_replace"):
+                win.cancel_developer_replace()
             self.log(f"ERROR al transferir al Revelador: {e}")
             QMessageBox.critical(self, "Error de Transferencia", f"No se pudo transferir al Revelador:\n{e}")
 

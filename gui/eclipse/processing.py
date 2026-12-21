@@ -752,6 +752,9 @@ class EclipseProcessingMixin:
             self.btn_send_coronal_stack_to_dev.setEnabled(True)
 
     def _on_worker_error(self, err_msg: str):
+        win = self.window()
+        if hasattr(win, "cancel_developer_replace"):
+            win.cancel_developer_replace()
         self.progress_bar.setVisible(False)
         if hasattr(self, 'canvas_footer'):
             self.canvas_footer.hide_progress()
@@ -879,6 +882,10 @@ class EclipseProcessingMixin:
                 self.canvas_footer.show_notice("No hay imagen disponible para transferir.")
             return
 
+        win = self.window()
+        if hasattr(win, "confirm_developer_replace") and not win.confirm_developer_replace():
+            return
+
         out_dir = os.path.join(os.getcwd(), "exportaciones")
         os.makedirs(out_dir, exist_ok=True)
         temp_path = os.path.join(out_dir, "eclipse_processed_32bit.tif")
@@ -890,6 +897,8 @@ class EclipseProcessingMixin:
             self.log("Transfiriendo imagen 32-bit al Revelador...")
             self.export_to_developer.emit(temp_path)
         except Exception as e:
+            if hasattr(win, "cancel_developer_replace"):
+                win.cancel_developer_replace()
             QMessageBox.critical(self, "Error", f"Error transfiriendo al Revelador: {e}")
 
     def _on_send_coronal_stack_clicked(self):
@@ -914,6 +923,10 @@ class EclipseProcessingMixin:
         if not selected_configs:
             # Si no seleccionó ninguna capa ráster adicional, transferir sólo la base
             self._on_send_to_developer_clicked()
+            return
+
+        win = self.window()
+        if hasattr(win, "confirm_developer_replace") and not win.confirm_developer_replace():
             return
 
         out_dir = os.path.join(os.getcwd(), "exportaciones")

@@ -633,7 +633,8 @@ AstroLoom permite congelar y reanudar todo tu flujo de trabajo en cualquier mome
 * **Barra de Progreso y Reporte Paso a Paso:**
   * Las operaciones de guardado y apertura muestran un diálogo de progreso modal interactivo (`QProgressDialog`) y notifican cada etapa en el Registro de Actividad (empaquetado de capas, compresión de máscaras de 16 bits, verificación de integridad).
 * **Protección contra Pérdida de Trabajo:**
-  * Cuando realizas cambios en los controles o capas, el título de la ventana muestra un asterisco (`*`) indicando cambios pendientes. Si intentas abrir otro archivo sin guardar, AstroLoom te preguntará si deseas guardar los cambios antes de continuar.
+  * Cuando realizas cambios en los controles o capas, el título de la ventana muestra un asterisco (`*`) indicando cambios pendientes. Si intentas abrir otro archivo o enviar una nueva imagen desde otro módulo (Apilador, Eclipses HDR/Collage, Startrails, Meteoros o Panorámicas) con cambios sin guardar, AstroLoom te preguntará qué hacer antes de continuar (y si el proyecto actual ya está guardado, lo reemplazará en silencio).
+  * Toda imagen enviada desde otro módulo se abre como un proyecto nuevo (`Proyecto: Sin guardar *`), de modo que al pulsar `Ctrl + S` tendrás que asignarle un nombre nuevo y, si intentas cerrar sin guardarlo, recibirás un aviso.
 * **Asistente de Re-vinculación de Imágenes Base:**
   * Si la imagen base original fue movida a otra carpeta o disco, AstroLoom detecta la ausencia y te muestra un diálogo con el **nombre exacto del archivo que busca**, permitiéndote localizarlo con un solo clic y continuar trabajando sin inconvenientes.
 * **Historial Visual y Salto Multi-Paso (`Historial` encima del Histograma):**

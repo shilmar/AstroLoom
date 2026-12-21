@@ -1557,6 +1557,10 @@ class EclipseCollageTab(QWidget):
                 self.canvas_footer.show_notice("No hay fases seleccionadas para enviar al Revelador.")
             return
 
+        win = self.window()
+        if hasattr(win, "confirm_developer_replace") and not win.confirm_developer_replace():
+            return
+
         layout_mode = self._get_current_layout_mode()
         gap = self.slider_gap.value()
         tot_scale = self.slider_tot_scale.value() / 100.0
@@ -1590,6 +1594,8 @@ class EclipseCollageTab(QWidget):
             self.log_message("✓ Collage transferido al Revelador con éxito.")
             self.export_to_developer.emit(temp_path)
         except Exception as e:
+            if hasattr(win, "cancel_developer_replace"):
+                win.cancel_developer_replace()
             self.log_message(f"[ERROR] Error al transferir al Revelador: {e}")
             QMessageBox.critical(self, "Error al transferir al Revelador", f"No se pudo generar la imagen:\n{e}")
         finally:

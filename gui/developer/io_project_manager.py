@@ -295,6 +295,7 @@ class ProjectIOMixin:
         lens_profile_name: str = "",
         auto_stretch: bool = True,
         preloaded_raw: Optional[tuple] = None,
+        mark_as_new_project: bool = False,
     ):
         if getattr(self, "_is_saving_project", False):
             return
@@ -437,6 +438,11 @@ class ProjectIOMixin:
             self._last_committed_state = self._capture_state()
             self._update_undo_redo_buttons()
 
+            if not is_loading:
+                self.current_project_path = None
+                self._is_dirty = bool(mark_as_new_project)
+                self._update_project_ui_status()
+
             self.log_message(f"Imagen en memoria ({self.image_32bit.shape[1]}x{self.image_32bit.shape[0]} px). Vista acelerada activa.")
         except Exception as e:
             self.log_message(f"[ERROR] No se pudo cargar: {e}")
@@ -449,6 +455,7 @@ class ProjectIOMixin:
         geometry_corrected: bool = False,
         lens_profile_name: str = "",
         auto_stretch: bool = True,
+        mark_as_new_project: bool = False,
     ) -> None:
         """
         Carga la imagen base HDR de eclipse y apila los filtros coronales calculados
@@ -460,6 +467,7 @@ class ProjectIOMixin:
             geometry_corrected=geometry_corrected,
             lens_profile_name=lens_profile_name,
             auto_stretch=auto_stretch,
+            mark_as_new_project=mark_as_new_project,
         )
 
         if hasattr(self, 'mask_layers_widget') and raster_layers:
@@ -765,9 +773,6 @@ class ProjectIOMixin:
         )
         if p:
             self.load_image_direct(p)
-            self.current_project_path = None
-            self._is_dirty = False
-            self._update_project_ui_status()
 
     def _on_canvas_files_dropped(self, paths: list):
         """Carga automáticamente la primera imagen arrastrada sobre el lienzo."""
@@ -781,9 +786,6 @@ class ProjectIOMixin:
                 if not self._check_unsaved_changes():
                     return
                 self.load_image_direct(first_path)
-                self.current_project_path = None
-                self._is_dirty = False
-                self._update_project_ui_status()
 
     def export_image(self, force_format: Optional[str] = None):
         if self.image_32bit is None or getattr(self, "_is_saving_project", False):

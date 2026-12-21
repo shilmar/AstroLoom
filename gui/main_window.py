@@ -431,11 +431,37 @@ class MainWindow(QMainWindow):
         else:
             self.setWindowTitle(self.BASE_TITLE)
 
+    def confirm_developer_replace(self) -> bool:
+        """Pregunta por cambios sin guardar antes de transferir una nueva imagen al Revelador."""
+        dev = self._loaded_tabs.get(1)
+        if dev is None or not hasattr(dev, "_check_unsaved_changes"):
+            return True
+        if not dev._check_unsaved_changes():
+            return False
+        self._dev_replace_confirmed = True
+        return True
+
+    def cancel_developer_replace(self) -> None:
+        """Limpia la confirmación pendiente si el módulo emisor aborta antes de emitir la señal."""
+        self._dev_replace_confirmed = False
+
+    def _consume_developer_replace_confirmation(self) -> bool:
+        """Evita preguntar dos veces cuando el módulo emisor ya confirmó el reemplazo."""
+        if getattr(self, "_dev_replace_confirmed", False):
+            self._dev_replace_confirmed = False
+            return True
+        dev = self._loaded_tabs.get(1)
+        if dev is not None and hasattr(dev, "_check_unsaved_changes"):
+            return bool(dev._check_unsaved_changes())
+        return True
+
     def _on_stacking_finished(self, output_path: str, mask: Optional[object] = None) -> None:
         """
         Transfiere el archivo 32-bit generado y su máscara calculada al Revelador,
         conmutando automáticamente a la pestaña 2.
         """
+        if not self._consume_developer_replace_confirmation():
+            return
         final_mask = mask if mask is not None else getattr(self.tab_stacker, "computed_mask", None)
         geom_corr = bool(getattr(self.tab_stacker, "_last_stack_geometry_corrected", False))
         lens_name = str(getattr(self.tab_stacker, "_last_stack_lens_profile_name", "") or "")
@@ -444,6 +470,7 @@ class MainWindow(QMainWindow):
             mask=final_mask,
             geometry_corrected=geom_corr,
             lens_profile_name=lens_name,
+            mark_as_new_project=True,
         )
         self.tab_widget.setCurrentIndex(1)
 
@@ -452,7 +479,9 @@ class MainWindow(QMainWindow):
         Transfiere la imagen generada en el módulo de Eclipses (HDR o Collage) directamente
         al Revelador / Editor y conmuta automáticamente a la pestaña 2.
         """
-        self.tab_developer.load_image_direct(output_path, mask=None)
+        if not self._consume_developer_replace_confirmation():
+            return
+        self.tab_developer.load_image_direct(output_path, mask=None, mark_as_new_project=True)
         self.tab_widget.setCurrentIndex(1)
 
     def _on_eclipse_coronal_stack_exported(self, base_path: str, raster_layers: list) -> None:
@@ -460,7 +489,9 @@ class MainWindow(QMainWindow):
         Transfiere la composición multicapa coronal desde el módulo de Eclipses directamente
         al Revelador con sus capas ráster y modos de fusión preconfigurados.
         """
-        self.tab_developer.load_coronal_stack(base_path, raster_layers)
+        if not self._consume_developer_replace_confirmation():
+            return
+        self.tab_developer.load_coronal_stack(base_path, raster_layers, mark_as_new_project=True)
         self.tab_widget.setCurrentIndex(1)
 
     def _on_startrail_exported(self, output_path: str) -> None:
@@ -468,6 +499,8 @@ class MainWindow(QMainWindow):
         Transfiere la imagen 32-bit generada en el módulo de Startrails directamente
         al Revelador / Editor y conmuta automáticamente a la pestaña 2.
         """
+        if not self._consume_developer_replace_confirmation():
+            return
         final_mask = getattr(self.tab_startrails, "current_mask", None)
         geom_corr = bool(getattr(self.tab_startrails, "_last_startrail_geometry_corrected", False))
         lens_name = str(getattr(self.tab_startrails, "_last_startrail_lens_profile_name", "") or "")
@@ -476,6 +509,7 @@ class MainWindow(QMainWindow):
             mask=final_mask,
             geometry_corrected=geom_corr,
             lens_profile_name=lens_name,
+            mark_as_new_project=True,
         )
         self.tab_widget.setCurrentIndex(1)
 
@@ -484,8 +518,10 @@ class MainWindow(QMainWindow):
         Transfiere el compuesto de lluvia de meteoros directamente
         al Revelador / Editor y conmuta automáticamente a la pestaña 2.
         """
+        if not self._consume_developer_replace_confirmation():
+            return
         final_mask = getattr(self.tab_meteors, "current_mask", None)
-        self.tab_developer.load_image_direct(output_path, mask=final_mask)
+        self.tab_developer.load_image_direct(output_path, mask=final_mask, mark_as_new_project=True)
         self.tab_widget.setCurrentIndex(1)
 
     def _on_panorama_exported(self, output_path: str) -> None:
@@ -495,6 +531,8 @@ class MainWindow(QMainWindow):
         """
         layers = getattr(self.tab_panorama, "_pending_developer_layers", None)
         self.tab_panorama._pending_developer_layers = None
+        if not self._consume_developer_replace_confirmation():
+            return
         geom_corr = bool(getattr(self.tab_panorama, "_last_pano_geometry_corrected", False))
         lens_name = str(getattr(self.tab_panorama, "_last_pano_lens_profile_name", "") or "")
         if layers:
@@ -504,6 +542,7 @@ class MainWindow(QMainWindow):
                 geometry_corrected=geom_corr,
                 lens_profile_name=lens_name,
                 auto_stretch=False,
+                mark_as_new_project=True,
             )
         else:
             self.tab_developer.load_image_direct(
@@ -512,6 +551,7 @@ class MainWindow(QMainWindow):
                 geometry_corrected=geom_corr,
                 lens_profile_name=lens_name,
                 auto_stretch=False,
+                mark_as_new_project=True,
             )
         self.tab_widget.setCurrentIndex(1)
 

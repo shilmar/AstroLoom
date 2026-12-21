@@ -2833,6 +2833,10 @@ class MeteorTab(QWidget):
                 self.canvas_footer.show_notice("Genera o carga primero un compuesto de meteoros para transferir.")
             return
 
+        win = self.window()
+        if hasattr(win, "confirm_developer_replace") and not win.confirm_developer_replace():
+            return
+
         export_dir = os.path.abspath("exportaciones")
         os.makedirs(export_dir, exist_ok=True)
         transfer_path = os.path.join(export_dir, "meteoros_transferencia_dev.tif")
@@ -2842,6 +2846,8 @@ class MeteorTab(QWidget):
             self.export_to_developer.emit(transfer_path)
             self.log(f"Compuesto de meteoros transferido al Revelador / Editor ({transfer_path}).")
         except Exception as e:
+            if hasattr(win, "cancel_developer_replace"):
+                win.cancel_developer_replace()
             QMessageBox.critical(self, "Error", f"No se pudo transferir la imagen: {e}")
 
     def shutdown(self) -> None:

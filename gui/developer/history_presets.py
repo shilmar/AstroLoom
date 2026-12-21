@@ -485,6 +485,7 @@ class HistoryPresetsMixin:
             self.btn_toggle_zoom.blockSignals(False)
 
         self._update_canvas_info_label()
+        self._update_project_ui_status()
         log_hub.log("Revelador", "--- Sesión restablecida ---")
         gc.collect()
         
