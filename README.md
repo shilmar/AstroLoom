@@ -54,22 +54,19 @@ Su arquitectura híbrida combina una interfaz reactiva en **Python (`PySide6`)**
 
 ---
 
-## Novedades de la versión v0.22.1
+## Novedades de la versión v0.23.0
 
-- **Panel de Historial Visual y salto multi-paso en el Revelador**: Sección colapsable `Historial` encima del histograma en vivo con descripción legible de cada operación, fusión de ajustes consecutivos del mismo parámetro y salto directo de varios pasos atrás o adelante (`Deshacer / Rehacer N pasos hasta aquí`).
-- **Alineación de reflejos en agua (3.ª región en el Apilador)**: Soporte opcional en `Trípode Fijo` para registrar y apilar reflejos estelares en lagos/mar mediante prior especular, asterismos en Rust y deformación TPS local, con máscara independiente cian/magenta integrada en `.stackloom`.
-- **Focus Stack de Suelo en el Apilador**: Apilado de enfoque para primer plano en `Trípode Fijo` usando las tomas seleccionadas (`Usar`) de la pestaña **Suelo**, con compensación de *focus breathing* por ECC en `1 - sky_mask` y fusión piramidal Laplaciana acelerada en Rust (`MultiBandBlenderRs`).
-- **Exportación comparativa en `WebExportDialog`**: Exportación directa en **imagen partida 50/50** (vertical/horizontal) o **carrusel de 2 imágenes** para comparar *Foto limpia vs Anotaciones (Plate Solver)*, *Sin revelar vs Revelado* o una toma única externa.
-- **Deslizador `Instante Cielo` en Lluvias de Meteoros**: Selección continua del momento de la noche en `Trípode Fijo` mediante interpolación `SO(3)`, preview proxy *O*(1) en tiempo real con capa ampliada de meteoros y paisaje estático, fusión nativa 1:1 sobre el fotograma ancla más cercano y persistencia en `.meteorloom`.
-- **Star Tracker y máscara dinámica en Lluvias de Meteoros**: Selector de montura (`Trípode Fijo` / `Star Tracker`) que omite la compensación de rotación terrestre cuando la cámara realiza seguimiento, junto con cálculo dinámico de máscara IA de horizonte (`Fija`, `Cada 4 frames` o `Cada frame`) y caché automática entre escaneos.
-- **Sesiones `.meteorloom` y `.stackloom` autocontenidas**: Guarda y restaura en un único archivo contenedor ZIP (sin máscaras ni `_masks.zip` sueltos) la serie de tomas, referencia, parámetros, detecciones, homografías y máscaras integradas, manteniendo compatibilidad de lectura con sesiones previas.
-
-## Novedades de la versión v0.22.0
-
-- **Nuevo módulo Visor (`8. Visor`)**: Visor rápido multi-formato (JPG, PNG, TIFF, RAW, FITS, XISF) y de proyectos `.devloom` mostrando directamente el acabado final sin interfaz de capas, con paso automático a resolución nativa al hacer zoom `1:1`.
-- **Comparador A/B sincronizado**: Compara dos archivos lado a lado con cortina vertical/horizontal, zoom y paneo sincronizados, intercambio rápido `A ↔ B` (`Espacio`) y salida en un clic (`Solo 1 imagen`).
-- **Metadatos completos y STF en GPU**: Tabla filtrable de cabeceras FITS, EXIF, tags TIFF, XISF y resumen `.devloom`, junto a estirado en pantalla STF de 16 bits en tiempo real y modo **Max. Visor (`F11`)**.
-- **Zoom continuo en `MaskCanvas`**: `Ctrl + Rueda` permite hacer zoom fluido respetando los atajos de rueda de pinceles, lupa y Blink.
+- **Auto-nivelación de horizonte y regla interactiva en el Recorte**: Nuevo botón `Auto-nivelar` (ajuste RANSAC sobre máscara de cielo o detección Hough de líneas) y herramienta `Regla` (`Ctrl + arrastrar`) con detección automática de eje `H`/`V` para nivelar en uno o varios trazos.
+- **Salto de rendimiento en el Revelador Multicapa**: Compositor CPU fusionado en Rust (`compose_layers_fused_rs`, `3,84×` más rápido), composición GPU en un único envío con caché VRAM (`6,24×`), deconvolución Richardson-Lucy separable SIMD y optimización de filtros/cachés (scrub en Zoom `1:1` de `98,3` a `33,5 ms`).
+- **Panel de Historial Visual y salto multi-paso**: Sección colapsable `Historial` encima del histograma con etiquetas legibles por operación, fusión de ajustes consecutivos y salto directo atrás o adelante (`Deshacer / Rehacer N pasos hasta aquí`).
+- **Focus Stack de Suelo en el Apilador**: Apilado de enfoque para primer plano en `Trípode Fijo` usando las tomas marcadas (`Usar`) de la pestaña **Suelo**, con compensación de *focus breathing* mediante ECC en `1 - sky_mask` y fusión piramidal Laplaciana en Rust.
+- **Alineación de reflejos en agua (3.ª región en el Apilador)**: Registro y apilado opcional de estrellas reflejadas en lagos o mar mediante prior especular, asterismos en Rust, deformación TPS local y máscara independiente cian/magenta.
+- **Deslizador `Instante Cielo` en Lluvias de Meteoros**: Selección continua del momento de la noche en `Trípode Fijo` por interpolación `SO(3)`, con previsualización proxy *O*(1) en tiempo real sobre paisaje estático, corrección óptica `.lcp`/Lensfun integrada y fusión nativa `1:1`.
+- **Máscaras de recorte en capas de ajuste y borde de horizonte**: Máscara secundaria independiente en capas de Gradiente Radial/Lineal, Luminancia y Color HSV (doble miniatura `+ M`), limitador Cielo/Suelo extendido a todas las capas, deslizador `Suavizado Frontera` y botón `Inspeccionar Borde 1:1`.
+- **Exportación comparativa y binning exacto en `WebExportDialog`**: Salida en **imagen partida 50/50** o **carrusel de 2 imágenes** (*Foto limpia vs Anotaciones*, *Sin revelar vs Revelado* o toma externa), además de reducción `50%` (`2×2`) y `25%` (`4×4`) sin interpolación ni halos en estrellas.
+- **Mejoras Eclipse HDR**: Igualación fotométrica entre exposiciones, límite interno automático para proteger limbo y protuberancias H-alfa, MGN de orden 2 sin halos, rechazo temporal de píxeles calientes y centrado subpíxel más estable.
+- **Exportación PSB v2 en streaming y sesiones ZIP autocontenidas**: Escritura PSD directa a disco con promoción automática a **PSB v2** (>1,95 GB o 30 000 px) y capas proyectadas en Panorámicas; formatos `.meteorloom` y `.stackloom` unificados en un único ZIP (con retrocompatibilidad).
+- **Traducción ES ↔ EN en caliente, portable más ligero y actualizaciones**: Cambio de idioma sin reiniciar, modo portable autocontenido ~65 MB más ligero en `_internal`, lector EXIF rápido compartido, proxy HTTP/HTTPS para descargas, preparación offline en un clic y comprobador discreto de nuevas versiones.
 
 Para ver el historial completo de cambios, consulta [CHANGELOG.md](CHANGELOG.md).
 
