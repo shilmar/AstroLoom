@@ -43,8 +43,9 @@ def compute_dark_structure_mask(
         lum = img.copy()
 
     h, w = lum.shape[:2]
-    y_coords, x_coords = np.indices((h, w), dtype=np.float32)
-    r_map = np.hypot(x_coords - center_x, y_coords - center_y)
+    y_coords = np.arange(h, dtype=np.float32)[:, None]
+    x_coords = np.arange(w, dtype=np.float32)[None, :]
+    r_map = np.hypot(x_coords - np.float32(center_x), y_coords - np.float32(center_y))
 
     r_max = radius_mask * max(1.2, float(radius_max_factor))
     disk_valid = (r_map >= radius_mask * 0.98) & (r_map <= r_max * 1.05)

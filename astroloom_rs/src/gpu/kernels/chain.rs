@@ -4,7 +4,7 @@ use wgpu::{Buffer, BufferUsages};
 
 use super::super::paging::{
     compute_chunk_pad_margin, downsample_for_global_proxy, extract_padded_chunk,
-    write_chunk_interior, PagingStats,
+    write_chunk_interior,
 };
 use super::super::prefix_cache::compute_prefix_sigs;
 use super::super::vram_pool::PooledBuffer;
@@ -614,7 +614,7 @@ impl ComputeEngine {
     }
 
     /// Executes the full GPU developer chain over arbitrarily large (60–120+ MP) images
-    /// using `Rgba32Float` paged surfaces + padded chunks (<=1024 px) and global proxy quantiles,
+    /// using padded chunks (<=1024 px) and global proxy quantiles,
     /// avoiding `max_storage_buffer_binding_size` limits and Windows TDR timeouts.
     #[allow(clippy::too_many_arguments)]
     pub fn run_chunked_chain(
@@ -625,7 +625,7 @@ impl ComputeEngine {
         w: usize,
         p: &ResidentChainParams<'_>,
         chunk_size: usize,
-    ) -> Result<(Vec<f32>, PagingStats), String> {
+    ) -> Result<Vec<f32>, String> {
         self.with_error_scopes(|| self.run_chunked_chain_inner(src_rgb, sky_mask, h, w, p, chunk_size))
     }
 
@@ -637,7 +637,7 @@ impl ComputeEngine {
         w: usize,
         p: &ResidentChainParams<'_>,
         chunk_size: usize,
-    ) -> Result<(Vec<f32>, PagingStats), String> {
+    ) -> Result<Vec<f32>, String> {
         let max_bind = self.ctx.limits.max_storage_buffer_binding_size as u64;
         let max_chunk_by_bind = if max_bind < 64 * 1024 * 1024 { 512 } else { 1024 };
         let eff_chunk = chunk_size.clamp(512, max_chunk_by_bind);
@@ -933,7 +933,7 @@ impl ComputeEngine {
             global_keep.push(p_next);
         }
 
-        // 2. Chunked GPU dispatch (chunks uploaded directly without dead PagedGpuSurface shadow upload)
+        // 2. Chunked GPU dispatch
         let mut out_rgb = vec![0.0f32; h * w * 3];
 
         let ny = h.div_ceil(eff_chunk);
@@ -994,7 +994,7 @@ impl ComputeEngine {
             }
         }
 
-        Ok((out_rgb, PagingStats::default()))
+        Ok(out_rgb)
     }
 
     pub(super) fn upload_fixed_quantile(&self, val: f32, label: &str) -> PooledBuffer {

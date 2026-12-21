@@ -2,14 +2,6 @@
 
 use super::kernels::ResidentChainParams;
 
-#[derive(Clone, Debug, Default)]
-pub struct PagingStats {
-    pub page_uploads: u64,
-    pub page_evictions: u64,
-    pub resident_pages: usize,
-    pub resident_bytes: u64,
-}
-
 /// Computes minimal symmetric halo padding (0..128 px) for seamless GPU chunked execution.
 pub fn compute_chunk_pad_margin(p: &ResidentChainParams<'_>) -> usize {
     let mut pad = 0usize;

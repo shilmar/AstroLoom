@@ -177,12 +177,25 @@ pub fn write_devloom_project_rs<'py>(
     manifest_json: &str,
     images: Vec<(String, PyReadonlyArrayDyn<'py, f32>)>,
 ) -> PyResult<bool> {
-    struct PendingTask {
+    enum TaskData<'a> {
+        Borrowed(&'a [f32]),
+        Owned(Vec<f32>),
+    }
+    impl<'a> TaskData<'a> {
+        fn as_slice(&self) -> &[f32] {
+            match self {
+                TaskData::Borrowed(s) => s,
+                TaskData::Owned(v) => v.as_slice(),
+            }
+        }
+    }
+
+    struct PendingTask<'a> {
         name: String,
         width: u32,
         height: u32,
         channels: usize,
-        data: Vec<f32>,
+        data: TaskData<'a>,
     }
 
     // Validar formas antes de abrir/crear el archivo de proyecto
@@ -231,14 +244,13 @@ pub fn write_devloom_project_rs<'py>(
                 } else {
                     (shape[0], shape[1], shape[2])
                 };
-                let arr_view = arr.as_array();
-                let data = py.allow_threads(|| {
-                    if let Some(s) = arr_view.as_slice() {
-                        s.to_vec()
-                    } else {
-                        arr_view.iter().copied().collect()
+                let data = match arr.as_slice() {
+                    Ok(s) => TaskData::Borrowed(s),
+                    Err(_) => {
+                        let arr_view = arr.as_array();
+                        TaskData::Owned(py.allow_threads(|| arr_view.iter().copied().collect()))
                     }
-                });
+                };
                 tasks.push(PendingTask {
                     name: name.clone(),
                     width: width as u32,
@@ -252,7 +264,8 @@ pub fn write_devloom_project_rs<'py>(
                 let encoded_images = tasks
                     .into_par_iter()
                     .map(|t| {
-                        let png_bytes = encode_png_16bit(&t.data, t.width, t.height, t.channels)?;
+                        let png_bytes =
+                            encode_png_16bit(t.data.as_slice(), t.width, t.height, t.channels)?;
                         Ok((t.name, png_bytes))
                     })
                     .collect::<Result<Vec<(String, Vec<u8>)>, String>>()

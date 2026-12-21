@@ -15,6 +15,7 @@ Proporciona algoritmos científicos para:
 import os
 import gc
 import json
+import logging
 import time
 import zipfile
 import tempfile
@@ -33,6 +34,8 @@ HAS_PYTOSHOP = True
 
 from core.stacking import load_image_as_float32, get_image_dimensions
 from core.panorama import extract_bright_stars, build_star_asterisms, match_star_asterisms
+
+logger = logging.getLogger("AstroLoom.Meteors")
 
 
 # =============================================================================
@@ -101,7 +104,8 @@ def extract_frame_timestamp(filepath: str) -> float:
         return float(ts_val)
     try:
         return os.path.getmtime(filepath)
-    except Exception:
+    except Exception as exc:
+        logger.debug(f"No se pudo leer mtime de '{filepath}': {exc}")
         return 0.0
 
 
@@ -127,8 +131,8 @@ def load_fast_meteor_frame(filepath: str, max_dim: int = 2400) -> Tuple[np.ndarr
             scale_factor = 2.0
             img_f32 = rgb.astype(np.float32) / 255.0
             return img_f32, scale_factor
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug(f"Fallback desde half_size RAW para '{filepath}': {exc}")
 
     # Formatos estándar (TIFF, FITS, JPEG, PNG)
     img = load_image_as_float32(filepath)
@@ -605,7 +609,8 @@ def is_valid_homography_matrix(H: Optional[np.ndarray]) -> bool:
         # En rotación estelar celeste real, el determinante está próximo a 1.0.
         # Descartamos planos colapsados a líneas (det ≈ 0) o escalados espurios (det > 10).
         return (0.10 <= abs(det) <= 10.0) and not np.isnan(det)
-    except Exception:
+    except Exception as exc:
+        logger.warning(f"Homografía inválida al evaluar determinante: {exc}")
         return False
 
 
@@ -685,8 +690,8 @@ def compute_frame_homography_to_ref(
                             if is_valid_homography_matrix(H_full):
                                 return (H_full / H_full[2, 2]).astype(np.float32)
                         return H_down.astype(np.float32)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning(f"Fallo calculando homografía de fotograma a referencia: {exc}")
     return None
 
 
@@ -857,8 +862,8 @@ def resolve_meteor_homographies(
         meta_ref = extract_panel_metadata(files[ref_idx], 0)
         if meta_ref.focal_length_mm and meta_ref.focal_length_mm > 1.0:
             focal_px_full = float(meta_ref.focal_length_mm) * (max_dim_full / 36.0)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug(f"No se pudo leer distancia focal EXIF de referencia: {exc}")
 
     # Tier 1: Plate solving offline + interpolación temporal EXIF en SO(3)
     try:
@@ -871,7 +876,8 @@ def resolve_meteor_homographies(
                 cp = get_catalog_path(prof)
                 if cp and cp not in cat_paths:
                     cat_paths.append(cp)
-    except Exception:
+    except Exception as exc:
+        logger.warning(f"Error consultando catálogos del plate solver: {exc}")
         cat_paths = []
 
     solved_poses: Dict[int, np.ndarray] = {}
@@ -1118,7 +1124,8 @@ def build_astrometry_from_homographies(
         try:
             h_f, w_f = get_image_dimensions(files[ref_idx])
             size_full = (int(w_f), int(h_f))
-        except Exception:
+        except Exception as exc:
+            logger.warning(f"No se pudieron leer dimensiones de '{files[ref_idx]}': {exc}")
             return None
     w_full, h_full = int(size_full[0]), int(size_full[1])
     max_dim = max(w_full, h_full)
@@ -1128,8 +1135,8 @@ def build_astrometry_from_homographies(
         meta_ref = extract_panel_metadata(files[ref_idx], 0)
         if meta_ref.focal_length_mm and meta_ref.focal_length_mm > 1.0:
             focal_px = float(meta_ref.focal_length_mm) * (max_dim / 36.0)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug(f"No se pudo leer distancia focal EXIF al reconstruir astrometría: {exc}")
     if not focal_px:
         return None
 
@@ -1338,8 +1345,8 @@ def estimate_radiant_intersection(
         h, w = canvas_shape[:2]
         if -w <= rx <= 2 * w and -h <= ry <= 2 * h:
             return (rx, ry)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug(f"Fallo estimando punto radiante: {exc}")
 
     return None
 
@@ -1780,7 +1787,8 @@ def compose_meteor_shower_image(
             del src_img
         except InterruptedError:
             raise
-        except Exception:
+        except Exception as exc:
+            logger.warning(f"Error componiendo fotograma de meteoros, se omite: {exc}")
             continue
 
     gmask = _prepare_ground_mask(ground_mask, out_img.shape[:2], feather_px=feather_px)
@@ -2142,7 +2150,8 @@ def export_meteor_layered_psd(
                     "rgb": np.ascontiguousarray(np.clip(cropped_layer, 0.0, 1.0), dtype=np.float32)
                 }
                 layers.append(m_layer)
-            except Exception:
+            except Exception as exc:
+                logger.warning(f"Capa PSD de meteoro omitida por error: {exc}")
                 continue
 
         from core.psd_export import write_psd_layers
@@ -2155,9 +2164,8 @@ def export_meteor_layered_psd(
             layers,
         )
         return saved_path if return_path else True
-    except Exception as e:
-        import traceback
-        traceback.print_exc()
+    except Exception:
+        logger.exception("Error exportando PSD de meteoros")
         return None if return_path else False
 
 

@@ -389,7 +389,8 @@ fn validate_wow_shape(shape: &[usize]) -> Result<(usize, usize, bool), &'static 
     completeness_lo = 0.6,
     completeness_hi = 0.995,
     blend_ratio = 0.50,
-    use_detail_rings = true
+    use_detail_rings = true,
+    valid_mask = None
 ))]
 pub fn apply_wow_edge_aware_rs<'py>(
     py: Python<'py>,
@@ -403,12 +404,26 @@ pub fn apply_wow_edge_aware_rs<'py>(
     completeness_hi: f32,
     blend_ratio: f32,
     use_detail_rings: bool,
+    valid_mask: Option<PyReadonlyArray2<'py, bool>>,
 ) -> PyResult<Bound<'py, PyArrayDyn<f32>>> {
     let shape = image.shape().to_vec();
     let (h, w, is_3d) = validate_wow_shape(&shape)
         .map_err(PyErr::new::<pyo3::exceptions::PyValueError, _>)?;
 
     let img_slice = image.as_slice().map_err(|_| pyo3::exceptions::PyValueError::new_err("Array must be C-contiguous"))?;
+    let ext_mask_slice = match valid_mask.as_ref() {
+        Some(vm) => {
+            if vm.shape() != [h, w] {
+                return Err(pyo3::exceptions::PyValueError::new_err(
+                    "valid_mask no coincide con las dimensiones de la imagen",
+                ));
+            }
+            Some(vm.as_slice().map_err(|_| {
+                pyo3::exceptions::PyValueError::new_err("valid_mask must be C-contiguous")
+            })?)
+        }
+        None => None,
+    };
 
     let out_vec = py.allow_threads(|| {
         let n_pixels = h * w;
@@ -438,9 +453,11 @@ pub fn apply_wow_edge_aware_rs<'py>(
             .for_each(|(y, mask_row)| {
                 let dy = y as f32 - center_y;
                 let dy2 = dy * dy;
+                let row_off = y * w;
                 for x in 0..w {
                     let dx = x as f32 - center_x;
-                    mask_row[x] = (dx * dx + dy2) >= min_r_sq;
+                    let ext_ok = ext_mask_slice.map_or(true, |em| em[row_off + x]);
+                    mask_row[x] = ext_ok && (dx * dx + dy2) >= min_r_sq;
                 }
             });
 

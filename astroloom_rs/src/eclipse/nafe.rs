@@ -1,6 +1,6 @@
 use num_complex::Complex;
 use numpy::ndarray::{ArrayD, IxDyn};
-use numpy::{IntoPyArray, PyArrayDyn, PyReadonlyArrayDyn, PyUntypedArrayMethods};
+use numpy::{IntoPyArray, PyArrayDyn, PyReadonlyArray2, PyReadonlyArrayDyn, PyUntypedArrayMethods};
 use pyo3::prelude::*;
 use rayon::prelude::*;
 
@@ -132,7 +132,8 @@ impl RealFft2DHelper {
     n = 129,
     level_step = 0.01,
     blend_ratio = 0.79,
-    use_overlay = true
+    use_overlay = true,
+    valid_mask = None
 ))]
 pub fn apply_nafe_rs<'py>(
     py: Python<'py>,
@@ -145,6 +146,7 @@ pub fn apply_nafe_rs<'py>(
     level_step: f32,
     blend_ratio: f32,
     use_overlay: bool,
+    valid_mask: Option<PyReadonlyArray2<'py, bool>>,
 ) -> PyResult<Bound<'py, PyArrayDyn<f32>>> {
     if n % 2 != 1 {
         return Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(
@@ -175,6 +177,19 @@ pub fn apply_nafe_rs<'py>(
     }
 
     let img_slice = image.as_slice().map_err(|_| pyo3::exceptions::PyValueError::new_err("Array must be C-contiguous"))?;
+    let ext_mask_slice = match valid_mask.as_ref() {
+        Some(vm) => {
+            if vm.shape() != [h, w] {
+                return Err(pyo3::exceptions::PyValueError::new_err(
+                    "valid_mask no coincide con las dimensiones de la imagen",
+                ));
+            }
+            Some(vm.as_slice().map_err(|_| {
+                pyo3::exceptions::PyValueError::new_err("valid_mask must be C-contiguous")
+            })?)
+        }
+        None => None,
+    };
 
     let out_vec = py.allow_threads(|| {
         let n_pixels = h * w;
@@ -209,11 +224,13 @@ pub fn apply_nafe_rs<'py>(
             .for_each(|(y, (d_row, m_row))| {
                 let dy = y as f32 - center_y;
                 let dy2 = dy * dy;
+                let row_off = y * w;
                 for x in 0..w {
                     let dx = x as f32 - center_x;
                     let d = (dx * dx + dy2).sqrt();
+                    let ext_ok = ext_mask_slice.map_or(true, |em| em[row_off + x]);
                     d_row[x] = d;
-                    m_row[x] = (dx * dx + dy2) >= min_r_sq;
+                    m_row[x] = ext_ok && (dx * dx + dy2) >= min_r_sq;
                 }
             });
 

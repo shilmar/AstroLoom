@@ -790,7 +790,8 @@ def apply_larson_sekanina(
     protect_prominences: bool = True,
     radius_min: float = 10.0,
     radius_max_factor: float = 3.5,
-    use_detail_rings: bool = True
+    use_detail_rings: bool = True,
+    valid_mask: Optional[np.ndarray] = None,
 ) -> np.ndarray:
     """
     Filtro de gradiente rotacional de Larson–Sekanina (1984) evaluado con interpolación
@@ -798,14 +799,20 @@ def apply_larson_sekanina(
     Realza estructuras angulares tenues, chorros y filamentos sin copias fantasma oscuras.
     """
     img_raw = np.maximum(np.asarray(image, dtype=np.float32), 0.0)
-    hdr_scale = max(1.0, float(np.max(img_raw))) if img_raw.size > 0 else 1.0
+    h, w = img_raw.shape[:2]
+    vm_bool = None
+    if valid_mask is not None:
+        vm_bool = np.asarray(valid_mask, dtype=bool)
+        if vm_bool.shape != (h, w):
+            raise ValueError("valid_mask no coincide con las dimensiones de la imagen")
+    scale_src = img_raw[vm_bool] if (vm_bool is not None and np.any(vm_bool)) else img_raw
+    hdr_scale = max(1.0, float(np.max(scale_src))) if scale_src.size > 0 else 1.0
     img = (img_raw / hdr_scale) if hdr_scale > 1.0 else img_raw
     if img.ndim == 3:
         lum = 0.2126 * img[..., 0] + 0.7152 * img[..., 1] + 0.0722 * img[..., 2]
     else:
         lum = img.copy()
 
-    h, w = lum.shape[:2]
     y_coords = np.arange(h, dtype=np.float32)[:, None]
     x_coords = np.arange(w, dtype=np.float32)[None, :]
     r_map = np.hypot(x_coords - np.float32(center_x), y_coords - np.float32(center_y))
@@ -816,16 +823,27 @@ def apply_larson_sekanina(
             img, center_x, center_y, radius_min=radius_min, radius_max=radius_min * 1.4
         )
 
+    def _masked_blur(src: np.ndarray, sigma: float) -> np.ndarray:
+        if vm_bool is None:
+            return cv2.GaussianBlur(src, (0, 0), sigma)
+        w_f = vm_bool.astype(np.float32)
+        num = cv2.GaussianBlur(src * w_f, (0, 0), sigma)
+        den = cv2.GaussianBlur(w_f, (0, 0), sigma)
+        return np.divide(num, np.maximum(den, 1e-6), out=np.zeros_like(src), where=den > 1e-6)
+
     # Suavizado gaussiano multiescala según SNR radial (Larson & Sekanina 1984)
     # Suprime el ruido de disparo y fluctuaciones estocásticas que causan speckles, islas y huecos oscuros
     r_norm = r_map / max(float(radius_min), 1.0)
-    g1 = cv2.GaussianBlur(lum, (0, 0), 1.0)
-    g2 = cv2.GaussianBlur(lum, (0, 0), 2.5)
+    g1 = _masked_blur(lum, 1.0)
+    g2 = _masked_blur(lum, 2.5)
     w_g = np.clip((r_norm - 1.2) / 1.5, 0.0, 1.0)
     lum_eval = (g1 * (1.0 - w_g) + g2 * w_g).astype(np.float32)
 
     lum_c = np.ascontiguousarray(lum_eval, dtype=np.float32)
-    mask_c = np.ascontiguousarray(prom_mask) if prom_mask is not None else None
+    excl_mask = prom_mask
+    if vm_bool is not None:
+        excl_mask = (~vm_bool) if excl_mask is None else (excl_mask | (~vm_bool))
+    mask_c = np.ascontiguousarray(excl_mask, dtype=bool) if excl_mask is not None else None
     ls = np.asarray(astroloom_rs.compute_larson_sekanina_rs(
         lum_c,
         float(center_x),
@@ -838,20 +856,20 @@ def apply_larson_sekanina(
 
     r_max = radius_min * max(1.2, float(radius_max_factor))
     radial_gate = (1.0 - _smoothstep(r_map, r_max * 0.8, r_max)) * _smoothstep(r_map, radius_min * 0.95, radius_min * 1.05)
-    valid_mask = (r_map >= radius_min * 0.95) & (r_map <= r_max)
-    if prom_mask is not None:
-        valid_mask = valid_mask & (~prom_mask)
+    valid_mask_local = (r_map >= radius_min * 0.95) & (r_map <= r_max)
+    if excl_mask is not None:
+        valid_mask_local = valid_mask_local & (~excl_mask)
 
     if use_detail_rings:
         rings_norm = display_detail_rings(
             ls,
-            valid_mask=valid_mask,
+            valid_mask=valid_mask_local,
             center_x=center_x,
             center_y=center_y
         )
         clipped_detail = (rings_norm - 0.5) * 2.0
     else:
-        s0 = float(np.std(ls[valid_mask])) if np.any(valid_mask) else 1.0
+        s0 = float(np.std(ls[valid_mask_local])) if np.any(valid_mask_local) else 1.0
         clipped_detail = np.tanh(ls / max(s0 * 2.0, 1e-5))
 
     # Realce asimétrico de crestas (Larson-Sekanina): destaca filamentos y chorros
@@ -862,7 +880,7 @@ def apply_larson_sekanina(
     final_mod = streamer_mod * (0.4 + 0.6 * np.sqrt(upper))
 
     # Compensación de déficit azimutal (nubes y valles difusos): evita colapso a mancha oscura frente a filamentos
-    bg_env = cv2.GaussianBlur(lum, (0, 0), sigmaX=max(float(radius_min) * 0.10, 25.0))
+    bg_env = _masked_blur(lum, max(float(radius_min) * 0.10, 25.0))
     cloud_deficit = np.maximum(bg_env - lum, 0.0) * radial_gate
     lum_base = lum + 0.50 * cloud_deficit
 
@@ -993,7 +1011,8 @@ def apply_wow_edge_aware(
     guided: bool = True,
     completeness: Tuple[float, float] = (0.6, 0.995),
     blend_ratio: float = 0.50,
-    use_detail_rings: bool = True
+    use_detail_rings: bool = True,
+    valid_mask: Optional[np.ndarray] = None,
 ) -> np.ndarray:
     """
     Filtro WOW bilateral guiado (Wavelet-Optimized Whitening Edge-Aware).
@@ -1002,6 +1021,7 @@ def apply_wow_edge_aware(
     Acelerado 100% de forma nativa en Rust con Rayon.
     """
     img_c = np.ascontiguousarray(image, dtype=np.float32)
+    vm_c = np.ascontiguousarray(valid_mask, dtype=bool) if valid_mask is not None else None
     lo, hi = completeness
     res = astroloom_rs.apply_wow_edge_aware_rs(
         img_c,
@@ -1013,7 +1033,8 @@ def apply_wow_edge_aware(
         float(lo),
         float(hi),
         float(blend_ratio),
-        bool(use_detail_rings)
+        bool(use_detail_rings),
+        vm_c,
     )
     return np.asarray(res, dtype=np.float32)
 
@@ -1028,7 +1049,8 @@ def apply_nafe(
     n: int = 129,
     level_step: float = 0.01,
     blend_ratio: float = 0.79,
-    use_overlay: bool = True
+    use_overlay: bool = True,
+    valid_mask: Optional[np.ndarray] = None,
 ) -> np.ndarray:
     """
     Noise Adaptive Fuzzy Equalization (NAFE - Miloslav Druckmüller 2013, ApJS 207, 25).
@@ -1037,6 +1059,7 @@ def apply_nafe(
     Acelerado nativamente en Rust con Rayon y realfft.
     """
     img_c = np.ascontiguousarray(image, dtype=np.float32)
+    vm_c = np.ascontiguousarray(valid_mask, dtype=bool) if valid_mask is not None else None
     res = astroloom_rs.apply_nafe_rs(
         img_c,
         float(center_x),
@@ -1046,6 +1069,7 @@ def apply_nafe(
         int(n),
         float(level_step),
         float(blend_ratio),
-        bool(use_overlay)
+        bool(use_overlay),
+        vm_c,
     )
     return np.asarray(res, dtype=np.float32)

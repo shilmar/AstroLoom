@@ -32,7 +32,7 @@ from core.eclipse import (
     apply_asinh_stretch,
 )
 from core.stacking import load_image_as_float32
-from gui.theme import ACCENT_COBALT, BG_CARD, BORDER_BASE
+from gui.theme import ACCENT_COBALT, BG_CARD, BORDER_BASE, STATUS_WARNING
 
 
 
@@ -274,7 +274,9 @@ class EclipseBracketingMixin:
                 item_ref.setFont(font)
             self.table_brack.setItem(row, 0, item_ref)
 
-            self.table_brack.setItem(row, 1, QTableWidgetItem(item["filename"]))
+            warning_msg = item.get("outlier_warning")
+            item_name = QTableWidgetItem(f"⚠ {item['filename']}" if warning_msg else item["filename"])
+            self.table_brack.setItem(row, 1, item_name)
             self.table_brack.setItem(row, 2, QTableWidgetItem(item["shutter_str"]))
             self.table_brack.setItem(row, 3, QTableWidgetItem(str(item["iso"])))
 
@@ -298,6 +300,15 @@ class EclipseBracketingMixin:
             chk_item.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled | Qt.ItemIsSelectable)
             chk_item.setCheckState(Qt.Checked if item.get("is_included", True) else Qt.Unchecked)
             self.table_brack.setItem(row, 6, chk_item)
+
+            if warning_msg:
+                warn_color = QColor(STATUS_WARNING)
+                for col in range(7):
+                    cell = self.table_brack.item(row, col)
+                    if cell is not None:
+                        cell.setToolTip(warning_msg)
+                        if col in (1, 4, 5):
+                            cell.setForeground(warn_color)
 
         self.table_brack.blockSignals(False)
 

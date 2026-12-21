@@ -879,7 +879,7 @@ impl WgpuSessionRs {
         let mut cfg = resolve_chain_config(config, kwargs)?;
         cfg.preview_max_dim = None;
 
-        let (out_vec, _pstats) = py
+        let out_vec = py
             .allow_threads(|| {
                 let params = cfg.as_resident_params();
                 self.engine

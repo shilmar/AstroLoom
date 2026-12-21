@@ -582,11 +582,16 @@ class EclipseProcessingMixin:
                     self.bracketing_files[i]["cx"] = cx
                     self.bracketing_files[i]["cy"] = cy
                     self.bracketing_files[i]["radius"] = r
+                    self.bracketing_files[i].pop("outlier_warning", None)
                     if i != self.ref_file_idx and ref_r is not None:
                         r_err = abs(r - ref_r) / ref_r
                         shift_d = np.hypot(cx - ref_cx, cy - ref_cy)
                         if r_err > 0.025 or shift_d > max(0.35 * ref_r, 80.0):
                             self.bracketing_files[i]["is_included"] = False
+                            self.bracketing_files[i]["outlier_warning"] = (
+                                f"Desmarcada automáticamente: desviación vs REF "
+                                f"(ΔR={r_err * 100:.1f}%, Δpos={shift_d:.1f} px)"
+                            )
                             outliers.append(self.bracketing_files[i]["filename"])
             self._recalculate_shifts()
 

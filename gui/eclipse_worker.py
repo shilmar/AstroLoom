@@ -102,8 +102,9 @@ def _dispatch_coronal_filter(
         # fuera del disco lunar físico (r >= mask_r), sin halos ni artefactos de filtro.
         core = inner_info["core_mask"]
         h_i, w_i = filtered_out.shape[:2]
-        y_c, x_c = np.indices((h_i, w_i), dtype=np.float32)
-        outside_moon = np.hypot(x_c - float(cx), y_c - float(cy)) >= float(mask_r)
+        y_c = np.arange(h_i, dtype=np.float32)[:, None]
+        x_c = np.arange(w_i, dtype=np.float32)[None, :]
+        outside_moon = np.hypot(x_c - np.float32(cx), y_c - np.float32(cy)) >= float(mask_r)
         restore_mask = core & outside_moon
         if not np.any(restore_mask):
             return filtered_out
@@ -141,6 +142,7 @@ def _dispatch_coronal_filter(
             radius_min=mask_r,
             radius_max_factor=reach,
             use_detail_rings=use_detail_rings,
+            valid_mask=inner_valid,
         ))
     if filter_id == "swap":
         return apply_swap_filter(
@@ -177,6 +179,7 @@ def _dispatch_coronal_filter(
             sigma=params.get("nafe_sigma", 0.035),
             blend_ratio=params.get(blend_key, 0.79),
             use_overlay=params.get("nafe_use_overlay", True),
+            valid_mask=inner_valid,
         ))
     if filter_id == "wow":
         return _finish_inner(apply_wow_edge_aware(
@@ -188,6 +191,7 @@ def _dispatch_coronal_filter(
             guided=params.get("wow_guided", True),
             blend_ratio=params.get(blend_key, 0.50),
             use_detail_rings=use_detail_rings,
+            valid_mask=inner_valid,
         ))
     if filter_id == "fnrgf":
         default_bin = 1.0 if not per_filter_keys else 2.0
