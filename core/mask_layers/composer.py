@@ -12,6 +12,7 @@ from core.mask_layers.adjustments import (
 )
 from core.mask_layers.blending import apply_blend_mode
 from core.mask_layers.cache import (
+    _MASK_CACHE_LOCK,
     _MAX_STATIC_MASK_BYTES,
     _MAX_STATIC_MASK_CACHE,
     _MAX_SUBCOMPOSITE_BYTES,
@@ -25,6 +26,7 @@ from core.mask_layers.cache import (
     _lru_cache_put,
     _static_mask_cache_get,
     _static_mask_cache_put,
+    _static_mask_is_nonempty,
     next_array_version,
     vram_token_id,
 )
@@ -54,11 +56,22 @@ from core.mask_layers.masks import compute_effective_layer_mask, compute_layer_m
 from core.mask_layers.model import MaskLayer
 
 
+_LAYER_LUT_CACHE: Dict[Tuple, np.ndarray] = {}
+
+
 def _build_layer_lut_c(layer: MaskLayer) -> Optional[np.ndarray]:
     has_curve = not layer.is_curve_identity()
     has_contrast = abs(layer.contrast) > 1e-3
     if not (has_curve or has_contrast):
         return None
+    cache_key = (
+        round(float(layer.contrast), 6),
+        tuple(layer.curve_points) if (has_curve and layer.curve_points) else (),
+    )
+    with _MASK_CACHE_LOCK:
+        cached = _LAYER_LUT_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
     if has_curve:
         if layer.curve_lut is None:
             layer.curve_lut = compute_curve_lut_from_points(layer.curve_points)
@@ -67,7 +80,13 @@ def _build_layer_lut_c(layer: MaskLayer) -> Optional[np.ndarray]:
         lut = np.linspace(0.0, 1.0, 4096, dtype=np.float32)
     if has_contrast:
         lut = adjust_contrast(lut, layer.contrast, fast_draft=False)
-    return np.ascontiguousarray(np.clip(lut, 0.0, 1.0), dtype=np.float32)
+    out = np.ascontiguousarray(np.clip(lut, 0.0, 1.0), dtype=np.float32)
+    out.setflags(write=False)
+    with _MASK_CACHE_LOCK:
+        if len(_LAYER_LUT_CACHE) >= 64:
+            _LAYER_LUT_CACHE.clear()
+        _LAYER_LUT_CACHE[cache_key] = out
+    return out
 
 
 def _layer_has_tonal_adj(layer: MaskLayer) -> bool:
@@ -179,6 +198,8 @@ def _try_build_layer_specs(
         sky_ver: Optional[int] = None
         gnd_ver: Optional[int] = None
         sky_tok = _array_cache_token(master_sky_mask, sky_mask_version) if master_sky_mask is not None else None
+        has_sky = True
+        has_gnd = True
         if master_sky_mask is not None:
             sk_key = ("gpu_sky", sky_tok, h, w, crop_rect, full_image_shape)
             gd_key = ("gpu_gnd", sky_tok, h, w, crop_rect, full_image_shape)
@@ -191,6 +212,8 @@ def _try_build_layer_specs(
                 max_mb = _cache_limit("_MAX_STATIC_MASK_BYTES", _MAX_STATIC_MASK_BYTES)
                 sky_ver = _static_mask_cache_put(sk_key, sky_m, max_mc, max_mb)
                 gnd_ver = _static_mask_cache_put(gd_key, gnd_m, max_mc, max_mb)
+            has_sky = _static_mask_is_nonempty(sky_ver, sky_m)
+            has_gnd = _static_mask_is_nonempty(gnd_ver, gnd_m)
 
         base_c = np.ascontiguousarray(composite_image, dtype=np.float32)
         base_key = vram_token_id(base_c, base_version, crop_rect=crop_rect)
@@ -201,6 +224,8 @@ def _try_build_layer_specs(
                 return None
 
             if layer.mask_type in (MASK_TYPE_IMAGE_STARLESS, MASK_TYPE_IMAGE_BASE):
+                if layer.mask_type == MASK_TYPE_IMAGE_STARLESS and sky_m is not None and not has_sky:
+                    continue
                 if _layer_has_tonal_adj(layer):
                     eff_m = sky_m if (layer.mask_type == MASK_TYPE_IMAGE_STARLESS and sky_m is not None) else None
                     eff_ver = sky_ver if eff_m is not None else None
@@ -234,7 +259,7 @@ def _try_build_layer_specs(
                 continue
 
             if layer.mask_type == MASK_TYPE_IMAGE_GROUND:
-                if gnd_m is None:
+                if gnd_m is None or not has_gnd:
                     continue
                 bif = layer.blend_if_tuple() if hasattr(layer, "blend_if_tuple") else None
                 specs.append({
@@ -425,6 +450,9 @@ def _try_build_layer_specs(
                             _cache_limit("_MAX_STATIC_MASK_CACHE", _MAX_STATIC_MASK_CACHE),
                             _cache_limit("_MAX_STATIC_MASK_BYTES", _MAX_STATIC_MASK_BYTES),
                         )
+
+            if luma_flags == 0 and m_c is not None and not _static_mask_is_nonempty(m_ver, m_c):
+                continue
 
             bif = layer.blend_if_tuple() if hasattr(layer, "blend_if_tuple") else None
             specs.append({

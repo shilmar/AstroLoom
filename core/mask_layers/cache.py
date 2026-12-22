@@ -32,6 +32,7 @@ _MAX_REFINED_MASK_CACHE = 32
 _MAX_REFINED_MASK_BYTES = 96 * 1024 * 1024
 _STATIC_MASK_CACHE: "OrderedDict[Tuple, np.ndarray]" = OrderedDict()
 _STATIC_MASK_VERSIONS: dict = {}
+_STATIC_MASK_NONEMPTY: dict = {}
 _MAX_STATIC_MASK_CACHE = 128
 _MAX_STATIC_MASK_BYTES = 160 * 1024 * 1024
 _VRAM_KEY_MAP: "OrderedDict[Tuple, int]" = OrderedDict()
@@ -130,6 +131,23 @@ def _static_mask_cache_get(key: Tuple) -> Tuple[Optional[np.ndarray], Optional[i
         return None, None
 
 
+def _static_mask_is_nonempty(ver: Optional[int], arr: Optional[np.ndarray]) -> bool:
+    if arr is None:
+        return False
+    if ver is not None:
+        with _MASK_CACHE_LOCK:
+            cached = _STATIC_MASK_NONEMPTY.get(ver)
+        if cached is not None:
+            return cached
+    nonempty = bool(np.any(arr > 1e-4))
+    if ver is not None:
+        with _MASK_CACHE_LOCK:
+            if len(_STATIC_MASK_NONEMPTY) > 512:
+                _STATIC_MASK_NONEMPTY.clear()
+            _STATIC_MASK_NONEMPTY[ver] = nonempty
+    return nonempty
+
+
 def _static_mask_cache_put(key: Tuple, val: np.ndarray, max_entries: int, max_bytes: int) -> Optional[int]:
     if val is None or max_entries <= 0 or max_bytes <= 0 or not _key_is_cacheable(key):
         return None
@@ -216,6 +234,7 @@ def clear_subcomposite_cache() -> None:
         _REFINED_MASK_CACHE.clear()
         _STATIC_MASK_CACHE.clear()
         _STATIC_MASK_VERSIONS.clear()
+        _STATIC_MASK_NONEMPTY.clear()
         _CACHE_BYTES["sub"] = 0
         _CACHE_BYTES["ref"] = 0
         _CACHE_BYTES["msk"] = 0

@@ -213,48 +213,49 @@ def run_linear_stage(
     lp_strength = state.lp_val / 100.0
     if lp_strength > 1e-4:
         mask_2d = (precomputed_mask[..., 0] if precomputed_mask.ndim == 3 else precomputed_mask) if precomputed_mask is not None else None
-        lp_tints = ["sodium", "warm_led", "cold_led", "neutral", "custom"]
-        tint_key = lp_tints[state.lp_tint_idx] if 0 <= state.lp_tint_idx < len(lp_tints) else "sodium"
-        tint_rgb = state.lp_custom_tint if tint_key == "custom" else LP_PRESET_TINTS.get(tint_key, (1.0, 1.0, 1.0))
-        lp_modes = ["attenuate", "subtractive"]
-        lp_mode = lp_modes[state.lp_mode_idx] if 0 <= state.lp_mode_idx < len(lp_modes) else "attenuate"
+        if mask_2d is None or np.any(mask_2d > 1e-3):
+            lp_tints = ["sodium", "warm_led", "cold_led", "neutral", "custom"]
+            tint_key = lp_tints[state.lp_tint_idx] if 0 <= state.lp_tint_idx < len(lp_tints) else "sodium"
+            tint_rgb = state.lp_custom_tint if tint_key == "custom" else LP_PRESET_TINTS.get(tint_key, (1.0, 1.0, 1.0))
+            lp_modes = ["attenuate", "subtractive"]
+            lp_mode = lp_modes[state.lp_mode_idx] if 0 <= state.lp_mode_idx < len(lp_modes) else "attenuate"
 
-        img = apply_parametric_light_pollution(
-            img,
-            strength=lp_strength,
-            center_x=state.lp_cx,
-            center_y=state.lp_cy,
-            width=state.lp_w,
-            height=state.lp_h,
-            tint_rgb=tint_rgb,
-            tint_strength=state.lp_tint_strength / 100.0,
-            sky_mask=mask_2d,
-            mode=lp_mode,
-            legacy_1d=state.lp_legacy_1d,
-            crop_rect=crop_rect,
-            full_shape=full_shape,
-        )
+            img = apply_parametric_light_pollution(
+                img,
+                strength=lp_strength,
+                center_x=state.lp_cx,
+                center_y=state.lp_cy,
+                width=state.lp_w,
+                height=state.lp_h,
+                tint_rgb=tint_rgb,
+                tint_strength=state.lp_tint_strength / 100.0,
+                sky_mask=mask_2d,
+                mode=lp_mode,
+                legacy_1d=state.lp_legacy_1d,
+                crop_rect=crop_rect,
+                full_shape=full_shape,
+            )
 
     # 5. Ajuste Tonal Diferencial para el Suelo
     if precomputed_mask is not None:
         gnd_ev = state.gnd_ev_val / 100.0
         gnd_shadows = state.gnd_sh_val / 100.0
         gnd_bp = -(state.gnd_bp_val / 1000.0)
-        gnd_dn = getattr(state, "gnd_dn_val", 0) / 100.0
-        if abs(gnd_ev) > 1e-4 or gnd_shadows > 1e-4 or abs(gnd_bp) > 1e-4 or gnd_dn > 1e-4:
-            gnd_part = img.copy()
-            if abs(gnd_ev) > 1e-4:
-                gnd_part = gnd_part * (2.0 ** gnd_ev)
-            if gnd_shadows > 1e-4:
-                lift_curve = (1.0 - np.clip(gnd_part, 0.0, 1.0)) ** 2
-                gnd_part = gnd_part * (1.0 + gnd_shadows * lift_curve)
-            if abs(gnd_bp) > 1e-4:
-                if gnd_bp < 0.0:
-                    gnd_part = np.clip(gnd_part - gnd_bp, 0.0, 1.0)
-                else:
-                    gnd_part = np.clip((gnd_part - gnd_bp) / max(1e-4, 1.0 - gnd_bp), 0.0, 1.0)
+        if abs(gnd_ev) > 1e-4 or gnd_shadows > 1e-4 or abs(gnd_bp) > 1e-4:
             m2 = precomputed_mask[..., 0] if precomputed_mask.ndim == 3 else precomputed_mask
-            img = apply_blend_mode(gnd_part, img, BLEND_MODE_NORMAL, m2)
+            if np.any(m2 < 0.999):
+                gnd_part = img.copy()
+                if abs(gnd_ev) > 1e-4:
+                    gnd_part = gnd_part * (2.0 ** gnd_ev)
+                if gnd_shadows > 1e-4:
+                    lift_curve = (1.0 - np.clip(gnd_part, 0.0, 1.0)) ** 2
+                    gnd_part = gnd_part * (1.0 + gnd_shadows * lift_curve)
+                if abs(gnd_bp) > 1e-4:
+                    if gnd_bp < 0.0:
+                        gnd_part = np.clip(gnd_part - gnd_bp, 0.0, 1.0)
+                    else:
+                        gnd_part = np.clip((gnd_part - gnd_bp) / max(1e-4, 1.0 - gnd_bp), 0.0, 1.0)
+                img = apply_blend_mode(gnd_part, img, BLEND_MODE_NORMAL, m2)
 
     # 5b. Reducción de Ruido Lineal Multietapa (cuando StarNet no está separado)
     if image_starless is None and state.denoise_val > 0:
@@ -346,25 +347,27 @@ def run_tone_and_contrast_stage(
             m2 = precomputed_mask[..., 0] if precomputed_mask.ndim == 3 else precomputed_mask
             curve_mask = m2 if curve_scope == 1 else np.ascontiguousarray(1.0 - np.clip(m2, 0.0, 1.0), dtype=np.float32)
 
-        if "rgb" in curve_luts and curve_luts["rgb"] is not None:
-            curved = apply_curve_lut(stretched, curve_luts["rgb"])
-            if curve_mask is not None:
-                stretched = apply_blend_mode(stretched, curved, BLEND_MODE_NORMAL, curve_mask)
-            else:
-                stretched = curved
-        has_hue_sat = "hue_sat" in curve_luts and curve_luts["hue_sat"] is not None
-        has_luma_sat = "luma_sat" in curve_luts and curve_luts["luma_sat"] is not None
-        if has_hue_sat or has_luma_sat:
-            stretched = apply_hue_luma_curves_fused(
-                stretched,
-                lut_hue_sat=curve_luts.get("hue_sat"),
-                lut_luma_sat=curve_luts.get("luma_sat"),
-                sky_mask=curve_mask,
-            )
+        if curve_mask is None or np.any(curve_mask > 1e-3):
+            if "rgb" in curve_luts and curve_luts["rgb"] is not None:
+                curved = apply_curve_lut(stretched, curve_luts["rgb"])
+                if curve_mask is not None:
+                    stretched = apply_blend_mode(stretched, curved, BLEND_MODE_NORMAL, curve_mask)
+                else:
+                    stretched = curved
+            has_hue_sat = "hue_sat" in curve_luts and curve_luts["hue_sat"] is not None
+            has_luma_sat = "luma_sat" in curve_luts and curve_luts["luma_sat"] is not None
+            if has_hue_sat or has_luma_sat:
+                stretched = apply_hue_luma_curves_fused(
+                    stretched,
+                    lut_hue_sat=curve_luts.get("hue_sat"),
+                    lut_luma_sat=curve_luts.get("luma_sat"),
+                    sky_mask=curve_mask,
+                )
 
     # 8. Contraste específico del Fondo (Starless)
     contrast_starless = state.contrast_starless_val / 100.0
-    if abs(contrast_starless) > 1e-4:
+    m2_cs = (precomputed_mask[..., 0] if precomputed_mask.ndim == 3 else precomputed_mask) if precomputed_mask is not None else None
+    if abs(contrast_starless) > 1e-4 and (m2_cs is None or np.any(m2_cs > 1e-3)):
         if global_stats is not None and "sky_median" in global_stats:
             sky_median = float(global_stats["sky_median"])
         else:
@@ -507,7 +510,8 @@ def run_spatial_stage(
 ) -> Optional[np.ndarray]:
     """Etapas 10-12: deconvolución, Orton y difusión estelar."""
     # 10. Deconvolución Óptica Regularizada (Richardson-Lucy / PSF)
-    if state.deconv_iterations > 0:
+    m2_sp = (precomputed_mask[..., 0] if precomputed_mask.ndim == 3 else precomputed_mask) if precomputed_mask is not None else None
+    if state.deconv_iterations > 0 and (m2_sp is None or np.any(m2_sp > 1e-3)):
         is_draft_deconv = is_scrubbing
         deconv_iters = min(1, state.deconv_iterations) if (is_scrubbing and not is_dragging_deconv) else state.deconv_iterations
         orig_h_dec, orig_w_dec = stretched.shape[:2]
@@ -560,29 +564,30 @@ def run_spatial_stage(
                 k_th = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k_th_size, k_th_size))
                 star_mask = (cv2.morphologyEx(gray_s, cv2.MORPH_TOPHAT, k_th) > 0.02).astype(np.float32)
 
-        try:
-            deconvolved = richardson_lucy_deconvolve(
-                in_deconv,
-                psf_kernel=active_psf,
-                iterations=deconv_iters,
-                deringing=state.deconv_deringing / 1000.0,
-                damping=state.deconv_damping / 100.0,
-                luminance_only=state.deconv_luma_only,
-                star_mask=star_mask,
-                abort_flag=abort_flag,
-                target_scope=deconv_scope,
-                global_sigma_noise=(float(global_stats["sigma_noise"]) if (global_stats and "sigma_noise" in global_stats) else None),
-            )
-        except InterruptedError:
-            return None
+        skip_deconv = deconv_scope == "stars_only" and star_mask is not None and not np.any(star_mask > 0.5)
+        if not skip_deconv:
+            try:
+                deconvolved = richardson_lucy_deconvolve(
+                    in_deconv,
+                    psf_kernel=active_psf,
+                    iterations=deconv_iters,
+                    deringing=state.deconv_deringing / 1000.0,
+                    damping=state.deconv_damping / 100.0,
+                    luminance_only=state.deconv_luma_only,
+                    star_mask=star_mask,
+                    abort_flag=abort_flag,
+                    target_scope=deconv_scope,
+                    global_sigma_noise=(float(global_stats["sigma_noise"]) if (global_stats and "sigma_noise" in global_stats) else None),
+                )
+            except InterruptedError:
+                return None
 
-        if is_draft_deconv and in_deconv.shape[:2] != (orig_h_dec, orig_w_dec):
-            deconvolved = cv2.resize(deconvolved, (orig_w_dec, orig_h_dec), interpolation=cv2.INTER_LINEAR)
-        if precomputed_mask is not None:
-            m2 = precomputed_mask[..., 0] if precomputed_mask.ndim == 3 else precomputed_mask
-            stretched = apply_blend_mode(stretched, deconvolved, BLEND_MODE_NORMAL, m2)
-        else:
-            stretched = deconvolved
+            if is_draft_deconv and in_deconv.shape[:2] != (orig_h_dec, orig_w_dec):
+                deconvolved = cv2.resize(deconvolved, (orig_w_dec, orig_h_dec), interpolation=cv2.INTER_LINEAR)
+            if m2_sp is not None:
+                stretched = apply_blend_mode(stretched, deconvolved, BLEND_MODE_NORMAL, m2_sp)
+            else:
+                stretched = deconvolved
 
     if abort_flag and abort_flag():
         return None
@@ -683,6 +688,13 @@ def render_stars_layer(
     is_scrubbing: bool = False,
 ) -> np.ndarray:
     """Estirado, difusión estelar y enmascarado de la capa de estrellas (compartido por pipeline y exportación PSD)."""
+    m_st = None
+    if precomputed_mask is not None:
+        m_st = precomputed_mask[..., 0] if precomputed_mask.ndim == 3 else precomputed_mask
+        if m_st.shape[:2] != image_stars.shape[:2]:
+            m_st = cv2.resize(m_st, (image_stars.shape[1], image_stars.shape[0]), interpolation=cv2.INTER_LINEAR)
+        if not np.any(m_st > 1e-4):
+            return np.zeros_like(image_stars, dtype=np.float32)
     star_intensity = state.stars_val / 100.0
     star_diff_strength = state.star_diff_strength / 100.0
     sd_modes = ["screen", "soft_light", "additive"]
@@ -714,10 +726,7 @@ def render_stars_layer(
     st_stretched = _apply_star_diffusion_to_stars(
         st_stretched, state, star_diff_strength, sd_mode, precomputed_mask, is_scrubbing
     )
-    if precomputed_mask is not None:
-        m_st = precomputed_mask[..., 0] if precomputed_mask.ndim == 3 else precomputed_mask
-        if m_st.shape[:2] != st_stretched.shape[:2]:
-            m_st = cv2.resize(m_st, (st_stretched.shape[1], st_stretched.shape[0]), interpolation=cv2.INTER_LINEAR)
+    if m_st is not None:
         st_stretched = st_stretched * m_st[..., np.newaxis]
     return st_stretched
 
@@ -793,6 +802,7 @@ def run_composition_and_layers_stage(
     fit_scale = compute_scale_vs_fit(stretched.shape[1], full_shape, crop_rect)
 
     # 14b. Máscara de Enfoque con Detección de Bordes (USM Paramétrico)
+    m2_post = (precomputed_mask[..., 0] if precomputed_mask.ndim == 3 else precomputed_mask) if precomputed_mask is not None else None
     sharp_amt = getattr(state, "sharp_amount", 0)
     sharp_preview = getattr(state, "sharp_mask_preview", False)
     if sharp_amt > 0 or sharp_preview:
@@ -800,31 +810,44 @@ def run_composition_and_layers_stage(
         scope_names = ["ground", "sky_starless", "global"]
         scope_idx = getattr(state, "sharp_scope_idx", 0)
         scope = scope_names[scope_idx] if 0 <= scope_idx < len(scope_names) else "ground"
-        star_mask_ref = (
-            (np.mean(image_stars, axis=2) > 0.05).astype(np.float32)
-            if (scope == "sky_starless" and image_stars is not None)
-            else None
+        skip_sharp = (
+            not sharp_preview
+            and m2_post is not None
+            and (
+                (scope == "ground" and not np.any(m2_post < 0.999))
+                or (scope == "sky_starless" and not np.any(m2_post > 1e-3))
+            )
         )
-        edge_mask = compute_edge_mask(
-            stretched,
-            masking=float(getattr(state, "sharp_masking", 0)),
-            sky_mask=precomputed_mask,
-            stars_mask=star_mask_ref,
-            scope=scope,
-            global_p99=(float(global_stats["edge_p99"]) if (global_stats and "edge_p99" in global_stats) else None),
-            fit_scale=fit_scale,
-        )
-        if sharp_preview:
-            stretched = np.repeat(edge_mask[..., np.newaxis], 3, axis=2)
-        else:
-            stretched = apply_unsharp_mask(
+        if not skip_sharp:
+            star_mask_ref = (
+                (
+                    ((image_stars[..., 0] + image_stars[..., 1] + image_stars[..., 2]) > 0.15).astype(np.float32)
+                    if (image_stars.ndim == 3 and image_stars.shape[2] == 3)
+                    else (np.mean(image_stars, axis=2) > 0.05).astype(np.float32)
+                )
+                if (scope == "sky_starless" and image_stars is not None)
+                else None
+            )
+            edge_mask = compute_edge_mask(
                 stretched,
-                amount=float(sharp_amt),
-                radius=float(getattr(state, "sharp_radius", 10)) / 10.0,
-                detail=float(getattr(state, "sharp_detail", 25)),
-                edge_mask=edge_mask,
+                masking=float(getattr(state, "sharp_masking", 0)),
+                sky_mask=precomputed_mask,
+                stars_mask=star_mask_ref,
+                scope=scope,
+                global_p99=(float(global_stats["edge_p99"]) if (global_stats and "edge_p99" in global_stats) else None),
                 fit_scale=fit_scale,
             )
+            if sharp_preview:
+                stretched = np.repeat(edge_mask[..., np.newaxis], 3, axis=2)
+            else:
+                stretched = apply_unsharp_mask(
+                    stretched,
+                    amount=float(sharp_amt),
+                    radius=float(getattr(state, "sharp_radius", 10)) / 10.0,
+                    detail=float(getattr(state, "sharp_detail", 25)),
+                    edge_mask=edge_mask,
+                    fit_scale=fit_scale,
+                )
 
     # 14c. Realce Multiescala por Ondículas (À-Trous B3-Spline)
     ond_est = float(getattr(state, "ond_est_val", 0)) / 100.0
@@ -859,25 +882,30 @@ def run_composition_and_layers_stage(
         scope_names = ["ground", "sky_starless", "global"]
         scope_idx = getattr(state, "sharp_scope_idx", 0)
         scope = scope_names[scope_idx] if 0 <= scope_idx < len(scope_names) else "ground"
-        stretched = apply_guided_log_clarity_texture(
-            stretched,
-            clarity=clar_log,
-            texture=tex_log,
-            sky_mask=precomputed_mask,
-            scope=scope,
-            fit_scale=fit_scale,
+        skip_ct = m2_post is not None and (
+            (scope == "ground" and not np.any(m2_post < 0.999))
+            or (scope == "sky_starless" and not np.any(m2_post > 1e-3))
         )
+        if not skip_ct:
+            stretched = apply_guided_log_clarity_texture(
+                stretched,
+                clarity=clar_log,
+                texture=tex_log,
+                sky_mask=precomputed_mask,
+                scope=scope,
+                fit_scale=fit_scale,
+            )
 
     # 15. Supresión de Halos en Frontera de Horizonte (Anti-Halo Clamping)
     antihalo_strength = getattr(state, "gnd_antihalo_val", 0) / 100.0
-    if antihalo_strength > 1e-4 and precomputed_mask is not None:
-        if not is_scrubbing or is_dragging_antihalo:
+    if antihalo_strength > 1e-4 and m2_post is not None:
+        if (not is_scrubbing or is_dragging_antihalo) and np.any(m2_post > 0.5) and np.any(m2_post <= 0.5):
             from core.masking import suppress_horizon_halos
             base_r = 2 if (is_scrubbing and is_dragging_antihalo) else 3
             radius = max(1, min(12, int(round(base_r * fit_scale))))
             stretched = suppress_horizon_halos(
                 stretched,
-                precomputed_mask,
+                m2_post,
                 radius=radius,
                 strength=antihalo_strength,
                 suppress_dark_halos=True,

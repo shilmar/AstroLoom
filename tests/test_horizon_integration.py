@@ -496,3 +496,59 @@ def test_ground_denoise_roi_matches_full_and_skips_pure_sky():
     out_full = apply_blend_mode(full_dn, img, BLEND_MODE_NORMAL, mask)
     assert np.array_equal(out_roi[:140], img[:140])
     assert float(np.max(np.abs(out_roi - out_full))) < 1e-3
+
+
+def test_pure_sky_and_pure_ground_early_exits_and_layer_pruning():
+    from unittest.mock import patch
+    from core.mask_layers import LAYER_KIND_IMAGE, MASK_TYPE_IMAGE_GROUND, MASK_TYPE_IMAGE_STARLESS, MaskLayer
+    from core.mask_layers.composer import _try_build_layer_specs
+    from gui.developer.developer_state import DeveloperState
+    from gui.developer.pipeline_stages import (
+        render_stars_layer,
+        run_linear_stage,
+        run_spatial_stage,
+        run_tone_and_contrast_stage,
+    )
+
+    h, w = 520, 520
+    img = np.full((h, w, 3), 0.25, dtype=np.float32)
+    stars = np.zeros((h, w, 3), dtype=np.float32)
+    sky_only = np.ones((h, w), dtype=np.float32)
+    gnd_only = np.zeros((h, w), dtype=np.float32)
+
+    # gnd_dn only must not invoke step 5 blend; pure sky skips step 5 even with gnd_ev set
+    st_gnd = DeveloperState(gnd_dn_val=30, gnd_ev_val=50, gnd_sh_val=40, gnd_bp_val=20, lp_val=40, contrast_starless_val=30, deconv_iterations=5, deconv_scope_idx=1)
+    with patch("gui.developer.pipeline_stages.apply_blend_mode", side_effect=AssertionError("should skip")):
+        out_lin, _, _ = run_linear_stage(img, st_gnd, sky_only, img, None, (h, w), img, is_scrubbing=False)
+        assert out_lin is not None
+
+    # gnd_dn only must not invoke step 5 blend even on pure ground
+    st_dn_only = DeveloperState(gnd_dn_val=30, gnd_ev_val=0, gnd_sh_val=0, gnd_bp_val=0)
+    with patch("gui.developer.pipeline_stages.apply_blend_mode", side_effect=AssertionError("should skip step 5")):
+        out_dn_g, _, _ = run_linear_stage(img, st_dn_only, gnd_only, img, None, (h, w), img, is_scrubbing=False)
+        assert out_dn_g is img
+
+    # Pure ground skips LP, contrast_starless, RL deconv and render_stars_layer
+    with patch("gui.developer.pipeline_stages.apply_parametric_light_pollution", side_effect=AssertionError("should skip LP")), \
+         patch("gui.developer.pipeline_stages.richardson_lucy_deconvolve", side_effect=AssertionError("should skip RL")):
+        out_lin_g, _, _ = run_linear_stage(img, st_gnd, gnd_only, img, None, (h, w), img, is_scrubbing=False)
+        assert float(out_lin_g.mean()) > 0.25  # step 5 applied to ground, LP skipped
+        out_sp_g = run_spatial_stage(img, st_gnd, gnd_only, stars, img, [], None, False, False, None, None, lambda s: None, None, (h, w))
+        assert out_sp_g is img
+    assert np.array_equal(render_stars_layer(stars + 0.5, st_gnd, precomputed_mask=gnd_only), np.zeros_like(stars))
+
+    # Empty star_mask skips RL when deconv_scope == stars_only
+    with patch("gui.developer.pipeline_stages.richardson_lucy_deconvolve", side_effect=AssertionError("should skip empty stars")):
+        assert run_spatial_stage(img, st_gnd, sky_only, stars, img, [], None, False, False, None, None, lambda s: None, None, (h, w)) is img
+
+    # composer._try_build_layer_specs prunes GROUND on pure sky and STARLESS on pure ground
+    l_gnd = MaskLayer(name="G", layer_kind=LAYER_KIND_IMAGE, mask_type=MASK_TYPE_IMAGE_GROUND, contrast=0.3)
+    l_sl = MaskLayer(name="SL", layer_kind=LAYER_KIND_IMAGE, mask_type=MASK_TYPE_IMAGE_STARLESS, contrast=0.3)
+    built_sky = _try_build_layer_specs(img, [l_gnd, l_sl], master_sky_mask=sky_only, starless_image=img, stars_image=stars)
+    built_gnd = _try_build_layer_specs(img, [l_gnd, l_sl], master_sky_mask=gnd_only, starless_image=img, stars_image=stars)
+    assert built_sky is not None and len(built_sky[2]) == 1
+    assert built_gnd is not None and len(built_gnd[2]) == 2  # restore ground + tonal adjust, starless pruned
+
+    # Pure ground skips contrast_starless
+    st_cs = DeveloperState(contrast_starless_val=40, gnd_dn_val=0, contrast_val=0)
+    assert run_tone_and_contrast_stage(img, st_cs, gnd_only, None, None, None, None, None, is_scrubbing=False, is_full_res=False) is img
