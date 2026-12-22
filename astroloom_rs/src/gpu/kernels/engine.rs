@@ -223,6 +223,30 @@ impl ComputeEngine {
             compilation_options: no_wg_zero.clone(),
             cache: None,
         });
+        let rl_sep_h_pipe = ctx.device.create_compute_pipeline(&ComputePipelineDescriptor {
+            label: Some("rl_sep_h"),
+            layout: Some(&rl_pl),
+            module: &rl_shader,
+            entry_point: Some("rl_sep_h"),
+            compilation_options: no_wg_zero.clone(),
+            cache: None,
+        });
+        let rl_sep_v_ratio_pipe = ctx.device.create_compute_pipeline(&ComputePipelineDescriptor {
+            label: Some("rl_sep_v_ratio"),
+            layout: Some(&rl_pl),
+            module: &rl_shader,
+            entry_point: Some("rl_sep_v_ratio"),
+            compilation_options: no_wg_zero.clone(),
+            cache: None,
+        });
+        let rl_sep_v_update_pipe = ctx.device.create_compute_pipeline(&ComputePipelineDescriptor {
+            label: Some("rl_sep_v_update"),
+            layout: Some(&rl_pl),
+            module: &rl_shader,
+            entry_point: Some("rl_sep_v_update"),
+            compilation_options: no_wg_zero.clone(),
+            cache: None,
+        });
 
         // 6. Astro Denoise (YCrCb + multiscale chroma + Self-Guided + Sobel)
         let denoise_shader = ctx.device.create_shader_module(ShaderModuleDescriptor {
@@ -463,6 +487,9 @@ impl ComputeEngine {
             rl_bgl,
             rl_fwd_pipe,
             rl_bwd_pipe,
+            rl_sep_h_pipe,
+            rl_sep_v_ratio_pipe,
+            rl_sep_v_update_pipe,
             denoise_bgl,
             denoise_split_pipe,
             denoise_cdown_pipe,

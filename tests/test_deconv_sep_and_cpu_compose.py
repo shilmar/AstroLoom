@@ -179,3 +179,23 @@ def test_cpu_fused_fps_audit_parity_and_speed():
     assert fused_out is not None
     if gpu_out is not None:
         assert float(np.max(np.abs(fused_out - gpu_out))) < 1e-4
+
+
+def test_rl_wgpu_separable_and_nonseparable_parity():
+    from core.gpu_backend import is_wgpu_available
+    if not is_wgpu_available():
+        pytest.skip("wgpu not available")
+
+    rng = np.random.default_rng(99)
+    img = rng.uniform(0.02, 0.90, (128, 160)).astype(np.float32)
+    sm = (img > 0.65).astype(np.float32)
+    df = (img * 0.992).astype(np.float32)
+    for aspect, angle in ((1.0, 0.0), (1.6, 25.0)):
+        psf = astroloom_rs.generate_moffat_psf_rs(2.7, 4.5, aspect, angle, 15)
+        r_cpu = astroloom_rs.richardson_lucy_deconv_rs(
+            img, psf, iterations=7, noise_threshold_sq=1e-4, bright_star_mask=sm, deringing_floor=df
+        )
+        r_gpu = astroloom_rs.richardson_lucy_deconv_wgpu_rs(
+            img, psf, iterations=7, noise_threshold_sq=1e-4, bright_star_mask=sm, deringing_floor=df
+        )
+        assert float(np.max(np.abs(r_cpu - r_gpu))) < 1e-4

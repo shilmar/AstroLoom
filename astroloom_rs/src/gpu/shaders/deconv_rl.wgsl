@@ -155,3 +155,73 @@ fn rl_backproj_update(
     }
     img_out[idx] = new_est;
 }
+
+// Separable 1D+1D RL passes (reusing exact same rl_bgl; psf holds kx/ky or flipped variants).
+@compute @workgroup_size(16, 16, 1)
+fn rl_sep_h(@builtin(global_invocation_id) gid: vec3<u32>) {
+    if (gid.x >= params.w || gid.y >= params.h) {
+        return;
+    }
+    let rad = params.rad;
+    let row_off = gid.y * params.w;
+    var sum: f32 = 0.0;
+    var k_idx: u32 = 0u;
+    for (var kx: i32 = -rad; kx <= rad; kx = kx + 1) {
+        let rx = reflect_index(i32(gid.x) + kx, params.w);
+        sum = sum + img_in[row_off + rx] * psf[k_idx];
+        k_idx = k_idx + 1u;
+    }
+    img_out[row_off + gid.x] = sum;
+}
+
+@compute @workgroup_size(16, 16, 1)
+fn rl_sep_v_ratio(@builtin(global_invocation_id) gid: vec3<u32>) {
+    if (gid.x >= params.w || gid.y >= params.h) {
+        return;
+    }
+    let rad = params.rad;
+    var conv: f32 = 0.0;
+    var k_idx: u32 = 0u;
+    for (var ky: i32 = -rad; ky <= rad; ky = ky + 1) {
+        let ry = reflect_index(i32(gid.y) + ky, params.h) * params.w;
+        conv = conv + img_in[ry + gid.x] * psf[k_idx];
+        k_idx = k_idx + 1u;
+    }
+    let idx = gid.y * params.w + gid.x;
+    img_out[idx] = work_in[idx] / (conv + 1e-6);
+}
+
+@compute @workgroup_size(16, 16, 1)
+fn rl_sep_v_update(@builtin(global_invocation_id) gid: vec3<u32>) {
+    if (gid.x >= params.w || gid.y >= params.h) {
+        return;
+    }
+    let rad = params.rad;
+    var b_proj: f32 = 0.0;
+    var k_idx: u32 = 0u;
+    for (var ky: i32 = -rad; ky <= rad; ky = ky + 1) {
+        let ry = reflect_index(i32(gid.y) + ky, params.h) * params.w;
+        b_proj = b_proj + img_in[ry + gid.x] * psf[k_idx];
+        k_idx = k_idx + 1u;
+    }
+    let idx = gid.y * params.w + gid.x;
+    let delta = b_proj - 1.0;
+    var update_factor = b_proj;
+    if (params.noise_threshold_sq > 0.0) {
+        let cur_est = max(work_in[idx], 0.05);
+        let local_thresh_sq = params.noise_threshold_sq / (cur_est * cur_est);
+        let delta_sq = delta * delta;
+        let damp_weight = delta_sq / (delta_sq + local_thresh_sq + 1e-7);
+        update_factor = 1.0 + delta * damp_weight;
+    }
+    var new_est = clamp(work_in[idx] * update_factor, 0.0, 1.0);
+    if (params.has_deringing != 0u) {
+        if (star_mask[idx] > 0.1) {
+            let floor_val = deringing_floor[idx];
+            if (new_est < floor_val) {
+                new_est = floor_val;
+            }
+        }
+    }
+    img_out[idx] = new_est;
+}

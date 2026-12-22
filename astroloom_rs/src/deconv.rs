@@ -13,7 +13,7 @@ use rayon::prelude::*;
 // ============================================================================
 
 /// Detects if an odd square PSF is rank-1 separable (`K[y,x] ≈ ky[y] * kx[x]`).
-fn try_factor_separable(psf: &[f32], ksize: usize) -> Option<(Vec<f32>, Vec<f32>)> {
+pub(crate) fn try_factor_separable(psf: &[f32], ksize: usize) -> Option<(Vec<f32>, Vec<f32>)> {
     if ksize < 3 || ksize % 2 == 0 || ksize > 31 {
         return None;
     }

@@ -32,9 +32,6 @@ impl ComputeEngine {
         if let Err(e) = self.ensure_healthy() {
             return Err(pyo3::exceptions::PyRuntimeError::new_err(e));
         }
-        let mut psf_flipped = psf.to_vec();
-        psf_flipped.reverse();
-
         let plane_bytes = (h * w * std::mem::size_of::<f32>()) as u64;
         let rw_usage = BufferUsages::STORAGE | BufferUsages::COPY_SRC | BufferUsages::COPY_DST;
 
@@ -45,8 +42,25 @@ impl ComputeEngine {
         };
 
         let work_buf = self.upload_f32(work, BufferUsages::COPY_SRC, "rl_work").map_err(to_py_err)?;
-        let psf_buf = self.upload_f32(psf, BufferUsages::empty(), "rl_psf").map_err(to_py_err)?;
-        let psf_flip_buf = self.upload_f32(&psf_flipped, BufferUsages::empty(), "rl_psf_flip").map_err(to_py_err)?;
+        let sep_factors = crate::deconv::try_factor_separable(psf, ksize);
+        let (psf_buf, psf_flip_buf, sep_bufs) = if let Some((ky, kx)) = sep_factors {
+            let mut ky_flip = ky.clone();
+            ky_flip.reverse();
+            let mut kx_flip = kx.clone();
+            kx_flip.reverse();
+            let ky_b = self.upload_f32(&ky, BufferUsages::empty(), "rl_ky").map_err(to_py_err)?;
+            let kx_b = self.upload_f32(&kx, BufferUsages::empty(), "rl_kx").map_err(to_py_err)?;
+            let kyf_b = self.upload_f32(&ky_flip, BufferUsages::empty(), "rl_ky_flip").map_err(to_py_err)?;
+            let kxf_b = self.upload_f32(&kx_flip, BufferUsages::empty(), "rl_kx_flip").map_err(to_py_err)?;
+            let tmp_b = self.alloc_storage(plane_bytes, rw_usage, "rl_tmp");
+            (None, None, Some((kx_b, ky_b, kxf_b, kyf_b, tmp_b)))
+        } else {
+            let mut psf_flipped = psf.to_vec();
+            psf_flipped.reverse();
+            let pf = self.upload_f32(psf, BufferUsages::empty(), "rl_psf").map_err(to_py_err)?;
+            let pff = self.upload_f32(&psf_flipped, BufferUsages::empty(), "rl_psf_flip").map_err(to_py_err)?;
+            (Some(pf), Some(pff), None)
+        };
 
         let has_deringing = star_mask.is_some() && deringing_floor.is_some();
         let sm_buf = match star_mask {
@@ -62,20 +76,13 @@ impl ComputeEngine {
         let mut est_b = self.alloc_storage(plane_bytes, rw_usage, "rl_est_b");
         let ratio_buf = self.alloc_storage(plane_bytes, rw_usage, "rl_ratio");
 
+        let mut need_init_copy = false;
         if let Some(init_data) = est_initial {
             self.ctx
                 .queue
                 .write_buffer(est_a.buffer(), 0, bytemuck::cast_slice(init_data));
         } else {
-            self.with_error_scopes(|| {
-                let mut init_enc = self.ctx.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                    label: Some("rl_init_copy"),
-                });
-                init_enc.copy_buffer_to_buffer(work_buf.buffer(), 0, est_a.buffer(), 0, plane_bytes);
-                self.ctx.queue.submit(Some(init_enc.finish()));
-                Ok(())
-            })
-            .map_err(gpu_to_py_err)?;
+            need_init_copy = true;
         }
 
         let params = RlParams {
@@ -98,6 +105,8 @@ impl ComputeEngine {
         let iv = callback_interval.max(1);
         let hard_chunk_max = if step_callback.is_some() { iv.min(8) } else { 12 };
         let px_per_iter = (h * w).max(1) as f64;
+        let sm_res = sm_buf.as_ref().map(|b| b.buffer()).unwrap_or(&self.dummy_ro_a);
+        let df_res = df_buf.as_ref().map(|b| b.buffer()).unwrap_or(&self.dummy_ro_b);
 
         let mut it = 0usize;
         while it < iterations {
@@ -119,52 +128,126 @@ impl ComputeEngine {
                 let mut encoder = self.ctx.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                     label: Some("rl_deconv_chunk"),
                 });
+                if need_init_copy {
+                    encoder.copy_buffer_to_buffer(work_buf.buffer(), 0, est_a.buffer(), 0, plane_bytes);
+                }
                 for _ in 0..chunk_iters {
-                    let bg_fwd = self.ctx.device.create_bind_group(&BindGroupDescriptor {
-                        label: Some("rl_bg_fwd"),
-                        layout: &self.rl_bgl,
-                        entries: &[
-                            BindGroupEntry { binding: 0, resource: u_buf.buffer().as_entire_binding() },
-                            BindGroupEntry { binding: 1, resource: est_a.buffer().as_entire_binding() },
-                            BindGroupEntry { binding: 2, resource: work_buf.buffer().as_entire_binding() },
-                            BindGroupEntry { binding: 3, resource: psf_buf.buffer().as_entire_binding() },
-                            BindGroupEntry { binding: 4, resource: ratio_buf.buffer().as_entire_binding() },
-                            BindGroupEntry { binding: 5, resource: self.dummy_ro_a.as_entire_binding() },
-                            BindGroupEntry { binding: 6, resource: self.dummy_ro_b.as_entire_binding() },
-                        ],
-                    });
-                    let bg_bwd = self.ctx.device.create_bind_group(&BindGroupDescriptor {
-                        label: Some("rl_bg_bwd"),
-                        layout: &self.rl_bgl,
-                        entries: &[
-                            BindGroupEntry { binding: 0, resource: u_buf.buffer().as_entire_binding() },
-                            BindGroupEntry { binding: 1, resource: ratio_buf.buffer().as_entire_binding() },
-                            BindGroupEntry { binding: 2, resource: est_a.buffer().as_entire_binding() },
-                            BindGroupEntry { binding: 3, resource: psf_flip_buf.buffer().as_entire_binding() },
-                            BindGroupEntry { binding: 4, resource: est_b.buffer().as_entire_binding() },
-                            BindGroupEntry {
-                                binding: 5,
-                                resource: sm_buf.as_ref().map(|b| b.buffer()).unwrap_or(&self.dummy_ro_a).as_entire_binding(),
-                            },
-                            BindGroupEntry {
-                                binding: 6,
-                                resource: df_buf.as_ref().map(|b| b.buffer()).unwrap_or(&self.dummy_ro_b).as_entire_binding(),
-                            },
-                        ],
-                    });
-
-                    {
-                        let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
-                            label: Some("rl_iter"),
-                            timestamp_writes: None,
+                    if let Some((ref kx_b, ref ky_b, ref kxf_b, ref kyf_b, ref tmp_b)) = sep_bufs {
+                        let bg_h1 = self.ctx.device.create_bind_group(&BindGroupDescriptor {
+                            label: Some("rl_bg_h1"),
+                            layout: &self.rl_bgl,
+                            entries: &[
+                                BindGroupEntry { binding: 0, resource: u_buf.buffer().as_entire_binding() },
+                                BindGroupEntry { binding: 1, resource: est_a.buffer().as_entire_binding() },
+                                BindGroupEntry { binding: 2, resource: work_buf.buffer().as_entire_binding() },
+                                BindGroupEntry { binding: 3, resource: kx_b.buffer().as_entire_binding() },
+                                BindGroupEntry { binding: 4, resource: tmp_b.buffer().as_entire_binding() },
+                                BindGroupEntry { binding: 5, resource: self.dummy_ro_a.as_entire_binding() },
+                                BindGroupEntry { binding: 6, resource: self.dummy_ro_b.as_entire_binding() },
+                            ],
                         });
-                        pass.set_pipeline(&self.rl_fwd_pipe);
-                        pass.set_bind_group(0, &bg_fwd, &[]);
-                        pass.dispatch_workgroups(wg_x, wg_y, 1);
+                        let bg_v1 = self.ctx.device.create_bind_group(&BindGroupDescriptor {
+                            label: Some("rl_bg_v1"),
+                            layout: &self.rl_bgl,
+                            entries: &[
+                                BindGroupEntry { binding: 0, resource: u_buf.buffer().as_entire_binding() },
+                                BindGroupEntry { binding: 1, resource: tmp_b.buffer().as_entire_binding() },
+                                BindGroupEntry { binding: 2, resource: work_buf.buffer().as_entire_binding() },
+                                BindGroupEntry { binding: 3, resource: ky_b.buffer().as_entire_binding() },
+                                BindGroupEntry { binding: 4, resource: ratio_buf.buffer().as_entire_binding() },
+                                BindGroupEntry { binding: 5, resource: self.dummy_ro_a.as_entire_binding() },
+                                BindGroupEntry { binding: 6, resource: self.dummy_ro_b.as_entire_binding() },
+                            ],
+                        });
+                        let bg_h2 = self.ctx.device.create_bind_group(&BindGroupDescriptor {
+                            label: Some("rl_bg_h2"),
+                            layout: &self.rl_bgl,
+                            entries: &[
+                                BindGroupEntry { binding: 0, resource: u_buf.buffer().as_entire_binding() },
+                                BindGroupEntry { binding: 1, resource: ratio_buf.buffer().as_entire_binding() },
+                                BindGroupEntry { binding: 2, resource: est_a.buffer().as_entire_binding() },
+                                BindGroupEntry { binding: 3, resource: kxf_b.buffer().as_entire_binding() },
+                                BindGroupEntry { binding: 4, resource: tmp_b.buffer().as_entire_binding() },
+                                BindGroupEntry { binding: 5, resource: self.dummy_ro_a.as_entire_binding() },
+                                BindGroupEntry { binding: 6, resource: self.dummy_ro_b.as_entire_binding() },
+                            ],
+                        });
+                        let bg_v2 = self.ctx.device.create_bind_group(&BindGroupDescriptor {
+                            label: Some("rl_bg_v2"),
+                            layout: &self.rl_bgl,
+                            entries: &[
+                                BindGroupEntry { binding: 0, resource: u_buf.buffer().as_entire_binding() },
+                                BindGroupEntry { binding: 1, resource: tmp_b.buffer().as_entire_binding() },
+                                BindGroupEntry { binding: 2, resource: est_a.buffer().as_entire_binding() },
+                                BindGroupEntry { binding: 3, resource: kyf_b.buffer().as_entire_binding() },
+                                BindGroupEntry { binding: 4, resource: est_b.buffer().as_entire_binding() },
+                                BindGroupEntry { binding: 5, resource: sm_res.as_entire_binding() },
+                                BindGroupEntry { binding: 6, resource: df_res.as_entire_binding() },
+                            ],
+                        });
+                        {
+                            let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
+                                label: Some("rl_sep_iter"),
+                                timestamp_writes: None,
+                            });
+                            pass.set_pipeline(&self.rl_sep_h_pipe);
+                            pass.set_bind_group(0, &bg_h1, &[]);
+                            pass.dispatch_workgroups(wg_x, wg_y, 1);
 
-                        pass.set_pipeline(&self.rl_bwd_pipe);
-                        pass.set_bind_group(0, &bg_bwd, &[]);
-                        pass.dispatch_workgroups(wg_x, wg_y, 1);
+                            pass.set_pipeline(&self.rl_sep_v_ratio_pipe);
+                            pass.set_bind_group(0, &bg_v1, &[]);
+                            pass.dispatch_workgroups(wg_x, wg_y, 1);
+
+                            pass.set_pipeline(&self.rl_sep_h_pipe);
+                            pass.set_bind_group(0, &bg_h2, &[]);
+                            pass.dispatch_workgroups(wg_x, wg_y, 1);
+
+                            pass.set_pipeline(&self.rl_sep_v_update_pipe);
+                            pass.set_bind_group(0, &bg_v2, &[]);
+                            pass.dispatch_workgroups(wg_x, wg_y, 1);
+                        }
+                    } else {
+                        let pf = psf_buf.as_ref().unwrap();
+                        let pff = psf_flip_buf.as_ref().unwrap();
+                        let bg_fwd = self.ctx.device.create_bind_group(&BindGroupDescriptor {
+                            label: Some("rl_bg_fwd"),
+                            layout: &self.rl_bgl,
+                            entries: &[
+                                BindGroupEntry { binding: 0, resource: u_buf.buffer().as_entire_binding() },
+                                BindGroupEntry { binding: 1, resource: est_a.buffer().as_entire_binding() },
+                                BindGroupEntry { binding: 2, resource: work_buf.buffer().as_entire_binding() },
+                                BindGroupEntry { binding: 3, resource: pf.buffer().as_entire_binding() },
+                                BindGroupEntry { binding: 4, resource: ratio_buf.buffer().as_entire_binding() },
+                                BindGroupEntry { binding: 5, resource: self.dummy_ro_a.as_entire_binding() },
+                                BindGroupEntry { binding: 6, resource: self.dummy_ro_b.as_entire_binding() },
+                            ],
+                        });
+                        let bg_bwd = self.ctx.device.create_bind_group(&BindGroupDescriptor {
+                            label: Some("rl_bg_bwd"),
+                            layout: &self.rl_bgl,
+                            entries: &[
+                                BindGroupEntry { binding: 0, resource: u_buf.buffer().as_entire_binding() },
+                                BindGroupEntry { binding: 1, resource: ratio_buf.buffer().as_entire_binding() },
+                                BindGroupEntry { binding: 2, resource: est_a.buffer().as_entire_binding() },
+                                BindGroupEntry { binding: 3, resource: pff.buffer().as_entire_binding() },
+                                BindGroupEntry { binding: 4, resource: est_b.buffer().as_entire_binding() },
+                                BindGroupEntry { binding: 5, resource: sm_res.as_entire_binding() },
+                                BindGroupEntry { binding: 6, resource: df_res.as_entire_binding() },
+                            ],
+                        });
+                        {
+                            let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
+                                label: Some("rl_iter"),
+                                timestamp_writes: None,
+                            });
+                            pass.set_pipeline(&self.rl_fwd_pipe);
+                            pass.set_bind_group(0, &bg_fwd, &[]);
+                            pass.dispatch_workgroups(wg_x, wg_y, 1);
+
+                            pass.set_pipeline(&self.rl_bwd_pipe);
+                            pass.set_bind_group(0, &bg_bwd, &[]);
+                            pass.dispatch_workgroups(wg_x, wg_y, 1);
+                        }
                     }
                     std::mem::swap(&mut est_a, &mut est_b);
                 }
@@ -172,6 +255,7 @@ impl ComputeEngine {
                 Ok(())
             })
             .map_err(gpu_to_py_err)?;
+            need_init_copy = false;
             self.pacer.lock().unwrap().record(
                 "rl_deconv",
                 px_per_iter * (chunk_iters as f64),

@@ -240,8 +240,8 @@ def richardson_lucy_deconvolve(
 
     def _can_use_wgpu() -> bool:
         # Beyond 27x27, CPU O(N log N) Fft2dConvolver overtakes direct O(k^2) wgpu spatial convolution.
-        # Below ~2 MP (e.g. Preview/Draft/512px tiles), CPU Rayon also beats wgpu dispatch/transfer overhead.
-        if not use_gpu or ksize < 3 or ksize > 27 or (h_img * w_img) < 2_000_000:
+        # Below ~1 MP or very few iterations (Draft scrub it=1, 512px tiles), CPU Rayon beats wgpu transfer overhead.
+        if not use_gpu or ksize < 3 or ksize > 27 or (h_img * w_img) < 1_000_000 or iterations < 3:
             return False
         try:
             from core.gpu_backend import is_wgpu_available, get_wgpu_info, is_wgpu_backed_off

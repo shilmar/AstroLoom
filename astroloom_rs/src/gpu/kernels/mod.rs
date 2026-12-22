@@ -160,6 +160,9 @@ pub struct ComputeEngine {
     pub(super) rl_bgl: BindGroupLayout,
     pub(super) rl_fwd_pipe: ComputePipeline,
     pub(super) rl_bwd_pipe: ComputePipeline,
+    pub(super) rl_sep_h_pipe: ComputePipeline,
+    pub(super) rl_sep_v_ratio_pipe: ComputePipeline,
+    pub(super) rl_sep_v_update_pipe: ComputePipeline,
 
     pub(super) denoise_bgl: BindGroupLayout,
     pub(super) denoise_split_pipe: ComputePipeline,
