@@ -224,7 +224,7 @@ def test_limit_mask_and_horizon_options_across_mask_types(qapp):
     from core.mask_layers import (
         MaskLayer, compute_effective_layer_mask,
         LAYER_KIND_IMAGE, MASK_TYPE_BRUSH, MASK_TYPE_LUMA, MASK_TYPE_COLOR,
-        MASK_TYPE_GROUND, MASK_TYPE_IMAGE_RASTER,
+        MASK_TYPE_GROUND, MASK_TYPE_IMAGE_RASTER, MASK_TYPE_IMAGE_STARS,
         LIMIT_MASK_NONE, LIMIT_MASK_SKY, LIMIT_MASK_GROUND,
     )
     from gui.widgets.mask_layers_widget import MaskLayersWidget
@@ -291,6 +291,19 @@ def test_limit_mask_and_horizon_options_across_mask_types(qapp):
         md._add_raster_layer_mask_ground(source_choice="master")
         assert np.all(raster_lyr.brush_mask[:18, :] < 0.1)
         assert np.all(raster_lyr.brush_mask[22:, :] > 0.9)
+
+        # Stars layer hides Limitar a and always ignores limit_mask (even on legacy projects)
+        stars_lyr = MaskLayer(
+            name="Estrellas",
+            layer_kind=LAYER_KIND_IMAGE,
+            mask_type=MASK_TYPE_IMAGE_STARS,
+            is_system_layer=True,
+            limit_mask=LIMIT_MASK_GROUND,
+        )
+        md.update_for_layer(stars_lyr)
+        assert md.container_limit_mask.isHidden()
+        eff_stars = compute_effective_layer_mask(stars_lyr, img, master_sky_mask=master_sky)
+        assert np.all(eff_stars == 1.0)
     finally:
         w.close()
         w.deleteLater()

@@ -32,6 +32,9 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/
 * **Ocultado Checkbox `Invertir` en Capas de Pincel y Migración `.devloom` (`gui/widgets/mask_layers_widget.py`, `core/project_io.py`, `tests/test_project_io.py`):**
   - Ocultado y deshabilitado `chk_layer_invert` cuando `layer.mask_type == MASK_TYPE_BRUSH` para evitar duplicidad y cancelaciones con el botón **Invertir** (`Ctrl+I`) del panel de pincel (el resto de capas mantienen el checkbox para invertir su selección base).
   - Añadida migración automática al cargar proyectos `.devloom` en `load_devloom_project()`: si una capa `brush` llega con `inverted=True`, `brush_mask` presente y `limit_mask` en `"none"`, hornea `1.0 - brush_mask`, establece `inverted=False` y alterna `brush_mode` (`paint` ↔ `erase`), cubierto por `test_legacy_inverted_brush_mask_migrated_on_load`.
+* **Ocultado Selector `Limitar a:` en la Capa de Estrellas (`gui/widgets/mask_layers/mask_definition_panels.py`, `gui/widgets/mask_layers/layer_list_view.py`, `core/mask_layers/masks.py`, `core/mask_layers/composer.py`, `tests/test_developer_layer_sync.py`):**
+  - Retirado `MASK_TYPE_IMAGE_STARS` de `_LIMITABLE_MASK_TYPES` para ocultar el desplegable **`Limitar a:`** y su *badge* cielo/suelo únicamente en la capa **Estrellas** (el resto de capas lo conservan).
+  - Ignorado `limit_mask` para `MASK_TYPE_IMAGE_STARS` en `compute_layer_mask()` y en las rutas GPU/CPU de `composer.py` para que la capa actúe siempre sobre la imagen entera incluso en proyectos antiguos que guardasen `sky` o `ground`.
 
 
 ## [0.23.0] - 2026-12-21

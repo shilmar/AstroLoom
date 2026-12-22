@@ -174,7 +174,7 @@ def compute_layer_row_layout(
 
     limit_badge_rect: Optional[QRect] = None
     limit_mode = getattr(layer, "limit_mask", "none")
-    if limit_mode in (LIMIT_MASK_SKY, LIMIT_MASK_GROUND):
+    if layer.mask_type != MASK_TYPE_IMAGE_STARS and limit_mode in (LIMIT_MASK_SKY, LIMIT_MASK_GROUND):
         badge_w, badge_h = 30, 20
         limit_badge_rect = QRect(right_limit - badge_w, cy - badge_h // 2, badge_w, badge_h)
         right_limit = limit_badge_rect.left() - 6

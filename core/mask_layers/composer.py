@@ -296,7 +296,6 @@ def _try_build_layer_specs(
                 has_spatial_mask = (
                     (layer.has_brush_mask if hasattr(layer, "has_brush_mask") else (layer.brush_mask is not None))
                     or layer.inverted
-                    or getattr(layer, "limit_mask", LIMIT_MASK_NONE) != LIMIT_MASK_NONE
                 )
                 m_st_c = None
                 if has_spatial_mask:
@@ -780,7 +779,6 @@ def apply_all_mask_layers(
                 has_spatial_mask = (
                     (layer.has_brush_mask if hasattr(layer, "has_brush_mask") else (layer.brush_mask is not None))
                     or layer.inverted
-                    or getattr(layer, "limit_mask", LIMIT_MASK_NONE) != LIMIT_MASK_NONE
                     or (getattr(layer, "refine_edges", False) and getattr(layer, "refine_strength", 0.0) > 1e-4)
                     or layer.has_blend_if()
                 )

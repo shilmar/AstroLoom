@@ -396,8 +396,8 @@ def compute_layer_mask(
     else:
         m = np.ones((h, w), dtype=np.float32)
 
-    # Restricción espacial de máscara (Edge-Snapping al horizonte / Suelo)
-    limit_mode = getattr(layer, "limit_mask", LIMIT_MASK_NONE)
+    # Restricción espacial de máscara (Edge-Snapping al horizonte / Suelo); Estrellas siempre usa la imagen entera
+    limit_mode = LIMIT_MASK_NONE if layer.mask_type == MASK_TYPE_IMAGE_STARS else getattr(layer, "limit_mask", LIMIT_MASK_NONE)
     if limit_mode == LIMIT_MASK_SKY and master_sky_mask is not None:
         m_sky = master_sky_mask[..., 0] if master_sky_mask.ndim == 3 else master_sky_mask
         m_sky = _slice_or_resize_mask(m_sky)
