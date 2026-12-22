@@ -267,6 +267,7 @@ def apply_developer_pipeline(
     starless_version: Optional[int] = None,
     stars_version: Optional[int] = None,
     spatial_base_version: Optional[int] = None,
+    stretched_stars_version: Optional[int] = None,
     gpu_fallback: Optional[str] = None,
 ) -> Union[np.ndarray, Tuple[Any, ...]]:
     """Pure Python headless non-destructive photo development pipeline.
@@ -404,6 +405,7 @@ def apply_developer_pipeline(
         sky_mask_version=eff_mask_version,
         starless_version=eff_starless_version,
         stars_version=eff_stars_version,
+        stretched_stars_version=(stretched_stars_version if precomputed_stretched_stars is not None else None),
     )
     if track_timing:
         stage_timings.append(("comp", (time.perf_counter() - t_s) * 1000.0, "cpu"))

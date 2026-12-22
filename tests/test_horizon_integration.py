@@ -414,3 +414,24 @@ def test_chroma_blend_does_not_amplify_color_speckles_in_foliage():
     spread_cb = np.max(out_cb, axis=-1) - np.min(out_cb, axis=-1)
     # chroma_blend no debe disparar picos cromáticos por pendiente lineal en follaje ruidoso
     assert float(np.percentile(spread_cb - spread_in, 99.5)) < 0.02
+
+
+def test_suppress_horizon_halos_uniform_and_isolated_pixel():
+    rng = np.random.default_rng(13)
+    img = rng.uniform(0.05, 0.85, (48, 64, 3)).astype(np.float32)
+
+    for val in (0.0, 1.0):
+        uniform_mask = np.full((48, 64), val, dtype=np.float32)
+        out = suppress_horizon_halos(img, uniform_mask, radius=3, strength=0.9, suppress_dark_halos=True, chroma_blend=True)
+        assert np.array_equal(out, img)
+
+    # Pequeño parche de suelo en la banda media no debe ser saltado por el fast-path de filas puras
+    mask = np.ones((48, 64), dtype=np.float32)
+    mask[24, 32:34] = 0.0
+    img_dot = np.full((48, 64, 3), 0.25, dtype=np.float32)
+    img_dot[24, 32] = [0.95, 0.95, 0.95]
+    img_dot[24, 33] = [0.10, 0.10, 0.10]
+    out_dot = suppress_horizon_halos(img_dot, mask, radius=3, strength=0.9, suppress_dark_halos=False, chroma_blend=False)
+    assert out_dot[24, 32, 0] < img_dot[24, 32, 0]
+    assert np.array_equal(out_dot[:10], img_dot[:10])
+    assert np.array_equal(out_dot[38:], img_dot[38:])

@@ -1116,6 +1116,18 @@ class RenderMixin:
                     sv_map.clear()
                 sv_map[sv_key] = eff_spatial_ver
 
+        eff_stretched_stars_ver: Optional[int] = None
+        if pre_stars is not None:
+            from core.mask_layers.cache import next_array_version
+            stv_map = self.__dict__.setdefault("_stars_ver_map", {})
+            stv_key = (key_stars, t_shape)
+            eff_stretched_stars_ver = stv_map.get(stv_key)
+            if eff_stretched_stars_ver is None:
+                eff_stretched_stars_ver = next_array_version()
+                if len(stv_map) > 32:
+                    stv_map.clear()
+                stv_map[stv_key] = eff_stretched_stars_ver
+
         final_img, out_pre_lp, out_lin, out_str, out_grd, out_spt, out_stars = apply_developer_pipeline(
             target_img=target_img,
             state=state,
@@ -1144,6 +1156,7 @@ class RenderMixin:
             starless_version=eff_sl_ver,
             stars_version=eff_st_ver,
             spatial_base_version=eff_spatial_ver,
+            stretched_stars_version=eff_stretched_stars_ver,
             gpu_fallback=(gpu_failures[0] if gpu_failures else None),
         )
 

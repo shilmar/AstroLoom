@@ -618,6 +618,7 @@ def render_single_tile(
     pre_stretched: Optional[np.ndarray] = None
     pre_linear: Optional[np.ndarray] = None
     pre_stars: Optional[np.ndarray] = None
+    pre_stars_ver: Optional[int] = None
     if milestone_cache is not None and ctx.view_layer_mode != 2:
         if ctx.spatial_key is not None:
             pre_spatial = milestone_cache.get_milestone("spatial", tx, ty, ctx.spatial_key)
@@ -631,6 +632,8 @@ def render_single_tile(
             pre_linear = milestone_cache.get_milestone("linear", tx, ty, ctx.linear_key)
         if ctx.stars_key is not None:
             pre_stars = milestone_cache.get_milestone("stars", tx, ty, ctx.stars_key)
+            if pre_stars is not None:
+                pre_stars_ver = milestone_cache.get_milestone_version("stars", tx, ty, ctx.stars_key)
 
     mask_3d: Optional[np.ndarray] = None
     if ctx.current_mask is not None:
@@ -768,6 +771,7 @@ def render_single_tile(
             starless_version=ctx.starless_version,
             stars_version=ctx.stars_version,
             spatial_base_version=pre_spatial_ver,
+            stretched_stars_version=pre_stars_ver,
         )
         if res is None:
             return None

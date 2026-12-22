@@ -232,3 +232,45 @@ def test_point12_developer_tab_migrate_and_undo_plus_versioned_fields(qapp):
         assert not tab.mask_layers_widget.btn_migrate_pipeline_v2.isHidden()
     finally:
         close_widget(tab, qapp)
+
+
+def test_tile_cache_milestone_versions_and_stretched_stars_forwarding():
+    from unittest.mock import patch
+    from gui.developer.developer_state import DeveloperState
+    from gui.developer.pipeline import apply_developer_pipeline
+    from gui.developer.tile_engine import TileCache
+
+    tc = TileCache()
+    arr = np.zeros((16, 16, 3), dtype=np.float32)
+    tc.put_milestone("spatial", 0, 0, "k1", arr)
+    tc.put_milestone("stars", 0, 0, "k1", arr)
+    v_spt_1 = tc.get_milestone_version("spatial", 0, 0, "k1")
+    v_st_1 = tc.get_milestone_version("stars", 0, 0, "k1")
+    assert v_spt_1 is not None and v_st_1 is not None and v_spt_1 != v_st_1
+
+    tc.put_milestone("spatial", 0, 0, "k1", arr.copy())
+    v_spt_2 = tc.get_milestone_version("spatial", 0, 0, "k1")
+    assert v_spt_2 > v_spt_1
+    tc.clear()
+    assert tc.get_milestone_version("spatial", 0, 0, "k1") is None
+
+    st = DeveloperState()
+    layer = ml.MaskLayer(id="s1", name="Stars", layer_kind=ml.LAYER_KIND_IMAGE, mask_type=ml.MASK_TYPE_IMAGE_STARS)
+    seen = []
+
+    def _fake_apply_all(*args, **kwargs):
+        seen.append(kwargs.get("stars_version"))
+        return args[0]
+
+    with patch("gui.developer.pipeline_stages.apply_all_mask_layers", side_effect=_fake_apply_all):
+        apply_developer_pipeline(
+            arr, st, image_stars=arr, mask_layers=[layer],
+            precomputed_spatial_base=arr, precomputed_stretched_stars=arr,
+            spatial_base_version=11, stars_version=22, stretched_stars_version=33,
+        )
+        apply_developer_pipeline(
+            arr, st, image_stars=arr, mask_layers=[layer],
+            precomputed_spatial_base=arr, precomputed_stretched_stars=None,
+            spatial_base_version=11, stars_version=22, stretched_stars_version=33,
+        )
+    assert seen == [33, None]

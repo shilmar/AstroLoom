@@ -519,7 +519,11 @@ def run_spatial_stage(
                     if is_draft_deconv and image_stars.shape[:2] != (dh_dec, dw_dec)
                     else image_stars
                 )
-                star_mask = (np.mean(st_ref_scaled, axis=2) > 0.05).astype(np.float32)
+                star_mask = (
+                    ((st_ref_scaled[..., 0] + st_ref_scaled[..., 1] + st_ref_scaled[..., 2]) > 0.15).astype(np.float32)
+                    if (st_ref_scaled.ndim == 3 and st_ref_scaled.shape[2] == 3)
+                    else (np.mean(st_ref_scaled, axis=2) > 0.05).astype(np.float32)
+                )
             if star_mask is None:
                 gray_s = (
                     cv2.cvtColor(in_deconv, cv2.COLOR_RGB2GRAY)
@@ -712,9 +716,11 @@ def run_composition_and_layers_stage(
     sky_mask_version: Optional[int] = None,
     starless_version: Optional[int] = None,
     stars_version: Optional[int] = None,
+    stretched_stars_version: Optional[int] = None,
 ) -> Optional[Tuple[np.ndarray, np.ndarray, Optional[np.ndarray], Optional[np.ndarray]]]:
     """Etapas 13-16: capa de estrellas, capas/máscaras locales, USM, ondículas, anti-halo y manchas."""
     # 13. Preparación de la capa de estrellas para composición
+    st_was_precomputed = st_stretched is not None
     if st_stretched is None and image_stars is not None:
         st_stretched = render_stars_layer(
             image_stars,
@@ -746,7 +752,11 @@ def run_composition_and_layers_stage(
             base_version=base_version,
             sky_mask_version=sky_mask_version,
             starless_version=starless_version,
-            stars_version=stars_version if (st_stretched is image_stars) else None,
+            stars_version=(
+                stretched_stars_version
+                if (st_was_precomputed and stretched_stars_version is not None)
+                else (stars_version if (st_stretched is image_stars) else None)
+            ),
             pipeline_version=int(getattr(state, "pipeline_version", 2)),
         )
         if res_layers is None:

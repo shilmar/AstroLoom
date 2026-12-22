@@ -584,7 +584,7 @@ fn guided_filter_pair_2d(
     w: usize,
     r: usize,
     eps: f32,
-) -> (Vec<f32>, Vec<f32>) {
+) -> (scratch::Buf<f32>, scratch::Buf<f32>) {
     let n = h * w;
     let mean_i = box_blur_2d_scratch(guide, h, w, r);
     let mut ii = scratch::take::<f32>(n);
@@ -636,8 +636,8 @@ fn guided_filter_pair_2d(
     let mab = box_blur_2d_scratch(&ab, h, w, r);
     let mbb = box_blur_2d_scratch(&bb, h, w, r);
 
-    let mut out_a = vec![0.0f32; n];
-    let mut out_b = vec![0.0f32; n];
+    let mut out_a = scratch::take::<f32>(n);
+    let mut out_b = scratch::take::<f32>(n);
     out_a
         .par_iter_mut()
         .zip(out_b.par_iter_mut())
@@ -701,9 +701,8 @@ pub fn suppress_horizon_halos_rs<'py>(
             }
         };
 
-        let mut buf = img_slice.to_vec();
-
         let r = radius.max(1);
+        let r_u = r as usize;
         let r_sq = r * r;
         let mut offsets: Vec<(i32, i32)> = Vec::new();
         for dy in -r..=r {
@@ -713,38 +712,64 @@ pub fn suppress_horizon_halos_rs<'py>(
                 }
             }
         }
+        // Check nearest neighbors first so horizon pixels exit early
+        offsets.sort_unstable_by_key(|&(dy, dx)| dy * dy + dx * dx);
 
-        // Parallel boundary detection with early exit per pixel
-        let mut boundary = vec![0u8; total];
-        boundary
-            .par_chunks_mut(w)
-            .enumerate()
-            .for_each(|(y, row_b)| {
-                let yi = y as i32;
-                let h_max = (h - 1) as i32;
-                let w_max = (w - 1) as i32;
-                for x in 0..w {
-                    let center_sky = mask_slice[y * w + x] > 0.5;
-                    let xi = x as i32;
-                    for &(dy, dx) in &offsets {
-                        let ny = (yi + dy).clamp(0, h_max) as usize;
-                        let nx = (xi + dx).clamp(0, w_max) as usize;
-                        if (mask_slice[ny * w + nx] > 0.5) != center_sky {
-                            row_b[x] = 1;
-                            break;
-                        }
+        // Pre-scan per-row uniformity (0=all ground, 1=all sky, 2=mixed) to skip pure bands
+        let row_state: Vec<u8> = mask_slice
+            .par_chunks(w)
+            .map(|row_m| {
+                let first_sky = row_m[0] > 0.5;
+                for &mv in &row_m[1..] {
+                    if (mv > 0.5) != first_sky {
+                        return 2u8;
                     }
                 }
-            });
+                if first_sky { 1u8 } else { 0u8 }
+            })
+            .collect();
 
+        let first_rs = row_state[0];
+        if first_rs != 2 && row_state.iter().all(|&s| s == first_rs) {
+            return img_slice.to_vec();
+        }
+
+        // Parallel boundary detection skipping uniform row windows + fused bbox reduction
+        let h_max = (h - 1) as i32;
+        let w_max = (w - 1) as i32;
+        let mut boundary = vec![0u8; total];
         let (min_y, max_y, min_x, max_x, has_boundary) = boundary
-            .par_chunks(w)
+            .par_chunks_mut(w)
             .enumerate()
             .fold(
                 || (h, 0usize, w, 0usize, false),
                 |(mut my0, mut my1, mut mx0, mut mx1, mut any_b), (y, row_b)| {
-                    for (x, &bv) in row_b.iter().enumerate() {
-                        if bv != 0 {
+                    let rs = row_state[y];
+                    let ry0 = y.saturating_sub(r_u);
+                    let ry1 = (y + r_u).min(h - 1);
+                    if rs != 2 && (ry0..=ry1).all(|yy| row_state[yy] == rs) {
+                        return (my0, my1, mx0, mx1, any_b);
+                    }
+                    let yi = y as i32;
+                    let row_off = y * w;
+                    for x in 0..w {
+                        let center_sky = mask_slice[row_off + x] > 0.5;
+                        let xi = x as i32;
+                        let is_b = if yi >= r && yi <= h_max - r && xi >= r && xi <= w_max - r {
+                            offsets.iter().any(|&(dy, dx)| {
+                                let ny = (yi + dy) as usize;
+                                let nx = (xi + dx) as usize;
+                                (mask_slice[ny * w + nx] > 0.5) != center_sky
+                            })
+                        } else {
+                            offsets.iter().any(|&(dy, dx)| {
+                                let ny = (yi + dy).clamp(0, h_max) as usize;
+                                let nx = (xi + dx).clamp(0, w_max) as usize;
+                                (mask_slice[ny * w + nx] > 0.5) != center_sky
+                            })
+                        };
+                        if is_b {
+                            row_b[x] = 1;
                             any_b = true;
                             if y < my0 { my0 = y; }
                             if y > my1 { my1 = y; }
@@ -761,8 +786,9 @@ pub fn suppress_horizon_halos_rs<'py>(
             );
 
         if !has_boundary {
-            return buf;
+            return img_slice.to_vec();
         }
+        let mut buf = img_slice.to_vec();
 
         let pad = (r * 3) as usize;
         let y1 = min_y.saturating_sub(pad);
@@ -973,9 +999,9 @@ pub fn suppress_horizon_halos_rs<'py>(
 
         if chroma_blend && sub_h >= 3 && sub_w >= 3 {
             let sub_n = sub_h * sub_w;
-            let mut roi_y = vec![0.0f32; sub_n];
-            let mut roi_cr = vec![0.0f32; sub_n];
-            let mut roi_cb = vec![0.0f32; sub_n];
+            let mut roi_y = scratch::take::<f32>(sub_n);
+            let mut roi_cr = scratch::take::<f32>(sub_n);
+            let mut roi_cb = scratch::take::<f32>(sub_n);
             let buf_ref: &[f32] = &buf;
             roi_y
                 .par_chunks_exact_mut(sub_w)
