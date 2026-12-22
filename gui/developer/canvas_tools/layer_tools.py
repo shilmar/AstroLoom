@@ -28,6 +28,7 @@ class LayerCanvasToolsMixin:
 
     def _on_layer_mask_preview_requested(self, mask_data: Any) -> None:
         """Muestra u oculta la máscara de la capa seleccionada sobre el visor interactivo (modo ruby o bw)."""
+        self._pre_hover_overlay_state = None
         mode = "ruby"
         if isinstance(mask_data, tuple) and len(mask_data) == 2:
             mask_array, mode = mask_data
@@ -45,6 +46,34 @@ class LayerCanvasToolsMixin:
                 self.canvas.set_refined_mask(self.current_mask, mode="bicolor")
             else:
                 self.canvas.set_refined_mask(None)
+
+    def _on_layer_hover_mask_requested(self, mask_data: Any) -> None:
+        """Muestra temporalmente la máscara de la fila bajo el cursor sin alterar selección ni historial."""
+        if mask_data is None:
+            saved = getattr(self, "_pre_hover_overlay_state", None)
+            if saved is not None:
+                self._pre_hover_overlay_state = None
+                was_visible, prev_mask, prev_mode = saved
+                self.canvas.set_refined_mask(prev_mask, mode=prev_mode)
+                self.canvas.set_mask_visible(was_visible)
+            return
+
+        mode = "ruby"
+        if isinstance(mask_data, tuple) and len(mask_data) == 2:
+            mask_array, mode = mask_data
+        else:
+            mask_array = mask_data
+        if mask_array is None or float(np.max(mask_array)) <= 1e-4:
+            return
+
+        if getattr(self, "_pre_hover_overlay_state", None) is None:
+            self._pre_hover_overlay_state = (
+                bool(getattr(self.canvas, "show_mask_overlay", False)),
+                getattr(self.canvas, "last_mask_array", None),
+                str(getattr(self.canvas, "_mask_overlay_mode", "bicolor")),
+            )
+        self.canvas.set_refined_mask(mask_array, mode=mode)
+        self.canvas.set_mask_visible(True)
 
     def _on_layer_brush_toggled(self, active: bool, layer: Optional[MaskLayer]) -> None:
         """Activa o desactiva la interacción del pincel en el lienzo según la capa seleccionada."""

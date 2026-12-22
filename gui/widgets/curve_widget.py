@@ -25,6 +25,44 @@ SAT_LUT_RESOLUTION = 256
 def _lut_resolution_for_mode(mode: str) -> int:
     return LUT_RESOLUTION if mode == MODE_RGB else SAT_LUT_RESOLUTION
 
+
+def propagate_histogram_through_lut(hist_256: np.ndarray, lut: np.ndarray) -> np.ndarray:
+    """Propaga un histograma de 256 bins por una LUT [0, 1] repartiendo bordes sin efecto peine."""
+    src = np.asarray(hist_256, dtype=np.float64).ravel()
+    if src.size != 256 or lut is None or lut.size < 2:
+        return src.astype(np.float32)
+
+    lut_f = np.clip(np.asarray(lut, dtype=np.float64).ravel(), 0.0, 1.0)
+    max_idx = lut_f.size - 1
+    out = np.zeros(256, dtype=np.float64)
+
+    edges = np.linspace(0.0, 1.0, 257)
+    idx_f = edges * max_idx
+    mapped = np.interp(idx_f, np.arange(lut_f.size, dtype=np.float64), lut_f) * 255.0
+
+    for i in range(256):
+        c = src[i]
+        if c <= 0.0:
+            continue
+        a = mapped[i]
+        b = mapped[i + 1]
+        lo, hi = (a, b) if a <= b else (b, a)
+        span = hi - lo
+        if span < 1e-6:
+            bi = int(max(0, min(255, round(0.5 * (lo + hi)))))
+            out[bi] += c
+            continue
+        b_start = max(0, min(255, int(np.floor(lo))))
+        b_end = max(0, min(255, int(np.floor(hi))))
+        if b_start == b_end:
+            out[b_start] += c
+            continue
+        for j in range(b_start, b_end + 1):
+            ov = min(hi, float(j + 1)) - max(lo, float(j))
+            if ov > 0.0:
+                out[j] += c * (ov / span)
+    return out.astype(np.float32)
+
 MODE_RGB = "rgb"
 MODE_HUE_SAT = "hue_sat"
 MODE_LUMA_SAT = "luma_sat"
@@ -73,6 +111,7 @@ class CurveWidget(QWidget):
 
         # Histograma logarítmico de luminancia normalizado (256 bins para pintado rápido)
         self.hist_data: Optional[np.ndarray] = None
+        self._hist_raw: Optional[np.ndarray] = None
 
         # Estado de los indicadores de recorte de sombras y luces (modo RGB)
         self.clip_shadows_active: bool = False
@@ -126,6 +165,7 @@ class CurveWidget(QWidget):
             self._mode = mode
             self.selected_idx = None
             self.dragging = False
+            self._apply_hist_display()
             self.update()
 
     def get_lut(self, mode: Optional[str] = None) -> np.ndarray:
@@ -199,11 +239,39 @@ class CurveWidget(QWidget):
     # -------------------------------------------------------------
     # Histograma y Avisos de Recorte
     # -------------------------------------------------------------
+    def _apply_hist_display(self) -> None:
+        if self._hist_raw is None:
+            self.hist_data = None
+            return
+        hist = self._hist_raw
+        if self._mode == MODE_LUMA_SAT and not self.is_identity(MODE_RGB):
+            hist = propagate_histogram_through_lut(hist, self._modes_data[MODE_RGB]["lut"])
+        hist_log = np.log1p(np.maximum(hist, 0.0))
+        # Ignorar extremos 0/255 para que un recorte no aplaste el rango medio visible.
+        interior = hist_log[1:255]
+        max_v = float(np.max(interior)) if interior.size else 0.0
+        if max_v <= 1e-5:
+            max_v = float(np.max(hist_log))
+        if max_v > 1e-5:
+            self.hist_data = (hist_log / max_v).astype(np.float32)
+        else:
+            self.hist_data = None
+
+    def set_clipping_indicators(self, has_shadow: bool, has_highlight: bool) -> None:
+        """Sincroniza los indicadores de recorte con la salida real sin alterar el histograma de entrada."""
+        hs = bool(has_shadow)
+        hh = bool(has_highlight)
+        if self.has_shadow_clip != hs or self.has_highlight_clip != hh:
+            self.has_shadow_clip = hs
+            self.has_highlight_clip = hh
+            self.update()
+
     def set_histogram_from_image(
         self,
         img_rgb: Optional[np.ndarray],
         mask: Optional[np.ndarray] = None,
-        is_stars_layer: bool = False
+        is_stars_layer: bool = False,
+        update_clipping: bool = True,
     ) -> None:
         """
         Calcula el histograma de luminancia con compresión logarítmica
@@ -211,9 +279,11 @@ class CurveWidget(QWidget):
         Soporta máscaras espaciales de capa y filtrado de fondo negro para capas de estrellas.
         """
         if img_rgb is None or img_rgb.size == 0:
+            self._hist_raw = None
             self.hist_data = None
-            self.has_shadow_clip = False
-            self.has_highlight_clip = False
+            if update_clipping:
+                self.has_shadow_clip = False
+                self.has_highlight_clip = False
             self.update()
             return
 
@@ -256,20 +326,17 @@ class CurveWidget(QWidget):
         if calc_mask is not None:
             calc_mask = np.ascontiguousarray(calc_mask, dtype=np.uint8)
 
-        hist = cv2.calcHist([u8], [0], calc_mask, [256], [0, 256]).ravel()
+        hist = cv2.calcHist([u8], [0], calc_mask, [256], [0, 256]).ravel().astype(np.float32)
 
-        if is_stars_layer:
-            self.has_shadow_clip = False
-        else:
-            self.has_shadow_clip = bool(hist[0] > 0)
-        self.has_highlight_clip = bool(hist[255] > 0)
+        if update_clipping:
+            if is_stars_layer:
+                self.has_shadow_clip = False
+            else:
+                self.has_shadow_clip = bool(hist[0] > 0)
+            self.has_highlight_clip = bool(hist[255] > 0)
 
-        hist_log = np.log1p(hist)
-        max_v = float(np.max(hist_log))
-        if max_v > 1e-5:
-            self.hist_data = (hist_log / max_v).astype(np.float32)
-        else:
-            self.hist_data = None
+        self._hist_raw = hist
+        self._apply_hist_display()
         self.update()
 
     def toggle_shadow_clipping(self) -> None:

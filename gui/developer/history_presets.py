@@ -1011,6 +1011,14 @@ class HistoryPresetsMixin:
             return f"Preset: {pname}"
         return "Ajuste"
 
+    def _on_undo_debounce_timeout(self):
+        """Pospone la consolidación del historial mientras el usuario mantenga agarrado un slider."""
+        if getattr(self, '_is_slider_pressed', False):
+            if hasattr(self, '_undo_debounce_timer'):
+                self._undo_debounce_timer.start()
+            return
+        self._commit_action()
+
     def _commit_action(self, action_label: Optional[str] = None):
         """Registra el cambio actual en la pila de deshacer si difiere del último estado consolidado."""
         if not isinstance(action_label, str):

@@ -365,7 +365,7 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
         self._undo_debounce_timer = QTimer(self)
         self._undo_debounce_timer.setSingleShot(True)
         self._undo_debounce_timer.setInterval(500)
-        self._undo_debounce_timer.timeout.connect(self._commit_action)
+        self._undo_debounce_timer.timeout.connect(self._on_undo_debounce_timeout)
 
         # Temporizadores de renderizado reactivo y coalescencia de eventos (60 FPS)
         self._preview_throttle_timer = QTimer(self)
@@ -1021,6 +1021,7 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
         )
         self.mask_layers_widget.layers_changed.connect(self.update_stretch_preview)
         self.mask_layers_widget.preview_mask_requested.connect(self._on_layer_mask_preview_requested)
+        self.mask_layers_widget.hover_mask_requested.connect(self._on_layer_hover_mask_requested)
         self.mask_layers_widget.edit_ground_mask_requested.connect(self._open_mask_tool_from_section)
         self.mask_layers_widget.ai_ground_mask_requested.connect(self._detect_mask_ai_from_toolbar)
         self.mask_layers_widget.brush_tool_toggled.connect(self._on_layer_brush_toggled)
@@ -1971,6 +1972,12 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
 
     def on_tab_deactivated(self) -> None:
         """Libera cachés recreables (tiles, buffers intermedios, VRAM y ONNX) sin perder trabajo del usuario."""
+        self._is_slider_pressed = False
+        self._is_scrubbing_heavy_slider = False
+        self._is_scrubbing_lut_slider = False
+        self._is_scrubbing_layer_slider = False
+        if hasattr(self, "_on_layer_hover_mask_requested"):
+            self._on_layer_hover_mask_requested(None)
         if hasattr(self, "tile_manager"):
             self.tile_manager.clear_cache()
         if hasattr(self, "buffer_cache"):

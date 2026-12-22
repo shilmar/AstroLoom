@@ -1353,11 +1353,10 @@ class MaskDefinitionWidget(QGroupBox):
         else:
             self.preview_mask_requested.emit(None)
 
-    def _emit_mask_preview(self) -> None:
-        layer = self.get_selected_layer()
+    def compute_preview_mask_for_layer(self, layer: Optional[MaskLayer]) -> Optional[np.ndarray]:
+        """Calcula la máscara efectiva de previsualización de `layer` sin emitir ni cambiar selección."""
         if not layer or not layer.enabled or (layer.is_system_layer and not getattr(layer, 'supports_layer_mask', False)) or not self._image_reference_getter:
-            self.preview_mask_requested.emit(None)
-            return
+            return None
 
         if layer.mask_type == MASK_TYPE_BRUSH:
             tiled = getattr(layer, "brush_tiled", None)
@@ -1367,13 +1366,11 @@ class MaskDefinitionWidget(QGroupBox):
                 has_bm = layer.has_brush_mask if hasattr(layer, "has_brush_mask") else (layer.brush_mask is not None)
                 is_empty_brush = (not has_bm) or (float(np.max(layer.brush_mask)) <= 1e-4)
             if is_empty_brush:
-                self.preview_mask_requested.emit(None)
-                return
+                return None
 
         base_img = self._image_reference_getter()
         if base_img is None:
-            self.preview_mask_requested.emit(None)
-            return
+            return None
 
         master_mask = self._master_mask_getter() if self._master_mask_getter else None
         stars_img = self._stars_getter() if self._stars_getter else None
@@ -1398,6 +1395,12 @@ class MaskDefinitionWidget(QGroupBox):
             stars_image=stars_img
         )
         if m is None or np.max(m) <= 1e-4:
+            return None
+        return m
+
+    def _emit_mask_preview(self) -> None:
+        m = self.compute_preview_mask_for_layer(self.get_selected_layer())
+        if m is None:
             self.preview_mask_requested.emit(None)
         else:
             self.preview_mask_requested.emit(m)

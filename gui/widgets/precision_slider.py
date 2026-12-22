@@ -7,8 +7,143 @@ import re
 from typing import Optional, Callable
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QWidget, QHBoxLayout, QLabel, QSlider, QDoubleSpinBox, QAbstractSpinBox
+    QWidget, QHBoxLayout, QLabel, QSlider, QDoubleSpinBox, QAbstractSpinBox,
+    QStyle, QStyleOptionSlider,
 )
+
+
+class _FineSlider(QSlider):
+    """QSlider con zona muerta de 4 px sin salto y ajuste fino 1/10 al mantener Shift."""
+
+    _DEAD_ZONE_PX = 4
+
+    def __init__(self, orientation=Qt.Horizontal, parent: Optional[QWidget] = None, on_double_click: Optional[Callable[[], None]] = None):
+        super().__init__(orientation, parent)
+        self._on_double_click = on_double_click
+        self._is_held = False
+        self._handle_press = False
+        self._dragging = False
+        self._press_x = 0.0
+        self._last_x = 0.0
+        self._anchor_x = 0.0
+        self._anchor_frac = 0.0
+        self._press_frac = 0.0
+        self._shift_active = False
+
+    def _track_span(self) -> float:
+        opt = QStyleOptionSlider()
+        self.initStyleOption(opt)
+        groove = self.style().subControlRect(QStyle.CC_Slider, opt, QStyle.SC_SliderGroove, self)
+        handle = self.style().subControlRect(QStyle.CC_Slider, opt, QStyle.SC_SliderHandle, self)
+        return float(max(1, groove.width() - handle.width()))
+
+    def _value_to_frac(self, val: int) -> float:
+        rng = self.maximum() - self.minimum()
+        return (val - self.minimum()) / float(rng) if rng > 0 else 0.0
+
+    def _frac_to_value(self, frac: float) -> int:
+        rng = self.maximum() - self.minimum()
+        clamped = max(0.0, min(1.0, frac))
+        return int(round(self.minimum() + clamped * rng))
+
+    def _is_on_handle(self, pos) -> bool:
+        opt = QStyleOptionSlider()
+        self.initStyleOption(opt)
+        handle = self.style().subControlRect(QStyle.CC_Slider, opt, QStyle.SC_SliderHandle, self)
+        return handle.adjusted(-2, -2, 2, 2).contains(pos)
+
+    def _end_hold(self) -> None:
+        if not self._is_held:
+            return
+        self._is_held = False
+        self._handle_press = False
+        self._dragging = False
+        self.setSliderDown(False)  # Emite sliderReleased en Qt sin duplicar la señal.
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.LeftButton and self.orientation() == Qt.Horizontal:
+            pos = event.position().toPoint()
+            if self._is_on_handle(pos):
+                self._is_held = True
+                self._handle_press = True
+                self._dragging = False
+                self._press_x = float(event.position().x())
+                self._last_x = self._press_x
+                self._anchor_x = self._press_x
+                self._press_frac = self._value_to_frac(self.value())
+                self._anchor_frac = self._press_frac
+                self._shift_active = bool(event.modifiers() & Qt.ShiftModifier)
+                self.setSliderDown(True)  # Emite sliderPressed en Qt sin duplicar la señal.
+                event.accept()
+                return
+            self._is_held = True
+            self._handle_press = False
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:
+        if self._is_held and self._handle_press:
+            x = float(event.position().x())
+            shift = bool(event.modifiers() & Qt.ShiftModifier)
+            span = self._track_span()
+
+            if not self._dragging:
+                dx = x - self._press_x
+                if abs(dx) < self._DEAD_ZONE_PX:
+                    self._last_x = x
+                    self._shift_active = shift
+                    event.accept()
+                    return
+                self._dragging = True
+                # Anclar en el borde de la zona muerta evita el salto inicial de 4 px.
+                sign = 1.0 if dx > 0 else -1.0
+                self._anchor_x = self._press_x + sign * self._DEAD_ZONE_PX
+                self._anchor_frac = self._press_frac
+                self._shift_active = shift
+            elif shift != self._shift_active:
+                # Re-anclar al valor recortado actual para no dejar recorrido muerto tras cruzar un borde.
+                prev_scale = 0.1 if self._shift_active else 1.0
+                cur_frac = self._anchor_frac + ((self._last_x - self._anchor_x) / span) * prev_scale
+                self._anchor_frac = max(0.0, min(1.0, cur_frac))
+                self._anchor_x = self._last_x
+                self._shift_active = shift
+
+            scale = 0.1 if shift else 1.0
+            new_frac = self._anchor_frac + ((x - self._anchor_x) / span) * scale
+            new_val = self._frac_to_value(new_frac)
+            self._last_x = x
+            if new_val != self.value():
+                self.setValue(new_val)
+                self.sliderMoved.emit(new_val)
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        if event.button() == Qt.LeftButton and self._is_held:
+            if self._handle_press:
+                self._end_hold()
+                event.accept()
+                return
+            self._is_held = False
+        super().mouseReleaseEvent(event)
+
+    def mouseDoubleClickEvent(self, event) -> None:
+        if event.button() == Qt.LeftButton and self._on_double_click is not None:
+            self._end_hold()
+            self._on_double_click()
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
+
+    def focusOutEvent(self, event) -> None:
+        if getattr(self, "_handle_press", False):
+            self._end_hold()
+        super().focusOutEvent(event)
+
+    def hideEvent(self, event) -> None:
+        if getattr(self, "_handle_press", False):
+            self._end_hold()
+        super().hideEvent(event)
 from PySide6.QtGui import QCursor
 from gui.theme import (
     ACCENT_COBALT, ACCENT_COBALT_HOVER, BG_CANVAS, BG_CARD_ALT, BG_CARD_HEADER, BG_HOVER, BG_INPUT, BORDER_BASE, BORDER_HOVER, DOMAIN_AI, ON_PRIMARY, OVERLAY_MAGENTA, STATUS_ERROR, STATUS_INFO, STATUS_WARNING, TEXT_PRIMARY, TEXT_SECONDARY
@@ -184,7 +319,7 @@ class PrecisionSliderRow(QWidget):
             layout.addWidget(self.lbl_title, alignment=Qt.AlignVCenter)
 
         # 2. Slider ultra-fino
-        self.slider = QSlider(Qt.Horizontal)
+        self.slider = _FineSlider(Qt.Horizontal, on_double_click=self.reset)
         self.slider.setRange(int(min_val), int(max_val))
         self.slider.setSingleStep(int(self.step))
         self.slider.setPageStep(int(self.step))
@@ -192,7 +327,6 @@ class PrecisionSliderRow(QWidget):
         self.slider.valueChanged.connect(self._on_slider_changed)
         self.slider.sliderPressed.connect(self.sliderPressed.emit)
         self.slider.sliderReleased.connect(self.sliderReleased.emit)
-        self.slider.mouseDoubleClickEvent = lambda e: self.reset()
         layout.addWidget(self.slider, stretch=1, alignment=Qt.AlignVCenter)
 
         # 3. Pastilla de lectura / edición

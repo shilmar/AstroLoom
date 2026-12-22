@@ -508,11 +508,13 @@ class LayerListView(QListView):
     """QListView con helpers `currentRow`/`setCurrentRow`/`count` compatibles con QListWidget."""
 
     currentRowChanged = Signal(int)
+    hoveredRowChanged = Signal(int)
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setMouseTracking(True)
         self.viewport().setAttribute(Qt.WA_Hover, True)
+        self._hovered_row = -1
         self.setUniformItemSizes(True)
         self.setSelectionMode(QAbstractItemView.SingleSelection)
         self.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
@@ -521,10 +523,38 @@ class LayerListView(QListView):
         self.setCursor(Qt.PointingHandCursor)
 
     def setModel(self, model) -> None:
+        old_model = self.model()
+        if old_model is not None:
+            for sig in (old_model.modelReset, old_model.rowsRemoved):
+                try:
+                    sig.disconnect(self._clear_hover)
+                except (TypeError, RuntimeError):
+                    pass
+        self._clear_hover()
         super().setModel(model)
         sel = self.selectionModel()
         if sel is not None:
             sel.currentRowChanged.connect(self._emit_current_row_changed)
+        if model is not None:
+            model.modelReset.connect(self._clear_hover)
+            model.rowsRemoved.connect(self._clear_hover)
+
+    def _clear_hover(self, *_args) -> None:
+        if self._hovered_row != -1:
+            self._hovered_row = -1
+            self.hoveredRowChanged.emit(-1)
+
+    def mouseMoveEvent(self, event) -> None:
+        idx = self.indexAt(event.position().toPoint())
+        row = idx.row() if idx.isValid() else -1
+        if row != self._hovered_row:
+            self._hovered_row = row
+            self.hoveredRowChanged.emit(row)
+        super().mouseMoveEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self._clear_hover()
+        super().leaveEvent(event)
 
     def _emit_current_row_changed(self, current: QModelIndex, _previous: QModelIndex) -> None:
         self.currentRowChanged.emit(current.row() if current.isValid() else -1)

@@ -64,6 +64,7 @@ class MaskLayersWidget(QWidget):
     """
     layers_changed = Signal()                    # Emitido al modificar cualquier capa o parámetro
     preview_mask_requested = Signal(object)       # Emitido con mask (np.ndarray) o None para el lienzo
+    hover_mask_requested = Signal(object)         # Vista previa temporal al pasar el ratón por una fila
     edit_ground_mask_requested = Signal()        # Solicitud de abrir el pincel interactivo de suelo
     ai_ground_mask_requested = Signal()          # Solicitud de auto-detección de horizonte con IA
     brush_tool_toggled = Signal(bool, object)    # (activo, MaskLayer) para activar el pincel en el lienzo
@@ -559,6 +560,12 @@ class MaskLayersWidget(QWidget):
             QListView::item:hover:!selected {{ background: transparent; }}
         """)
         self.list_layers.currentRowChanged.connect(self._on_layer_selection_changed)
+        self._hover_preview_row: int = -1
+        self._hover_preview_timer = QTimer(self)
+        self._hover_preview_timer.setSingleShot(True)
+        self._hover_preview_timer.setInterval(60)
+        self._hover_preview_timer.timeout.connect(self._emit_hover_mask_preview)
+        self.list_layers.hoveredRowChanged.connect(self._on_layer_row_hovered)
         top_layout.addWidget(self.list_layers, stretch=1)
 
         # 3. Acciones sobre la capa seleccionada
@@ -1498,6 +1505,27 @@ class MaskLayersWidget(QWidget):
                 self.grp_mask_def._emit_mask_preview()
             else:
                 self.preview_mask_requested.emit(None)
+
+    def _on_layer_row_hovered(self, row: int) -> None:
+        self._hover_preview_timer.stop()
+        self._hover_preview_row = row
+        if row < 0 or row >= len(self.layers):
+            self.hover_mask_requested.emit(None)
+            return
+        layer = self.layers[row]
+        sel = self.get_selected_layer()
+        if sel is not None and sel.id == layer.id and self.is_mask_preview_active():
+            return
+        self._hover_preview_timer.start()
+
+    def _emit_hover_mask_preview(self) -> None:
+        row = self._hover_preview_row
+        if row < 0 or row >= len(self.layers):
+            self.hover_mask_requested.emit(None)
+            return
+        layer = self.layers[row]
+        m = self.grp_mask_def.compute_preview_mask_for_layer(layer)
+        self.hover_mask_requested.emit((m, "ruby") if m is not None else None)
 
     def _apply_layer_theme(self, layer: Optional[MaskLayer]) -> None:
         neutral_border = BORDER_BASE

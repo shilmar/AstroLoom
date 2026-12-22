@@ -127,6 +127,7 @@ class RenderMixin:
         self._cache_ms_stretch_key = None
         self._cache_ms_stretch_img = None
         self._cache_ms_stretch_sig = None
+        self._curve_hist_source_sig = None
         self._cache_ms_graded_key = None
         self._cache_ms_graded_img = None
         self._cache_ms_graded_sig = None
@@ -1281,7 +1282,35 @@ class RenderMixin:
         if getattr(self, '_is_scrubbing_heavy_slider', False) or getattr(self, '_is_slider_pressed', False) or getattr(self, '_is_dragging_gradient', False):
             return
         if hasattr(self, 'curve_widget') and self.curve_widget.isVisible():
-            self.curve_widget.set_histogram_from_image(stretched)
+            # Sincronizar alertas de recorte con la salida real, no con la entrada de la curva.
+            if hasattr(self, 'live_histogram') and hasattr(self.curve_widget, 'set_clipping_indicators'):
+                self.curve_widget.set_clipping_indicators(
+                    getattr(self.live_histogram, '_has_shadow_clip', False),
+                    getattr(self.live_histogram, '_has_highlight_clip', False),
+                )
+            curve_src = getattr(self, '_cache_ms_stretch_img', None)
+            if curve_src is not None:
+                src_tok = (getattr(self, '_cache_ms_stretch_key', None), getattr(self, '_cache_ms_stretch_sig', None))
+            else:
+                curve_src = stretched
+                src_tok = ("fallback", id(curve_src))
+            curve_scope = int(self.combo_curve_scope.currentIndex()) if hasattr(self, 'combo_curve_scope') else 0
+            proxy_m = getattr(self, 'proxy_mask', None)
+            curve_mask_src = proxy_m if (curve_scope != 0 and proxy_m is not None) else None
+            src_sig = (
+                src_tok,
+                curve_scope,
+                self._buf_ver("proxy_mask") if (curve_mask_src is not None and hasattr(self, "_buf_ver")) else id(curve_mask_src),
+            )
+            if getattr(self, '_curve_hist_source_sig', None) != src_sig:
+                self._curve_hist_source_sig = src_sig
+                curve_mask = None
+                if curve_mask_src is not None:
+                    m2 = curve_mask_src[..., 0] if curve_mask_src.ndim == 3 else curve_mask_src
+                    curve_mask = m2 if curve_scope == 1 else (1.0 - np.clip(m2, 0.0, 1.0))
+                self.curve_widget.set_histogram_from_image(
+                    curve_src, mask=curve_mask, update_clipping=False
+                )
         if hasattr(self, 'mask_layers_widget') and self.mask_layers_widget.isVisible():
             if self.mask_layers_widget.is_curve_editor_expanded():
                 self.mask_layers_widget.update_active_layer_histogram()
