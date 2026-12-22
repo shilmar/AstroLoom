@@ -1275,9 +1275,29 @@ class RenderMixin:
         stretched = getattr(self, '_last_rendered_preview', None)
         if stretched is None or self.is_zoomed_100:
             return
-        # El histograma en vivo optimizado (< 0.2 ms) se actualiza de forma fluida
+        # Sincronizar fuente lineal para lecturas RGB ancladas (sin copias extra ni readbacks GPU)
+        if hasattr(self, 'canvas') and hasattr(self.canvas, 'set_readout_linear_source'):
+            self.canvas.set_readout_linear_source(getattr(self, '_cache_ms_linear_img', None))
+        # El histograma / scope en vivo se actualiza de forma fluida (opcionalmente ponderado por máscara)
         if hasattr(self, 'live_histogram') and self.live_histogram.isVisible():
-            self.live_histogram.update_from_image(stretched)
+            scope_mask = None
+            mask_avail = getattr(self, 'proxy_mask', None) is not None
+            mlw = getattr(self, 'mask_layers_widget', None)
+            sel_layer = mlw.get_selected_layer() if (mlw is not None and hasattr(mlw, 'get_selected_layer')) else None
+            if sel_layer is not None and sel_layer.enabled and (not sel_layer.is_system_layer or getattr(sel_layer, 'supports_layer_mask', False)):
+                mask_avail = True
+            if hasattr(self.live_histogram, 'is_mask_weighted') and self.live_histogram.is_mask_weighted():
+                if sel_layer is not None and hasattr(mlw, 'grp_mask_def'):
+                    scope_mask = mlw.grp_mask_def.compute_preview_mask_for_layer(sel_layer)
+                if scope_mask is None:
+                    scope_mask = getattr(self, 'proxy_mask', None)
+                mask_avail = scope_mask is not None or mask_avail
+            try:
+                self.live_histogram.update_from_image(
+                    stretched, mask=scope_mask, mask_available=mask_avail
+                )
+            except TypeError:
+                self.live_histogram.update_from_image(stretched)
         # Omitir widgets más pesados durante arrastre activo para garantizar 60 FPS
         if getattr(self, '_is_scrubbing_heavy_slider', False) or getattr(self, '_is_slider_pressed', False) or getattr(self, '_is_dragging_gradient', False):
             return

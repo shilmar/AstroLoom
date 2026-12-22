@@ -285,7 +285,11 @@ def test_refresh_histograms_uses_pre_curve_input_and_caches(qapp):
     h = _Host()
     h._refresh_histograms_now()
     # Histograma en vivo usa la salida; CurveWidget usa la entrada pre-curva.
-    h.live_histogram.update_from_image.assert_called_once_with(stretched_out)
+    h.live_histogram.update_from_image.assert_called_once()
+    lh_args, lh_kwargs = h.live_histogram.update_from_image.call_args
+    assert lh_args[0] is stretched_out
+    assert lh_kwargs["mask"] is None
+    assert lh_kwargs["mask_available"] is False
     h.curve_widget.set_clipping_indicators.assert_called_with(False, True)
     h.curve_widget.set_histogram_from_image.assert_called_once()
     call_args, call_kwargs = h.curve_widget.set_histogram_from_image.call_args

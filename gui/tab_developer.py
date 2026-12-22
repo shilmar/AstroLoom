@@ -1211,6 +1211,7 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
         # Widget Histograma RGB en Vivo (Fijo en la parte superior, fuera del scroll)
         self.live_histogram = LiveRGBHistogramWidget(self)
         self.live_histogram.clippingChanged.connect(self._on_live_histogram_clipping_changed)
+        self.live_histogram.scopeChanged.connect(self._refresh_histograms_now)
 
         self.sec_histogram = CollapsibleSection("Histograma RGB en Vivo", is_expanded=True, icon_name="activity")
         self.sec_histogram.set_content_widget(self.live_histogram)

@@ -65,6 +65,10 @@ class CanvasViewportRenderMixin:
         self.highlight_streaks_multi = []
         self.radiant_point = None
         self.radiant_rays = []
+        if hasattr(self, "_pinned_readouts"):
+            self._pinned_readouts.clear()
+        self._dragging_readout_idx = None
+        self._readout_linear_img = None
         self.update()
 
     def load_image(self, rgb_float: np.ndarray, display_stretched: Optional[np.ndarray] = None) -> None:
@@ -922,6 +926,11 @@ class CanvasViewportRenderMixin:
         # Superposición de Gizmo de Gradiente Lineal y Radial Interactivo
         if self.gradient_gizmo_active and self.active_gradient_layer is not None:
             self._draw_gradient_gizmo(painter)
+
+        # Lecturas RGB/L ancladas (Pinned Readouts)
+        if getattr(self, "_pinned_readouts", None):
+            from gui.canvas.readouts import draw_pinned_readouts
+            draw_pinned_readouts(self, painter)
 
     def set_external_crop(
         self, 

@@ -178,6 +178,13 @@ class MaskCanvas(
         # Modo Comparador "Antes / Después" con Cortina Divisoria (Split View)
         self._split_helper = SplitViewHelper()
         self.before_pixmap: Optional[QPixmap] = None
+
+        # Lecturas RGB/L ancladas (Ctrl+Clic Derecho para menú; Clic Derecho normal conserva Zoom 1:1)
+        self._pinned_readouts: list[dict] = []
+        self._readout_display_mode: str = "rgb_l"  # "rgb_l" | "l" | "lin"
+        self._dragging_readout_idx: Optional[int] = None
+        self._readout_linear_img: Optional[np.ndarray] = None
+        self._next_readout_id: int = 1
         self._cached_before_arr: Optional[np.ndarray] = None
         self._cached_before_u16: Optional[np.ndarray] = None
         self._cached_lut_before_u8: Optional[np.ndarray] = None
@@ -343,11 +350,34 @@ class MaskCanvas(
                 event.accept()
                 return
 
-        # 2. Alternar Zoom con Clic Derecho
+        # 2. Menú de lecturas RGB/L ancladas (Ctrl+Clic Derecho) o Alternar Zoom (Clic Derecho)
         if event.button() == Qt.RightButton:
+            if event.modifiers() & Qt.ControlModifier:
+                self._show_readout_context_menu(event.position())
+                event.accept()
+                return
             self._toggle_right_click_zoom(event.position().toPoint())
             event.accept()
             return
+
+        # 2b. Arrastre de lectura RGB/L anclada (cuando no hay herramienta activa prioritaria)
+        if (
+            event.button() == Qt.LeftButton
+            and self._pinned_readouts
+            and not self.crop_mode
+            and not self.eyedropper_active
+            and not self.layer_brush_active
+            and not self.enable_masking
+            and not self.gradient_gizmo_active
+            and not self.layer_move_active
+        ):
+            from gui.canvas.readouts import hit_test_readout
+            hit_ro = hit_test_readout(self, event.position())
+            if hit_ro is not None:
+                self._dragging_readout_idx = hit_ro
+                self.setCursor(Qt.ClosedHandCursor)
+                event.accept()
+                return
 
         # 3. Desplazamiento panorámico (Pan) en Zoom 1:1:
         # - Botón Izquierdo cuando el pincel NO está activo.
@@ -417,6 +447,14 @@ class MaskCanvas(
 
     def mouseMoveEvent(self, event) -> None:
         pos = event.position().toPoint()
+        if self._dragging_readout_idx is not None and (event.buttons() & Qt.LeftButton):
+            norm = self._widget_to_norm_img(event.position())
+            if norm is not None and 0 <= self._dragging_readout_idx < len(self._pinned_readouts):
+                self._pinned_readouts[self._dragging_readout_idx]["u"] = float(norm.x())
+                self._pinned_readouts[self._dragging_readout_idx]["v"] = float(norm.y())
+                self.update()
+            event.accept()
+            return
 
         # -4.bis Manejo de Arrastre de Gizmo de Gradiente
         if self.gradient_gizmo_active and self._gradient_dragging_handle is not None and self.active_gradient_layer is not None:
@@ -695,6 +733,13 @@ class MaskCanvas(
         super().mouseDoubleClickEvent(event)
 
     def mouseReleaseEvent(self, event) -> None:
+        if self._dragging_readout_idx is not None and event.button() == Qt.LeftButton:
+            self._dragging_readout_idx = None
+            self.setCursor(Qt.ArrowCursor)
+            self.update()
+            event.accept()
+            return
+
         if self._gradient_dragging_handle is not None and event.button() == Qt.LeftButton:
             self._gradient_dragging_handle = None
             self._gradient_drag_start_norm = None
@@ -867,6 +912,65 @@ class MaskCanvas(
             if self.is_zoomed and not self.is_panning:
                 self.setCursor(Qt.OpenHandCursor if not (self.layer_brush_active or self.enable_masking) else Qt.ArrowCursor)
         super().focusOutEvent(event)
+
+    def set_readout_linear_source(self, img: Optional[np.ndarray]) -> None:
+        self._readout_linear_img = img
+
+    def add_pinned_readout(self, u: float, v: float) -> int:
+        rid = self._next_readout_id
+        self._next_readout_id += 1
+        self._pinned_readouts.append({
+            "id": rid,
+            "u": float(np.clip(u, 0.0, 1.0)),
+            "v": float(np.clip(v, 0.0, 1.0)),
+        })
+        self.update()
+        return rid
+
+    def clear_pinned_readouts(self) -> None:
+        if self._pinned_readouts:
+            self._pinned_readouts.clear()
+            self._dragging_readout_idx = None
+            self.update()
+
+    def _show_readout_context_menu(self, pos_f) -> None:
+        from PySide6.QtWidgets import QMenu
+        from gui.canvas.readouts import hit_test_readout, is_in_before_half
+
+        menu = QMenu(self)
+        hit_idx = hit_test_readout(self, pos_f)
+        norm = self._widget_to_norm_img(pos_f)
+        in_before = is_in_before_half(self, pos_f)
+
+        act_add = menu.addAction("Añadir lectura RGB/L aquí")
+        act_add.setEnabled(norm is not None and not in_before)
+        act_remove = menu.addAction(f"Quitar lectura #{hit_idx + 1}") if hit_idx is not None else None
+        act_clear = menu.addAction("Quitar todas las lecturas") if self._pinned_readouts else None
+
+        menu.addSeparator()
+        mode_actions = {
+            menu.addAction("Mostrar: RGB + L (0–255)"): "rgb_l",
+            menu.addAction("Mostrar: Solo L (0–255)"): "l",
+            menu.addAction("Mostrar: Lineal [0..1]"): "lin",
+        }
+        for act, key in mode_actions.items():
+            act.setCheckable(True)
+            act.setChecked(self._readout_display_mode == key)
+
+        chosen = menu.exec(self.mapToGlobal(pos_f.toPoint()))
+        if chosen is None:
+            return
+        if chosen is act_add and norm is not None:
+            self.add_pinned_readout(norm.x(), norm.y())
+        elif act_remove is not None and chosen is act_remove and hit_idx is not None:
+            self._pinned_readouts.pop(hit_idx)
+            self._dragging_readout_idx = None
+            self.update()
+        elif act_clear is not None and chosen is act_clear:
+            self.clear_pinned_readouts()
+        elif chosen in mode_actions:
+            self._readout_display_mode = mode_actions[chosen]
+            self.update()
 
     def update(self) -> None:  # type: ignore[override]
         super().update()
