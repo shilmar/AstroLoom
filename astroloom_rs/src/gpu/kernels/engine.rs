@@ -513,6 +513,7 @@ impl ComputeEngine {
             next_image_id: Mutex::new(1),
             prefix_cache: Mutex::new(PrefixCache::new((vram_budget_bytes / 4).max(128 * 1024 * 1024))),
             layer_vram_cache: Mutex::new(LayerVramCache::new((vram_budget_bytes / 3).max(256 * 1024 * 1024) as usize)),
+            pacer: Mutex::new(super::pace::GpuPacer::new()),
             scope_lock: Mutex::new(()),
         })
     }
@@ -525,6 +526,17 @@ impl ComputeEngine {
             .map_err(|e| {
                 self.ctx.device_faulted.store(true, Ordering::Release);
                 format!("wgpu poll(Wait) failed: {e:?}")
+            })
+    }
+
+    pub(super) fn poll_wait_submission(&self, idx: wgpu::SubmissionIndex) -> Result<(), String> {
+        self.ctx
+            .device
+            .poll(wgpu::PollType::WaitForSubmissionIndex(idx))
+            .map(|_| ())
+            .map_err(|e| {
+                self.ctx.device_faulted.store(true, Ordering::Release);
+                format!("wgpu poll(WaitForSubmissionIndex) failed: {e:?}")
             })
     }
 
@@ -600,16 +612,20 @@ impl ComputeEngine {
     }
 
     pub(super) fn upload_f32(&self, data: &[f32], extra_usage: BufferUsages, label: &str) -> Result<PooledBuffer, String> {
+        let byte_len = std::mem::size_of_val(data);
+        if byte_len >= super::transfer::BANDED_THRESHOLD_BYTES {
+            return self.upload_f32_banded(data, extra_usage, label);
+        }
         self.ensure_healthy()?;
-        let byte_len = std::mem::size_of_val(data) as u64;
+        let byte_len_u64 = byte_len as u64;
         let max_bind = self.ctx.limits.max_storage_buffer_binding_size as u64;
-        if byte_len > max_bind {
+        if byte_len_u64 > max_bind {
             return Err(format!(
-                "Buffer {label} ({byte_len} bytes) exceeds adapter max_storage_buffer_binding_size ({max_bind} bytes)"
+                "Buffer {label} ({byte_len_u64} bytes) exceeds adapter max_storage_buffer_binding_size ({max_bind} bytes)"
             ));
         }
         let buf = self.alloc_storage(
-            byte_len,
+            byte_len_u64,
             BufferUsages::STORAGE | BufferUsages::COPY_DST | extra_usage,
             label,
         );
@@ -620,38 +636,8 @@ impl ComputeEngine {
     }
 
     pub(super) fn readback_f32(&self, src_buf: &Buffer, num_floats: usize) -> Result<Vec<f32>, String> {
-        self.ensure_healthy()?;
-        let byte_len = (num_floats * std::mem::size_of::<f32>()) as u64;
-        let staging = self.pool.acquire(
-            byte_len,
-            BufferUsages::MAP_READ | BufferUsages::COPY_DST,
-            Some("readback_staging"),
-        );
-
-        let mut encoder = self
-            .ctx
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("readback_enc"),
-            });
-        encoder.copy_buffer_to_buffer(src_buf, 0, staging.buffer(), 0, byte_len);
-        self.ctx.queue.submit(Some(encoder.finish()));
-
-        let slice = staging.buffer().slice(0..byte_len);
-        let (tx, rx) = std::sync::mpsc::channel();
-        slice.map_async(wgpu::MapMode::Read, move |res| {
-            let _ = tx.send(res);
-        });
-        self.poll_wait()?;
-        self.ensure_healthy()?;
-        rx.recv()
-            .map_err(|e| format!("Map channel recv error: {e}"))?
-            .map_err(|e| format!("Buffer map failed: {e:?}"))?;
-
-        let view = slice.get_mapped_range();
-        let out: Vec<f32> = bytemuck::cast_slice(&view).to_vec();
-        drop(view);
-        staging.buffer().unmap();
+        let mut out = vec![0.0f32; num_floats];
+        self.readback_f32_banded_into(src_buf, &mut out)?;
         Ok(out)
     }
 

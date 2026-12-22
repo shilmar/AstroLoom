@@ -89,20 +89,28 @@ impl ComputeEngine {
         let wg_x = Self::wg_dim(w);
         let wg_y = Self::wg_dim(h);
 
-        // Chunk submissions to keep each GPU submit well below Windows 2s TDR and enable mid-run cancel/progress.
+        // Adapt submission chunk size to measured adapter rate to stay under Windows 2s TDR.
         // Scope each chunk independently so scope_lock is never held across Python::with_gil callbacks.
         let iv = callback_interval.max(1);
-        let chunk_max = if step_callback.is_some() { iv.min(4) } else { 6 };
+        let hard_chunk_max = if step_callback.is_some() { iv.min(8) } else { 12 };
+        let px_per_iter = (h * w).max(1) as f64;
 
         let mut it = 0usize;
         while it < iterations {
-            let mut chunk_end = (it + chunk_max).min(iterations);
+            let remaining = iterations - it;
+            let paced_iters = self
+                .pacer
+                .lock()
+                .unwrap()
+                .recommended_batch("rl_deconv", px_per_iter, remaining, hard_chunk_max, super::pace::SUBMIT_BUDGET_S);
+            let mut chunk_end = (it + paced_iters).min(iterations);
             if step_callback.is_some() {
                 let next_cb = ((it / iv) + 1) * iv;
                 chunk_end = chunk_end.min(next_cb).min(iterations);
             }
             let chunk_iters = chunk_end - it;
 
+            let t0 = std::time::Instant::now();
             self.with_error_scopes(|| {
                 let mut encoder = self.ctx.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                     label: Some("rl_deconv_chunk"),
@@ -160,6 +168,11 @@ impl ComputeEngine {
                 Ok(())
             })
             .map_err(to_py_err)?;
+            self.pacer.lock().unwrap().record(
+                "rl_deconv",
+                px_per_iter * (chunk_iters as f64),
+                t0.elapsed().as_secs_f64(),
+            );
 
             it = chunk_end;
             let need_cb = step_callback.is_some() && (it % iv == 0 || it == iterations);

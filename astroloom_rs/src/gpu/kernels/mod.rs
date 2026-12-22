@@ -1,9 +1,11 @@
 mod chain;
 mod engine;
 mod layers_tiles;
+mod pace;
 mod params;
 mod stages_core;
 mod stages_fx;
+mod transfer;
 
 pub use params::*;
 
@@ -178,6 +180,7 @@ pub struct ComputeEngine {
     pub(super) next_image_id: Mutex<u64>,
     pub(super) prefix_cache: Mutex<PrefixCache>,
     pub(super) layer_vram_cache: Mutex<LayerVramCache>,
+    pacer: Mutex<pace::GpuPacer>,
     pub(super) scope_lock: Mutex<()>,
 }
 
@@ -214,6 +217,7 @@ pub(super) struct BatchSubmitter<'a> {
     passes: usize,
     max_passes: usize,
     label: &'static str,
+    started: std::time::Instant,
 }
 
 impl<'a> BatchSubmitter<'a> {
@@ -227,6 +231,7 @@ impl<'a> BatchSubmitter<'a> {
             passes: 0,
             max_passes,
             label,
+            started: std::time::Instant::now(),
         }
     }
 
@@ -236,7 +241,7 @@ impl<'a> BatchSubmitter<'a> {
 
     pub(super) fn submit_batch(&mut self, added_passes: usize) {
         self.passes += added_passes;
-        if self.passes >= self.max_passes {
+        if self.passes >= self.max_passes || self.started.elapsed().as_secs_f64() >= pace::SUBMIT_BUDGET_S {
             let next = self.engine.ctx.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some(self.label),
             });
@@ -244,6 +249,7 @@ impl<'a> BatchSubmitter<'a> {
             self.engine.ctx.queue.submit(Some(done.finish()));
             let _ = self.engine.ctx.device.poll(wgpu::PollType::Poll);
             self.passes = 0;
+            self.started = std::time::Instant::now();
         }
     }
 
