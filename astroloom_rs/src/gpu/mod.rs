@@ -821,6 +821,20 @@ impl WgpuSessionRs {
         Ok(d)
     }
 
+    fn last_chain_timing<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyDict>>> {
+        let Some(t) = self.engine.last_chain_timing() else {
+            return Ok(None);
+        };
+        let d = PyDict::new(py);
+        d.set_item("mode", t.mode)?;
+        d.set_item("start_stage", t.start_stage)?;
+        d.set_item("chunks", t.chunks)?;
+        d.set_item("queued_ms", t.queued_ms)?;
+        d.set_item("readback_ms", t.readback_ms)?;
+        d.set_item("total_ms", t.total_ms)?;
+        Ok(Some(d))
+    }
+
     #[pyo3(signature = (image_id, config=None, **kwargs))]
     fn run_developer_chain<'py>(
         &self,

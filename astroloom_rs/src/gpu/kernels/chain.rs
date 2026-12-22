@@ -8,7 +8,7 @@ use super::super::paging::{
 };
 use super::super::prefix_cache::compute_prefix_sigs;
 use super::super::vram_pool::PooledBuffer;
-use super::{BatchSubmitter, ComputeEngine, ResidentChainParams, ToneParams};
+use super::{BatchSubmitter, ChainTiming, ComputeEngine, ResidentChainParams, ToneParams};
 
 impl ComputeEngine {
     pub fn run_resident_chain(
@@ -538,8 +538,10 @@ impl ComputeEngine {
         let mut keep_alive: Vec<PooledBuffer> = Vec::new();
         let mask_ref = res.mask_buffer.as_ref().map(|b| b.buffer());
 
+        let t_start = std::time::Instant::now();
         let sigs = compute_prefix_sigs(image_id, p);
         let hit = self.prefix_cache.lock().unwrap().lookup_deepest(image_id, sigs);
+        let t_q = std::time::Instant::now();
         let mut batch = BatchSubmitter::new(self, "resident_chain", 8);
 
         let (_hit_guard, start_stage) = if let Some((hit_stage, ckpt_buf)) = hit {
@@ -597,6 +599,7 @@ impl ComputeEngine {
         };
 
         batch.finish();
+        let queued_ms = t_q.elapsed().as_secs_f64() * 1000.0;
 
         if !pending_ckpts.is_empty() {
             let mut pc = self.prefix_cache.lock().unwrap();
@@ -609,7 +612,17 @@ impl ComputeEngine {
             Some(ref ph) => ph.buffer(),
             None => cur_buf.buffer(),
         };
+        let t_rb = std::time::Instant::now();
         let out_vec = self.readback_f32(final_buf, out_h * out_w * c)?;
+        let readback_ms = t_rb.elapsed().as_secs_f64() * 1000.0;
+        *self.last_chain_timing.lock().unwrap() = Some(ChainTiming {
+            mode: "resident",
+            start_stage,
+            chunks: 1,
+            queued_ms,
+            readback_ms,
+            total_ms: t_start.elapsed().as_secs_f64() * 1000.0,
+        });
         Ok((out_vec, out_h, out_w, c))
     }
 
@@ -638,6 +651,9 @@ impl ComputeEngine {
         p: &ResidentChainParams<'_>,
         chunk_size: usize,
     ) -> Result<Vec<f32>, String> {
+        let t_start = std::time::Instant::now();
+        let mut queued_ms = 0.0_f64;
+        let mut readback_ms = 0.0_f64;
         let max_bind = self.ctx.limits.max_storage_buffer_binding_size as u64;
         let max_chunk_by_bind = if max_bind < 64 * 1024 * 1024 { 512 } else { 1024 };
         let eff_chunk = chunk_size.clamp(512, max_chunk_by_bind);
@@ -665,6 +681,7 @@ impl ComputeEngine {
             let p_mask_ref = p_mask_buf.as_ref().map(|b| b.buffer());
             let mut p_cur = self.alloc_storage(p_bytes, rw_rgb, "chunk_proxy_ping");
             let mut p_next = self.alloc_storage(p_bytes, rw_rgb, "chunk_proxy_pong");
+            let t_pq = std::time::Instant::now();
             let mut p_batch = BatchSubmitter::new(self, "chunk_global_stats", 8);
 
             // Run Stage 0 + stretch to measure global sky median if needed
@@ -916,9 +933,12 @@ impl ComputeEngine {
             }
 
             p_batch.finish();
+            queued_ms += t_pq.elapsed().as_secs_f64() * 1000.0;
 
             if let Some(pb) = ond_ped_q_buf {
+                let t_rb = std::time::Instant::now();
                 let ped_vec = self.readback_f32(pb.buffer(), 4098)?;
+                readback_ms += t_rb.elapsed().as_secs_f64() * 1000.0;
                 if let Some(&v) = ped_vec.get(4097) {
                     global_ond_pedestal = Some(v);
                 }
@@ -967,6 +987,7 @@ impl ComputeEngine {
                 let mut keep_alive: Vec<PooledBuffer> = Vec::new();
                 let mut chunk_ckpts = Vec::new();
 
+                let t_q = std::time::Instant::now();
                 let mut batch = BatchSubmitter::new(self, "chunked_chain", 8);
                 self.encode_chain_stages(
                     &mut batch,
@@ -987,13 +1008,24 @@ impl ComputeEngine {
                     &mut chunk_ckpts,
                 )?;
                 batch.finish();
+                queued_ms += t_q.elapsed().as_secs_f64() * 1000.0;
 
+                let t_rb = std::time::Instant::now();
                 let chunk_out = self.readback_f32(cur_buf.buffer(), ch * cw * 3)?;
+                readback_ms += t_rb.elapsed().as_secs_f64() * 1000.0;
                 write_chunk_interior(&mut out_rgb, &chunk_out, w, cw, ix1, iy1, ix2, iy2, ox1, oy1);
                 let _ = self.ctx.device.poll(wgpu::PollType::Poll);
             }
         }
 
+        *self.last_chain_timing.lock().unwrap() = Some(ChainTiming {
+            mode: "chunked",
+            start_stage: 0,
+            chunks: nx * ny,
+            queued_ms,
+            readback_ms,
+            total_ms: t_start.elapsed().as_secs_f64() * 1000.0,
+        });
         Ok(out_rgb)
     }
 

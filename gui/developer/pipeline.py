@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 from collections import OrderedDict
+import logging
 import threading
+import time
 from typing import Optional, Dict, Tuple, List, Any, Union, Callable
 import numpy as np
 import cv2
@@ -21,6 +23,36 @@ from gui.developer.pipeline_stages import (
 )
 
 HAS_RUST = True
+logger = logging.getLogger("AstroLoom.Pipeline")
+
+
+def format_stage_log(
+    shape_hw: Tuple[int, int],
+    kind: str,
+    stages: List[Tuple[str, float, str]],
+    total_ms: float,
+    *,
+    gpu_fallback: Optional[str] = None,
+    suffix: Optional[str] = None,
+) -> str:
+    """Formats a single structured render/export log line separating CPU/GPU/queued/between."""
+    h, w = shape_hw
+    parts: List[str] = []
+    if gpu_fallback:
+        parts.append(gpu_fallback)
+    stage_sum = 0.0
+    for name, ms, mode in stages:
+        stage_sum += ms
+        if mode == "queued":
+            parts.append(f"{name} queued on GPU in {ms:.1f} ms")
+        elif mode == "gpu":
+            parts.append(f"{name} {ms:.1f} ms on GPU")
+        else:
+            parts.append(f"{name} {ms:.1f} ms on CPU")
+    between_ms = max(0.0, total_ms - stage_sum)
+    body = ", ".join(parts) if parts else "no stages"
+    line = f"[Render] {w}x{h} {kind} | {body} | between stages {between_ms:.1f} ms | total {total_ms:.1f} ms"
+    return f"{line} ({suffix})" if suffix else line
 
 
 class ResolutionPyramid:
@@ -209,6 +241,7 @@ def apply_developer_pipeline(
     starless_version: Optional[int] = None,
     stars_version: Optional[int] = None,
     spatial_base_version: Optional[int] = None,
+    gpu_fallback: Optional[str] = None,
 ) -> Union[np.ndarray, Tuple[Any, ...]]:
     """Pure Python headless non-destructive photo development pipeline.
 
@@ -218,8 +251,12 @@ def apply_developer_pipeline(
     if target_img is None:
         return None
 
+    t_pipe_start = time.perf_counter()
+    stage_timings: List[Tuple[str, float, str]] = []
     th, tw = target_img.shape[:2]
     is_full_res = (not is_preview) if is_full_res is None else bool(is_full_res)
+    log_level = logging.INFO if (is_full_res or gpu_fallback) else logging.DEBUG
+    track_timing = logger.isEnabledFor(log_level)
     use_layer_cache = (not is_full_res) or (crop_rect is not None)
     eff_mask_version = mask_version
     if precomputed_mask is not None:
@@ -253,6 +290,7 @@ def apply_developer_pipeline(
             img = precomputed_linear_base
             milestone_linear = precomputed_linear_base
         else:
+            t_s = time.perf_counter() if track_timing else 0.0
             img, milestone_pre_lp, milestone_linear = run_linear_stage(
                 target_img=target_img,
                 state=state,
@@ -263,16 +301,22 @@ def apply_developer_pipeline(
                 precomputed_pre_lp_base=precomputed_pre_lp_base,
                 is_scrubbing=is_scrubbing,
             )
+            if track_timing:
+                stage_timings.append(("linear", (time.perf_counter() - t_s) * 1000.0, "cpu"))
 
+        t_s = time.perf_counter() if track_timing else 0.0
         stretched = run_stretch_stage(
             img=img,
             state=state,
             precomputed_mask=precomputed_mask,
             image_starless=image_starless,
         )
+        if track_timing:
+            stage_timings.append(("stretch", (time.perf_counter() - t_s) * 1000.0, "cpu"))
         milestone_stretched = stretched
 
     if precomputed_spatial_base is None and precomputed_graded_base is None:
+        t_s = time.perf_counter() if track_timing else 0.0
         stretched = run_tone_and_contrast_stage(
             stretched=stretched,
             state=state,
@@ -285,9 +329,12 @@ def apply_developer_pipeline(
             is_scrubbing=is_scrubbing,
             is_full_res=is_full_res,
         )
+        if track_timing:
+            stage_timings.append(("tone", (time.perf_counter() - t_s) * 1000.0, "cpu"))
         milestone_graded = stretched
 
     if precomputed_spatial_base is None:
+        t_s = time.perf_counter() if track_timing else 0.0
         stretched = run_spatial_stage(
             stretched=stretched,
             state=state,
@@ -304,11 +351,14 @@ def apply_developer_pipeline(
             crop_rect=crop_rect,
             full_shape=full_shape,
         )
+        if track_timing:
+            stage_timings.append(("spatial", (time.perf_counter() - t_s) * 1000.0, "cpu"))
         if stretched is None:
             return None
         milestone_spatial = stretched
 
     eff_comp_base_version = spatial_base_version if (precomputed_spatial_base is not None) else None
+    t_s = time.perf_counter() if track_timing else 0.0
     comp_res = run_composition_and_layers_stage(
         stretched=stretched,
         state=state,
@@ -329,9 +379,24 @@ def apply_developer_pipeline(
         starless_version=eff_starless_version,
         stars_version=eff_stars_version,
     )
+    if track_timing:
+        stage_timings.append(("comp", (time.perf_counter() - t_s) * 1000.0, "cpu"))
     if comp_res is None:
         return None
     final_result, st_stretched, pre_layers_base, pre_layers_stars = comp_res
+
+    if track_timing:
+        kind = "export" if is_full_res else ("scrub" if is_scrubbing else "preview")
+        logger.log(
+            log_level,
+            format_stage_log(
+                (th, tw),
+                kind,
+                stage_timings,
+                (time.perf_counter() - t_pipe_start) * 1000.0,
+                gpu_fallback=gpu_fallback,
+            ),
+        )
 
     if return_milestones:
         return final_result, milestone_pre_lp, milestone_linear, milestone_stretched, milestone_graded, milestone_spatial, st_stretched

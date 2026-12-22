@@ -21,6 +21,16 @@ use super::gpu_context::GpuContext;
 use super::prefix_cache::PrefixCache;
 use super::vram_pool::{PooledBuffer, VramBufferPool};
 
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ChainTiming {
+    pub mode: &'static str,
+    pub start_stage: u8,
+    pub chunks: usize,
+    pub queued_ms: f64,
+    pub readback_ms: f64,
+    pub total_ms: f64,
+}
+
 #[derive(Clone)]
 pub struct ResidentImage {
     pub w: usize,
@@ -181,6 +191,7 @@ pub struct ComputeEngine {
     pub(super) prefix_cache: Mutex<PrefixCache>,
     pub(super) layer_vram_cache: Mutex<LayerVramCache>,
     pacer: Mutex<pace::GpuPacer>,
+    pub(super) last_chain_timing: Mutex<Option<ChainTiming>>,
     pub(super) scope_lock: Mutex<()>,
 }
 

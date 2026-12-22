@@ -57,7 +57,7 @@ from core.mask_layers import (
 )
 from core.mask_layers.cache import _array_cache_token
 from gui.developer.developer_state import DeveloperState
-from gui.developer.pipeline import ResolutionPyramid, apply_developer_pipeline
+from gui.developer.pipeline import ResolutionPyramid, apply_developer_pipeline, format_stage_log
 from gui.developer.pipeline_stages import process_starless_base_array
 from gui.developer.async_worker import AsyncPipelineManager
 from gui.developer.tile_engine import (
@@ -954,6 +954,7 @@ class RenderMixin:
                     meta_map.pop(old_id, None)
             return None
 
+        gpu_failures: List[str] = []
         if (
             not is_preview
             and not is_zoomed
@@ -961,7 +962,10 @@ class RenderMixin:
             and not (apply_mask_layers and hasattr(self, 'mask_layers_widget') and self.mask_layers_widget.layers)
         ):
             m2_wgpu = precomputed_mask[..., 0] if (precomputed_mask is not None and precomputed_mask.ndim == 3) else precomputed_mask
-            wgpu_export = self._try_wgpu_resident_chain(target_img, m2_wgpu, state, curve_luts, preview_max_dim=None)
+            wgpu_export = self._try_wgpu_resident_chain(
+                target_img, m2_wgpu, state, curve_luts, preview_max_dim=None,
+                is_export=True, gpu_failure_out=gpu_failures,
+            )
             if wgpu_export is not None:
                 return wgpu_export
 
@@ -1029,6 +1033,7 @@ class RenderMixin:
             starless_version=eff_sl_ver,
             stars_version=eff_st_ver,
             spatial_base_version=eff_spatial_ver,
+            gpu_fallback=(gpu_failures[0] if gpu_failures else None),
         )
 
         if is_preview:
@@ -1389,6 +1394,9 @@ class RenderMixin:
         state: DeveloperState,
         curve_luts: Optional[Dict[str, np.ndarray]] = None,
         preview_max_dim: Optional[int] = None,
+        *,
+        is_export: bool = False,
+        gpu_failure_out: Optional[List[str]] = None,
     ) -> Optional[np.ndarray]:
         """Ejecuta cadena residente en VRAM (WgpuSessionRs) cuando los parámetros activos coinciden 1:1."""
         if img is None or img.ndim != 3 or img.shape[2] != 3:
@@ -1406,6 +1414,7 @@ class RenderMixin:
         ):
             return None
 
+        t_gpu_start = time.perf_counter()
         try:
             from core.gpu_backend import get_wgpu_session, get_wgpu_info
             sess = get_wgpu_session()
@@ -1444,9 +1453,36 @@ class RenderMixin:
             )
             if need_chunked:
                 img_c = np.ascontiguousarray(img, dtype=np.float32)
-                return sess.run_chunked_developer_chain(img_c, m_c, config=cfg)
-            return sess.run_developer_chain(self._wgpu_resident_id, config=cfg)
+                out = sess.run_chunked_developer_chain(img_c, m_c, config=cfg)
+            else:
+                out = sess.run_developer_chain(self._wgpu_resident_id, config=cfg)
+
+            pipe_log = logging.getLogger("AstroLoom.Pipeline")
+            log_level = logging.INFO if is_export else logging.DEBUG
+            if pipe_log.isEnabledFor(log_level):
+                total_ms = (time.perf_counter() - t_gpu_start) * 1000.0
+                timing = sess.last_chain_timing() if hasattr(sess, "last_chain_timing") else None
+                stages: List[Tuple[str, float, str]] = []
+                suffix = None
+                if timing:
+                    stages.append(("chain", float(timing["queued_ms"]), "queued"))
+                    stages.append(("readback", float(timing["readback_ms"]), "gpu"))
+                    suffix = f"{timing['mode']}, start={timing['start_stage']}, chunks={timing['chunks']}"
+                else:
+                    stages.append(("chain", total_ms, "gpu"))
+                kind = "export" if is_export else "preview"
+                pipe_log.log(log_level, format_stage_log(img.shape[:2], kind, stages, total_ms, suffix=suffix))
+            return out
         except Exception as gpu_err:
+            fail_ms = (time.perf_counter() - t_gpu_start) * 1000.0
+            note = f"given up on GPU after 1 attempt ({fail_ms:.1f} ms): {gpu_err}"
+            if gpu_failure_out is not None:
+                gpu_failure_out.append(note)
+            else:
+                kind = "export" if is_export else "preview"
+                logging.getLogger("AstroLoom.Pipeline").warning(
+                    format_stage_log(img.shape[:2], kind, [], fail_ms, gpu_fallback=note)
+                )
             from core.gpu_backend import disable_wgpu_runtime
             disable_wgpu_runtime(str(gpu_err))
             self._wgpu_resident_id = None

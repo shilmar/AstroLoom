@@ -11,7 +11,7 @@ use wgpu::{
 use super::super::gpu_context::{self, GpuContext};
 use super::super::prefix_cache::{PrefixCache, PrefixCacheStats};
 use super::super::vram_pool::{PoolStats, PooledBuffer, VramBufferPool};
-use super::{storage_entry, uniform_entry, ComputeEngine, LayerVramCache, ResidentImage};
+use super::{storage_entry, uniform_entry, ChainTiming, ComputeEngine, LayerVramCache, ResidentImage};
 
 impl ComputeEngine {
     pub fn new(backend_pref: Option<&str>, vram_budget_bytes: u64) -> Result<Self, String> {
@@ -514,8 +514,13 @@ impl ComputeEngine {
             prefix_cache: Mutex::new(PrefixCache::new((vram_budget_bytes / 4).max(128 * 1024 * 1024))),
             layer_vram_cache: Mutex::new(LayerVramCache::new((vram_budget_bytes / 3).max(256 * 1024 * 1024) as usize)),
             pacer: Mutex::new(super::pace::GpuPacer::new()),
+            last_chain_timing: Mutex::new(None),
             scope_lock: Mutex::new(()),
         })
+    }
+
+    pub fn last_chain_timing(&self) -> Option<ChainTiming> {
+        *self.last_chain_timing.lock().unwrap()
     }
 
     pub(super) fn poll_wait(&self) -> Result<(), String> {
