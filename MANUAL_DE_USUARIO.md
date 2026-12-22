@@ -376,7 +376,8 @@ Esta sección permite separar la fotografía en dos realidades independientes: e
 * **Reducción de Ruido por IA (NAFNet / ONNX Runtime):**
   * Motor neuronal convolucional especializado (*Nonlinear Activation Free Network*) ejecutado localmente sin dependencias en la nube.
   * Diseñado para suprimir el grano profundo en fondos estelares y paisajes nocturnos de alta sensibilidad ISO, blindando el filo de las estrellas y el micro-contraste estructural de las nebulosas.
-  * En escenas con máscara de horizonte, protege el suelo terrestre (`sky_mask`) omitiendo teselas puramente de suelo para evitar lavado de texturas en el paisaje, e incluye un botón dedicado `↻` (o `Ctrl+Clic` sobre el botón de IA) para forzar el recálculo de la inferencia sin tener que volver a estirar la imagen.
+  * En escenas con máscara de horizonte, protege el suelo terrestre (`sky_mask`) omitiendo teselas puramente de suelo para evitar lavado de texturas en el paisaje, rellena localmente el suelo en los bloques fronterizos (tanto en **NAFNet**, con igualación de ruido, como en **StarNet++ v2**, donde además evita sesgar el estirado MTF y elimina halos en siluetas) e incluye un botón dedicado `↻` (o `Ctrl+Clic` sobre el botón de IA) para forzar el recálculo de la inferencia sin tener que volver a estirar la imagen.
+  * **Mayor solape NAFNet (128 px, anti-costuras):** casilla opcional bajo `Reducción Ruido:` en la capa `Fondo Nebular (Starless)` (Columna 3), desactivada por defecto para no alargar tiempos de cálculo; actívala en panorámicas grandes con gradientes exigentes para duplicar el solape entre bloques (`64 → 128 px`).
 
 #### ✨ Efecto Orton y Glow Específico para Polvo Galáctico
 Crea un halo de luz celestial suave y etéreo alrededor de las partes más luminosas de la galaxia, emulando la técnica analógica inventada por Michael Orton.

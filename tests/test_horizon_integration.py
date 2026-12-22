@@ -186,6 +186,66 @@ def test_nafnet_ground_floor_zero_preserves_ground_and_skips_tiles(monkeypatch, 
     assert len(calls) == 1
 
 
+def test_nafnet_fills_ground_locally_in_horizon_tile(tmp_path, monkeypatch):
+    """En bloques que cruzan el horizonte, NAFNet no debe ver el suelo negro sino el cielo local extrapolado."""
+    fake_model = tmp_path / "nafnet_fill.onnx"
+    fake_model.write_bytes(b"mock")
+    seen_inputs = []
+
+    class _DummyIO:
+        def __init__(self, name):
+            self.name = name
+            self.shape = [None, 3, 64, 64]
+
+    class _DummySession:
+        def get_inputs(self):
+            return [_DummyIO("input")]
+
+        def get_outputs(self):
+            return [_DummyIO("output")]
+
+        def get_providers(self):
+            return ["CPUExecutionProvider"]
+
+        def run(self, _outputs, feed):
+            arr = feed["input"]
+            seen_inputs.append(arr.copy())
+            return [arr.copy()]
+
+    import core.ai_denoise as ad
+
+    monkeypatch.setattr(ad, "HAS_ONNX", True)
+    monkeypatch.setattr(ad, "_create_inference_session", lambda *_a, **_kw: _DummySession())
+
+    img = np.zeros((64, 128, 3), dtype=np.float32)
+    img[:32, :64] = [0.2, 0.2, 0.2]   # Cielo oscuro izquierda
+    img[:32, 64:] = [0.7, 0.7, 0.7]   # Cielo brillante derecha
+    sky_mask = np.zeros((64, 128), dtype=np.float32)
+    sky_mask[:32, :] = 1.0
+
+    out = run_nafnet_tiled_inference(
+        img,
+        model_path=str(fake_model),
+        tile_size=64,
+        overlap=16,
+        clean_chroma=False,
+        chroma_strength=0.0,
+        strength=1.0,
+        multiscale_chroma=False,
+        auto_mtf=False,
+        sky_mask=sky_mask,
+        ground_floor_strength=0.0,
+    )
+    assert len(seen_inputs) >= 1
+    first_tile = seen_inputs[0][0]   # (3, 64, 64) izquierda
+    last_tile = seen_inputs[-1][-1]  # (3, 64, 64) derecha (último del micro-lote)
+    # El suelo que entra a la red debe acercarse al cielo local, nunca a 0.0
+    assert float(first_tile[:, 48:, :32].mean()) > 0.15
+    assert float(last_tile[:, 48:, 32:].mean()) > 0.55
+    # Y en la salida final el suelo sigue intacto al bit original (0.0)
+    assert np.allclose(out[32:, :], 0.0, atol=1e-6)
+
+
 def test_gnd_feather_ui_and_pipeline_wiring(qapp):
     from tests.conftest import close_widget
     from gui.tab_developer import DeveloperTab

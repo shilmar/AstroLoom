@@ -255,3 +255,45 @@ def test_run_starnet_onnx_mocked_with_sky_mask(tmp_path, monkeypatch):
     assert float(np.mean(stars[:50, :])) > 0.05
     assert np.allclose(starless[70:, :], img[70:, :], atol=1e-4)
     assert np.allclose(stars[70:, :], 0.0, atol=1e-4)
+
+
+def test_run_starnet_onnx_fills_ground_locally_without_global_cliff(tmp_path, monkeypatch):
+    """Con gradiente fuerte de cielo izquierda/derecha, StarNet debe recibir relleno local en el suelo."""
+    model_file = tmp_path / "starnet_local.onnx"
+    model_file.write_bytes(b"dummy")
+    seen_patches = []
+
+    class _FakeNode:
+        shape = [None, 512, 512, 3]
+
+    class _FakeStarnetSession:
+        def get_inputs(self):
+            return [_FakeNode()]
+
+        def get_providers(self):
+            return ["CPUExecutionProvider"]
+
+        def run(self, _, feeds):
+            seen_patches.append(feeds["x:0"].copy())
+            return [feeds["x:0"].copy()]
+
+    monkeypatch.setattr(starnet_mod, "HAS_ONNX", True)
+    monkeypatch.setattr(starnet_mod, "_create_inference_session", lambda p, **kw: _FakeStarnetSession())
+
+    img = np.zeros((128, 256, 3), dtype=np.float32)
+    img[:64, :128] = 0.15  # Cielo oscuro izquierda
+    img[:64, 128:] = 0.65  # Cielo brillante derecha
+    sky_mask = np.zeros((128, 256), dtype=np.float32)
+    sky_mask[:64, :] = 1.0
+
+    starless, stars = starnet_mod.run_starnet_onnx(
+        img, sky_mask=sky_mask, stride=384, model_path=str(model_file), is_linear=False
+    )
+    assert seen_patches
+    patch = seen_patches[0][0]  # (512, 512, 3) con border=64
+    # Centro interior (sin border): izquierda baja (~0.15), derecha alta (~0.65)
+    gnd_left = float(patch[64 + 96 : 64 + 120, 64 + 8 : 64 + 48].mean())
+    gnd_right = float(patch[64 + 96 : 64 + 120, 64 + 208 : 64 + 248].mean())
+    assert gnd_left < 0.25 and gnd_right > 0.55
+    assert np.allclose(starless[64:, :], 0.0, atol=1e-5)
+    assert np.allclose(stars[64:, :], 0.0, atol=1e-5)

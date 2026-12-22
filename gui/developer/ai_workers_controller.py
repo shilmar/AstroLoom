@@ -564,11 +564,14 @@ class AIWorkersMixin:
 
         from gui.ai_workers import AIDenoiseWorker
         c_strength = float(getattr(self, 'denoise_color_strength', 0.5))
+        chk_overlap = getattr(getattr(self, 'mask_layers_widget', None), 'chk_sl_ai_high_overlap', None)
+        high_overlap = bool(chk_overlap is not None and chk_overlap.isChecked())
+        overlap_px = 128 if high_overlap else 64
 
         self.ai_denoise_worker = AIDenoiseWorker(
             self.image_starless.copy(),
             tile_size=512,
-            overlap=64,
+            overlap=overlap_px,
             clean_chroma=True,
             chroma_strength=c_strength,
             sky_mask=self.current_mask,

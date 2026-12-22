@@ -211,6 +211,52 @@ def _apply_inv_mtf(y: np.ndarray, m: float) -> np.ndarray:
     return np.clip(out, 0.0, 1.0).astype(np.float32)
 
 
+def _fill_ground_for_inference(img: np.ndarray, sky_mask: np.ndarray, match_noise: bool = False) -> np.ndarray:
+    """Extrapola el color local del cielo hacia el suelo solo como entrada a la red."""
+    h, w = img.shape[:2]
+    ds = max(1, int(np.ceil(max(h, w) / 1024.0)))
+    sh, sw = max(1, h // ds), max(1, w // ds)
+    small_img = cv2.resize(img, (sw, sh), interpolation=cv2.INTER_AREA) if ds > 1 else img
+    small_m = cv2.resize(sky_mask, (sw, sh), interpolation=cv2.INTER_AREA) if ds > 1 else sky_mask
+    wt = (small_m > 0.85).astype(np.float32)
+    if float(wt.max()) <= 1e-4:
+        return img
+    fill = small_img * wt[..., np.newaxis]
+    for sigma in (4.0, 12.0, 32.0):
+        if float(wt.min()) > 0.5:
+            break
+        num = cv2.GaussianBlur(fill, (0, 0), sigmaX=sigma)
+        den = cv2.GaussianBlur(wt, (0, 0), sigmaX=sigma)
+        valid = (wt < 0.5) & (den > 1e-4)
+        if not np.any(valid):
+            continue
+        cand = num / np.maximum(den, 1e-4)[..., np.newaxis]
+        fill = np.where(valid[..., np.newaxis], cand, fill)
+        wt = np.where(valid, 1.0, wt)
+    if float(wt.min()) < 0.5:
+        sky_vals = small_img[small_m > 0.5]
+        med = np.median(sky_vals, axis=0) if len(sky_vals) > 0 else np.zeros(3, dtype=np.float32)
+        fill = np.where((wt < 0.5)[..., np.newaxis], med, fill)
+    bg = cv2.resize(fill, (w, h), interpolation=cv2.INTER_LINEAR) if ds > 1 else fill
+    if match_noise:
+        # Iguala la varianza del suelo relleno a la del cielo real para que NAFNet no cambie de respuesta en el borde
+        sky_pure = sky_mask > 0.99
+        if np.any(sky_pure):
+            hp = img - cv2.blur(img, (3, 3))
+            vals = hp[sky_pure]
+            if len(vals) > 100_000:
+                vals = vals[:: max(1, len(vals) // 100_000)]
+            sigma_rgb = (1.4826 * np.median(np.abs(vals - np.median(vals, axis=0)), axis=0)).astype(np.float32)
+            # Solo en suelo profundo (<= 0.05) para no transferir ruido sintético a la franja de ramas
+            deep_gnd = sky_mask <= 0.05
+            if np.any(deep_gnd) and float(sigma_rgb.max()) > 1e-5:
+                rng = np.random.default_rng(0)
+                noise = rng.normal(0.0, 1.0, size=(int(deep_gnd.sum()), 3)).astype(np.float32) * sigma_rgb
+                bg[deep_gnd] = np.clip(bg[deep_gnd] + noise, 0.0, 1.0)
+    m3 = sky_mask[..., np.newaxis]
+    return np.ascontiguousarray(img * m3 + bg * (1.0 - m3), dtype=np.float32)
+
+
 def _run_single_scale_tiled(
     img_rgb: np.ndarray,
     session: "ort.InferenceSession",
@@ -485,9 +531,13 @@ def run_nafnet_tiled_inference(
 
     total_tiles_all = tiles_1x + tiles_05x
 
+    # Evita escalones negros/halos en bloques que cruzan el horizonte; base_stretched queda intacta para el post-proceso
+    ground_filled = active_tile_mask is not None and float(np.min(active_tile_mask)) < 0.99
+    infer_input = _fill_ground_for_inference(base_stretched, active_tile_mask, match_noise=True) if ground_filled else base_stretched
+
     # Pasada 1: Resolución nativa (1.0x) para luminancia y detalle fino
     out_1x = _run_single_scale_tiled(
-        base_stretched, session, input_name, output_name,
+        infer_input, session, input_name, output_name,
         tile_size=tile_size, overlap=overlap,
         progress_offset=0, total_tiles_all=total_tiles_all,
         progress_callback=progress_callback, cancel_check=cancel_check,
@@ -501,7 +551,7 @@ def run_nafnet_tiled_inference(
         session = get_cached_session(path, force_cpu=False) or session
         input_name = session.get_inputs()[0].name
         output_name = session.get_outputs()[0].name
-        small_in = cv2.resize(base_stretched, (w_half, h_half), interpolation=cv2.INTER_AREA)
+        small_in = cv2.resize(infer_input, (w_half, h_half), interpolation=cv2.INTER_AREA)
         small_mask = (
             cv2.resize(active_tile_mask, (w_half, h_half), interpolation=cv2.INTER_AREA)
             if active_tile_mask is not None
@@ -531,6 +581,16 @@ def run_nafnet_tiled_inference(
             clean_stretched = preprocess_chroma_clean(out_1x, color_strength=chroma_strength)
         else:
             clean_stretched = out_1x
+
+    if ground_filled:
+        # Transfiere solo el residuo de ruido en la franja del horizonte (evita halos de relleno sobre ramas/siluetas)
+        fringe = (active_tile_mask < 0.99)[..., np.newaxis]
+        clean_stretched = np.where(
+            fringe,
+            np.clip(base_stretched + (clean_stretched - infer_input), 0.0, 1.0),
+            clean_stretched,
+        ).astype(np.float32)
+        del infer_input
 
     # Recuperación opcional de microdetalle (mapa 2D ligero)
     d_hf_protected: Optional[np.ndarray] = None

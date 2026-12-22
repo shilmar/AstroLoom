@@ -238,19 +238,19 @@ def run_starnet_onnx(
     h, w = base_work.shape[:2]
     log(f"Iniciando inferencia nativa StarNet v2 ONNX ({w}x{h} px)...")
 
-    # 2. Protección del suelo: neutralizar el paisaje con el fondo del cielo si hay máscara
+    # 2. Protección del suelo: extrapolar localmente el color del cielo (sin escalón global de mediana)
     mask_broadcast = None
+    mask_2d = None
     if sky_mask_work is not None:
         if sky_mask_work.shape[:2] != (h, w):
             mask_aligned = cv2.resize(sky_mask_work, (w, h), interpolation=cv2.INTER_LINEAR)
         else:
             mask_aligned = sky_mask_work
 
-        mask_2d = mask_aligned[..., 0] if mask_aligned.ndim == 3 else mask_aligned
-        sky_pixels = base_work[mask_2d > 0.5]
-        bg_color = np.median(sky_pixels, axis=0) if len(sky_pixels) > 0 else np.array([0.005, 0.005, 0.005], dtype=np.float32)
+        mask_2d = np.clip(mask_aligned[..., 0] if mask_aligned.ndim == 3 else mask_aligned, 0.0, 1.0).astype(np.float32)
         mask_broadcast = np.ascontiguousarray(mask_2d[..., np.newaxis], dtype=np.float32)
-        input_data = np.ascontiguousarray((base_work * mask_broadcast) + (bg_color * (1.0 - mask_broadcast)), dtype=np.float32)
+        from core.ai_denoise import _fill_ground_for_inference
+        input_data = _fill_ground_for_inference(base_work, mask_2d, match_noise=False)
     else:
         input_data = np.ascontiguousarray(base_work, dtype=np.float32)
 
@@ -262,6 +262,25 @@ def run_starnet_onnx(
     coords, bps, ms = astroloom_rs.prepare_starnet_stream_rs(
         input_data, tile_size=tile_size, stride=stride, is_linear=is_linear
     )
+    if is_linear and mask_2d is not None:
+        # Calcula (bp, m) solo con píxeles válidos de cielo (> 0) para no sesgar MTF con el suelo rellenado
+        valid_sky = (mask_2d > 0.5) & (base_work.max(axis=-1) > 1e-4)
+        sky_samples = base_work[valid_sky]
+        if len(sky_samples) > 256:
+            if len(sky_samples) > 200_000:
+                sky_samples = sky_samples[:: max(1, len(sky_samples) // 200_000)]
+            bps, ms = [], []
+            target_bg, shadows_factor = 0.25, -2.80
+            for ch in range(3):
+                s = sky_samples[:, ch]
+                med = float(np.median(s))
+                mad = float(np.median(np.abs(s - med)))
+                bp = float(np.clip(med + shadows_factor * 1.4826 * mad, 0.0, 0.95))
+                norm_med = max(1e-6, (med - bp) / max(1e-6, 1.0 - bp))
+                denom = norm_med * (2.0 * target_bg - 1.0) - target_bg
+                m = float(np.clip((norm_med * (target_bg - 1.0)) / denom if abs(denom) > 1e-7 else 0.5, 0.0050, 0.9999))
+                bps.append(bp)
+                ms.append(m)
     total_tiles = len(coords)
     border = (tile_size - stride) // 2
     log(f"Dividiendo imagen en {total_tiles} bloques ({tile_size}x{tile_size}, paso={stride}, margen={border}px)...")

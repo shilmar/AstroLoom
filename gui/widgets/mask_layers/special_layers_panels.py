@@ -792,6 +792,16 @@ class StarlessSpecialPanel(QGroupBox):
         self.slider_sl_denoise.sliderReleased.connect(self.slider_released.emit)
         sl_layout.addWidget(self.row_sl_denoise)
 
+        self.chk_sl_ai_high_overlap = QCheckBox("Mayor solape NAFNet (128 px, anti-costuras)")
+        self.chk_sl_ai_high_overlap.setChecked(False)
+        self.chk_sl_ai_high_overlap.setToolTip(
+            "Aumenta el solapamiento entre bloques de NAFNet de 64 a 128 px para suavizar\n"
+            "costuras en panorámicas grandes con gradientes complejos.\n"
+            "Nota: incrementa el número de bloques y el tiempo de cálculo."
+        )
+        self.chk_sl_ai_high_overlap.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
+        sl_layout.addWidget(self.chk_sl_ai_high_overlap)
+
         self.w_sl_denoise_advanced = QWidget()
         self.w_sl_denoise_advanced.setVisible(False)
         layout_sl_dn_adv = QVBoxLayout(self.w_sl_denoise_advanced)

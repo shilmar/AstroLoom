@@ -282,6 +282,10 @@ class MaskLayersWidget(QWidget):
         return self.grp_starless_special.slider_sl_denoise
 
     @property
+    def chk_sl_ai_high_overlap(self):
+        return self.grp_starless_special.chk_sl_ai_high_overlap
+
+    @property
     def slider_sl_texture_clarity(self):
         return self.grp_starless_special.slider_sl_texture_clarity
 
