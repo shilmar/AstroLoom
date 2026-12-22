@@ -435,3 +435,37 @@ def test_suppress_horizon_halos_uniform_and_isolated_pixel():
     assert out_dot[24, 32, 0] < img_dot[24, 32, 0]
     assert np.array_equal(out_dot[:10], img_dot[:10])
     assert np.array_equal(out_dot[38:], img_dot[38:])
+
+
+def test_fused_guided_cross_and_texture_clarity_parity():
+    import astroloom_rs
+    from core.masking import refine_mask_guided_cross
+    from core.sharpening import apply_texture_clarity
+
+    rng = np.random.default_rng(42)
+    h, w = 96, 128
+    img = rng.uniform(0.0, 1.0, (h, w, 3)).astype(np.float32)
+    mask = rng.uniform(0.0, 1.0, (h, w)).astype(np.float32)
+
+    # Parity: refine_mask_guided_cross_rs vs Python reference (fast_guided_filter_rs)
+    lum = (0.2126 * img[..., 0] + 0.7152 * img[..., 1] + 0.0722 * img[..., 2]).astype(np.float32)
+    g = np.ascontiguousarray(np.log1p(np.float32(255.0) * lum) * np.float32(1.0 / np.log(256.0)), dtype=np.float32)
+    r = max(3, int(round(0.04 * max(h, w))))
+    q_ref = np.clip(astroloom_rs.fast_guided_filter_rs(g, mask, radius=r, eps=0.02), 0.0, 1.0)
+    ref_mask = np.clip(mask + (q_ref - mask) * np.sqrt(0.75), 0.0, 1.0).astype(np.float32)
+    got_mask = refine_mask_guided_cross(mask, img, strength=0.75, eps=0.02)
+    assert got_mask.shape == (h, w)
+    assert np.max(np.abs(got_mask - ref_mask)) < 1e-5
+    got_mask_3d = refine_mask_guided_cross(mask[..., None], img, strength=0.75, eps=0.02)
+    assert got_mask_3d.shape == (h, w, 1)
+
+    # Parity: apply_texture_clarity_rs vs Python reference (self_guided_filter_rs)
+    luma = np.ascontiguousarray(np.clip(lum, 0.0, 1.0), dtype=np.float32)
+    ls_ref = astroloom_rs.self_guided_filter_rs(luma, radius=3, eps=0.0144)
+    mid = np.clip(4.0 * luma * (1.0 - luma), 0.0, 1.0)
+    ref_tc = np.clip(img + ((luma - ls_ref) * (0.6 * 0.85) * mid)[..., None], 0.0, 1.0).astype(np.float32)
+    got_tc = apply_texture_clarity(img, strength=0.6, radius=3.0, scope="global")
+    assert got_tc.shape == (h, w, 3)
+    assert np.max(np.abs(got_tc - ref_tc)) < 1e-5
+    # Zero strength returns unchanged
+    assert np.array_equal(apply_texture_clarity(img, strength=0.0), img)

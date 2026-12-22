@@ -652,6 +652,64 @@ pub fn self_guided_filter_rs<'py>(
         .into_pyarray(py)
 }
 
+/// Fused RGB texture clarity: luma -> self-guided filter -> midtone-weighted high-pass -> clamp.
+#[pyfunction]
+#[pyo3(signature = (image_rgb, strength, radius=3, eps=0.0144))]
+pub fn apply_texture_clarity_rs<'py>(
+    py: Python<'py>,
+    image_rgb: PyReadonlyArray3<'py, f32>,
+    strength: f32,
+    radius: usize,
+    eps: f32,
+) -> PyResult<Bound<'py, PyArray3<f32>>> {
+    let view = image_rgb.as_array();
+    let (h, w, c) = view.dim();
+    if c < 3 {
+        return Err(pyo3::exceptions::PyValueError::new_err("image_rgb must have shape (H, W, >=3)"));
+    }
+    if h == 0 || w == 0 || strength.abs() < 1e-4 {
+        return Ok(view.to_owned().into_pyarray(py));
+    }
+
+    let factor = strength * 0.85;
+    let r = radius.max(1);
+    let epsilon = eps.max(1e-8);
+    let out_vec = py.allow_threads(|| {
+        let img_owned;
+        let img_slice: &[f32] = match view.as_slice() {
+            Some(s) => s,
+            None => {
+                img_owned = view.to_owned();
+                img_owned.as_slice().unwrap()
+            }
+        };
+        let n = h * w;
+        let mut luma = scratch::take::<f32>(n);
+        luma.par_iter_mut().enumerate().for_each(|(i, dst)| {
+            let off = i * c;
+            let l = 0.2126 * img_slice[off] + 0.7152 * img_slice[off + 1] + 0.0722 * img_slice[off + 2];
+            *dst = l.clamp(0.0, 1.0);
+        });
+        let luma_smooth = self_guided_filter_2d(&luma, h, w, r, epsilon);
+        let mut out = vec![0.0f32; n * c];
+        out.par_chunks_mut(c)
+            .zip(img_slice.par_chunks(c))
+            .zip(luma.par_iter().zip(luma_smooth.par_iter()))
+            .for_each(|((dst, src), (&l, &ls))| {
+                let mid = (4.0 * l * (1.0 - l)).clamp(0.0, 1.0);
+                let delta = (l - ls) * factor * mid;
+                for ch in 0..c {
+                    dst[ch] = (src[ch] + delta).clamp(0.0, 1.0);
+                }
+            });
+        out
+    });
+
+    let out_arr = numpy::ndarray::Array3::from_shape_vec((h, w, c), out_vec)
+        .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Shape error: {}", e)))?;
+    Ok(out_arr.into_pyarray(py))
+}
+
 
 /// Unclamped self-guided filter coefficients (mean_a, mean_b) in log2 luminance space.
 fn guided_self_ab_2d(

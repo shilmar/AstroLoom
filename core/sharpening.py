@@ -247,6 +247,17 @@ def apply_texture_clarity(
         return image
 
     is_rgb = image.ndim == 3 and image.shape[2] >= 3
+    r_gf = max(1, min(16, int(round(radius * max(0.25, float(fit_scale))))))
+
+    # Fast path Rust fusionado para alcance global (evita múltiples pasadas NumPy)
+    if (
+        is_rgb
+        and not (sky_mask is not None and scope in ("ground", "sky"))
+        and hasattr(astroloom_rs, "apply_texture_clarity_rs")
+    ):
+        img_c = np.ascontiguousarray(image, dtype=np.float32)
+        return astroloom_rs.apply_texture_clarity_rs(img_c, float(strength), radius=r_gf, eps=0.0144)
+
     if is_rgb:
         luma = 0.2126 * image[..., 0] + 0.7152 * image[..., 1] + 0.0722 * image[..., 2]
     else:
@@ -254,9 +265,6 @@ def apply_texture_clarity(
 
     luma = np.ascontiguousarray(np.clip(luma, 0.0, 1.0), dtype=np.float32)
     h, w = luma.shape[:2]
-
-    # Filtro preservador de bordes O(1) paralelo en Rust (Self Guided Filter)
-    r_gf = max(1, min(16, int(round(radius * max(0.25, float(fit_scale))))))
 
     # Máscara campana de medios tonos: 4 * L * (1 - L), nula en sombras y en altas luces
     midtones_mask = np.clip(4.0 * luma * (1.0 - luma), 0.0, 1.0)

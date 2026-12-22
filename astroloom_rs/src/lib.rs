@@ -137,6 +137,7 @@ fn astroloom_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(spatial_filters::apply_dehaze_rs, m)?)?;
     m.add_function(wrap_pyfunction!(spatial_filters::adjust_contrast_masked_rs, m)?)?;
     m.add_function(wrap_pyfunction!(spatial_filters::self_guided_filter_rs, m)?)?;
+    m.add_function(wrap_pyfunction!(spatial_filters::apply_texture_clarity_rs, m)?)?;
     m.add_function(wrap_pyfunction!(spatial_filters::apply_guided_log_clarity_texture_rs, m)?)?;
     m.add_function(wrap_pyfunction!(spatial_filters::compute_edge_mask_rs, m)?)?;
     m.add_function(wrap_pyfunction!(spatial_filters::apply_unsharp_mask_rs, m)?)?;
@@ -174,6 +175,7 @@ fn astroloom_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
 
     // 15. Tiling ONNX y Filtro Guiado - Prioridad 13 / Fase 16 (core/starnet_onnx.py, core/ai_horizon.py, core/ai_denoise.py)
     m.add_function(wrap_pyfunction!(ai_preprocessing::fast_guided_filter_rs, m)?)?;
+    m.add_function(wrap_pyfunction!(ai_preprocessing::refine_mask_guided_cross_rs, m)?)?;
     m.add_function(wrap_pyfunction!(ai_preprocessing::compute_hann_2d_window_rs, m)?)?;
     m.add_function(wrap_pyfunction!(ai_preprocessing::get_tile_coords_rs, m)?)?;
     m.add_function(wrap_pyfunction!(ai_preprocessing::accumulate_tile_hann_inplace_rs, m)?)?;

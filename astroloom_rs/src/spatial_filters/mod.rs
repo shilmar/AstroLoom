@@ -24,6 +24,7 @@ pub use wavelets_clarity::{
     atrous_wavelets_enhance_rs,
     compute_edge_mask_rs,
     compute_log_luma_detail_rs,
+    apply_texture_clarity_rs,
     self_guided_filter_rs,
 };
 pub(crate) use wavelets_clarity::guided_log_work_dims;

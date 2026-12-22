@@ -1,7 +1,7 @@
-use numpy::ndarray::{Array3, Array4, ArrayD, IxDyn};
+use numpy::ndarray::{Array2, Array3, Array4, ArrayD, IxDyn};
 use numpy::{
-    IntoPyArray, PyArray3, PyArray4, PyArrayDyn, PyArrayMethods, PyReadonlyArray3,
-    PyReadonlyArray4, PyReadonlyArrayDyn, PyReadwriteArray3, PyUntypedArrayMethods,
+    IntoPyArray, PyArray2, PyArray3, PyArray4, PyArrayDyn, PyArrayMethods, PyReadonlyArray2,
+    PyReadonlyArray3, PyReadonlyArray4, PyReadonlyArrayDyn, PyReadwriteArray3, PyUntypedArrayMethods,
 };
 use pyo3::prelude::*;
 use rayon::prelude::*;
@@ -135,17 +135,17 @@ pub fn fast_guided_filter_rs<'py>(
     py.allow_threads(|| {
         use crate::spatial_filters::blur::{box_blur_h, box_blur_v};
 
-        let mut tmp = vec![0.0f32; total_pixels];
-        let mut mean_i = vec![0.0f32; total_pixels];
-        let mut mean_ii = vec![0.0f32; total_pixels];
-        let mut var_i = vec![0.0f32; total_pixels];
+        let mut tmp = crate::scratch::take::<f32>(total_pixels);
+        let mut mean_i = crate::scratch::take::<f32>(total_pixels);
+        let mut mean_ii = crate::scratch::take::<f32>(total_pixels);
+        let mut var_i = crate::scratch::take::<f32>(total_pixels);
 
         // 1. mean_I = box_filter(I) (paralelo O(1) con acumulador f64)
         box_blur_h(&guide_flat, &mut tmp, h, w, r);
         box_blur_v(&tmp, &mut mean_i, h, w, r);
 
         // 2. mean_II = box_filter(I * I)
-        let mut ii = vec![0.0f32; total_pixels];
+        let mut ii = crate::scratch::take::<f32>(total_pixels);
         ii.par_iter_mut()
             .zip(guide_flat.par_iter())
             .for_each(|(val, &g)| *val = g * g);
@@ -159,15 +159,15 @@ pub fn fast_guided_filter_rs<'py>(
             .zip(mean_i.par_iter())
             .for_each(|((v, &mii), &mi)| *v = mii - mi * mi);
 
-        // Búferes temporales reutilizables por canal
-        let mut p_ch = vec![0.0f32; total_pixels];
-        let mut ip_ch = vec![0.0f32; total_pixels];
-        let mut mean_p = vec![0.0f32; total_pixels];
-        let mut mean_ip = vec![0.0f32; total_pixels];
-        let mut a = vec![0.0f32; total_pixels];
-        let mut b = vec![0.0f32; total_pixels];
-        let mut mean_a = vec![0.0f32; total_pixels];
-        let mut mean_b = vec![0.0f32; total_pixels];
+        // Búferes temporales reutilizables por canal (pooled scratch)
+        let mut p_ch = crate::scratch::take::<f32>(total_pixels);
+        let mut ip_ch = crate::scratch::take::<f32>(total_pixels);
+        let mut mean_p = crate::scratch::take::<f32>(total_pixels);
+        let mut mean_ip = crate::scratch::take::<f32>(total_pixels);
+        let mut a = crate::scratch::take::<f32>(total_pixels);
+        let mut b = crate::scratch::take::<f32>(total_pixels);
+        let mut mean_a = crate::scratch::take::<f32>(total_pixels);
+        let mut mean_b = crate::scratch::take::<f32>(total_pixels);
 
         // 4. Procesar cada canal
         for ch in 0..c {
@@ -251,6 +251,138 @@ pub fn fast_guided_filter_rs<'py>(
     let shape_dyn = if is_2d { vec![h, w] } else { vec![h, w, c] };
     let out_arr = ArrayD::from_shape_vec(IxDyn(&shape_dyn), out_vec).map_err(|e| {
         pyo3::exceptions::PyRuntimeError::new_err(format!("Error construyendo ArrayD: {:?}", e))
+    })?;
+    Ok(out_arr.into_pyarray(py))
+}
+
+/// Fused mask edge refinement (`refine_mask_guided_cross`): computes log-luminance guide,
+/// runs O(1) guided filter with pooled scratch buffers, and applies sqrt-weighted blend.
+#[pyfunction]
+#[pyo3(signature = (mask, image_rgb, strength=1.0, radius=0, eps=0.02))]
+pub fn refine_mask_guided_cross_rs<'py>(
+    py: Python<'py>,
+    mask: PyReadonlyArray2<'py, f32>,
+    image_rgb: PyReadonlyArray3<'py, f32>,
+    strength: f32,
+    radius: usize,
+    eps: f32,
+) -> PyResult<Bound<'py, PyArray2<f32>>> {
+    let m_view = mask.as_array();
+    let img_view = image_rgb.as_array();
+    let (h, w) = m_view.dim();
+    let (ih, iw, c) = img_view.dim();
+    if ih != h || iw != w || c < 3 {
+        return Err(pyo3::exceptions::PyValueError::new_err(format!(
+            "mask ({}, {}) and image_rgb ({}, {}, {}) must match with C>=3",
+            h, w, ih, iw, c
+        )));
+    }
+    if h == 0 || w == 0 || strength <= 1e-4 {
+        return Ok(m_view.mapv(|v| v.clamp(0.0, 1.0)).into_pyarray(py));
+    }
+
+    let r = if radius == 0 {
+        ((0.04 * (h.max(w) as f32)).round() as usize).max(3)
+    } else {
+        radius.max(1)
+    };
+    let epsilon = eps.max(1e-8);
+    let blend_k = strength.clamp(0.0, 1.0).sqrt();
+
+    let out_vec = py.allow_threads(|| {
+        use crate::spatial_filters::blur::{box_blur_h, box_blur_v};
+
+        let n = h * w;
+        let inv_log256 = 1.0f32 / 256.0f32.ln();
+        let m_owned;
+        let m_slice: &[f32] = match m_view.as_slice() {
+            Some(s) => s,
+            None => {
+                m_owned = m_view.to_owned();
+                m_owned.as_slice().unwrap()
+            }
+        };
+        let img_owned;
+        let img_slice: &[f32] = match img_view.as_slice() {
+            Some(s) => s,
+            None => {
+                img_owned = img_view.to_owned();
+                img_owned.as_slice().unwrap()
+            }
+        };
+
+        let mut g = crate::scratch::take::<f32>(n);
+        let mut ii = crate::scratch::take::<f32>(n);
+        let mut p = crate::scratch::take::<f32>(n);
+        let mut ip = crate::scratch::take::<f32>(n);
+        g.par_iter_mut()
+            .zip(ii.par_iter_mut())
+            .zip(p.par_iter_mut())
+            .zip(ip.par_iter_mut())
+            .zip(m_slice.par_iter())
+            .enumerate()
+            .for_each(|(i, ((((dg, dii), dp), dip), &mv))| {
+                let off = i * c;
+                let rv = img_slice[off].clamp(0.0, 1.0);
+                let gv = img_slice[off + 1].clamp(0.0, 1.0);
+                let bv = img_slice[off + 2].clamp(0.0, 1.0);
+                let lum = 0.2126 * rv + 0.7152 * gv + 0.0722 * bv;
+                let gl = (255.0 * lum).ln_1p() * inv_log256;
+                let mf = mv.clamp(0.0, 1.0);
+                *dg = gl;
+                *dii = gl * gl;
+                *dp = mf;
+                *dip = gl * mf;
+            });
+
+        let mut tmp = crate::scratch::take::<f32>(n);
+        let mut mean_i = crate::scratch::take::<f32>(n);
+        let mut mean_ii = crate::scratch::take::<f32>(n);
+        let mut mean_p = crate::scratch::take::<f32>(n);
+        let mut mean_ip = crate::scratch::take::<f32>(n);
+        box_blur_h(&g, &mut tmp, h, w, r);
+        box_blur_v(&tmp, &mut mean_i, h, w, r);
+        box_blur_h(&ii, &mut tmp, h, w, r);
+        box_blur_v(&tmp, &mut mean_ii, h, w, r);
+        box_blur_h(&p, &mut tmp, h, w, r);
+        box_blur_v(&tmp, &mut mean_p, h, w, r);
+        box_blur_h(&ip, &mut tmp, h, w, r);
+        box_blur_v(&tmp, &mut mean_ip, h, w, r);
+
+        let mut a = ii;
+        let mut b = ip;
+        a.par_iter_mut()
+            .zip(b.par_iter_mut())
+            .zip(mean_i.par_iter().zip(mean_ii.par_iter()))
+            .zip(mean_p.par_iter().zip(mean_ip.par_iter()))
+            .for_each(|(((oa, ob), (&mi, &mii)), (&mp, &mip))| {
+                let var_i = mii - mi * mi;
+                let a_val = (mip - mi * mp) / (var_i + epsilon);
+                *oa = a_val;
+                *ob = mp - a_val * mi;
+            });
+
+        let mut mean_a = mean_ii;
+        let mut mean_b = mean_ip;
+        box_blur_h(&a, &mut tmp, h, w, r);
+        box_blur_v(&tmp, &mut mean_a, h, w, r);
+        box_blur_h(&b, &mut tmp, h, w, r);
+        box_blur_v(&tmp, &mut mean_b, h, w, r);
+
+        let mut out = vec![0.0f32; n];
+        out.par_iter_mut()
+            .zip(p.par_iter())
+            .zip(g.par_iter())
+            .zip(mean_a.par_iter().zip(mean_b.par_iter()))
+            .for_each(|(((dst, &mf), &gl), (&ma, &mb))| {
+                let q = (ma * gl + mb).clamp(0.0, 1.0);
+                *dst = (mf + (q - mf) * blend_k).clamp(0.0, 1.0);
+            });
+        out
+    });
+
+    let out_arr = Array2::from_shape_vec((h, w), out_vec).map_err(|e| {
+        pyo3::exceptions::PyRuntimeError::new_err(format!("Error construyendo Array2: {:?}", e))
     })?;
     Ok(out_arr.into_pyarray(py))
 }

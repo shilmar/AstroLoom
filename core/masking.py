@@ -319,8 +319,25 @@ def refine_mask_guided_cross(
 
     is_3d = (mask.ndim == 3 and mask.shape[2] == 1)
     m_2d = mask[..., 0] if mask.ndim == 3 else mask
+    h, w = m_2d.shape[:2]
+
+    # Fast path Rust fusionado (guia log-luma + guided filter + mezcla sqrt sin copias NumPy)
+    if (
+        image_rgb.ndim == 3
+        and image_rgb.shape[2] >= 3
+        and image_rgb.shape[:2] == (h, w)
+        and image_rgb.dtype != np.uint8
+        and hasattr(astroloom_rs, "refine_mask_guided_cross_rs")
+    ):
+        r_arg = 0 if (radius is None or radius <= 0) else max(1, int(radius))
+        m_c = np.ascontiguousarray(m_2d, dtype=np.float32)
+        img_c = np.ascontiguousarray(image_rgb, dtype=np.float32)
+        alpha_final = astroloom_rs.refine_mask_guided_cross_rs(
+            m_c, img_c, strength=float(strength), radius=r_arg, eps=float(eps)
+        )
+        return alpha_final[..., np.newaxis] if is_3d else alpha_final
+
     m_f = np.clip(m_2d.astype(np.float32), 0.0, 1.0)
-    h, w = m_f.shape[:2]
 
     # 1. Preparar imagen guía: calcular luminancia perceptual
     if image_rgb.ndim == 3 and image_rgb.shape[2] >= 3:
