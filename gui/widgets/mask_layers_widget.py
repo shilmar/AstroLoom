@@ -140,9 +140,10 @@ class MaskLayersWidget(QWidget):
         self._thumb_size_mode: str = "M"
         self._custom_list_height: Optional[int] = None
 
+        self._thumb_yield_count = 0
         self._thumb_rebuild_timer = QTimer(self)
         self._thumb_rebuild_timer.setSingleShot(True)
-        self._thumb_rebuild_timer.timeout.connect(self._refresh_layer_list_visuals)
+        self._thumb_rebuild_timer.timeout.connect(self._on_thumb_rebuild_timeout)
 
         self._setup_ui()
         self._connect_all_slider_interactions()
@@ -1214,6 +1215,16 @@ class MaskLayersWidget(QWidget):
             self._refresh_layer_list_visuals(layer_id)
         elif not rebuild_now and not self._updating_ui:
             self._thumb_rebuild_timer.start(250)
+
+    def _on_thumb_rebuild_timeout(self) -> None:
+        from core.interaction_clock import background_retry_delay_ms, should_yield_background
+        if should_yield_background(400.0):
+            delay = background_retry_delay_ms(400.0, self._thumb_yield_count)
+            self._thumb_yield_count += 1
+            self._thumb_rebuild_timer.start(delay)
+            return
+        self._thumb_yield_count = 0
+        self._refresh_layer_list_visuals()
 
     def _on_mask_param_interaction_finished(self) -> None:
         if self._thumb_rebuild_timer.isActive():

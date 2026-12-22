@@ -339,8 +339,10 @@ class PipelineBufferCache:
 
     def clear(self) -> None:
         """Vacía completamente la caché en RAM y elimina los archivos de spill en disco."""
+        from core.interaction_clock import drop_async
         with self._lock:
-            self._cache.clear()
+            old_cache = self._cache
+            self._cache = OrderedDict()
             self._current_bytes = 0
             self._disk_lru.clear()
             for slot in list(self._slots_by_id.values()):
@@ -351,6 +353,8 @@ class PipelineBufferCache:
                     pass
             self._slots_by_id.clear()
             self._disk_bytes = 0
+        if old_cache:
+            drop_async(old_cache)
 
     def close(self) -> None:
         """Libera RAM y elimina el directorio temporal de spill."""

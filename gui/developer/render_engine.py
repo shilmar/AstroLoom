@@ -11,6 +11,7 @@ from PySide6.QtCore import Qt, QTimer, QPoint, QEvent
 from PySide6.QtGui import QImage, QPixmap, QCursor, QColor
 from PySide6.QtWidgets import QApplication
 
+from core.interaction_clock import drop_async, mark_interaction
 from core.log_hub import log_hub
 from core.stretch import (
     calculate_mtf_params,
@@ -115,6 +116,35 @@ class RenderMixin:
                 clear_wgpu_pool()
             except Exception:
                 pass
+        # Release VRAM handles on the owning thread before dropping large CPU buffers off-thread.
+        discarded = [
+            getattr(self, attr, None)
+            for attr in (
+                "_cached_global_stats",
+                "_cache_starless_linear",
+                "_cache_starless_pre_img",
+                "_cache_ms_pre_lp_img",
+                "_cache_ms_linear_img",
+                "_cache_ms_linear_u16",
+                "_cache_ms_stars_u16",
+                "_scrub_display_buf",
+                "_dyn_draft_cache",
+                "_scrub_before_buf",
+                "_cache_ms_stretch_img",
+                "_cache_ms_graded_img",
+                "_cached_base_stretched",
+                "_cached_stars_stretched",
+                "_cached_rendered_image",
+                "_last_rendered_preview",
+                "_fit_view_orig_rgb",
+                "_fit_view_mask_overlay",
+                "_fit_view_display_u8",
+                "_zoom_crop_cache",
+                "_zoom_draft_crop_cache",
+                "_zoom_linear_u16_cache",
+            )
+            if getattr(self, attr, None) is not None
+        ]
         self._cached_global_stats_key = None
         self._cached_global_stats = None
         self._cache_starless_key = None
@@ -151,6 +181,8 @@ class RenderMixin:
         self._zoom_crop_cache = None
         self._zoom_draft_crop_cache = None
         self._zoom_linear_u16_cache = None
+        if discarded:
+            drop_async(discarded)
 
     def _generate_preview_proxy(self):
         self._invalidate_pipeline_caches()
@@ -1316,6 +1348,7 @@ class RenderMixin:
     def update_stretch_preview(self, immediate: bool = False, synchronous: Optional[bool] = None):
         if getattr(self, '_is_loading_project', False):
             return
+        mark_interaction()
         self._preview_state_seq = int(getattr(self, '_preview_state_seq', 0)) + 1
         if self.is_zoomed_100 and not immediate:
             self._slider_changed_during_zoom = True

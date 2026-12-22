@@ -28,6 +28,12 @@ from core.stretch import (
     realce_multiescala_ondiculas,
 )
 from gui.developer.developer_state import DeveloperState
+from core.interaction_clock import (
+    background_retry_delay_ms,
+    drop_async,
+    mark_interaction,
+    should_yield_background,
+)
 from gui.developer.pipeline import apply_developer_pipeline
 
 logger = logging.getLogger("AstroLoom.TileEngine")
@@ -121,10 +127,14 @@ class TileCache:
 
     def clear(self) -> None:
         with self._lock:
-            self._cache.clear()
+            old_cache = self._cache
+            old_ms = self._milestones
+            self._cache = OrderedDict()
             self._current_bytes = 0
-            self._milestones.clear()
+            self._milestones = OrderedDict()
             self._milestone_bytes = 0
+        if old_cache or old_ms:
+            drop_async((old_cache, old_ms))
 
     def reset_stats(self) -> None:
         with self._lock:
@@ -1150,9 +1160,11 @@ class AsyncTileManager(QObject):
         self._prefetch_timer.setInterval(150)
         self._prefetch_timer.timeout.connect(self._start_prefetch_ring)
 
+        self._bg_idle_ms = max(10, int(bg_idle_ms))
+        self._bg_yield_count = 0
         self._bg_idle_timer = QTimer(self)
         self._bg_idle_timer.setSingleShot(True)
-        self._bg_idle_timer.setInterval(max(10, int(bg_idle_ms)))
+        self._bg_idle_timer.setInterval(self._bg_idle_ms)
         self._bg_idle_timer.timeout.connect(self._start_background_concentric_prefetch)
 
     @property
@@ -1213,6 +1225,8 @@ class AsyncTileManager(QObject):
         """
         self._gen_id += 1
         gen = self._gen_id
+        mark_interaction()
+        self._bg_yield_count = 0
         self._prefetch_timer.stop()
         self._bg_idle_timer.stop()
         self._pending_visible.clear()
@@ -1335,6 +1349,13 @@ class AsyncTileManager(QObject):
     def _start_prefetch_ring(self) -> None:
         if self._active_ctx is None or not self._active_visible or self._pending_visible:
             return
+        if should_yield_background(500.0):
+            delay = background_retry_delay_ms(500.0, self._bg_yield_count)
+            self._bg_yield_count += 1
+            self._prefetch_timer.start(delay)
+            return
+        self._bg_yield_count = 0
+        self._prefetch_timer.setInterval(150)
         gen = self._gen_id
         ctx = self._active_ctx
         cx, cy = self._active_center
@@ -1377,6 +1398,13 @@ class AsyncTileManager(QObject):
             or self._bg_in_flight
         ):
             return
+        if should_yield_background(500.0):
+            delay = background_retry_delay_ms(500.0, self._bg_yield_count)
+            self._bg_yield_count += 1
+            self._bg_idle_timer.start(delay)
+            return
+        self._bg_yield_count = 0
+        self._bg_idle_timer.setInterval(self._bg_idle_ms)
         ctx = self._active_ctx
         cx, cy = self._active_center
         all_rest = self.engine.concentric_prefetch_order(self._active_visible, cx, cy, ctx.full_shape)
