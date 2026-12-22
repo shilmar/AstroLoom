@@ -34,6 +34,7 @@ from core.interaction_clock import (
     mark_interaction,
     should_yield_background,
 )
+from core.mask_layers.cache import next_array_version
 from gui.developer.pipeline import apply_developer_pipeline
 
 logger = logging.getLogger("AstroLoom.TileEngine")
@@ -57,6 +58,7 @@ class TileCache:
         self.misses: int = 0
 
         self._milestones: OrderedDict[Tuple[str, int, int, Any], np.ndarray] = OrderedDict()
+        self._milestone_versions: Dict[Tuple[str, int, int, Any], int] = {}
         self._milestone_bytes: int = 0
         self._milestone_max_bytes: int = max(4 * 1024 * 1024, int(milestone_max_bytes))
         self.milestone_hits: int = 0
@@ -108,6 +110,12 @@ class TileCache:
             self.milestone_misses += 1
             return None
 
+    def get_milestone_version(self, stage: str, tx: int, ty: int, key: Any) -> Optional[int]:
+        if key is None:
+            return None
+        with self._lock:
+            return self._milestone_versions.get((stage, tx, ty, key))
+
     def put_milestone(self, stage: str, tx: int, ty: int, key: Any, arr: Optional[np.ndarray]) -> None:
         if arr is None or key is None:
             return
@@ -120,9 +128,11 @@ class TileCache:
             if old is not None:
                 self._milestone_bytes -= int(old.nbytes)
             while self._milestone_bytes + nbytes > self._milestone_max_bytes and self._milestones:
-                _, evicted = self._milestones.popitem(last=False)
+                ev_k, evicted = self._milestones.popitem(last=False)
+                self._milestone_versions.pop(ev_k, None)
                 self._milestone_bytes -= int(evicted.nbytes)
             self._milestones[k] = arr
+            self._milestone_versions[k] = next_array_version()
             self._milestone_bytes += nbytes
 
     def clear(self) -> None:
@@ -132,6 +142,7 @@ class TileCache:
             self._cache = OrderedDict()
             self._current_bytes = 0
             self._milestones = OrderedDict()
+            self._milestone_versions.clear()
             self._milestone_bytes = 0
         if old_cache or old_ms:
             drop_async((old_cache, old_ms))
@@ -602,6 +613,7 @@ def render_single_tile(
     padded_rect = (px1, py1, px2, py2)
 
     pre_spatial: Optional[np.ndarray] = None
+    pre_spatial_ver: Optional[int] = None
     pre_graded: Optional[np.ndarray] = None
     pre_stretched: Optional[np.ndarray] = None
     pre_linear: Optional[np.ndarray] = None
@@ -609,6 +621,8 @@ def render_single_tile(
     if milestone_cache is not None and ctx.view_layer_mode != 2:
         if ctx.spatial_key is not None:
             pre_spatial = milestone_cache.get_milestone("spatial", tx, ty, ctx.spatial_key)
+            if pre_spatial is not None:
+                pre_spatial_ver = milestone_cache.get_milestone_version("spatial", tx, ty, ctx.spatial_key)
         if pre_spatial is None and ctx.graded_key is not None:
             pre_graded = milestone_cache.get_milestone("graded", tx, ty, ctx.graded_key)
         if pre_spatial is None and pre_graded is None and ctx.stretch_key is not None:
@@ -753,6 +767,7 @@ def render_single_tile(
             mask_version=ctx.mask_version,
             starless_version=ctx.starless_version,
             stars_version=ctx.stars_version,
+            spatial_base_version=pre_spatial_ver,
         )
         if res is None:
             return None
