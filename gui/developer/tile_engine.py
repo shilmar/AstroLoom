@@ -321,11 +321,11 @@ def compute_global_pipeline_stats(
     sp = starless_params or {}
     dehaze_v = abs(float(sp.get("dehaze_starless_val", state.dehaze_val / 100.0)))
     if dehaze_v > 1e-4 and preview_img is not None:
-        dehaze_src = preview_img[::2, ::2]
+        dehaze_src = preview_img[::4, ::4]
         if preview_mask is not None:
             from core.masking import pad_outside_mask
             pm = preview_mask[..., 0] if preview_mask.ndim == 3 else preview_mask
-            dehaze_src = pad_outside_mask(dehaze_src, pm[::2, ::2])
+            dehaze_src = pad_outside_mask(dehaze_src, pm[::4, ::4])
         dark_ch = np.min(dehaze_src, axis=2)
         h_s, w_s = dark_ch.shape[:2]
         r = int(max(7, (min(h_s, w_s) // 25) | 1))
@@ -454,7 +454,7 @@ def compute_global_pipeline_stats(
     # ond_pedestal must match the stage where wavelets actually run: starless pre-stretch when StarNet is separated,
     # or stretched post-spatial (out_spt / ref_pre) in single-image mode (image_starless is None).
     if has_starless:
-        ond_src = preview_img[::2, ::2] if (ond_bg_sp > 1e-4 and preview_img is not None) else None
+        ond_src = preview_img[::4, ::4] if (ond_bg_sp > 1e-4 and preview_img is not None) else None
     elif ond_bg_st > 1e-4:
         raw_ond = (
             preview_stretched
@@ -465,13 +465,13 @@ def compute_global_pipeline_stats(
                 else (preview_pre_contrast if preview_pre_contrast is not None else ref_pre)
             )
         )
-        ond_src = raw_ond if raw_ond is ref_pre else (raw_ond[::2, ::2] if raw_ond is not None else None)
+        ond_src = raw_ond if raw_ond is ref_pre else (raw_ond[::4, ::4] if raw_ond is not None else None)
     else:
         ond_src = None
     if ond_src is not None:
         lum = (0.2126 * ond_src[..., 0] + 0.7152 * ond_src[..., 1] + 0.0722 * ond_src[..., 2]).astype(np.float32)
         _, residual = descomponer_ondiculas(np.clip(lum, 0.0, 1.0), niveles=5)
-        stats["ond_pedestal"] = float(np.percentile(residual[::2, ::2], 5))
+        stats["ond_pedestal"] = float(np.percentile(residual, 5))
 
     return stats
 

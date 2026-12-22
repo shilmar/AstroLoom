@@ -536,7 +536,7 @@ def test_prepared_mask_cache_and_vram_keys_isolate_tiles():
     assert float(mb.mean()) < 0.01
 
     stars_layer = MaskLayer(name="Estrellas", layer_kind=LAYER_KIND_IMAGE, mask_type=MASK_TYPE_IMAGE_STARS, opacity=1.0)
-    built = _try_build_layer_specs(
+    built_a = _try_build_layer_specs(
         img_a,
         [stars_layer],
         stars_image=img_a,
@@ -545,10 +545,34 @@ def test_prepared_mask_cache_and_vram_keys_isolate_tiles():
         base_version=7,
         stars_version=9,
     )
-    assert built is not None
-    _, base_key, specs = built
-    assert base_key is None
-    assert specs[0]["top_key"] is None
+    built_b = _try_build_layer_specs(
+        img_b,
+        [stars_layer],
+        stars_image=img_b,
+        crop_rect=(512, 512, 1152, 1152),
+        full_image_shape=(h_f, w_f),
+        base_version=7,
+        stars_version=9,
+    )
+    built_a2 = _try_build_layer_specs(
+        img_a,
+        [stars_layer],
+        stars_image=img_a,
+        crop_rect=(0, 0, 640, 640),
+        full_image_shape=(h_f, w_f),
+        base_version=7,
+        stars_version=9,
+    )
+    assert built_a is not None and built_b is not None and built_a2 is not None
+    _, base_key_a, specs_a = built_a
+    _, base_key_b, specs_b = built_b
+    _, base_key_a2, specs_a2 = built_a2
+    assert base_key_a is not None and base_key_b is not None
+    assert base_key_a != base_key_b
+    assert base_key_a == base_key_a2
+    assert specs_a[0]["top_key"] is not None and specs_b[0]["top_key"] is not None
+    assert specs_a[0]["top_key"] != specs_b[0]["top_key"]
+    assert specs_a[0]["top_key"] == specs_a2[0]["top_key"]
 
 
 if __name__ == "__main__":

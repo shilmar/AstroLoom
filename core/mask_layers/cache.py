@@ -60,7 +60,12 @@ def _freeze_cached_array(val: Any) -> Any:
     return val
 
 
-def vram_token_id(arr: Optional[np.ndarray], version: Optional[int] = None) -> Optional[int]:
+def vram_token_id(
+    arr: Optional[np.ndarray],
+    version: Optional[int] = None,
+    *,
+    crop_rect: Optional[Tuple[int, int, int, int]] = None,
+) -> Optional[int]:
     """Asigna un id u64 monotónico estable solo para arrays con versión explícita (>0)."""
     global _NEXT_VRAM_KEY
     if arr is None or version is None or int(version) <= 0:
@@ -68,6 +73,8 @@ def vram_token_id(arr: Optional[np.ndarray], version: Optional[int] = None) -> O
     tok = _array_cache_token(arr, version=version)
     if tok is None or tok is _UNCACHEABLE:
         return None
+    if crop_rect is not None:
+        tok = (tok, crop_rect)
     with _MASK_CACHE_LOCK:
         existing = _VRAM_KEY_MAP.get(tok)
         if existing is not None:
