@@ -1437,7 +1437,9 @@ class MaskLayersWidget(QWidget):
             self.txt_layer_name.setEnabled(not is_sys)
             self.chk_layer_enabled.setChecked(layer.enabled)
             self.chk_layer_invert.setChecked(layer.inverted)
-            can_invert = (not is_sys) or (getattr(layer, 'supports_layer_mask', False) and getattr(layer, 'has_brush_mask', False))
+            is_brush_only = layer.mask_type == MASK_TYPE_BRUSH
+            self.chk_layer_invert.setVisible(not is_brush_only)
+            can_invert = (not is_brush_only) and ((not is_sys) or (getattr(layer, 'supports_layer_mask', False) and getattr(layer, 'has_brush_mask', False)))
             self.chk_layer_invert.setEnabled(can_invert)
 
             if is_raster:

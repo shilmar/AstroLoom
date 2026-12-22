@@ -11,9 +11,12 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/
   - Reutilizado `_fill_ground_for_inference(..., match_noise=False)` en `core/starnet_onnx.py` en lugar de la mediana global `bg_color`, eliminando los halos residuales de borde en `stars.png`, y calculado `(bp, m)` de MTF en modo lineal únicamente sobre píxeles válidos de cielo (`mask > 0.5` y `max(RGB) > 1e-4`).
   - Añadido el checkbox opcional **`Mayor solape NAFNet (128 px, anti-costuras)`** (`chk_sl_ai_high_overlap`, desactivado por defecto) en Columna 3 → `Fondo Nebular (Starless)` bajo `Reducción Ruido:`, que eleva el solapamiento de NAFNet de `64` a `128 px` cuando se necesita suavizar transiciones complejas.
   - Añadidos tests de regresión `test_nafnet_fills_ground_locally_in_horizon_tile` y `test_run_starnet_onnx_fills_ground_locally_without_global_cliff`.
-* **Incrustación Automática de Imagen Base en `.devloom` para Temporales de Transferencia (`gui/developer/io_project_manager.py`, `tests/test_project_io.py`):**
-  - Añadidos `_TEMP_EMBED_BASE_FILENAMES` y `_should_embed_base_image()` para incrustar `image_32bit` en el hueco existente `base/cropped_base.png` (PNG de 16 bits, sin cambios de esquema) cuando la sesión procede de temporales de transferencia sobrescribibles o en `%TEMP%`: `eclipse_hdr_base_32bit.tif`, `eclipse_processed_32bit.tif`, `eclipse_collage_temp_developer.tif`, `startrail_processed_32bit.tif`, `meteoros_transferencia_dev.tif` y `astroloom_panorama_*.tif` (evitando desalineaciones o estiramientos al sobrescribir el TIFF externo o limpiar `%TEMP%`).
-  - Añadido `_has_embedded_base` en `DeveloperTab` para conservar la base incrustada al re-guardar; al abrir un `.devloom` con `base/cropped_base.png`, `load_project()` la usa directamente sin leer el TIFF externo ni solicitarlo si fue eliminado o movido.
+* **Ocultado Checkbox `Invertir` en Capas de Pincel y Migración `.devloom` (`gui/widgets/mask_layers_widget.py`, `core/project_io.py`, `tests/test_project_io.py`):**
+  - Ocultado y deshabilitado `chk_layer_invert` cuando `layer.mask_type == MASK_TYPE_BRUSH` para evitar duplicidad y cancelaciones con el botón **Invertir** (`Ctrl+I`) del panel de pincel (el resto de capas mantienen el checkbox para invertir su selección base).
+  - Añadida migración automática al cargar proyectos `.devloom` en `load_devloom_project()`: si una capa `brush` llega con `inverted=True`, `brush_mask` presente y `limit_mask` en `"none"`, hornea `1.0 - brush_mask`, establece `inverted=False` y alterna `brush_mode` (`paint` ↔ `erase`), cubierto por `test_legacy_inverted_brush_mask_migrated_on_load`.
+
+
+## [0.23.0] - 2026-12-21
 
 ### Cambiado
 * **Tokens de Caché Estrictamente Versionados en Capas y VRAM (`core/mask_layers/cache.py`, `core/mask_layers/model.py`, `core/mask_layers/constants.py`, `core/mask_layers/masks.py`, `core/mask_layers/composer.py`, `gui/developer/`, `gui/tab_developer.py`, `tests/test_points_10_and_12.py`):**
@@ -25,6 +28,10 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/
   - En **Revelador v2**, `_try_build_layer_specs`, `apply_all_mask_layers` y `get_canvas_below_layer` evalúan siempre de abajo hacia arriba (*bottom-up*, coincidiendo con la lista UI y la exportación PSD), con `_SUBCOMPOSITE_CACHE` y recorte `[0, 1]`. Los proyectos **v1** sin capas de imagen conservan el orden legado *top-down*.
   - Añadido el botón **`Migrar a Revelador v2 (orden inferior→superior)...`** (visible solo cuando `pipeline_version < 2`) con diálogo de confirmación de posibles cambios visuales, reordenación de capas de ajuste situadas por debajo del fondo e integración completa con Deshacer/Rehacer (`Ctrl+Z` vuelve a `v1`).
   - Bloqueado el fondo (`image_base` / `image_starless`) en la parte inferior de la pila en `_move_selected_up`, `_move_selected_down`, `_duplicate_selected` y `add_raster_layer` (manteniendo intacta la carga de proyectos `.devloom` antiguos).
+* **Incrustación Automática de Imagen Base en `.devloom` para Temporales de Transferencia (`gui/developer/io_project_manager.py`, `tests/test_project_io.py`):**
+  - Añadidos `_TEMP_EMBED_BASE_FILENAMES` y `_should_embed_base_image()` para incrustar `image_32bit` en el hueco existente `base/cropped_base.png` (PNG de 16 bits, sin cambios de esquema) cuando la sesión procede de temporales de transferencia sobrescribibles o en `%TEMP%`: `eclipse_hdr_base_32bit.tif`, `eclipse_processed_32bit.tif`, `eclipse_collage_temp_developer.tif`, `startrail_processed_32bit.tif`, `meteoros_transferencia_dev.tif` y `astroloom_panorama_*.tif` (evitando desalineaciones o estiramientos al sobrescribir el TIFF externo o limpiar `%TEMP%`).
+  - Añadido `_has_embedded_base` en `DeveloperTab` para conservar la base incrustada al re-guardar; al abrir un `.devloom` con `base/cropped_base.png`, `load_project()` la usa directamente sin leer el TIFF externo ni solicitarlo si fue eliminado o movido.
+
 
 ### Añadido
 * **Inspector Flotante de Metadatos FITS / EXIF / `.devloom` (`gui/dialog_metadata_inspector.py`, `core/viewer_io.py`, `gui/icons.py`, `gui/developer/canvas_tools/toolbar.py`, `gui/developer/io_project_manager.py`, `gui/tab_developer.py`, `gui/stacker/ui_panels.py`, `gui/stacker/files_culling.py`, `gui/dialog_blink.py`, `tests/test_metadata_inspector.py`):**

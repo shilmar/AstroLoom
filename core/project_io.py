@@ -209,6 +209,13 @@ def load_devloom_project(
         mask_file = layer.get("mask_file")
         if mask_file and mask_file in images_dict:
             layer["brush_mask"] = images_dict[mask_file]
+        # Migración legacy: las capas pincel ya no muestran el checkbox Invertir
+        if layer.get("mask_type") == "brush" and bool(layer.get("inverted", False)):
+            bm = layer.get("brush_mask")
+            if bm is not None and layer.get("limit_mask", "none") in (None, "none"):
+                layer["brush_mask"] = np.clip(1.0 - bm, 0.0, 1.0).astype(np.float32)
+                layer["inverted"] = False
+                layer["brush_mode"] = "paint" if layer.get("brush_mode", "paint") == "erase" else "erase"
         raster_file = layer.get("raster_file")
         if raster_file and raster_file in images_dict:
             layer["image_data"] = images_dict[raster_file]

@@ -344,3 +344,34 @@ def test_should_embed_base_image_for_temp_and_embedded_sessions():
         assert _should_embed_base_image(normal_tif, None, has_embedded_base=True) is False
 
 
+def test_legacy_inverted_brush_mask_migrated_on_load():
+    """Al cargar un .devloom con capa pincel e inverted=True, hornea (1 - mask), desactiva inverted y alterna brush_mode."""
+    from core.mask_layers import MaskLayer, MASK_TYPE_BRUSH
+
+    bm = np.full((16, 20), 0.25, dtype=np.float32)
+    bm[:, 10:] = 1.0
+    brush_layer = MaskLayer(
+        id="b_inv",
+        name="Pincel legacy",
+        mask_type=MASK_TYPE_BRUSH,
+        inverted=True,
+        brush_mode="paint",
+    )
+    brush_layer.set_brush_mask(bm)
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        proj_path = os.path.join(tmpdir, "legacy_brush_inv.devloom")
+        assert save_devloom_project(
+            file_path=proj_path,
+            developer_state={},
+            mask_layers=[brush_layer],
+        ) is True
+
+        loaded = load_devloom_project(proj_path)
+        l_out = loaded["mask_layers"][0]
+        assert l_out["inverted"] is False
+        assert l_out["brush_mode"] == "erase"
+        assert np.max(np.abs(l_out["brush_mask"] - (1.0 - bm))) < 1e-4
+
+
+
