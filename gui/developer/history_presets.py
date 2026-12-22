@@ -705,7 +705,14 @@ class HistoryPresetsMixin:
             self._deferred_zoom_draft_request = False
             self._request_zoom_100_tiles(emit_incomplete=False, force=True)
         else:
-            self.update_stretch_preview(immediate=True, synchronous=False)
+            # Skip duplicate full pass if the latest non-reduced frame already landed.
+            already_full = (
+                not getattr(self, '_last_preview_was_reduced', True)
+                and getattr(self, '_last_full_landed_seq', -1) == getattr(self, '_preview_state_seq', 0)
+                and getattr(self, '_last_full_landed_seq', -1) >= 0
+            )
+            if not already_full:
+                self.update_stretch_preview(immediate=True, synchronous=False)
         self._commit_action()
 
     def _on_control_committed(self):

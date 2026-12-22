@@ -465,17 +465,21 @@ def _dispatch_layer_specs(
     if not specs:
         return base_c.copy()
     if allow_gpu:
+        h, w = base_c.shape[:2]
         try:
-            from core.gpu_backend import get_wgpu_info, get_wgpu_session, is_wgpu_available
-            if is_wgpu_available():
+            from core.gpu_backend import get_wgpu_info, get_wgpu_session, is_wgpu_available, is_wgpu_backed_off
+            if is_wgpu_available() and not is_wgpu_backed_off(h * w):
                 sess = get_wgpu_session()
                 if sess is not None and hasattr(sess, "compose_layers_gpu"):
-                    h, w = base_c.shape[:2]
                     max_bind = int(get_wgpu_info().get("max_storage_buffer_binding_size", 0))
                     if (h * w * 12) <= max_bind:
                         return np.asarray(sess.compose_layers_gpu(base_c, specs, base_key=base_key), dtype=np.float32)
-        except Exception:
-            pass
+        except Exception as gpu_err:
+            try:
+                from core.gpu_backend import handle_wgpu_error
+                handle_wgpu_error(gpu_err, pixels=h * w, stage="compose_layers")
+            except Exception:
+                pass
     if allow_cpu_fused and _use_rust() and hasattr(astroloom_rs, "compose_layers_fused_rs"):
         try:
             return np.asarray(astroloom_rs.compose_layers_fused_rs(base_c, specs), dtype=np.float32)

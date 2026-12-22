@@ -11,7 +11,7 @@ use wgpu::{
 use super::super::gpu_context::{self, GpuContext};
 use super::super::prefix_cache::{PrefixCache, PrefixCacheStats};
 use super::super::vram_pool::{PoolStats, PooledBuffer, VramBufferPool};
-use super::{storage_entry, uniform_entry, ChainTiming, ComputeEngine, LayerVramCache, ResidentImage};
+use super::{storage_entry, uniform_entry, ChainTiming, ComputeEngine, GpuError, LayerVramCache, ResidentImage};
 
 impl ComputeEngine {
     pub fn new(backend_pref: Option<&str>, vram_budget_bytes: u64) -> Result<Self, String> {
@@ -545,12 +545,12 @@ impl ComputeEngine {
             })
     }
 
-    pub fn with_error_scopes<F, R>(&self, f: F) -> Result<R, String>
+    pub fn with_error_scopes<F, R>(&self, f: F) -> Result<R, GpuError>
     where
         F: FnOnce() -> Result<R, String>,
     {
         let _scope_guard = self.scope_lock.lock().unwrap();
-        self.ensure_healthy()?;
+        self.ensure_healthy().map_err(GpuError::Other)?;
         self.ctx.device.push_error_scope(wgpu::ErrorFilter::Validation);
         self.ctx.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         self.ctx.device.push_error_scope(wgpu::ErrorFilter::Internal);
@@ -559,11 +559,28 @@ impl ComputeEngine {
         let err_int = gpu_context::block_on(self.ctx.device.pop_error_scope());
         let err_oom = gpu_context::block_on(self.ctx.device.pop_error_scope());
         let err_val = gpu_context::block_on(self.ctx.device.pop_error_scope());
-        if let Some(e) = err_val.or(err_oom).or(err_int) {
-            return Err(format!("wgpu error scope caught: {e:?}"));
+        if let Some(e) = err_oom {
+            return Err(GpuError::OutOfMemory(format!("wgpu OutOfMemory: {e:?}")));
         }
-        poll_res?;
-        res
+        if let Some(e) = err_val.or(err_int) {
+            return Err(GpuError::Other(format!("wgpu error scope caught: {e:?}")));
+        }
+        poll_res.map_err(GpuError::Other)?;
+        res.map_err(GpuError::Other)
+    }
+
+    pub(super) fn with_oom_retry<F, R>(&self, mut f: F) -> Result<R, GpuError>
+    where
+        F: FnMut() -> Result<R, String>,
+    {
+        match self.with_error_scopes(&mut f) {
+            Err(GpuError::OutOfMemory(_)) => {
+                // Free cached VRAM buffers once and retry the stage before falling back to CPU.
+                self.clear_pool();
+                self.with_error_scopes(&mut f)
+            }
+            other => other,
+        }
     }
 
     pub fn ensure_healthy(&self) -> Result<(), String> {

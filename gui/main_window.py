@@ -81,6 +81,23 @@ class MainWindow(QMainWindow):
                     f"GPU/VRAM saturada: se continuó en CPU sin interrumpir la tarea.\n{reason}\n(Clic para ocultar)"
                 )
             )
+        if hasattr(self, 'btn_retry_gpu'):
+            from core.gpu_backend import can_retry_wgpu
+            self.btn_retry_gpu.setVisible(can_retry_wgpu())
+
+    def _on_retry_gpu(self) -> None:
+        """Reintenta inicializar wgpu una sola vez desde el aviso superior."""
+        from core.gpu_backend import retry_wgpu_runtime
+        from core.log_hub import log_hub
+        if retry_wgpu_runtime():
+            self.lbl_gpu_fallback.setVisible(False)
+            self.btn_retry_gpu.setVisible(False)
+            log_hub.log("GPU", "Aceleración GPU reactivada tras reintento manual.")
+        else:
+            self.btn_retry_gpu.setVisible(False)
+            self.lbl_gpu_fallback.setToolTip(
+                translate_text("No se pudo recuperar la GPU en el reintento único. Se mantiene CPU de forma segura.\n(Clic para ocultar)")
+            )
 
     def _setup_tab_bar_corner(self) -> None:
         """Configura los indicadores de estado (versión de motor, RAM y alertas de hardware) en la esquina superior de las pestañas."""
@@ -125,6 +142,18 @@ class MainWindow(QMainWindow):
         self.lbl_gpu_fallback.setCursor(Qt.PointingHandCursor)
         self.lbl_gpu_fallback.clicked.connect(lambda: self.lbl_gpu_fallback.setVisible(False))
         corner_layout.addWidget(self.lbl_gpu_fallback)
+
+        self.btn_retry_gpu = QPushButton(tr("app.retry_gpu_btn", "Reintentar GPU"))
+        self.btn_retry_gpu.setStyleSheet(
+            f"QPushButton {{ background-color: {BG_INPUT}; border: 1px solid {STATUS_WARNING}; border-radius: 4px;"
+            f" padding: 2px 8px; color: {TEXT_PRIMARY}; font-weight: bold; font-size: 12px; }}"
+            f"QPushButton:hover {{ background-color: {BG_CARD}; border-color: {ACCENT_COBALT}; color: {ON_PRIMARY}; }}"
+        )
+        self.btn_retry_gpu.setToolTip(tr("app.retry_gpu_tip", "Intentar reactivar la aceleración GPU (un único reintento)"))
+        self.btn_retry_gpu.setVisible(False)
+        self.btn_retry_gpu.setCursor(Qt.PointingHandCursor)
+        self.btn_retry_gpu.clicked.connect(self._on_retry_gpu)
+        corner_layout.addWidget(self.btn_retry_gpu)
 
         # 3. Píldora de Monitor de Memoria RAM en tiempo real
         self.lbl_ram_monitor = QLabel("RAM: --")
@@ -228,6 +257,9 @@ class MainWindow(QMainWindow):
         if hasattr(self, 'btn_activity_log'):
             self.btn_activity_log.setText(tr("app.log_btn", " Registro"))
             self.btn_activity_log.setToolTip(tr("app.log_btn_tooltip", "Abrir Registro de Actividad y Telemetría"))
+        if hasattr(self, 'btn_retry_gpu'):
+            self.btn_retry_gpu.setText(tr("app.retry_gpu_btn", "Reintentar GPU"))
+            self.btn_retry_gpu.setToolTip(tr("app.retry_gpu_tip", "Intentar reactivar la aceleración GPU (un único reintento)"))
 
         if hasattr(self, 'tab_widget'):
             self.tab_widget.setTabText(0, tr("app.tabs.stacker", "1. Apilador"))

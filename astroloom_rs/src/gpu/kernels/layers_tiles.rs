@@ -4,7 +4,7 @@ use wgpu::{BindGroupDescriptor, BindGroupEntry, BufferUsages, ComputePassDescrip
 
 use super::super::vram_pool::PooledBuffer;
 use super::BatchSubmitter;
-use super::{ComputeEngine, LayerComposeParams, LayerComposeSpec, ResidentChainParams};
+use super::{ComputeEngine, GpuError, LayerComposeParams, LayerComposeSpec, ResidentChainParams};
 
 impl ComputeEngine {
     pub fn layer_vram_get(&self, key: u64, expected_elems: usize) -> Option<Arc<PooledBuffer>> {
@@ -20,8 +20,22 @@ impl ComputeEngine {
         h: usize,
         w: usize,
         layers: &[LayerComposeSpec],
-    ) -> Result<Vec<f32>, String> {
-        self.with_error_scopes(|| self.compose_layers_gpu_inner(base_rgb, base_key, h, w, layers))
+    ) -> Result<Vec<f32>, GpuError> {
+        // Only retry after clear_pool() when every input is available inline; otherwise clear VRAM for next call.
+        let can_retry = base_rgb.is_some()
+            && layers.iter().all(|l| {
+                (l.top_key.is_none() || l.top_rgb.is_some())
+                    && (l.mask_key.is_none() || l.mask_2d.is_some())
+            });
+        if can_retry {
+            self.with_oom_retry(|| self.compose_layers_gpu_inner(base_rgb, base_key, h, w, layers))
+        } else {
+            let res = self.with_error_scopes(|| self.compose_layers_gpu_inner(base_rgb, base_key, h, w, layers));
+            if res.as_ref().is_err_and(GpuError::is_oom) {
+                self.clear_pool();
+            }
+            res
+        }
     }
 
     fn compose_layers_gpu_inner(
@@ -267,8 +281,8 @@ impl ComputeEngine {
         global_sky_median: Option<f32>,
         global_ond_pedestal: Option<f32>,
         global_edge_p99: Option<f32>,
-    ) -> Result<Vec<u8>, String> {
-        self.with_error_scopes(|| {
+    ) -> Result<Vec<u8>, GpuError> {
+        self.with_oom_retry(|| {
             let full_bytes = (pad_h * pad_w * 3 * std::mem::size_of::<f32>()) as u64;
             let rw_rgb = BufferUsages::STORAGE | BufferUsages::COPY_SRC | BufferUsages::COPY_DST;
             let src_buf = self.upload_f32(padded_rgb, BufferUsages::COPY_SRC, "tile_src")?;

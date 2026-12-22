@@ -244,8 +244,8 @@ def richardson_lucy_deconvolve(
         if not use_gpu or ksize < 3 or ksize > 27 or (h_img * w_img) < 2_000_000:
             return False
         try:
-            from core.gpu_backend import is_wgpu_available, get_wgpu_info
-            if not is_wgpu_available():
+            from core.gpu_backend import is_wgpu_available, get_wgpu_info, is_wgpu_backed_off
+            if not is_wgpu_available() or is_wgpu_backed_off(h_img * w_img):
                 return False
             max_bind = int(get_wgpu_info().get("max_storage_buffer_binding_size", 0))
             return (h_img * w_img * 4) <= max_bind
@@ -292,8 +292,8 @@ def richardson_lucy_deconvolve(
             except InterruptedError:
                 raise
             except Exception as gpu_err:
-                from core.gpu_backend import disable_wgpu_runtime
-                disable_wgpu_runtime(str(gpu_err))
+                from core.gpu_backend import handle_wgpu_error
+                handle_wgpu_error(gpu_err, pixels=h_img * w_img, stage="rl_deconv")
 
         return astroloom_rs.richardson_lucy_deconv_rs(
             work_c,
@@ -349,8 +349,8 @@ def richardson_lucy_deconvolve(
             except InterruptedError:
                 raise
             except Exception as gpu_err:
-                from core.gpu_backend import disable_wgpu_runtime
-                disable_wgpu_runtime(str(gpu_err))
+                from core.gpu_backend import handle_wgpu_error
+                handle_wgpu_error(gpu_err, pixels=h_img * w_img, stage="rl_deconv_rgb")
                 est = None
 
         if est is None:

@@ -57,7 +57,13 @@ from core.mask_layers import (
 )
 from core.mask_layers.cache import _array_cache_token
 from gui.developer.developer_state import DeveloperState
-from gui.developer.pipeline import ResolutionPyramid, apply_developer_pipeline, format_stage_log
+from gui.developer.pipeline import (
+    ResolutionPyramid,
+    apply_developer_pipeline,
+    compute_dynamic_downsample_k,
+    downsample_by_k,
+    format_stage_log,
+)
 from gui.developer.pipeline_stages import process_starless_base_array
 from gui.developer.async_worker import AsyncPipelineManager
 from gui.developer.tile_engine import (
@@ -123,6 +129,9 @@ class RenderMixin:
         self._cache_ms_linear_u16_key = None
         self._cache_ms_stars_u16 = None
         self._scrub_display_buf = None
+        self._dyn_draft_cache = None
+        self._last_preview_was_reduced = True
+        self._last_full_landed_seq = -1
         self._scrub_before_buf = None
         self._cache_ms_stretch_key = None
         self._cache_ms_stretch_img = None
@@ -361,6 +370,76 @@ class RenderMixin:
 
         return processed_starless
 
+    def _get_physical_viewport_hw(self) -> Tuple[int, int]:
+        """Returns physical viewport dimensions (h, w) in device pixels, or (0, 0) if unavailable."""
+        canvas = getattr(self, "canvas", None)
+        if canvas is None:
+            return 0, 0
+        try:
+            dpr = float(canvas.devicePixelRatioF()) if hasattr(canvas, "devicePixelRatioF") else 1.0
+            dpr = max(1.0, dpr)
+            vw = int(round(canvas.width() * dpr))
+            vh = int(round(canvas.height() * dpr))
+            return (vh, vw) if (vh > 0 and vw > 0) else (0, 0)
+        except Exception:
+            return 0, 0
+
+    def _get_dynamic_draft_inputs(
+        self,
+    ) -> Tuple[Optional[np.ndarray], Optional[np.ndarray], Optional[np.ndarray], Optional[np.ndarray], bool]:
+        """Selects draft inputs downsampled by largest integer factor k keeping image >= physical viewport."""
+        proxy = getattr(self, "preview_proxy", None)
+        full_img = getattr(self, "image_32bit", None)
+        vp_hw = self._get_physical_viewport_hw()
+        if vp_hw[0] <= 0 or vp_hw[1] <= 0 or (proxy is None and full_img is None):
+            base = getattr(self, "draft_proxy", None)
+            if base is None:
+                return proxy, getattr(self, "proxy_mask", None), getattr(self, "proxy_starless", None), getattr(self, "proxy_stars", None), False
+            if getattr(self, "image_starless", None) is not None:
+                return base, getattr(self, "draft_mask", None), getattr(self, "draft_starless", None), getattr(self, "draft_stars", None), True
+            return base, getattr(self, "draft_mask", None), None, None, True
+
+        # Use full image when the physical viewport exceeds preview_proxy (e.g. wide 4K panels).
+        use_full = (
+            full_img is not None
+            and (proxy is None or vp_hw[0] > proxy.shape[0] or vp_hw[1] > proxy.shape[1])
+        )
+        src_base = full_img if use_full else proxy
+        src_mask = getattr(self, "current_mask" if use_full else "proxy_mask", None)
+        has_sl = getattr(self, "image_starless", None) is not None
+        src_sl = getattr(self, "image_starless" if use_full else "proxy_starless", None) if has_sl else None
+        src_st = getattr(self, "image_stars" if use_full else "proxy_stars", None) if has_sl else None
+
+        k = compute_dynamic_downsample_k(src_base.shape[:2], vp_hw)
+        is_reduced = (k > 1) or (use_full and src_base is not proxy)
+        if k <= 1:
+            return src_base, src_mask, src_sl, src_st, is_reduced
+
+        cache_key = (id(src_base), id(src_mask), id(src_sl), id(src_st), k)
+        cached = getattr(self, "_dyn_draft_cache", None)
+        if cached is not None and cached[0] == cache_key:
+            return cached[1]
+
+        d_base = downsample_by_k(src_base, k)
+        dh, dw = d_base.shape[:2]
+        d_mask = None
+        if src_mask is not None:
+            m2 = src_mask[..., 0] if src_mask.ndim == 3 else src_mask
+            d_mask = np.ascontiguousarray(cv2.resize(m2.astype(np.float32, copy=False), (dw, dh), interpolation=cv2.INTER_LINEAR), dtype=np.float32)
+        d_sl = None
+        if src_sl is not None:
+            d_sl = downsample_by_k(src_sl, k)
+            if d_sl.shape[:2] != (dh, dw):
+                d_sl = np.ascontiguousarray(cv2.resize(d_sl, (dw, dh), interpolation=cv2.INTER_AREA), dtype=np.float32)
+        d_st = None
+        if src_st is not None:
+            d_st = downsample_by_k(src_st, k)
+            if d_st.shape[:2] != (dh, dw):
+                d_st = np.ascontiguousarray(cv2.resize(d_st, (dw, dh), interpolation=cv2.INTER_AREA), dtype=np.float32)
+        pack = (d_base, d_mask, d_sl, d_st, True)
+        self._dyn_draft_cache = (cache_key, pack)
+        return pack
+
     def _select_base_inputs(
         self,
         for_export: bool = False,
@@ -473,21 +552,16 @@ class RenderMixin:
             crop_active = True
         else:
             is_scrubbing = getattr(self, '_is_scrubbing_heavy_slider', False)
-            if self.image_starless is not None:
-                if is_scrubbing and getattr(self, 'draft_proxy', None) is not None:
-                    starless = self.draft_starless
-                    stars = self.draft_stars
-                else:
+            if is_scrubbing:
+                base, mask_3d, starless, stars, is_reduced = self._get_dynamic_draft_inputs()
+                self._last_preview_was_reduced = bool(is_reduced)
+            else:
+                if self.image_starless is not None:
                     starless = self.proxy_starless
                     stars = self.proxy_stars
-            else:
-                starless = None
-                stars = None
-
-            if is_scrubbing and getattr(self, 'draft_proxy', None) is not None:
-                base = self.draft_proxy
-                mask_3d = self.draft_mask
-            else:
+                else:
+                    starless = None
+                    stars = None
                 base = self.preview_proxy
                 mask_3d = self.proxy_mask
             crop_active = False
@@ -952,6 +1026,11 @@ class RenderMixin:
             if len(meta_map) > 16:
                 for old_id in sorted(meta_map.keys())[:-16]:
                     meta_map.pop(old_id, None)
+            seq_map = self.__dict__.setdefault('_async_seq_by_req', {})
+            seq_map[req_id] = int(getattr(self, '_preview_state_seq', 0))
+            if len(seq_map) > 16:
+                for old_id in sorted(seq_map.keys())[:-16]:
+                    seq_map.pop(old_id, None)
             return None
 
         gpu_failures: List[str] = []
@@ -1198,6 +1277,11 @@ class RenderMixin:
                 )
 
         self._last_rendered_preview = final_img
+        seq_map = getattr(self, '_async_seq_by_req', None)
+        landed_seq = seq_map.pop(req_id, int(getattr(self, '_preview_state_seq', 0))) if seq_map is not None else int(getattr(self, '_preview_state_seq', 0))
+        if not is_scrubbing and not is_zoomed:
+            self._last_preview_was_reduced = False
+            self._last_full_landed_seq = landed_seq
         if base_to_render is not None:
             if self.is_zoomed_100 and getattr(self, '_zoom_crop_rect', None) is not None and self.image_32bit is not None:
                 h_f, w_f = self.image_32bit.shape[:2]
@@ -1232,6 +1316,7 @@ class RenderMixin:
     def update_stretch_preview(self, immediate: bool = False, synchronous: Optional[bool] = None):
         if getattr(self, '_is_loading_project', False):
             return
+        self._preview_state_seq = int(getattr(self, '_preview_state_seq', 0)) + 1
         if self.is_zoomed_100 and not immediate:
             self._slider_changed_during_zoom = True
         if immediate:
@@ -1416,7 +1501,10 @@ class RenderMixin:
 
         t_gpu_start = time.perf_counter()
         try:
-            from core.gpu_backend import get_wgpu_session, get_wgpu_info
+            from core.gpu_backend import get_wgpu_session, get_wgpu_info, is_wgpu_backed_off
+            pixels = img.shape[0] * img.shape[1]
+            if is_wgpu_backed_off(pixels):
+                return None
             sess = get_wgpu_session()
             if sess is None:
                 return None
@@ -1475,7 +1563,14 @@ class RenderMixin:
             return out
         except Exception as gpu_err:
             fail_ms = (time.perf_counter() - t_gpu_start) * 1000.0
-            note = f"given up on GPU after 1 attempt ({fail_ms:.1f} ms): {gpu_err}"
+            from core.gpu_backend import handle_wgpu_error
+            outcome = handle_wgpu_error(gpu_err, pixels=img.shape[0] * img.shape[1], stage="developer_chain")
+            if outcome == "oom":
+                note = f"given up on GPU after 1 attempt ({fail_ms:.1f} ms): OOM backoff ({gpu_err})"
+            else:
+                note = f"given up on GPU after 1 attempt ({fail_ms:.1f} ms): {gpu_err}"
+                self._wgpu_resident_id = None
+                self._wgpu_resident_key = None
             if gpu_failure_out is not None:
                 gpu_failure_out.append(note)
             else:
@@ -1483,10 +1578,6 @@ class RenderMixin:
                 logging.getLogger("AstroLoom.Pipeline").warning(
                     format_stage_log(img.shape[:2], kind, [], fail_ms, gpu_fallback=note)
                 )
-            from core.gpu_backend import disable_wgpu_runtime
-            disable_wgpu_runtime(str(gpu_err))
-            self._wgpu_resident_id = None
-            self._wgpu_resident_key = None
             return None
 
     def _is_lut_preview_applicable(self, state: Optional[DeveloperState] = None) -> bool:
@@ -1676,6 +1767,8 @@ class RenderMixin:
                     self.canvas.set_external_crop(None, full_shape)
                     self._last_rendered_preview = wgpu_fit
                     self._cached_rendered_image = wgpu_fit
+                    self._last_preview_was_reduced = False
+                    self._last_full_landed_seq = int(getattr(self, '_preview_state_seq', 0))
                     self.canvas.load_image(base_fit, display_stretched=wgpu_fit)
                     if hasattr(self, '_hist_throttle_timer') and not self._hist_throttle_timer.isActive():
                         self._hist_throttle_timer.start(50)

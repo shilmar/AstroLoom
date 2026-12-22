@@ -8,15 +8,15 @@ use super::super::paging::{
 };
 use super::super::prefix_cache::compute_prefix_sigs;
 use super::super::vram_pool::PooledBuffer;
-use super::{BatchSubmitter, ChainTiming, ComputeEngine, ResidentChainParams, ToneParams};
+use super::{BatchSubmitter, ChainTiming, ComputeEngine, GpuError, ResidentChainParams, ToneParams};
 
 impl ComputeEngine {
     pub fn run_resident_chain(
         &self,
         image_id: u64,
         p: &ResidentChainParams<'_>,
-    ) -> Result<(Vec<f32>, usize, usize, usize), String> {
-        self.with_error_scopes(|| self.run_resident_chain_inner(image_id, p))
+    ) -> Result<(Vec<f32>, usize, usize, usize), GpuError> {
+        self.with_oom_retry(|| self.run_resident_chain_inner(image_id, p))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -638,8 +638,8 @@ impl ComputeEngine {
         w: usize,
         p: &ResidentChainParams<'_>,
         chunk_size: usize,
-    ) -> Result<Vec<f32>, String> {
-        self.with_error_scopes(|| self.run_chunked_chain_inner(src_rgb, sky_mask, h, w, p, chunk_size))
+    ) -> Result<Vec<f32>, GpuError> {
+        self.with_oom_retry(|| self.run_chunked_chain_inner(src_rgb, sky_mask, h, w, p, chunk_size))
     }
 
     fn run_chunked_chain_inner(

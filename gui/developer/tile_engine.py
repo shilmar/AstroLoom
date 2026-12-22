@@ -521,8 +521,9 @@ def _try_render_tile_wgpu(
         return None
 
     try:
-        from core.gpu_backend import get_wgpu_session, is_wgpu_available
-        if not is_wgpu_available():
+        from core.gpu_backend import get_wgpu_session, is_wgpu_available, is_wgpu_backed_off
+        pixels = target_img.shape[0] * target_img.shape[1]
+        if not is_wgpu_available() or is_wgpu_backed_off(pixels):
             return None
         sess = get_wgpu_session()
         if sess is None or not hasattr(sess, "render_tile_u8"):
@@ -550,7 +551,12 @@ def _try_render_tile_wgpu(
             ),
             dtype=np.uint8,
         )
-    except Exception:
+    except Exception as gpu_err:
+        try:
+            from core.gpu_backend import handle_wgpu_error
+            handle_wgpu_error(gpu_err, pixels=target_img.shape[0] * target_img.shape[1], stage="render_tile_u8")
+        except Exception:
+            pass
         return None
 
 

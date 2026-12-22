@@ -7,7 +7,8 @@ y protección contra cuelgues de driver mediante el patrón Crash Sentinel.
 import logging
 import os
 import threading
-from typing import Dict, Any
+import time
+from typing import Dict, Any, Tuple
 
 logger = logging.getLogger("AstroLoom.GPU")
 
@@ -18,6 +19,10 @@ _GPU_DEVICE_NAME = ""
 _USE_GPU = False
 _CRASH_SENTINEL_TRIGGERED = False
 _WGPU_STATE_LOCK = threading.RLock()
+_WGPU_RETRY_USED = False
+_OOM_BACKOFF_INITIAL_S = 30.0
+_OOM_BACKOFF_MAX_S = 300.0
+_OOM_BACKOFF_ENTRIES: Dict[int, Tuple[float, float]] = {}
 
 
 def get_gpu_marker_path() -> str:
@@ -160,6 +165,68 @@ def clear_wgpu_pool() -> None:
         pass
 
 
+def is_wgpu_backed_off(pixels: int) -> bool:
+    """True si imágenes de tamaño >= pixels están en ventana de backoff tras OOM en GPU."""
+    if pixels <= 0:
+        return False
+    now = time.monotonic()
+    with _WGPU_STATE_LOCK:
+        expired = [k for k, (exp, _) in _OOM_BACKOFF_ENTRIES.items() if now >= exp]
+        for k in expired:
+            _OOM_BACKOFF_ENTRIES.pop(k, None)
+        return any(threshold <= pixels for threshold in _OOM_BACKOFF_ENTRIES)
+
+
+def record_wgpu_oom(pixels: int, stage: str = "") -> float:
+    """Registra OOM por número de píxeles (30 s inicial, duplicando hasta 5 min) sin desactivar la sesión."""
+    key = max(1, int(pixels))
+    now = time.monotonic()
+    with _WGPU_STATE_LOCK:
+        prev = _OOM_BACKOFF_ENTRIES.get(key)
+        duration = min(_OOM_BACKOFF_MAX_S, prev[1] * 2.0) if prev is not None else _OOM_BACKOFF_INITIAL_S
+        _OOM_BACKOFF_ENTRIES[key] = (now + duration, duration)
+    tag = f" ({stage})" if stage else ""
+    logger.warning(
+        f"[wgpu] OutOfMemory{tag} para {key:,} px: fallback CPU solo en esta etapa; "
+        f"backoff GPU de {duration:.0f} s para imágenes >= {key:,} px."
+    )
+    return duration
+
+
+def handle_wgpu_error(err: BaseException, *, pixels: int = 0, stage: str = "") -> str:
+    """Distingue OOM (backoff por resolución, mantiene GPU) de fallos de dispositivo (desactiva sesión)."""
+    if isinstance(err, MemoryError):
+        record_wgpu_oom(pixels, stage)
+        return "oom"
+    reason = f"{stage}: {err}" if stage else str(err)
+    disable_wgpu_runtime(reason)
+    return "disabled"
+
+
+def can_retry_wgpu() -> bool:
+    """True si wgpu está desactivado y aún queda permitido el único reintento de sesión."""
+    with _WGPU_STATE_LOCK:
+        return (not _WGPU_AVAILABLE) and (not _WGPU_RETRY_USED)
+
+
+def retry_wgpu_runtime() -> bool:
+    """Permite un único reintento manual de inicialización GPU tras caída a CPU."""
+    global _WGPU_RETRY_USED, _WGPU_SESSION
+    with _WGPU_STATE_LOCK:
+        if _WGPU_RETRY_USED:
+            return False
+        _WGPU_RETRY_USED = True
+        _WGPU_SESSION = None
+        _OOM_BACKOFF_ENTRIES.clear()
+        _init_gpu_backends(force=True)
+        ok = _WGPU_AVAILABLE
+    if ok:
+        logger.info("[wgpu] Recuperación GPU completada tras reintento manual.")
+    else:
+        logger.warning("[wgpu] El reintento manual de GPU falló; se mantiene CPU de forma segura.")
+    return ok
+
+
 def disable_wgpu_runtime(reason: str = "") -> None:
     """Deshabilita wgpu en caliente tras un fallo de driver/dispositivo y mantiene CPU segura."""
     global _WGPU_AVAILABLE, _USE_GPU, _WGPU_SESSION
@@ -167,8 +234,14 @@ def disable_wgpu_runtime(reason: str = "") -> None:
         _WGPU_AVAILABLE = False
         _WGPU_SESSION = None
         _USE_GPU = False
+    msg = reason or "Fallo de dispositivo wgpu"
     if reason:
         logger.warning(f"[wgpu] Deshabilitado en sesión actual (fallback a CPU Rayon): {reason}")
+    try:
+        from core.onnx_runtime import notify_gpu_fallback
+        notify_gpu_fallback(msg)
+    except Exception:
+        pass
 
 
 def is_gpu_available() -> bool:

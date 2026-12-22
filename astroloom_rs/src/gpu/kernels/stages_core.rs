@@ -7,7 +7,7 @@ use wgpu::{
 use super::super::vram_pool::PooledBuffer;
 
 use super::{
-    AtrousParams, ClarityParams, ComputeEngine, DenoiseParams, ProxyParams, ResampleParams,
+    AtrousParams, ClarityParams, ComputeEngine, DenoiseParams, GpuError, ProxyParams, ResampleParams,
     RlParams, StretchParams,
 };
 
@@ -39,6 +39,10 @@ impl ComputeEngine {
         let rw_usage = BufferUsages::STORAGE | BufferUsages::COPY_SRC | BufferUsages::COPY_DST;
 
         let to_py_err = |e: String| pyo3::exceptions::PyRuntimeError::new_err(e);
+        let gpu_to_py_err = |e: GpuError| match e {
+            GpuError::OutOfMemory(m) => pyo3::exceptions::PyMemoryError::new_err(m),
+            GpuError::Other(m) => pyo3::exceptions::PyRuntimeError::new_err(m),
+        };
 
         let work_buf = self.upload_f32(work, BufferUsages::COPY_SRC, "rl_work").map_err(to_py_err)?;
         let psf_buf = self.upload_f32(psf, BufferUsages::empty(), "rl_psf").map_err(to_py_err)?;
@@ -71,7 +75,7 @@ impl ComputeEngine {
                 self.ctx.queue.submit(Some(init_enc.finish()));
                 Ok(())
             })
-            .map_err(to_py_err)?;
+            .map_err(gpu_to_py_err)?;
         }
 
         let params = RlParams {
@@ -167,7 +171,7 @@ impl ComputeEngine {
                 self.ctx.queue.submit(Some(encoder.finish()));
                 Ok(())
             })
-            .map_err(to_py_err)?;
+            .map_err(gpu_to_py_err)?;
             self.pacer.lock().unwrap().record(
                 "rl_deconv",
                 px_per_iter * (chunk_iters as f64),
@@ -793,8 +797,8 @@ impl ComputeEngine {
         mask: Option<&[f32]>,
         global_pedestal: Option<f32>,
         step_scale: usize,
-    ) -> Result<Vec<f32>, String> {
-        self.with_error_scopes(|| {
+    ) -> Result<Vec<f32>, GpuError> {
+        self.with_oom_retry(|| {
             let src_buf = self.upload_f32(img_rgb, BufferUsages::empty(), "atrous_src")?;
             let mask_buf = match mask {
                 Some(m) => Some(self.upload_f32(m, BufferUsages::empty(), "atrous_mask")?),
@@ -1212,8 +1216,8 @@ impl ComputeEngine {
         mask: Option<&[f32]>,
         is_draft: bool,
         is_full_res: bool,
-    ) -> Result<Vec<f32>, String> {
-        self.with_error_scopes(|| {
+    ) -> Result<Vec<f32>, GpuError> {
+        self.with_oom_retry(|| {
             let src_buf = self.upload_f32(img_rgb, BufferUsages::empty(), "dn_src")?;
             let mask_buf = match mask {
                 Some(m) => Some(self.upload_f32(m, BufferUsages::empty(), "dn_mask")?),

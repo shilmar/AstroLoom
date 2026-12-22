@@ -727,9 +727,9 @@ def realce_multiescala_ondiculas(
 
         if (h * w) >= 262_144 and hasattr(astroloom_rs, "atrous_wavelets_enhance_wgpu_rs"):
             try:
-                from core.gpu_backend import disable_wgpu_runtime, get_wgpu_info, is_wgpu_available
+                from core.gpu_backend import get_wgpu_info, handle_wgpu_error, is_wgpu_available, is_wgpu_backed_off
 
-                if is_wgpu_available():
+                if is_wgpu_available() and not is_wgpu_backed_off(h * w):
                     max_bind = int(get_wgpu_info().get("max_storage_buffer_binding_size", 0))
                     if (h * w * 3 * 4) <= max_bind:
                         try:
@@ -742,7 +742,7 @@ def realce_multiescala_ondiculas(
                                 step_mul,
                             )
                         except Exception as gpu_err:
-                            disable_wgpu_runtime(str(gpu_err))
+                            handle_wgpu_error(gpu_err, pixels=h * w, stage="atrous_wavelets")
             except Exception:
                 pass
 

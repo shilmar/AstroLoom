@@ -8,12 +8,19 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use numpy::ndarray::{Array2, Array3};
 use numpy::{IntoPyArray, PyArray2, PyArray3, PyReadonlyArray1, PyReadonlyArray2, PyReadonlyArray3};
-use pyo3::exceptions::{PyRuntimeError, PyTypeError, PyValueError};
+use pyo3::exceptions::{PyMemoryError, PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
 
 use gpu_context::GpuContext;
-use kernels::{ComputeEngine, LayerComposeSpec, ResidentChainParams};
+use kernels::{ComputeEngine, GpuError, LayerComposeSpec, ResidentChainParams};
+
+fn gpu_err_to_py(err: GpuError) -> PyErr {
+    match err {
+        GpuError::OutOfMemory(msg) => PyMemoryError::new_err(msg),
+        GpuError::Other(msg) => PyRuntimeError::new_err(msg),
+    }
+}
 
 static GLOBAL_ENGINE: OnceLock<Mutex<Option<Arc<ComputeEngine>>>> = OnceLock::new();
 
@@ -390,7 +397,7 @@ pub fn atrous_wavelets_enhance_wgpu_rs<'py>(
                 step_scale,
             )
         })
-        .map_err(PyRuntimeError::new_err)?;
+        .map_err(gpu_err_to_py)?;
 
     Ok(Array3::from_shape_vec((h, w, c), out_vec)
         .map_err(|e| PyRuntimeError::new_err(format!("GPU output shape mismatch: {}", e)))?
@@ -453,7 +460,7 @@ pub fn astro_denoise_wgpu_rs<'py>(
                 is_full_res,
             )
         })
-        .map_err(PyRuntimeError::new_err)?;
+        .map_err(gpu_err_to_py)?;
 
     Ok(Array3::from_shape_vec((h, w, c), out_vec)
         .map_err(|e| PyRuntimeError::new_err(format!("GPU output shape mismatch: {}", e)))?
@@ -849,7 +856,7 @@ impl WgpuSessionRs {
                 let params = cfg.as_resident_params();
                 self.engine.run_resident_chain(image_id, &params)
             })
-            .map_err(PyRuntimeError::new_err)?;
+            .map_err(gpu_err_to_py)?;
 
         Ok(Array3::from_shape_vec((oh, ow, oc), out_vec)
             .map_err(|e| PyRuntimeError::new_err(e.to_string()))?
@@ -899,7 +906,7 @@ impl WgpuSessionRs {
                 self.engine
                     .run_chunked_chain(slice, mask_slice, h, w, &params, chunk_size)
             })
-            .map_err(PyRuntimeError::new_err)?;
+            .map_err(gpu_err_to_py)?;
 
         Ok(Array3::from_shape_vec((h, w, 3), out_vec)
             .map_err(|e| PyRuntimeError::new_err(e.to_string()))?
@@ -1053,7 +1060,7 @@ impl WgpuSessionRs {
 
         let out_vec = py
             .allow_threads(|| self.engine.compose_layers_gpu(base_slice, base_key, h, w, &specs))
-            .map_err(PyRuntimeError::new_err)?;
+            .map_err(gpu_err_to_py)?;
         Ok(Array3::from_shape_vec((h, w, 3), out_vec)
             .map_err(|e| PyRuntimeError::new_err(format!("GPU output shape mismatch: {}", e)))?
             .into_pyarray(py))
@@ -1133,7 +1140,7 @@ impl WgpuSessionRs {
                     global_edge_p99,
                 )
             })
-            .map_err(PyRuntimeError::new_err)?;
+            .map_err(gpu_err_to_py)?;
 
         Ok(Array3::from_shape_vec((out_h, out_w, 3), out_u8)
             .map_err(|e| PyRuntimeError::new_err(e.to_string()))?

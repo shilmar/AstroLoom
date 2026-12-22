@@ -26,6 +26,32 @@ HAS_RUST = True
 logger = logging.getLogger("AstroLoom.Pipeline")
 
 
+def compute_dynamic_downsample_k(
+    src_hw: Tuple[int, int],
+    viewport_hw: Tuple[int, int],
+    *,
+    max_k: int = 16,
+) -> int:
+    """Largest integer factor k >= 1 keeping (src_h // k, src_w // k) >= viewport_hw."""
+    sh, sw = int(src_hw[0]), int(src_hw[1])
+    vh, vw = int(viewport_hw[0]), int(viewport_hw[1])
+    if sh <= 0 or sw <= 0 or vh <= 0 or vw <= 0:
+        return 1
+    k = min(sh // vh, sw // vw)
+    return max(1, min(int(max_k), int(k)))
+
+
+def downsample_by_k(img: np.ndarray, k: int, *, is_mask: bool = False) -> np.ndarray:
+    """Downsamples an image/mask by integer factor k (returns input unchanged if k <= 1)."""
+    if k <= 1:
+        return img
+    h, w = img.shape[:2]
+    dh = max(1, h // k)
+    dw = max(1, w // k)
+    interp = cv2.INTER_LINEAR if is_mask else cv2.INTER_AREA
+    return np.ascontiguousarray(cv2.resize(img, (dw, dh), interpolation=interp), dtype=np.float32)
+
+
 def format_stage_log(
     shape_hw: Tuple[int, int],
     kind: str,

@@ -63,8 +63,8 @@ def _can_use_wgpu_denoise(h: int, w: int, nbytes: int) -> bool:
     if min(h, w) < 64 or (h * w) < 1_048_576:
         return False
     try:
-        from core.gpu_backend import is_wgpu_available, get_wgpu_info
-        if not is_wgpu_available():
+        from core.gpu_backend import is_wgpu_available, get_wgpu_info, is_wgpu_backed_off
+        if not is_wgpu_available() or is_wgpu_backed_off(h * w):
             return False
         max_bind = int(get_wgpu_info().get("max_storage_buffer_binding_size", 0))
         return nbytes <= max_bind
@@ -120,8 +120,8 @@ def apply_astro_denoise(
                     bool(is_full_res),
                 )
             except Exception as gpu_err:
-                from core.gpu_backend import disable_wgpu_runtime
-                disable_wgpu_runtime(str(gpu_err))
+                from core.gpu_backend import handle_wgpu_error
+                handle_wgpu_error(gpu_err, pixels=h * w, stage="astro_denoise")
         return astroloom_rs.astro_denoise_rs(
             img_c,
             float(strength),

@@ -21,6 +21,32 @@ use super::gpu_context::GpuContext;
 use super::prefix_cache::PrefixCache;
 use super::vram_pool::{PooledBuffer, VramBufferPool};
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum GpuError {
+    OutOfMemory(String),
+    Other(String),
+}
+
+impl GpuError {
+    pub fn is_oom(&self) -> bool {
+        matches!(self, Self::OutOfMemory(_))
+    }
+}
+
+impl From<String> for GpuError {
+    fn from(s: String) -> Self {
+        Self::Other(s)
+    }
+}
+
+impl std::fmt::Display for GpuError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::OutOfMemory(s) | Self::Other(s) => f.write_str(s),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ChainTiming {
     pub mode: &'static str,

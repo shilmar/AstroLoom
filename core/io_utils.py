@@ -102,6 +102,21 @@ def load_raw_half_size(
         return raw.postprocess(**kwargs)
 
 
+def sanitize_finite_f32(
+    arr: np.ndarray,
+    *,
+    nan: float = 0.0,
+    posinf: float = 1.0,
+    neginf: float = 0.0,
+) -> np.ndarray:
+    """Garantiza un array float32 sin NaN/Inf evitando copias cuando ya es finito."""
+    if arr.dtype != np.float32:
+        arr = arr.astype(np.float32, copy=False)
+    if not np.isfinite(arr).all():
+        arr = np.nan_to_num(arr, copy=True, nan=nan, posinf=posinf, neginf=neginf)
+    return arr
+
+
 def read_zip_entry_limited(zf, entry_name: str, max_bytes: int) -> bytes:
     """Lee una entrada ZIP acotando el tamaño descomprimido para evitar zip bombs."""
     info = zf.getinfo(entry_name)

@@ -36,14 +36,16 @@ def read_fits(filepath: str) -> np.ndarray:
     """
     if not os.path.exists(filepath):
         raise FileNotFoundError(f"Archivo FITS no encontrado: {filepath}")
-    return astroloom_rs.read_fits_f32(filepath)
+    from core.io_utils import sanitize_finite_f32
+    return sanitize_finite_f32(astroloom_rs.read_fits_f32(filepath))
 
 
 def read_fits_with_bitpix(filepath: str) -> Tuple[np.ndarray, int]:
     """Lee un FITS (datos float32 y BITPIX) abriendo el archivo una sola vez."""
     if not os.path.exists(filepath):
         raise FileNotFoundError(f"Archivo FITS no encontrado: {filepath}")
+    from core.io_utils import sanitize_finite_f32
     if hasattr(astroloom_rs, "read_fits_with_bitpix_rs"):
         arr, bitpix = astroloom_rs.read_fits_with_bitpix_rs(filepath)
-        return arr, int(bitpix)
-    return astroloom_rs.read_fits_f32(filepath), get_fits_bitpix(filepath)
+        return sanitize_finite_f32(arr), int(bitpix)
+    return sanitize_finite_f32(astroloom_rs.read_fits_f32(filepath)), get_fits_bitpix(filepath)
