@@ -469,3 +469,30 @@ def test_fused_guided_cross_and_texture_clarity_parity():
     assert np.max(np.abs(got_tc - ref_tc)) < 1e-5
     # Zero strength returns unchanged
     assert np.array_equal(apply_texture_clarity(img, strength=0.0), img)
+
+
+def test_ground_denoise_roi_matches_full_and_skips_pure_sky():
+    from core.denoise import apply_astro_denoise
+    from gui.developer.developer_state import DeveloperState
+    from gui.developer.pipeline_stages import run_tone_and_contrast_stage
+    from core.mask_layers.blending import apply_blend_mode
+    from core.mask_layers.constants import BLEND_MODE_NORMAL
+
+    rng = np.random.default_rng(17)
+    h, w = 240, 200
+    img = np.clip(rng.normal(0.25, 0.08, (h, w, 3)), 0.0, 1.0).astype(np.float32)
+    state = DeveloperState(gnd_dn_val=40, contrast_starless_val=0, contrast_val=0)
+
+    # All-sky mask: no ground rows, must return unchanged
+    sky_only = np.ones((h, w), dtype=np.float32)
+    out_sky = run_tone_and_contrast_stage(img, state, sky_only, None, None, None, None, None, is_scrubbing=True, is_full_res=False)
+    assert np.array_equal(out_sky, img)
+
+    # Bottom 25% ground: ROI path must leave sky untouched and match full-frame denoise on ground
+    mask = np.ones((h, w), dtype=np.float32)
+    mask[180:, :] = 0.0
+    out_roi = run_tone_and_contrast_stage(img, state, mask, None, None, None, None, None, is_scrubbing=True, is_full_res=False)
+    full_dn = apply_astro_denoise(img, strength=0.4, color_strength=0.5, is_draft=True, is_full_res=False)
+    out_full = apply_blend_mode(full_dn, img, BLEND_MODE_NORMAL, mask)
+    assert np.array_equal(out_roi[:140], img[:140])
+    assert float(np.max(np.abs(out_roi - out_full))) < 1e-3

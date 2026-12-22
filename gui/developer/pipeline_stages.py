@@ -420,6 +420,7 @@ def run_tone_and_contrast_stage(
     # 9b. Reducción de Ruido en Suelo (Post-estirado sRGB, Clásico o NAFNet IA)
     gnd_dn = getattr(state, "gnd_dn_val", 0) / 100.0
     if gnd_dn > 1e-4 and precomputed_mask is not None:
+        m2_gnd = precomputed_mask[..., 0] if precomputed_mask.ndim == 3 else precomputed_mask
         gnd_ai = cached_ground_ai
         if gnd_ai is not None and full_shape is not None:
             h_f, w_f = full_shape
@@ -448,17 +449,42 @@ def run_tone_and_contrast_stage(
                 else:
                     gnd_ai = cv2.resize(gnd_ai, (stretched.shape[1], stretched.shape[0]), interpolation=cv2.INTER_AREA)
             denoised_gnd = cv2.addWeighted(gnd_ai, gnd_dn, stretched, 1.0 - gnd_dn, 0.0)
+            stretched = apply_blend_mode(denoised_gnd, stretched, BLEND_MODE_NORMAL, m2_gnd)
         else:
             from core.denoise import apply_astro_denoise
-            denoised_gnd = apply_astro_denoise(
-                stretched,
-                strength=gnd_dn,
-                color_strength=0.5,
-                is_draft=is_scrubbing,
-                is_full_res=is_full_res,
-            )
-        m2_gnd = precomputed_mask[..., 0] if precomputed_mask.ndim == 3 else precomputed_mask
-        stretched = apply_blend_mode(denoised_gnd, stretched, BLEND_MODE_NORMAL, m2_gnd)
+            gnd_rows = np.flatnonzero(np.any(m2_gnd < 0.999, axis=1))
+            if gnd_rows.size == 0:
+                pass
+            else:
+                h_dn = stretched.shape[0]
+                pad_dn = 32
+                ry1 = max(0, int(gnd_rows[0]) - pad_dn)
+                ry2 = min(h_dn, int(gnd_rows[-1]) + pad_dn + 1)
+                if (ry2 - ry1) < int(0.75 * h_dn):
+                    sub_dn = apply_astro_denoise(
+                        np.ascontiguousarray(stretched[ry1:ry2]),
+                        strength=gnd_dn,
+                        color_strength=0.5,
+                        is_draft=is_scrubbing,
+                        is_full_res=is_full_res,
+                    )
+                    out_dn = stretched.copy()
+                    out_dn[ry1:ry2] = apply_blend_mode(
+                        sub_dn,
+                        np.ascontiguousarray(stretched[ry1:ry2]),
+                        BLEND_MODE_NORMAL,
+                        np.ascontiguousarray(m2_gnd[ry1:ry2]),
+                    )
+                    stretched = out_dn
+                else:
+                    denoised_gnd = apply_astro_denoise(
+                        stretched,
+                        strength=gnd_dn,
+                        color_strength=0.5,
+                        is_draft=is_scrubbing,
+                        is_full_res=is_full_res,
+                    )
+                    stretched = apply_blend_mode(denoised_gnd, stretched, BLEND_MODE_NORMAL, m2_gnd)
 
     return stretched
 
