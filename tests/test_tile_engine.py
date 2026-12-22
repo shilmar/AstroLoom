@@ -575,6 +575,25 @@ def test_prepared_mask_cache_and_vram_keys_isolate_tiles():
     assert specs_a[0]["top_key"] == specs_a2[0]["top_key"]
 
 
+def test_progressive_wave_emits_once_on_initial_zoom_entry(qapp):
+    from gui.developer.tile_engine import AsyncTileManager, TileContext
+
+    h, w = 1024, 1024
+    img = np.full((h, w, 3), 0.2, dtype=np.float32)
+    ctx = TileContext(full_shape=(h, w), image_32bit=img, state=DeveloperState(), state_key="s1", spatial_key="sp1", pad_margin=0)
+
+    # Progressive wave on emit_incomplete=True emits fallback (False), one mid-wave (False), then complete (True)
+    mgr = AsyncTileManager(tile_size=512)
+    flags = []
+    mgr.mosaic_ready.connect(lambda _g, _m, _r, _c, comp, _nr: flags.append(comp))
+    mgr.request_viewport(ctx, cx=512, cy=512, vw=1000, vh=1000, emit_incomplete=True)
+    t0 = time.perf_counter()
+    while mgr.has_pending_visible and (time.perf_counter() - t0) < 5.0:
+        qapp.processEvents()
+        time.sleep(0.005)
+    assert flags == [False, False, True], f"Expected [fallback, mid-wave, complete], got {flags}"
+
+
 if __name__ == "__main__":
     test_tile_cache_lru_and_budget()
     test_tile_grid_visible_sorting_and_prefetch_ring()

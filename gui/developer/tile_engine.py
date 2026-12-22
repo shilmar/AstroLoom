@@ -1170,6 +1170,8 @@ class AsyncTileManager(QObject):
         self._active_visible: List[Tuple[int, int]] = []
         self._pending_visible: Set[Tuple[int, int]] = set()
         self._active_emitted: bool = False
+        self._allow_progressive: bool = False
+        self._wave_emitted: bool = False
         self._in_flight_prefetch: Set[Tuple[int, int]] = set()
         self._bg_queue: List[Tuple[int, int]] = []
         self._bg_in_flight: bool = False
@@ -1267,6 +1269,8 @@ class AsyncTileManager(QObject):
 
         is_complete = len(missing) == 0
         self._active_emitted = False
+        self._allow_progressive = bool(emit_incomplete and not is_complete)
+        self._wave_emitted = False
         if is_complete or emit_incomplete:
             self._active_emitted = True
             self.mosaic_ready.emit(gen, mosaic, mosaic_rect, (cx, cy), is_complete, True)
@@ -1355,6 +1359,7 @@ class AsyncTileManager(QObject):
         if is_complete:
             is_new_rect = not self._active_emitted
             self._active_emitted = True
+            self._allow_progressive = False
             self.mosaic_ready.emit(
                 gen_id,
                 self._active_mosaic,
@@ -1364,6 +1369,19 @@ class AsyncTileManager(QObject):
                 is_new_rect,
             )
             self._prefetch_timer.start()
+        elif self._allow_progressive and not self._wave_emitted:
+            total_vis = len(self._active_visible)
+            done_vis = total_vis - len(self._pending_visible)
+            if done_vis >= max(2, total_vis // 2):
+                self._wave_emitted = True
+                self.mosaic_ready.emit(
+                    gen_id,
+                    self._active_mosaic,
+                    self._active_rect,
+                    self._active_center,
+                    False,
+                    False,
+                )
 
     def _start_prefetch_ring(self) -> None:
         if self._active_ctx is None or not self._active_visible or self._pending_visible:
