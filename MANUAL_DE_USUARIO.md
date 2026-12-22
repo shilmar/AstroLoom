@@ -236,7 +236,8 @@ A continuación se detalla qué hace cada sección y cada uno de sus parámetros
 
 ### Sección 1: Presets y Estilos de Revelado
 Permite aplicar recetas rápidas, explorar la galería gráfica o guardar tus ajustes favoritos para usarlos en futuras sesiones.
-* **Galería Visual de Tarjetas (*Cards*, Novedad v0.16.0):** Al pulsar sobre la galería de presets se abre un diálogo interactivo estilizado con tarjetas visuales, miniaturas y descripción de cada receta fotométrica (*Vía Láctea Profunda*, *Dorado Sagitario*, *Frío Nórdico*, *H-Alfa Intenso*, *Suave Natural*).
+* **Galería Visual de Tarjetas (*Cards*, Novedad v0.16.0):** Al pulsar sobre la galería de presets se abre un diálogo interactivo estilizado con tarjetas visuales, miniaturas y descripción de cada receta fotométrica (*Vía Láctea Profunda*, *Dorado Sagitario*, *Frío Nórdico*, *H-Alfa Intenso*, *Suave Natural*). Al pasar el ratón sobre una tarjeta con la vista previa en vivo activada, el lienzo muestra una previsualización temporal sin cambiar tu selección ni añadir pasos al historial.
+* **Notificaciones Discretas (*Toasts* por Ranura):** Las acciones completadas del Revelador (preset guardado/aplicado, calibración PCC, exportación lista o proyecto guardado) muestran un aviso breve en la parte inferior central del visor que reemplaza mensajes previos de la misma categoría sin bloquear el ratón.
 * **Modulación de Intensidad (0% a 150%):** Permite atenuar o potenciar la fuerza del preset sobre la imagen de forma continua mediante interpolación segura.
 * **Guardado Seguro sin Colisión de Máscaras (v0.16.0):** Al guardar un preset personalizado, AstroLoom excluye deliberadamente las máscaras vectoriales o de pincel locales para garantizar que aplicar el preset en otra fotografía no sobreescriba ni altere las máscaras específicas del nuevo encuadre.
 

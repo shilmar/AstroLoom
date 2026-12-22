@@ -1728,6 +1728,8 @@ class HistoryPresetsMixin:
             scope_str = scope_names.get(effective_scope, effective_scope)
             intensity_str = f" al {int(intensity_pct)}%" if abs(intensity_pct - 100.0) > 1.0 else ""
             self.log_message(f"[PRESET] Preset aplicado: '{preset.name}' [{scope_str}]{intensity_str}")
+            if hasattr(self, "show_toast"):
+                self.show_toast(f"Preset aplicado: {preset.name}{intensity_str}", slot="preset", level="success")
 
             if hasattr(self, 'sec_presets'):
                 if preset and preset.name and "Neutro" not in preset.name:
@@ -1771,6 +1773,8 @@ class HistoryPresetsMixin:
         )
         if dlg.exec() == QDialog.Accepted and dlg.created_preset:
             self.log_message(f"[PRESET] Nuevo preset guardado con éxito: '{dlg.created_preset.name}' ({dlg.created_preset.category})")
+            if hasattr(self, "show_toast"):
+                self.show_toast(f"Preset guardado: {dlg.created_preset.name}", slot="preset", level="success")
 
     def open_preset_manager_dialog(self):
         """Abre la galería visual y gestor de presets con soporte de previsualización en vivo e intensidad."""

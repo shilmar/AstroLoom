@@ -962,12 +962,16 @@ class AIWorkersMixin:
                     f"PCC (fallback locus mediano: {reason}) con {n_stars} estrellas. "
                     f"Ganancias: R={kr:.3f}, G=1.000, B={kb:.3f}"
                 )
+            if hasattr(self, "show_toast"):
+                self.show_toast(f"Calibración PCC aplicada ({label}, {n_stars} estrellas)", slot="pcc", level="success")
 
         def _on_err(err_msg: str):
             _restore_btn()
             if panel is not None and hasattr(panel, "lbl_pcc_status"):
                 panel.lbl_pcc_status.setText("PCC: Error en calibración")
             self.log_message(f"[ERROR] PCC: {err_msg}")
+            if hasattr(self, "show_toast"):
+                self.show_toast(f"PCC: {err_msg}", slot="pcc", level="warning")
 
         worker.finished_success.connect(_on_done)
         worker.error_occurred.connect(_on_err)

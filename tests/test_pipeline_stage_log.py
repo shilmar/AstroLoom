@@ -172,7 +172,10 @@ def test_wgpu_session_reports_last_chain_timing():
     except Exception as exc:
         pytest.skip(f"WGPU unavailable: {exc}")
 
-    assert sess.last_chain_timing() is None
+    # WgpuSessionRs comparte el singleton WgpuEngine del proceso; otro test GPU
+    # puede haber poblado last_chain_timing() antes.
+    prev = sess.last_chain_timing()
+    assert prev is None or isinstance(prev, dict)
     img = np.full((64, 64, 3), 0.1, dtype=np.float32)
     img_id = sess.upload_rgb(img, None)
     try:
@@ -183,6 +186,8 @@ def test_wgpu_session_reports_last_chain_timing():
         sess.release_image(img_id)
 
     assert timing is not None
+    if prev is not None:
+        assert timing != prev
     assert timing["mode"] == "resident"
     assert timing["chunks"] == 1
     assert timing["start_stage"] == 0

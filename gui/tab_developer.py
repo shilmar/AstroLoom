@@ -1571,6 +1571,22 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
     def log_message(self, text: str):
         log_hub.log("Revelador", text)
 
+    def show_toast(
+        self,
+        message: str,
+        slot: str = "general",
+        level: str = "info",
+        duration_ms: Optional[int] = None,
+    ) -> None:
+        """Muestra una notificación discreta por ranura sobre el visor sin bloquear el ratón."""
+        mgr = getattr(self, "_toast_mgr", None)
+        if mgr is None:
+            host = getattr(self, "canvas", None) or self
+            from gui.widgets.toast import ToastManager
+            mgr = ToastManager(host)
+            self._toast_mgr = mgr
+        mgr.show_toast(message, slot=slot, level=level, duration_ms=duration_ms)
+
 
 
     def _set_curve_mode(self, mode: str) -> None:
@@ -2045,6 +2061,9 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
                     pool.waitForDone(300)
                 except RuntimeError:
                     pass
+        toast_mgr = getattr(self, "_toast_mgr", None)
+        if toast_mgr is not None:
+            toast_mgr.stop_timers()
         self._release_wgpu_resident()
 
     def closeEvent(self, event):

@@ -318,6 +318,8 @@ class PresetCardWidget(QFrame):
     """Tarjeta interactiva para visualización de presets con miniatura gráfica y distintivos."""
     clicked = Signal(object)
     double_clicked = Signal(object)
+    hovered = Signal(object)
+    unhovered = Signal(object)
 
     def __init__(self, preset: DeveloperPreset, thumb_pixmap: Optional[QPixmap] = None, parent=None):
         super().__init__(parent)
@@ -463,6 +465,14 @@ class PresetCardWidget(QFrame):
             self.double_clicked.emit(self.preset)
         super().mouseDoubleClickEvent(event)
 
+    def enterEvent(self, event):
+        self.hovered.emit(self.preset)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self.unhovered.emit(self.preset)
+        super().leaveEvent(event)
+
 
 class PresetManagerDialog(QDialog):
     """Diálogo visual completo de galería, administración, importación y exportación de presets."""
@@ -480,6 +490,12 @@ class PresetManagerDialog(QDialog):
         self.all_presets: List[DeveloperPreset] = []
         self.selected_preset: Optional[DeveloperPreset] = None
         self.card_widgets: List[PresetCardWidget] = []
+        self._hovered_preset: Optional[DeveloperPreset] = None
+        self._pending_hover_preset: Optional[DeveloperPreset] = None
+        self._hover_timer = QTimer(self)
+        self._hover_timer.setSingleShot(True)
+        self._hover_timer.setInterval(120)
+        self._hover_timer.timeout.connect(self._apply_hover_preview)
 
         self.setWindowTitle("Galería y Gestor de Presets de Revelado")
         self.resize(1000, 660)
@@ -865,6 +881,7 @@ class PresetManagerDialog(QDialog):
         self.all_presets = builtins + user_presets
 
         # Limpiar tarjetas anteriores
+        self._reset_hover_preview()
         for card in self.card_widgets:
             card.deleteLater()
         self.card_widgets.clear()
@@ -889,6 +906,8 @@ class PresetManagerDialog(QDialog):
             card = PresetCardWidget(preset, thumb_pixmap=None, parent=self.w_cards_container)
             card.clicked.connect(self._on_card_clicked)
             card.double_clicked.connect(self._on_card_double_clicked)
+            card.hovered.connect(self._on_card_hovered)
+            card.unhovered.connect(self._on_card_unhovered)
             r, c = divmod(idx, cols)
             self.grid_cards.addWidget(card, r, c)
             self.card_widgets.append(card)
@@ -945,11 +964,50 @@ class PresetManagerDialog(QDialog):
             self._clear_selection()
 
     def _on_card_clicked(self, preset: DeveloperPreset):
+        self._reset_hover_preview()
         self._select_preset(preset)
 
     def _on_card_double_clicked(self, preset: DeveloperPreset):
+        self._reset_hover_preview()
         self._select_preset(preset)
         self._on_apply_clicked()
+
+    def _reset_hover_preview(self) -> None:
+        self._hover_timer.stop()
+        self._pending_hover_preset = None
+        self._hovered_preset = None
+
+    def _on_card_hovered(self, preset: DeveloperPreset) -> None:
+        if not getattr(self, "chk_live_preview", None) or not self.chk_live_preview.isChecked():
+            return
+        if self.selected_preset is not None and preset.id == self.selected_preset.id:
+            self._hover_timer.stop()
+            self._pending_hover_preset = None
+            if self._hovered_preset is not None:
+                self._hovered_preset = None
+                self._emit_preview()
+            return
+        self._pending_hover_preset = preset
+        self._hover_timer.start()
+
+    def _apply_hover_preview(self) -> None:
+        preset = self._pending_hover_preset
+        self._pending_hover_preset = None
+        if preset is None or not getattr(self, "chk_live_preview", None) or not self.chk_live_preview.isChecked():
+            return
+        self._hovered_preset = preset
+        self._emit_preview(preset_override=preset)
+
+    def _on_card_unhovered(self, preset: DeveloperPreset) -> None:
+        if self._pending_hover_preset is not None and self._pending_hover_preset.id == preset.id:
+            self._hover_timer.stop()
+            self._pending_hover_preset = None
+        if self._hovered_preset is not None and self._hovered_preset.id == preset.id:
+            self._hovered_preset = None
+            if self.selected_preset is not None:
+                self._emit_preview()
+            elif getattr(self, "chk_live_preview", None) and self.chk_live_preview.isChecked():
+                self.preview_cancelled.emit()
 
     def _select_preset(self, preset: DeveloperPreset, sync_table: bool = True):
         self.selected_preset = preset
@@ -1013,6 +1071,7 @@ class PresetManagerDialog(QDialog):
         self._emit_preview()
 
     def _clear_selection(self):
+        self._reset_hover_preview()
         self.selected_preset = None
         self.lbl_detail_name.setText("Ningún preset seleccionado")
         self.lbl_detail_badge.setVisible(False)
@@ -1033,16 +1092,18 @@ class PresetManagerDialog(QDialog):
         if checked:
             self._emit_preview()
         else:
+            self._reset_hover_preview()
             self.preview_cancelled.emit()
 
-    def _emit_preview(self):
-        if not self.selected_preset or not getattr(self, "chk_live_preview", None):
+    def _emit_preview(self, preset_override: Optional[DeveloperPreset] = None):
+        target = preset_override if preset_override is not None else self.selected_preset
+        if not target or not getattr(self, "chk_live_preview", None):
             return
         if not self.chk_live_preview.isChecked():
             return
         scope = self._get_current_scope()
         intensity = float(self.slider_intensity.value())
-        self.preview_preset_requested.emit(self.selected_preset, scope, intensity)
+        self.preview_preset_requested.emit(target, scope, intensity)
 
     def _get_current_scope(self) -> str:
         btn_id = self.scope_group.checkedId()
@@ -1063,11 +1124,13 @@ class PresetManagerDialog(QDialog):
         self.accept()
 
     def reject(self):
+        self._reset_hover_preview()
         self._thumb_gen_token = getattr(self, "_thumb_gen_token", 0) + 1
         self.preview_cancelled.emit()
         super().reject()
 
     def done(self, result: int):
+        self._reset_hover_preview()
         self._thumb_gen_token = getattr(self, "_thumb_gen_token", 0) + 1
         super().done(result)
 
@@ -1087,7 +1150,9 @@ class PresetManagerDialog(QDialog):
                 msg = f"Preset exportado: {os.path.basename(filename)}"
                 self.lbl_status.setText(msg)
                 parent = self.parent()
-                if parent is not None and hasattr(parent, "canvas_footer"):
+                if parent is not None and hasattr(parent, "show_toast"):
+                    parent.show_toast(msg, slot="preset", level="success")
+                elif parent is not None and hasattr(parent, "canvas_footer"):
                     parent.canvas_footer.set_progress(100, msg)
             except Exception as e:
                 QMessageBox.critical(self, "Error al Exportar", f"No se pudo exportar el preset:\n{e}")
@@ -1105,7 +1170,9 @@ class PresetManagerDialog(QDialog):
                 msg = f"Preset importado: {imported.name}"
                 self.lbl_status.setText(msg)
                 parent = self.parent()
-                if parent is not None and hasattr(parent, "canvas_footer"):
+                if parent is not None and hasattr(parent, "show_toast"):
+                    parent.show_toast(msg, slot="preset", level="success")
+                elif parent is not None and hasattr(parent, "canvas_footer"):
                     parent.canvas_footer.set_progress(100, msg)
                 self._refresh_presets()
             except Exception as e:

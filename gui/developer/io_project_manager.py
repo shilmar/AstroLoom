@@ -1121,9 +1121,13 @@ class ProjectIOMixin:
             if (ext == '.psd') or ("PSD" in selected_filter and ext not in ['.tif', '.tiff', '.jpg', '.jpeg']):
                 self.log_message(f"Imagen PSD guardada en: {os.path.basename(p)} ({desc})")
                 self.set_canvas_progress(100, f"PSD guardado: {os.path.basename(p)}")
+                if hasattr(self, "show_toast"):
+                    self.show_toast(f"PSD guardado: {os.path.basename(p)}", slot="export", level="success")
             else:
                 self.log_message(f"Imagen guardada en: {os.path.basename(p)} ({desc} [{icc_desc_str}])")
                 self.set_canvas_progress(100, f"Imagen guardada: {os.path.basename(p)}")
+                if hasattr(self, "show_toast"):
+                    self.show_toast(f"Exportación lista: {os.path.basename(p)}", slot="export", level="success")
 
         def _on_err(err_msg: str):
             self._export_worker = None
@@ -1427,6 +1431,8 @@ class ProjectIOMixin:
                 self._update_project_ui_status()
                 self.log_message(f"✓ Proyecto guardado correctamente: {os.path.basename(filepath)}")
                 self.set_canvas_progress(100, "Proyecto guardado")
+                if hasattr(self, "show_toast"):
+                    self.show_toast(f"Proyecto guardado: {os.path.basename(filepath)}", slot="project", level="success")
                 save_ok = True
                 return True
             else:
