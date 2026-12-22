@@ -332,6 +332,7 @@ Es el algoritmo más avanzado de la astrofotografía moderna. A diferencia de la
 ### Sección 4: Curvas Tonales
 * **Contraste Curva S:** Aumenta la pegada de la imagen oscureciendo sutilmente los tonos medios-bajos e iluminando los medios-altos.
 * **Medios Tonos:** Desplaza suavemente el centro de brillo global sin tocar los extremos de negro y blanco.
+* **Histograma de Entrada Fijo:** El fondo del editor de curvas muestra los tonos **previos** a la curva activa (respetando el ámbito *Global / Cielo / Suelo*), de modo que no se desplaza mientras arrastras un nodo. Los recortes extremos (`0` y `255`) no aplastan los tonos medios visibles, la curva **Luma vs Sat** propaga el histograma tras la curva RGB sin huecos, y los indicadores de recorte de las esquinas siguen reflejando la **salida final**.
 
 ---
 
@@ -522,6 +523,7 @@ El compositor multicapa de AstroLoom ofrece un flujo de composición por capas n
   - **Tirador Central de Redimensión:** Situado justo debajo de los botones de ordenar capas. Arrastra la barra con el ratón hacia abajo para expandir la lista libremente (hasta 850 px).
   - **Doble Clic para Restaurar:** Haz doble clic sobre el tirador central para volver instantáneamente a la altura automática calculada.
   - **Anti-Colapso al Cambiar de Capa:** Al seleccionar una capa con numerosos controles (como *Fondo Nebular / Starless* con sus paneles de Claridad, Efecto Orton y Glow de polvo), la lista mantiene su altura intacta sin comprimirse nunca a una sola línea.
+  - **Previsualización Rápida al Pasar el Ratón (*Hover*):** Al detener el cursor brevemente sobre cualquier fila de la lista de capas (sin hacer clic), su máscara se superpone en rojo rubí sobre el lienzo para localizar de un vistazo qué zona afecta. Al sacar el ratón se restaura la vista previa anterior sin cambiar la selección ni crear pasos en el historial.
 
 * **Curvas Tonales Dedicadas por Capa:**
   - Despliega la **"📈 Curva Tonal de Capa"** dentro de cualquier capa (Estrellas, Starless, Suelo, Base o Ajuste local).
@@ -646,6 +648,14 @@ AstroLoom permite congelar y reanudar todo tu flujo de trabajo en cualquier mome
   * Toda imagen enviada desde otro módulo se abre como un proyecto nuevo (`Proyecto: Sin guardar *`), de modo que al pulsar `Ctrl + S` tendrás que asignarle un nombre nuevo y, si intentas cerrar sin guardarlo, recibirás un aviso.
 * **Asistente de Re-vinculación de Imágenes Base:**
   * Si la imagen base original fue movida a otra carpeta o disco, AstroLoom detecta la ausencia y te muestra un diálogo con el **nombre exacto del archivo que busca**, permitiéndote localizarlo con un solo clic y continuar trabajando sin inconvenientes.
+* **Scopes en Vivo (`RGB`, `Wave`, `Parade`, `Vect`) y Ponderación por Máscara:**
+  * En la cabecera del panel **Histograma RGB en Vivo** puedes alternar entre **Histograma RGB**, **Waveform** (luminancia y canales por columna para detectar gradientes o viñeteo), **RGB Parade** (R, G y B lado a lado para neutralizar el fondo del cielo) y **Vectorscopio** (croma Cb/Cr Rec.709 en escala logarítmica con anillos de referencia 25 %/50 % y línea guía de tono piel a 123°).
+  * El botón **`Máscara`** (*Solo selección*) pondera cualquiera de los cuatro scopes por la máscara de la capa seleccionada, permitiéndote analizar únicamente el cielo, el suelo o una zona pintada. Las alertas triangulares de recorte de sombras y luces siguen disponibles en las esquinas en todos los modos.
+* **Lecturas RGB/L Ancladas (*Pinned Readouts*):**
+  * Pulsa **`Ctrl + Clic Derecho`** sobre el lienzo para abrir el menú de lecturas fijas (el clic derecho normal sigue alternando **Zoom 1:1**). Puedes fijar varios puntos, arrastrarlos para moverlos, eliminarlos y elegir el formato (**`RGB + L (0–255)`**, **`Solo L (0–255)`** o **`Lineal [0..1]`**).
+  * Las lecturas siguen el zoom y el paneo, se actualizan en tiempo real al editar y se ocultan automáticamente si caen en la mitad *Antes* del comparador **Split View**.
+* **Control de Precisión en Deslizadores (`Shift` + Zona Muerta):**
+  * Todos los deslizadores de precisión incluyen una zona muerta inicial de 4 px sin salto al hacer clic sobre el tirador y un modo de **ajuste fino 1/10 manteniendo `Shift`** (puedes pulsar o soltar `Shift` en mitad del arrastre sin saltos). Un arrastre mantenido se consolida siempre como **un único paso** de historial al soltar el ratón.
 * **Historial Visual y Salto Multi-Paso (`Historial` encima del Histograma):**
   * En el panel derecho, justo encima del **Histograma RGB en Vivo**, dispones de la sección colapsable **`Historial`** (cerrada por defecto). Al desplegarla muestra cronológicamente el punto inicial, cada operación realizada con su nombre descriptivo, el **estado actual (`●`)** y en cursiva atenuada los pasos deshechos que aún puedes rehacer.
   * Los ajustes consecutivos sobre un mismo parámetro deslizante se agrupan en un solo paso para mantener el historial limpio.
@@ -915,8 +925,10 @@ AstroLoom incorpora un visor de inspección secuencial (*Blink Viewer*) diseñad
 | `Ctrl + Arrastre` *(en Recorte)* | Trazar línea guía de nivelación horizontal o vertical (Regla). |
 | `Rueda del Ratón` | Zoom continuo interactivo centrado en el cursor. |
 | `Doble Clic en Etiqueta` | Resetea cualquier control deslizante a su valor por defecto. |
+| `Shift + Arrastre` *(en deslizador)* | Ajuste de alta precisión (1/10 de la sensibilidad normal). |
 | `Doble Clic en Tirador de Capas` | Restaura la altura óptima automática de la lista de capas. |
-| `Clic Derecho en Canvas` | Muestra el menú contextual de selección de herramientas. |
+| `Clic Derecho en Canvas` | Alterna Zoom 1:1 nativo / Ajustar a pantalla (Fit). |
+| `Ctrl + Clic Derecho en Canvas` | Menú de lecturas RGB/L ancladas (añadir, quitar, cambiar modo). |
 | `[ / ]` | Disminuir / Aumentar el tamaño del pincel de máscara. |
 | `Shift + Pincel` | Conmuta temporalmente al modo goma de borrar de la máscara. |
 
