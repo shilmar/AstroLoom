@@ -591,6 +591,8 @@ class HistoryPresetsMixin:
             (getattr(self, 'panel_sharpening', None), self._on_heavy_slider_pressed),
             (getattr(self, 'panel_color_wb', None), self._on_heavy_slider_pressed),
             (getattr(self, 'panel_effects', None), self._on_heavy_slider_pressed),
+            (getattr(self, 'panel_starnet', None), self._on_heavy_slider_pressed),
+            (getattr(self, 'panel_dust', None), self._on_heavy_slider_pressed),
         )
         for panel, on_pressed in panel_press_handlers:
             if panel is not None:
@@ -624,6 +626,8 @@ class HistoryPresetsMixin:
 
         # 3. Conectar la curva tonal
         if hasattr(self, 'curve_widget'):
+            if hasattr(self.curve_widget, 'interactionStarted'):
+                self.curve_widget.interactionStarted.connect(self._on_heavy_slider_pressed)
             self.curve_widget.curveCommitted.connect(self._on_control_committed)
 
     def _on_lut_slider_pressed(self):

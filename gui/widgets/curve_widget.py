@@ -78,6 +78,7 @@ class CurveWidget(QWidget):
     """
     curveChanged = Signal()
     curveCommitted = Signal()
+    interactionStarted = Signal()
     clippingChanged = Signal(bool, bool)  # (clip_shadows, clip_highlights)
 
     def __init__(self, parent: Optional[QWidget] = None):
@@ -677,6 +678,7 @@ class CurveWidget(QWidget):
                 self.selected_idx = self.points.index(new_pt)
             
             self.dragging = True
+            self.interactionStarted.emit()
             self._update_lut()
             self.update()
             self.curveChanged.emit()

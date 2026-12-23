@@ -400,6 +400,21 @@ class StarNetPanel(BaseDeveloperPanel):
 
         layout_starnet.addWidget(self.container_starnet_tools)
 
+        for sl in (
+            self.slider_stars,
+            self.slider_texture_clarity,
+            self.slider_dehaze,
+            self.slider_ond_est,
+            self.slider_ond_bg,
+            self.slider_contrast_starless,
+            self.slider_denoise,
+            self.slider_denoise_color,
+            self.slider_denoise_mask,
+            self.slider_banding,
+        ):
+            sl.sliderPressed.connect(self.interaction_started.emit)
+            sl.sliderReleased.connect(self.interaction_finished.emit)
+
         self.sec_starnet.set_content_widget(w_starnet)
         main_layout.addWidget(self.sec_starnet)
 

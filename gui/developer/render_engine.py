@@ -732,6 +732,7 @@ class RenderMixin:
         precomputed_mask: Optional[np.ndarray],
         is_zoomed: bool,
         out_grd: Optional[np.ndarray] = None,
+        state: Optional[DeveloperState] = None,
     ) -> None:
         """Actualiza solo las referencias de hitos activamente leídas evitando copias uint16 ansiosas y espejos redundantes."""
         self._cache_ms_pre_lp_key = key_pre_lp
@@ -768,7 +769,7 @@ class RenderMixin:
         )
         gnd_ai_enabled = bool(getattr(self, "gnd_ai_denoise_enabled", False))
         gnd_ai_buf = getattr(self, "_cache_ground_ai", None) if gnd_ai_enabled else None
-        ms_state = DeveloperState.from_dict(self._capture_state(include_mask_layers=False))
+        ms_state = state if state is not None else DeveloperState.from_dict(self._capture_state(include_mask_layers=False))
         self._cache_ms_graded_img = out_grd
         self._cache_ms_graded_sig = (
             self._cache_ms_stretch_sig,
@@ -832,6 +833,7 @@ class RenderMixin:
         is_zoom_draft: bool = False,
         starless_job: Optional[Dict[str, Any]] = None,
         starless_identity: Any = None,
+        state: Optional[DeveloperState] = None,
     ) -> Optional[np.ndarray]:
         if target_img is None:
             return None
@@ -947,7 +949,8 @@ class RenderMixin:
                 sl_img = None
 
         # Build DeveloperState snapshot (SSOT para claves de caché y pipeline)
-        state = DeveloperState.from_dict(self._capture_state(include_mask_layers=False))
+        if state is None:
+            state = DeveloperState.from_dict(self._capture_state(include_mask_layers=False))
         raw_layers = (
             self.mask_layers_widget.layers
             if (apply_mask_layers and hasattr(self, 'mask_layers_widget') and self.mask_layers_widget.layers)
@@ -1191,6 +1194,7 @@ class RenderMixin:
                     final_img=final_img,
                     precomputed_mask=precomputed_mask,
                     is_zoomed=is_zoomed,
+                    state=state,
                 )
 
         return final_img
@@ -1663,14 +1667,12 @@ class RenderMixin:
                 self._generate_before_reference()
         self._is_rendering_preview = True
         try:
+            # Capturar DeveloperState una sola vez para toda la ruta de previsualización
+            cur_state = DeveloperState.from_dict(self._capture_state(include_mask_layers=False))
             # === RUTA ULTRARRÁPIDA DE VISUALIZACIÓN POR LUT (Display Transfer / STF >500 FPS) ===
             # Funciona tanto en vista Fit como sobre el mosaico 1:1 durante el arrastre de estirado/contraste
-            lut_state = (
-                DeveloperState.from_dict(self._capture_state(include_mask_layers=False))
-                if getattr(self, '_is_scrubbing_lut_slider', False)
-                else None
-            )
-            if lut_state is not None and self._is_lut_preview_applicable(lut_state):
+            if getattr(self, '_is_scrubbing_lut_slider', False) and self._is_lut_preview_applicable(cur_state):
+                lut_state = cur_state
                 curve_rgb = self.curve_widget.get_lut("rgb") if (hasattr(self, 'curve_widget') and not self.curve_widget.is_identity("rgb")) else None
                 lut = compute_combined_stf_lut(
                     stretch_mode=lut_state.stretch_mode,
@@ -1762,7 +1764,7 @@ class RenderMixin:
                 and (self.image_32bit.shape[0] * self.image_32bit.shape[1]) >= 1_048_576
             )
             if can_wgpu_fit:
-                state_wgpu = DeveloperState.from_dict(self._capture_state(include_mask_layers=False))
+                state_wgpu = cur_state
                 has_post_layer_detail = (
                     int(getattr(state_wgpu, "sharp_amount", 0)) > 0
                     or bool(getattr(state_wgpu, "sharp_mask_preview", False))
@@ -1805,10 +1807,19 @@ class RenderMixin:
                         or getattr(self, '_is_scrubbing_heavy_slider', False)
                     )
                     if not is_active_scrub:
-                        self._cache_ms_linear_img = None
-                        self._cache_ms_linear_key = None
-                        self._cache_ms_linear_u16 = None
-                        self._cache_ms_linear_u16_key = None
+                        wgpu_is_full = bool(
+                            self.image_32bit is not None and base_fit.shape[:2] == self.image_32bit.shape[:2]
+                        )
+                        wgpu_linear_key = state_wgpu.stage_keys(
+                            base_key=id(base_fit),
+                            mask_key=id(mask_fit),
+                            extra_linear=(wgpu_is_full, False, None),
+                        )["linear"]
+                        if getattr(self, '_cache_ms_linear_key', None) != wgpu_linear_key:
+                            self._cache_ms_linear_img = None
+                            self._cache_ms_linear_key = None
+                            self._cache_ms_linear_u16 = None
+                            self._cache_ms_linear_u16_key = None
                     full_shape = self.image_32bit.shape[:2]
                     self.canvas.set_external_crop(None, full_shape)
                     self._last_rendered_preview = wgpu_fit
@@ -1853,6 +1864,7 @@ class RenderMixin:
                     override_stars=stars,
                     starless_job=starless_job,
                     starless_identity=starless_identity,
+                    state=cur_state,
                 )
                 return
 
@@ -1880,7 +1892,8 @@ class RenderMixin:
                 stretched = self._apply_pipeline_on_image(
                     base_to_render,
                     precomputed_mask=active_mask,
-                    asynchronous=False
+                    asynchronous=False,
+                    state=cur_state,
                 )
 
             if stretched is not None:

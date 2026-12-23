@@ -76,7 +76,8 @@ class CanvasViewportRenderMixin:
         Carga y transfiere un array float32 RGB [0.0, 1.0] a la superficie de renderizado.
         Optimizado mediante submuestreo rápido para evitar latencias en tomas de alta resolución.
         """
-        self.orig_rgb = np.ascontiguousarray(rgb_float, dtype=np.float32)
+        if rgb_float is not self.orig_rgb or self.orig_rgb.dtype != np.float32 or not self.orig_rgb.flags["C_CONTIGUOUS"]:
+            self.orig_rgb = np.ascontiguousarray(rgb_float, dtype=np.float32)
         h, w = self.orig_rgb.shape[:2]
 
         if display_stretched is None:
@@ -97,18 +98,31 @@ class CanvasViewportRenderMixin:
                 self._cached_display_u8 = np.ascontiguousarray(display, dtype=np.uint8)
                 render_input = self._cached_display_u8
 
-        total_bytes = w * h * 4
-        if self._render_buf is None or len(self._render_buf) != total_bytes:
-            self._render_buf = bytearray(total_bytes)
-
-        buf = astroloom_rs.render_canvas_frame_rs(
-            render_input,
-            show_shadows=self.show_clipping_shadows,
-            show_highlights=self.show_clipping_highlights,
-            out=self._render_buf,
+        is_gpu_vp = (
+            self._viewport_backend == "gpu"
+            and self._viewport is not None
+            and hasattr(self._viewport, "set_after_image")
         )
-        qimg = QImage(buf, w, h, 4 * w, QImage.Format_RGB32)
-        self.base_pixmap = QPixmap.fromImage(qimg)
+        if is_gpu_vp:
+            if self.base_pixmap is None or self.base_pixmap.isNull() or (self.base_pixmap.width(), self.base_pixmap.height()) != (w, h):
+                self.base_pixmap = QPixmap(w, h)
+            self._base_pixmap_stale = True
+            self._gpu_base_active = True
+        else:
+            total_bytes = w * h * 4
+            if self._render_buf is None or len(self._render_buf) != total_bytes:
+                self._render_buf = bytearray(total_bytes)
+
+            buf = astroloom_rs.render_canvas_frame_rs(
+                render_input,
+                show_shadows=self.show_clipping_shadows,
+                show_highlights=self.show_clipping_highlights,
+                out=self._render_buf,
+            )
+            qimg = QImage(buf, w, h, 4 * w, QImage.Format_RGB32)
+            self.base_pixmap = QPixmap.fromImage(qimg)
+            self._base_pixmap_stale = False
+            self._gpu_base_active = False
         self.clipping_overlay = None
 
         # Ajustar dimensiones de capas auxiliares si la resolución ha cambiado
@@ -131,12 +145,8 @@ class CanvasViewportRenderMixin:
 
         self._cached_u16 = None
         self._cached_lut_u8 = None
-        self._base_pixmap_stale = False
-        if self._viewport_backend == "gpu" and self._viewport is not None and hasattr(self._viewport, "set_after_image"):
+        if is_gpu_vp:
             self._viewport.set_after_image(render_input)
-            self._gpu_base_active = True
-        else:
-            self._gpu_base_active = False
 
         self.update()
 
