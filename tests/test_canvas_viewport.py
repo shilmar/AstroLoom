@@ -361,3 +361,27 @@ def test_canvas_zoom_100_materializes_base_pixmap_after_update_display_u8(qapp):
         assert (px.red(), px.green(), px.blue()) == (200, 150, 100)
     finally:
         close_widget(canvas, qapp)
+
+
+def test_set_before_pixmap_owns_buffer_when_width_divisible_by_4(qapp):
+    import gc
+    from PySide6.QtGui import QColor, QPixmap
+
+    canvas = MaskCanvas(use_gpu_viewport=True)
+    try:
+        if canvas.get_viewport_backend() != "gpu":
+            pytest.skip("GPU viewport backend unavailable")
+
+        pm = QPixmap(64, 48)
+        pm.fill(QColor(12, 34, 56))
+        canvas.set_before_pixmap(pm)
+        del pm
+        gc.collect()
+
+        buf = canvas._viewport._before_arr
+        assert buf is not None
+        assert buf.flags.owndata is True
+        assert buf.flags.c_contiguous is True
+        assert tuple(int(v) for v in buf[24, 32]) == (12, 34, 56)
+    finally:
+        close_widget(canvas, qapp)
