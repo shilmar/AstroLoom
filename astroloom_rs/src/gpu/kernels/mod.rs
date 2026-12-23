@@ -156,6 +156,7 @@ pub struct ComputeEngine {
     pub(super) stretch_pipe: ComputePipeline,
     pub(super) resample_pipe: ComputePipeline,
     pub(super) resample_1ch_pipe: ComputePipeline,
+    pub(super) pack_u8_pipe: ComputePipeline,
 
     pub(super) rl_bgl: BindGroupLayout,
     pub(super) rl_fwd_pipe: ComputePipeline,

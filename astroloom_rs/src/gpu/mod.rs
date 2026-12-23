@@ -498,6 +498,7 @@ pub struct WgpuChainConfig {
     pub use_ghs: bool,
     pub ghs_luma_mode: bool,
     pub ghs_lut: Option<Vec<f32>>,
+    pub ghs_sig: Option<u64>,
     pub curve_rgb_lut: Option<Vec<f32>>,
     pub curve_hue_lut: Option<Vec<f32>>,
     pub curve_luma_lut: Option<Vec<f32>>,
@@ -552,6 +553,7 @@ impl Default for WgpuChainConfig {
             use_ghs: false,
             ghs_luma_mode: true,
             ghs_lut: None,
+            ghs_sig: None,
             curve_rgb_lut: None,
             curve_hue_lut: None,
             curve_luma_lut: None,
@@ -620,6 +622,7 @@ impl WgpuChainConfig {
                 "use_ghs" => self.use_ghs = v.extract()?,
                 "ghs_luma_mode" => self.ghs_luma_mode = v.extract()?,
                 "ghs_lut" => self.ghs_lut = extract_opt_lut(&v)?,
+                "ghs_sig" => self.ghs_sig = v.extract()?,
                 "curve_rgb_lut" => self.curve_rgb_lut = extract_opt_lut(&v)?,
                 "curve_hue_lut" => self.curve_hue_lut = extract_opt_lut(&v)?,
                 "curve_luma_lut" => self.curve_luma_lut = extract_opt_lut(&v)?,
@@ -676,6 +679,7 @@ impl WgpuChainConfig {
             use_ghs: self.use_ghs,
             ghs_luma_mode: self.ghs_luma_mode,
             ghs_lut: self.ghs_lut.as_deref(),
+            ghs_sig: self.ghs_sig,
             black_point: self.black_point,
             midtone: self.midtone,
             highlight_protection: self.highlight_protection,
@@ -855,6 +859,27 @@ impl WgpuSessionRs {
             .allow_threads(|| {
                 let params = cfg.as_resident_params();
                 self.engine.run_resident_chain(image_id, &params)
+            })
+            .map_err(gpu_err_to_py)?;
+
+        Ok(Array3::from_shape_vec((oh, ow, oc), out_vec)
+            .map_err(|e| PyRuntimeError::new_err(e.to_string()))?
+            .into_pyarray(py))
+    }
+
+    #[pyo3(signature = (image_id, config=None, **kwargs))]
+    fn run_developer_chain_u8<'py>(
+        &self,
+        py: Python<'py>,
+        image_id: u64,
+        config: Option<&Bound<'py, PyAny>>,
+        kwargs: Option<&Bound<'py, PyDict>>,
+    ) -> PyResult<Bound<'py, PyArray3<u8>>> {
+        let cfg = resolve_chain_config(config, kwargs)?;
+        let (out_vec, oh, ow, oc) = py
+            .allow_threads(|| {
+                let params = cfg.as_resident_params();
+                self.engine.run_resident_chain_u8(image_id, &params)
             })
             .map_err(gpu_err_to_py)?;
 

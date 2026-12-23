@@ -7,12 +7,28 @@ el Punto de Simetría (SP), previniendo el hinchado de estrellas (star bloat) y 
 protección analítica (HP/LP) y preservando la fidelidad cromática en espacio de luminancia.
 """
 
+from functools import lru_cache
 from typing import Optional, Dict
 import numpy as np
 import cv2
 import astroloom_rs
 
 HAS_RUST = True
+
+
+@lru_cache(maxsize=16)
+def _compute_ghs_lut_cached(
+    sp: float,
+    d: float,
+    b: float,
+    hp: float,
+    lp: float,
+    bp: float,
+    lut_size: int,
+) -> np.ndarray:
+    lut = astroloom_rs.compute_ghs_lut_rs(sp, d, b, hp, lp, bp, lut_size)
+    lut.setflags(write=False)
+    return lut
 
 
 def compute_ghs_lut(
@@ -41,10 +57,10 @@ def compute_ghs_lut(
     Retorna:
     - np.ndarray de float32 de forma (lut_size,) con valores estrictamente acotados en [0.0, 1.0].
     """
-    return astroloom_rs.compute_ghs_lut_rs(
+    return _compute_ghs_lut_cached(
         float(sp), float(d), float(b),
         float(hp), float(lp), float(bp),
-        int(lut_size)
+        int(lut_size),
     )
 
 

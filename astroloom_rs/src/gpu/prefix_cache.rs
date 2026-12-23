@@ -85,7 +85,10 @@ pub fn compute_prefix_sigs(image_id: u64, p: &ResidentChainParams<'_>) -> (u64, 
     s1 = mix_f32(s1, p.gnd_bp);
     s1 = fnv_mix(s1, u64::from(p.use_ghs));
     s1 = fnv_mix(s1, u64::from(p.ghs_luma_mode));
-    s1 = mix_f32_slice(s1, p.ghs_lut);
+    s1 = match p.ghs_sig {
+        Some(sig) => fnv_mix(fnv_mix(s1, 0x9e3779b97f4a7c15), sig),
+        None => mix_f32_slice(s1, p.ghs_lut),
+    };
     s1 = mix_f32(s1, p.black_point);
     s1 = mix_f32(s1, p.midtone);
     s1 = mix_f32(s1, p.highlight_protection);

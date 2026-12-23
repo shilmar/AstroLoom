@@ -184,6 +184,14 @@ impl ComputeEngine {
             compilation_options: Default::default(),
             cache: None,
         });
+        let pack_u8_pipe = ctx.device.create_compute_pipeline(&ComputePipelineDescriptor {
+            label: Some("pack_rgb_u8"),
+            layout: Some(&sr_pl),
+            module: &sr_shader,
+            entry_point: Some("pack_rgb_u8"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
 
         // 5. Richardson-Lucy Deconvolution
         let rl_shader = ctx.device.create_shader_module(ShaderModuleDescriptor {
@@ -484,6 +492,7 @@ impl ComputeEngine {
             stretch_pipe,
             resample_pipe,
             resample_1ch_pipe,
+            pack_u8_pipe,
             rl_bgl,
             rl_fwd_pipe,
             rl_bwd_pipe,
@@ -687,6 +696,16 @@ impl ComputeEngine {
     pub(super) fn readback_f32(&self, src_buf: &Buffer, num_floats: usize) -> Result<Vec<f32>, String> {
         let mut out = vec![0.0f32; num_floats];
         self.readback_f32_banded_into(src_buf, &mut out)?;
+        Ok(out)
+    }
+
+    pub(super) fn readback_u8_packed(&self, src_buf: &Buffer, num_bytes: usize) -> Result<Vec<u8>, String> {
+        let num_words = num_bytes.div_ceil(4);
+        let mut words = vec![0u32; num_words];
+        let float_view: &mut [f32] = bytemuck::cast_slice_mut(&mut words);
+        self.readback_f32_banded_into(src_buf, float_view)?;
+        let mut out: Vec<u8> = bytemuck::cast_slice(&words)[..num_bytes].to_vec();
+        out.shrink_to_fit();
         Ok(out)
     }
 

@@ -113,6 +113,8 @@ def test_ui_wgpu_fit_vs_cpu_basic_parity(qapp):
         tab.update_stretch_preview(immediate=True, synchronous=False)
         assert tab._wgpu_resident_id is not None, "WGPU cayó silenciosamente a CPU sin probar paridad real"
         gpu_out = tab._last_rendered_preview.copy()
+        if gpu_out.dtype == np.uint8:
+            gpu_out = gpu_out.astype(np.float32) * (1.0 / 255.0)
 
         assert cpu_ref.shape == gpu_out.shape
         assert np.isfinite(gpu_out).all()
@@ -194,6 +196,8 @@ def test_ui_gnd_edge_shift_gpu_vs_cpu_parity(qapp):
         tab.update_stretch_preview(immediate=True, synchronous=False)
         assert tab._wgpu_resident_id is not None, "WGPU cayó silenciosamente a CPU sin probar paridad real"
         gpu_out = tab._last_rendered_preview.copy()
+        if gpu_out.dtype == np.uint8:
+            gpu_out = gpu_out.astype(np.float32) * (1.0 / 255.0)
 
         diff = float(np.max(np.abs(cpu_ref - gpu_out)))
         assert diff < 0.05, f"GPU ignoró gnd_edge_shift_val: max_diff={diff:.4f}"

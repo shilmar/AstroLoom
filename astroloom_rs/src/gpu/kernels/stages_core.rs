@@ -869,6 +869,43 @@ impl ComputeEngine {
         keep_alive.push(u_buf);
     }
 
+    pub fn encode_pack_rgb_u8(
+        &self,
+        encoder: &mut CommandEncoder,
+        src_buf: &Buffer,
+        dst_buf: &Buffer,
+        num_elems: usize,
+        keep_alive: &mut Vec<PooledBuffer>,
+    ) {
+        let num_words = num_elems.div_ceil(4);
+        let params = ResampleParams {
+            src_w: num_elems as u32,
+            src_h: num_words as u32,
+            dst_w: 0,
+            dst_h: 0,
+        };
+        let u_buf = self.make_uniform(&params, "pack_u8_params");
+        let bg = self.ctx.device.create_bind_group(&BindGroupDescriptor {
+            label: Some("pack_u8_bg"),
+            layout: &self.sr_bgl,
+            entries: &[
+                BindGroupEntry { binding: 0, resource: u_buf.buffer().as_entire_binding() },
+                BindGroupEntry { binding: 1, resource: src_buf.as_entire_binding() },
+                BindGroupEntry { binding: 2, resource: dst_buf.as_entire_binding() },
+            ],
+        });
+        {
+            let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
+                label: Some("pack_u8_pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.pack_u8_pipe);
+            pass.set_bind_group(0, &bg, &[]);
+            pass.dispatch_workgroups(num_words.div_ceil(256).max(1) as u32, 1, 1);
+        }
+        keep_alive.push(u_buf);
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn run_atrous_oneshot(
         &self,

@@ -1531,6 +1531,7 @@ class RenderMixin:
         preview_max_dim: Optional[int] = None,
         *,
         is_export: bool = False,
+        return_u8: bool = False,
         gpu_failure_out: Optional[List[str]] = None,
     ) -> Optional[np.ndarray]:
         """Ejecuta cadena residente en VRAM (WgpuSessionRs) cuando los parámetros activos coinciden 1:1."""
@@ -1592,6 +1593,8 @@ class RenderMixin:
             if need_chunked:
                 img_c = np.ascontiguousarray(img, dtype=np.float32)
                 out = sess.run_chunked_developer_chain(img_c, m_c, config=cfg)
+            elif return_u8 and hasattr(sess, "run_developer_chain_u8"):
+                out = sess.run_developer_chain_u8(self._wgpu_resident_id, config=cfg)
             else:
                 out = sess.run_developer_chain(self._wgpu_resident_id, config=cfg)
 
@@ -1667,6 +1670,8 @@ class RenderMixin:
                 self._generate_before_reference()
         self._is_rendering_preview = True
         try:
+            if getattr(self, 'image_32bit', None) is None:
+                return
             # Capturar DeveloperState una sola vez para toda la ruta de previsualización
             cur_state = DeveloperState.from_dict(self._capture_state(include_mask_layers=False))
             # === RUTA ULTRARRÁPIDA DE VISUALIZACIÓN POR LUT (Display Transfer / STF >500 FPS) ===
@@ -1787,7 +1792,8 @@ class RenderMixin:
                     mask_fit = getattr(self, "current_mask", None)
                     p_max_dim = 1600
                 wgpu_fit = self._try_wgpu_resident_chain(
-                    base_fit, mask_fit, state_wgpu, c_luts, preview_max_dim=p_max_dim
+                    base_fit, mask_fit, state_wgpu, c_luts, preview_max_dim=p_max_dim,
+                    return_u8=(not active_layers),
                 )
                 if wgpu_fit is not None and active_layers:
                     from core.mask_layers import apply_all_mask_layers
@@ -2132,7 +2138,12 @@ class RenderMixin:
 
         fallback_u8 = getattr(self, '_fit_view_display_u8', None)
         if fallback_u8 is None and getattr(self, '_cached_rendered_image', None) is not None:
-            fallback_u8 = cv2.convertScaleAbs(np.clip(self._cached_rendered_image, 0.0, 1.0), alpha=255.0)
+            cached_ri = self._cached_rendered_image
+            fallback_u8 = (
+                cached_ri
+                if cached_ri.dtype == np.uint8
+                else cv2.convertScaleAbs(np.clip(cached_ri, 0.0, 1.0), alpha=255.0)
+            )
 
         return TileContext(
             full_shape=(h_f, w_f),

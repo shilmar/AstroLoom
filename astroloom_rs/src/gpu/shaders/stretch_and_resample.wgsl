@@ -103,3 +103,25 @@ fn resample_1ch_bilinear(@builtin(global_invocation_id) gid: vec3<u32>) {
     let bot = r_src[y1 * rparams.src_w + x0] * (1.0 - wx) + r_src[y1 * rparams.src_w + x1] * wx;
     r_dst[gid.y * rparams.dst_w + gid.x] = top * (1.0 - wy) + bot * wy;
 }
+
+@group(0) @binding(2) var<storage, read_write> p_dst: array<u32>;
+
+@compute @workgroup_size(256, 1, 1)
+fn pack_rgb_u8(@builtin(global_invocation_id) gid: vec3<u32>) {
+    // Reuses ResampleParams layout: src_w=num_elems, src_h=num_words
+    let wi = gid.x;
+    if (wi >= rparams.src_h) {
+        return;
+    }
+    let base = wi * 4u;
+    var word: u32 = 0u;
+    for (var k: u32 = 0u; k < 4u; k = k + 1u) {
+        let idx = base + k;
+        if (idx < rparams.src_w) {
+            let v = clamp(r_src[idx], 0.0, 1.0);
+            let q = min(u32(round(v * 255.0)), 255u);
+            word = word | (q << (k * 8u));
+        }
+    }
+    p_dst[wi] = word;
+}

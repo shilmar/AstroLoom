@@ -219,6 +219,7 @@ pub struct ResidentChainParams<'a> {
     pub use_ghs: bool,
     pub ghs_luma_mode: bool,
     pub ghs_lut: Option<&'a [f32]>,
+    pub ghs_sig: Option<u64>,
     pub black_point: f32,
     pub midtone: f32,
     pub highlight_protection: f32,

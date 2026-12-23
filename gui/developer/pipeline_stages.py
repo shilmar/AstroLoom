@@ -1172,19 +1172,32 @@ def build_wgpu_chain_config(
     """Construye un único `astroloom_rs.WgpuChainConfig` desde `DeveloperState` para Fit, Chunked y Tiles."""
     use_ghs = getattr(state, "stretch_mode", "mtf") == "ghs"
     ghs_lut = None
+    ghs_sig = None
     if use_ghs:
+        import hashlib
+        import struct
         from core.ghs import compute_ghs_lut
+        g_sp = float(getattr(state, "ghs_sp_val", 0.02))
+        g_d = float(getattr(state, "ghs_d_val", 5.0))
+        g_b = float(getattr(state, "ghs_b_val", 2.0))
+        g_hp = float(getattr(state, "ghs_hp_val", 0.0))
+        g_lp = float(getattr(state, "ghs_lp_val", 0.0))
+        g_bp = float(getattr(state, "ghs_bp_val", 0.0))
         ghs_lut = np.ascontiguousarray(
             compute_ghs_lut(
-                sp=float(getattr(state, "ghs_sp_val", 0.02)),
-                d=float(getattr(state, "ghs_d_val", 5.0)),
-                b=float(getattr(state, "ghs_b_val", 2.0)),
-                hp=float(getattr(state, "ghs_hp_val", 0.0)),
-                lp=float(getattr(state, "ghs_lp_val", 0.0)),
-                bp=float(getattr(state, "ghs_bp_val", 0.0)),
+                sp=g_sp,
+                d=g_d,
+                b=g_b,
+                hp=g_hp,
+                lp=g_lp,
+                bp=g_bp,
                 lut_size=65536,
             ),
             dtype=np.float32,
+        )
+        ghs_sig = int.from_bytes(
+            hashlib.blake2b(struct.pack("<6dI", g_sp, g_d, g_b, g_hp, g_lp, g_bp, 65536), digest_size=8).digest(),
+            "little",
         )
 
     c_luts = curve_luts or {}
@@ -1232,6 +1245,7 @@ def build_wgpu_chain_config(
         use_ghs=bool(use_ghs),
         ghs_luma_mode=(getattr(state, "ghs_color_mode", "luma") == "luma"),
         ghs_lut=ghs_lut,
+        ghs_sig=ghs_sig,
         curve_rgb_lut=c_rgb,
         curve_hue_lut=c_hue,
         curve_luma_lut=c_lum,

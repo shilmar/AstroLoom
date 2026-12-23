@@ -19,6 +19,14 @@ impl ComputeEngine {
         self.with_oom_retry(|| self.run_resident_chain_inner(image_id, p))
     }
 
+    pub fn run_resident_chain_u8(
+        &self,
+        image_id: u64,
+        p: &ResidentChainParams<'_>,
+    ) -> Result<(Vec<u8>, usize, usize, usize), GpuError> {
+        self.with_oom_retry(|| self.run_resident_chain_u8_inner(image_id, p))
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn encode_curves_and_contrast(
         &self,
@@ -626,6 +634,124 @@ impl ComputeEngine {
         Ok((out_vec, out_h, out_w, c))
     }
 
+    fn run_resident_chain_u8_inner(
+        &self,
+        image_id: u64,
+        p: &ResidentChainParams<'_>,
+    ) -> Result<(Vec<u8>, usize, usize, usize), String> {
+        let res = self
+            .resident_images
+            .lock()
+            .unwrap()
+            .get(&image_id)
+            .cloned()
+            .ok_or_else(|| format!("Unknown resident image id {image_id}"))?;
+
+        let (h, w, c) = (res.h, res.w, res.c);
+        let full_bytes = (h * w * c * std::mem::size_of::<f32>()) as u64;
+        let rw_rgb = BufferUsages::STORAGE | BufferUsages::COPY_SRC | BufferUsages::COPY_DST;
+
+        let mut cur_buf = self.alloc_storage(full_bytes, rw_rgb, "chain_ping");
+        let mut next_buf = self.alloc_storage(full_bytes, rw_rgb, "chain_pong");
+        let mut keep_alive: Vec<PooledBuffer> = Vec::new();
+        let mask_ref = res.mask_buffer.as_ref().map(|b| b.buffer());
+
+        let t_start = std::time::Instant::now();
+        let sigs = compute_prefix_sigs(image_id, p);
+        let hit = self.prefix_cache.lock().unwrap().lookup_deepest(image_id, sigs);
+        let t_q = std::time::Instant::now();
+        let mut batch = BatchSubmitter::new(self, "resident_chain_u8", 8);
+
+        let (_hit_guard, start_stage) = if let Some((hit_stage, ckpt_buf)) = hit {
+            batch
+                .encoder_mut()
+                .copy_buffer_to_buffer(ckpt_buf.buffer(), 0, cur_buf.buffer(), 0, full_bytes);
+            (Some(ckpt_buf), hit_stage + 1)
+        } else {
+            (None, 0u8)
+        };
+
+        let mut pending_ckpts: Vec<(u8, u64, Arc<PooledBuffer>)> = Vec::new();
+        self.encode_chain_stages(
+            &mut batch,
+            res.buffer.buffer(),
+            mask_ref,
+            &mut cur_buf,
+            &mut next_buf,
+            h,
+            w,
+            full_bytes,
+            p,
+            start_stage,
+            Some((image_id, sigs)),
+            None,
+            None,
+            None,
+            &mut keep_alive,
+            &mut pending_ckpts,
+        )?;
+
+        let (out_h, out_w, preview_holder) = if let Some(max_d) = p.preview_max_dim {
+            if h.max(w) > max_d && max_d >= 32 {
+                let scale = (max_d as f32) / (h.max(w) as f32);
+                let dh = ((h as f32) * scale).round().max(16.0) as usize;
+                let dw = ((w as f32) * scale).round().max(16.0) as usize;
+                let pbytes = (dh * dw * c * std::mem::size_of::<f32>()) as u64;
+                let pbuf = self.alloc_storage(pbytes, BufferUsages::STORAGE | BufferUsages::COPY_SRC, "preview_out");
+                self.encode_resample_bilinear(
+                    batch.encoder_mut(),
+                    cur_buf.buffer(),
+                    pbuf.buffer(),
+                    h,
+                    w,
+                    dh,
+                    dw,
+                    &mut keep_alive,
+                );
+                (dh, dw, Some(pbuf))
+            } else {
+                (h, w, None)
+            }
+        } else {
+            (h, w, None)
+        };
+
+        let out_elems = out_h * out_w * c;
+        let packed_bytes = (out_elems.div_ceil(4) * 4) as u64;
+        let packed_buf = self.alloc_storage(
+            packed_bytes,
+            BufferUsages::STORAGE | BufferUsages::COPY_SRC,
+            "preview_packed_u8",
+        );
+        let src_for_pack = match preview_holder {
+            Some(ref ph) => ph.buffer(),
+            None => cur_buf.buffer(),
+        };
+        self.encode_pack_rgb_u8(batch.encoder_mut(), src_for_pack, packed_buf.buffer(), out_elems, &mut keep_alive);
+        batch.finish();
+        let queued_ms = t_q.elapsed().as_secs_f64() * 1000.0;
+
+        if !pending_ckpts.is_empty() {
+            let mut pc = self.prefix_cache.lock().unwrap();
+            for (stage, sig, ckpt) in pending_ckpts {
+                pc.insert(image_id, stage, sig, ckpt, full_bytes);
+            }
+        }
+
+        let t_rb = std::time::Instant::now();
+        let out_vec = self.readback_u8_packed(packed_buf.buffer(), out_elems)?;
+        let readback_ms = t_rb.elapsed().as_secs_f64() * 1000.0;
+        *self.last_chain_timing.lock().unwrap() = Some(ChainTiming {
+            mode: "resident_u8",
+            start_stage,
+            chunks: 1,
+            queued_ms,
+            readback_ms,
+            total_ms: t_start.elapsed().as_secs_f64() * 1000.0,
+        });
+        Ok((out_vec, out_h, out_w, c))
+    }
+
     /// Executes the full GPU developer chain over arbitrarily large (60–120+ MP) images
     /// using padded chunks (<=1024 px) and global proxy quantiles,
     /// avoiding `max_storage_buffer_binding_size` limits and Windows TDR timeouts.
@@ -699,6 +825,7 @@ impl ComputeEngine {
                 use_ghs: p.use_ghs,
                 ghs_luma_mode: p.ghs_luma_mode,
                 ghs_lut: p.ghs_lut,
+                ghs_sig: p.ghs_sig,
                 black_point: p.black_point,
                 midtone: p.midtone,
                 highlight_protection: p.highlight_protection,
