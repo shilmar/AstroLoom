@@ -536,7 +536,14 @@ class CanvasMaskToolsMixin:
     def _draw_layer_brush_cursor(self, painter: QPainter) -> None:
         """Renderiza los anillos interactivos del pincel (radio exterior y núcleo de dureza) centrados en el cursor."""
         pos = self._brush_hover_pos
-        if not pos or self.crop_mode or self.eyedropper_active or self.magnifier_active:
+        if (
+            not pos
+            or self.crop_mode
+            or self.eyedropper_active
+            or self.magnifier_active
+            or self.is_panning
+            or (getattr(self, "_space_held", False) and self.is_zoomed)
+        ):
             return
 
         painter.save()

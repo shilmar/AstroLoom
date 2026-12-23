@@ -140,7 +140,7 @@ class SplitViewHelper:
             coord = self.get_split_coord(target_rect)
             if coord is not None:
                 cur_val = pos.y() if self.orientation == "horizontal" else pos.x()
-                if abs(cur_val - coord) <= 10:
+                if abs(cur_val - coord) <= 14:
                     cursor = Qt.SplitVCursor if self.orientation == "horizontal" else Qt.SplitHCursor
                     return False, cursor
 

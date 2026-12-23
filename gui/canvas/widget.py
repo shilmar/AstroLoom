@@ -342,7 +342,11 @@ class MaskCanvas(
             return
 
         # 1. Comprobar interacción con la Cortina Divisoria (Split View)
-        if self.split_view_enabled and event.button() == Qt.LeftButton:
+        if (
+            self.split_view_enabled
+            and event.button() == Qt.LeftButton
+            and not (self.is_zoomed and getattr(self, "_space_held", False))
+        ):
             target_rect, _, _ = self.get_render_geometry()
             if self._split_helper.handle_mouse_press(pos, target_rect, is_double_click=False):
                 cursor_shape = Qt.SplitVCursor if self.split_orientation == "horizontal" else Qt.SplitHCursor
@@ -638,7 +642,63 @@ class MaskCanvas(
                 event.accept()
                 return
 
-        # 1. Pincel de Capa de Ajuste Local
+        # 1. Navegación panorámica activa o modo Espacio+Mano (prioridad sobre pincel y split)
+        space_pan = self._space_held and self.is_zoomed and not self.crop_mode and not self.eyedropper_active
+        if not self.crop_mode and (self.is_panning or space_pan) and not self._brush_drawing:
+            if self.layer_brush_active:
+                self._brush_hover_pos = pos
+            if self.is_panning and (event.buttons() & (Qt.LeftButton | Qt.MiddleButton)):
+                dx = pos.x() - self._pan_start_pos.x()
+                dy = pos.y() - self._pan_start_pos.y()
+                if dx != 0 or dy != 0:
+                    self._pan_start_pos = pos
+                    self.pan_moved.emit(dx, dy)
+                    if not self.external_zoom_handler and self.zoom_center_img:
+                        _, _, cur_scale = self.get_render_geometry()
+                        inv_s = 1.0 / max(0.05, cur_scale)
+                        w_i = self.base_pixmap.width() if self.base_pixmap else 1
+                        h_i = self.base_pixmap.height() if self.base_pixmap else 1
+                        nx = max(0, min(w_i - 1, int(round(self.zoom_center_img.x() - dx * inv_s))))
+                        ny = max(0, min(h_i - 1, int(round(self.zoom_center_img.y() - dy * inv_s))))
+                        self.zoom_center_img = QPoint(nx, ny)
+                        self.update()
+                self.setCursor(Qt.ClosedHandCursor)
+                event.accept()
+                return
+            self.setCursor(Qt.OpenHandCursor)
+            event.accept()
+            return
+
+        # 2. Arrastre y hover sobre la cortina divisoria (prioridad sobre pinceles cuando no se está pintando)
+        if self.split_view_enabled and not self._brush_drawing:
+            target_rect, _, _ = self.get_render_geometry()
+            prev_pos = self._split_helper.position
+            handled, split_cursor = self._split_helper.handle_mouse_move(pos, target_rect)
+            if handled:
+                if self._brush_hover_pos is not None:
+                    self._brush_hover_pos = None
+                    self.update()
+                if abs(self._split_helper.position - prev_pos) > 1e-4:
+                    self.split_position_changed.emit(self._split_helper.position)
+                    self.update()
+                if split_cursor is not None:
+                    self.setCursor(split_cursor)
+                event.accept()
+                return
+            if split_cursor is not None:
+                if self._brush_hover_pos is not None:
+                    self._brush_hover_pos = None
+                    self.update()
+                self.setCursor(split_cursor)
+                event.accept()
+                return
+            if not target_rect.isEmpty() and target_rect.contains(pos):
+                if self.enable_masking and self.cursor().shape() in (Qt.SplitHCursor, Qt.SplitVCursor):
+                    self.update_brush_cursor()
+                elif not self.enable_masking and not self.layer_brush_active:
+                    self.setCursor(Qt.ArrowCursor)
+
+        # 3. Pincel de Capa de Ajuste Local
         if self.layer_brush_active:
             self._brush_hover_pos = pos
             target_rect, _, _ = self.get_render_geometry()
@@ -660,47 +720,10 @@ class MaskCanvas(
                 event.accept()
                 return
 
-        # 2. Arrastre y hover sobre la cortina divisoria
-        if self.split_view_enabled:
-            target_rect, _, _ = self.get_render_geometry()
-            prev_pos = self._split_helper.position
-            handled, split_cursor = self._split_helper.handle_mouse_move(pos, target_rect)
-            if handled:
-                if abs(self._split_helper.position - prev_pos) > 1e-4:
-                    self.split_position_changed.emit(self._split_helper.position)
-                    self.update()
-                if split_cursor is not None:
-                    self.setCursor(split_cursor)
-                event.accept()
-                return
-            if split_cursor is not None:
-                self.setCursor(split_cursor)
-                event.accept()
-                return
-            if not target_rect.isEmpty() and target_rect.contains(pos) and not self.enable_masking and not self.layer_brush_active:
-                self.setCursor(Qt.ArrowCursor)
-
-        # Manejo de desplazamiento panorámico (Pan) continuo y cursor en Zoom 1:1
+        # 4. Cursor de mano en Zoom 1:1 cuando no hay herramientas activas
         if self.is_zoomed and not self.crop_mode:
             target_rect, _, _ = self.get_render_geometry()
-            if self.is_panning and (event.buttons() & (Qt.LeftButton | Qt.MiddleButton)):
-                dx = pos.x() - self._pan_start_pos.x()
-                dy = pos.y() - self._pan_start_pos.y()
-                if dx != 0 or dy != 0:
-                    self._pan_start_pos = pos
-                    self.pan_moved.emit(dx, dy)
-                    if not self.external_zoom_handler and self.zoom_center_img:
-                        _, _, cur_scale = self.get_render_geometry()
-                        inv_s = 1.0 / max(0.05, cur_scale)
-                        w_i = self.base_pixmap.width() if self.base_pixmap else 1
-                        h_i = self.base_pixmap.height() if self.base_pixmap else 1
-                        nx = max(0, min(w_i - 1, int(round(self.zoom_center_img.x() - dx * inv_s))))
-                        ny = max(0, min(h_i - 1, int(round(self.zoom_center_img.y() - dy * inv_s))))
-                        self.zoom_center_img = QPoint(nx, ny)
-                        self.update()
-                event.accept()
-                return
-            elif target_rect.contains(pos) and not self.eyedropper_active and not self.split_view_enabled and not (self.layer_brush_active or self.enable_masking):
+            if target_rect.contains(pos) and not self.eyedropper_active and not self.split_view_enabled and not (self.layer_brush_active or self.enable_masking):
                 self.setCursor(Qt.OpenHandCursor)
 
         if not self.enable_masking:
@@ -806,12 +829,20 @@ class MaskCanvas(
                 event.accept()
                 return
         if event.button() == Qt.LeftButton and self._split_helper.handle_mouse_release():
+            pos = event.position().toPoint()
+            target_rect, _, _ = self.get_render_geometry()
+            _, split_cursor = self._split_helper.handle_mouse_move(pos, target_rect)
+            if split_cursor is not None:
+                self.setCursor(split_cursor)
+            else:
+                self._restore_canvas_cursor(pos)
             event.accept()
             return
         if (event.button() in (Qt.LeftButton, Qt.MiddleButton)) and self.is_panning:
             self.is_panning = False
-            self.setCursor(Qt.OpenHandCursor if (self.is_zoomed and not (self.layer_brush_active or self.enable_masking)) else Qt.ArrowCursor)
+            self._restore_canvas_cursor(event.position().toPoint())
             self.pan_finished.emit()
+            self.update()
             event.accept()
             return
         if event.button() == Qt.LeftButton:
@@ -884,6 +915,24 @@ class MaskCanvas(
             return
         super().wheelEvent(event)
 
+    def _restore_canvas_cursor(self, pos: Optional[QPoint] = None) -> None:
+        """Restaura el cursor acorde a la herramienta o estado de navegación activo."""
+        if self._space_held and self.is_zoomed and not self.crop_mode and not self.eyedropper_active:
+            self.setCursor(Qt.ClosedHandCursor if self.is_panning else Qt.OpenHandCursor)
+            return
+        if self.layer_brush_active:
+            ref_pos = pos if pos is not None else self._brush_hover_pos
+            target_rect, _, _ = self.get_render_geometry()
+            self.setCursor(Qt.BlankCursor if (ref_pos is not None and target_rect.contains(ref_pos)) else Qt.ArrowCursor)
+            return
+        if self.enable_masking:
+            self.update_brush_cursor()
+            return
+        if self.is_zoomed and not self.crop_mode and not self.eyedropper_active:
+            self.setCursor(Qt.OpenHandCursor)
+            return
+        self.setCursor(Qt.ArrowCursor)
+
     def keyPressEvent(self, event) -> None:
         if event.key() == Qt.Key_Escape:
             if self.layer_move_active:
@@ -893,7 +942,7 @@ class MaskCanvas(
                 return
         if event.key() == Qt.Key_Space and not event.isAutoRepeat():
             self._space_held = True
-            if self.is_zoomed and not self.is_panning:
+            if self.is_zoomed and not self.is_panning and not self._brush_drawing and not self.crop_mode and not self.eyedropper_active:
                 self.setCursor(Qt.OpenHandCursor)
                 self.update()
         super().keyPressEvent(event)
@@ -902,7 +951,7 @@ class MaskCanvas(
         if event.key() == Qt.Key_Space and not event.isAutoRepeat():
             self._space_held = False
             if self.is_zoomed and not self.is_panning:
-                self.setCursor(Qt.OpenHandCursor if (self.is_zoomed and not (self.layer_brush_active or self.enable_masking)) else Qt.ArrowCursor)
+                self._restore_canvas_cursor()
                 self.update()
         super().keyReleaseEvent(event)
 
@@ -910,7 +959,8 @@ class MaskCanvas(
         if self._space_held:
             self._space_held = False
             if self.is_zoomed and not self.is_panning:
-                self.setCursor(Qt.OpenHandCursor if not (self.layer_brush_active or self.enable_masking) else Qt.ArrowCursor)
+                self._restore_canvas_cursor()
+                self.update()
         super().focusOutEvent(event)
 
     def set_readout_linear_source(self, img: Optional[np.ndarray]) -> None:
