@@ -115,6 +115,13 @@ _PARAM_META: Dict[str, Tuple[str, str]] = {
     "star_diff_threshold": ("Difusión estelar", "Umbral"),
     "star_diff_color": ("Difusión estelar", "Color"),
     "star_diff_mode_idx": ("Difusión estelar", "Fusión"),
+    "bloom_strength": ("Óptica física", "Resplandor"),
+    "halation_strength": ("Óptica física", "Halación"),
+    "diffusion_strength": ("Óptica física", "Difusión"),
+    "optical_fx_radius": ("Óptica física", "Radio óptico"),
+    "optical_fx_threshold": ("Óptica física", "Umbral luces"),
+    "halation_warmth": ("Óptica física", "Calidez halación"),
+    "optical_fx_scope_idx": ("Óptica física", "Ámbito"),
     # Suelo / Paisaje
     "gnd_ev_val": ("Suelo", "Exposición"),
     "gnd_sh_val": ("Suelo", "Sombras"),
@@ -260,6 +267,7 @@ class HistoryPresetsMixin:
         if hasattr(self, 'panel_effects') and self.panel_effects is not None:
             self.panel_effects.reset_orton()
             self.panel_effects.reset_star_diff()
+            self.panel_effects.reset_optical_fx()
         self.update_stretch_preview()
         self._commit_action()
 
@@ -284,6 +292,7 @@ class HistoryPresetsMixin:
         if hasattr(self, 'panel_effects') and self.panel_effects is not None:
             self.panel_effects.reset_orton()
             self.panel_effects.reset_star_diff()
+            self.panel_effects.reset_optical_fx()
 
         if hasattr(self, 'panel_starnet') and self.panel_starnet is not None:
             self.panel_starnet.set_state({
@@ -365,9 +374,14 @@ class HistoryPresetsMixin:
                 self.panel_dust.btn_manual_spot.blockSignals(True)
                 self.panel_dust.btn_manual_spot.setChecked(False)
                 self.panel_dust.btn_manual_spot.blockSignals(False)
-            self.panel_dust.update_spot_count(0)
+            if hasattr(self.panel_dust, 'btn_inpaint_brush'):
+                self.panel_dust.btn_inpaint_brush.blockSignals(True)
+                self.panel_dust.btn_inpaint_brush.setChecked(False)
+                self.panel_dust.btn_inpaint_brush.blockSignals(False)
+            self.panel_dust.update_spot_count(0, 0)
         if getattr(self, 'developer_state', None) is not None:
             self.developer_state.dust_spots = []
+            self.developer_state.inpaint_strokes = []
             self.developer_state.dust_sensitivity = 50
             self.developer_state.dust_mode = "heal"
             self.developer_state.dust_visualize = False
@@ -387,6 +401,9 @@ class HistoryPresetsMixin:
             self.canvas.set_active_layer_mask(None)
             self.canvas.set_dust_spot_mode(False)
             self.canvas.set_dust_spots([])
+            if hasattr(self.canvas, 'set_inpaint_brush_mode'):
+                self.canvas.set_inpaint_brush_mode(False)
+                self.canvas.set_inpaint_strokes([])
 
         if hasattr(self, 'sec_presets') and self.sec_presets is not None:
             self.sec_presets.set_status_badge("")
@@ -758,6 +775,7 @@ class HistoryPresetsMixin:
             state.update(panel.get_state())
         if getattr(self, 'panel_dust', None) is not None:
             state["dust_spots"] = self.canvas.get_dust_spots() if hasattr(self, 'canvas') else []
+            state["inpaint_strokes"] = self.canvas.get_inpaint_strokes() if hasattr(self, 'canvas') and hasattr(self.canvas, 'get_inpaint_strokes') else []
         state["curves"] = self.curve_widget.get_state() if hasattr(self, 'curve_widget') else None
         state["curve_scope_idx"] = self.combo_curve_scope.currentIndex() if hasattr(self, 'combo_curve_scope') else 0
         state["mask_layers"] = self.mask_layers_widget.get_state() if (include_mask_layers and hasattr(self, 'mask_layers_widget')) else None
@@ -871,7 +889,7 @@ class HistoryPresetsMixin:
                 continue
             v1 = s1.get(k)
             v2 = s2.get(k)
-            if k in ("curves", "mask_layers", "dust_spots"):
+            if k in ("curves", "mask_layers", "dust_spots", "inpaint_strokes"):
                 if v1 != v2:
                     return True
             elif isinstance(v1, float) or isinstance(v2, float):
@@ -950,7 +968,7 @@ class HistoryPresetsMixin:
             if k in ignored or k.startswith("_hist_"):
                 continue
             v1, v2 = prev_state.get(k), new_state.get(k)
-            if k in ("curves", "mask_layers", "dust_spots"):
+            if k in ("curves", "mask_layers", "dust_spots", "inpaint_strokes"):
                 if v1 != v2:
                     changed.append(k)
             elif isinstance(v1, float) or isinstance(v2, float):
@@ -980,6 +998,13 @@ class HistoryPresetsMixin:
             if n2 == 0 and n1 > 0:
                 return ("Limpiar marcas de polvo", None)
             return (f"Polvo del sensor ({n2})", None)
+
+        if changed == ["inpaint_strokes"]:
+            n1 = len(prev_state.get("inpaint_strokes") or [])
+            n2 = len(new_state.get("inpaint_strokes") or [])
+            if n2 == 0 and n1 > 0:
+                return ("Limpiar trazos de inpainting", None)
+            return (f"Inpainting libre ({n2})", None)
 
         if len(changed) == 1:
             k = changed[0]
@@ -1196,6 +1221,7 @@ class HistoryPresetsMixin:
                     "_cache_ground_ai": self._cache_ground_ai.copy() if getattr(self, "_cache_ground_ai", None) is not None else None,
                     "mask_layers": [l.shallow_snapshot() for l in self.mask_layers_widget.layers] if hasattr(self, 'mask_layers_widget') else [],
                     "dust_spots": [dict(s) for s in self.canvas.get_dust_spots()] if hasattr(self, 'canvas') else [],
+                    "inpaint_strokes": self.canvas.get_inpaint_strokes() if hasattr(self, 'canvas') and hasattr(self.canvas, 'get_inpaint_strokes') else [],
                     "geometry_corrected": getattr(self, "_geometry_corrected", False),
                     "lens_profile_name": getattr(self, "_lens_profile_name", ""),
                 })
@@ -1221,8 +1247,15 @@ class HistoryPresetsMixin:
                     self.canvas.set_dust_spots(target["dust_spots"] or [])
                     if hasattr(self, 'developer_state') and self.developer_state is not None:
                         self.developer_state.dust_spots = target["dust_spots"] or []
-                    if hasattr(self, 'panel_dust') and self.panel_dust is not None:
-                        self.panel_dust.update_spot_count(len(target["dust_spots"] or []))
+                if "inpaint_strokes" in target and hasattr(self, 'canvas') and hasattr(self.canvas, 'set_inpaint_strokes'):
+                    self.canvas.set_inpaint_strokes(target["inpaint_strokes"] or [])
+                    if hasattr(self, 'developer_state') and self.developer_state is not None:
+                        self.developer_state.inpaint_strokes = target["inpaint_strokes"] or []
+                if ("dust_spots" in target or "inpaint_strokes" in target) and hasattr(self, 'panel_dust') and self.panel_dust is not None:
+                    self.panel_dust.update_spot_count(
+                        len(target.get("dust_spots") or []),
+                        len(target.get("inpaint_strokes") or []),
+                    )
 
                 if "geometry_corrected" in target:
                     self._geometry_corrected = bool(target.get("geometry_corrected", False))
@@ -1404,9 +1437,14 @@ class HistoryPresetsMixin:
 
         if getattr(self, 'panel_dust', None) is not None:
             spots = state.get("dust_spots", [])
+            strokes = state.get("inpaint_strokes", [])
             if hasattr(self, 'canvas'):
                 self.canvas.set_dust_spots(spots)
-            self.panel_dust.update_spot_count(len(spots))
+                if hasattr(self.canvas, 'set_inpaint_strokes'):
+                    self.canvas.set_inpaint_strokes(strokes)
+            if hasattr(self, 'developer_state') and self.developer_state is not None:
+                self.developer_state.inpaint_strokes = strokes
+            self.panel_dust.update_spot_count(len(spots), len(strokes))
         if "starless_is_stretched" in state:
             self.starless_is_stretched = bool(state["starless_is_stretched"])
         if "pipeline_version" in state:

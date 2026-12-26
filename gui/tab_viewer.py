@@ -275,6 +275,7 @@ class ViewerTab(QWidget):
             show_view_mode=False,
             show_composite_btn=False,
             show_clipping=True,
+            show_focus_peaking=True,
             show_zoom=True,
             show_magnifier=True,
         )

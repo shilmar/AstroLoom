@@ -243,6 +243,7 @@ class CropToolMixin:
         layers_ref = list(self.mask_layers_widget.layers) if hasattr(self, 'mask_layers_widget') else []
         mask_layers_snap = [l.shallow_snapshot() for l in layers_ref]
         dust_spots_snap = [dict(s) for s in self.canvas.get_dust_spots()] if hasattr(self, 'canvas') else []
+        inpaint_strokes_snap = self.canvas.get_inpaint_strokes() if hasattr(self, 'canvas') and hasattr(self.canvas, 'get_inpaint_strokes') else []
 
         layer_jobs = []
         for idx, l in enumerate(layers_ref):
@@ -298,6 +299,7 @@ class CropToolMixin:
                 "_cache_ground_ai": src_gnd_ai.copy() if src_gnd_ai is not None else None,
                 "mask_layers": mask_layers_snap,
                 "dust_spots": dust_spots_snap,
+                "inpaint_strokes": inpaint_strokes_snap,
             }
             if worker.is_cancelled():
                 raise InterruptedError("Recorte cancelado.")
@@ -514,8 +516,24 @@ class CropToolMixin:
             self.canvas.set_dust_spots(new_spots)
             if hasattr(self, 'developer_state') and self.developer_state is not None:
                 self.developer_state.dust_spots = new_spots
-            if hasattr(self, 'panel_dust') and self.panel_dust is not None:
-                self.panel_dust.update_spot_count(len(new_spots))
+        if hasattr(self, 'canvas') and getattr(self.canvas, 'inpaint_strokes', None):
+            new_strokes = []
+            for st in self.canvas.inpaint_strokes:
+                pts = []
+                for p in st.get("points") or []:
+                    nx, ny = transform_norm_pt(p[0], p[1])
+                    if 0.0 <= nx <= 1.0 and 0.0 <= ny <= 1.0:
+                        pts.append([nx, ny])
+                if pts:
+                    new_strokes.append({"points": pts, "radius": float(st.get("radius", 0.008))})
+            self.canvas.set_inpaint_strokes(new_strokes)
+            if hasattr(self, 'developer_state') and self.developer_state is not None:
+                self.developer_state.inpaint_strokes = new_strokes
+        if hasattr(self, 'panel_dust') and self.panel_dust is not None and hasattr(self, 'canvas'):
+            self.panel_dust.update_spot_count(
+                len(self.canvas.get_dust_spots()),
+                len(self.canvas.get_inpaint_strokes()) if hasattr(self.canvas, 'get_inpaint_strokes') else 0,
+            )
 
         self.btn_crop.setChecked(False)
         if hasattr(self, 'slider_crop_angle'):

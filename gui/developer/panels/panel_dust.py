@@ -29,6 +29,9 @@ class DustPanel(BaseDeveloperPanel):
     auto_detect_requested = Signal(int)          # sensitivity (0..100)
     visualize_toggled = Signal(bool, int)        # is_active, threshold (0..100)
     spot_mode_toggled = Signal(bool)             # modo colocación manual en canvas
+    inpaint_brush_toggled = Signal(bool)         # pincel libre de inpainting no local
+    inpaint_brush_radius_changed = Signal(int)   # tamaño de pincel libre (4..60)
+    refresh_donor_requested = Signal()           # buscar nuevo parche donante limpio (pick_donor_source)
     clear_spots_requested = Signal()
 
     def __init__(self, parent: Optional[QWidget] = None):
@@ -39,7 +42,10 @@ class DustPanel(BaseDeveloperPanel):
         self._vis_threshold: int = 50
         self._mode: str = "heal"
         self._spot_count: int = 0
+        self._stroke_count: int = 0
+        self._inpaint_radius: int = 12
         self._is_spot_mode_active: bool = False
+        self._is_inpaint_brush_active: bool = False
 
         self._setup_ui()
 
@@ -145,17 +151,54 @@ class DustPanel(BaseDeveloperPanel):
         self.btn_manual_spot.setIcon(get_icon("plus", size=12))
         self.btn_manual_spot.setCheckable(True)
         self.btn_manual_spot.setCursor(Qt.PointingHandCursor)
-        self.btn_manual_spot.setToolTip("Activa el puntero en el lienzo para añadir o ajustar motas manualmente con un clic.")
+        self.btn_manual_spot.setToolTip(
+            "Activa el puntero en el lienzo para añadir, arrastrar o borrar manchas (Clic derecho).\n"
+            "Alt+Clic sobre una mancha busca un nuevo parche donante; arrastra el círculo cian para moverlo."
+        )
         self.btn_manual_spot.toggled.connect(self._on_manual_spot_toggled)
         row_actions.addWidget(self.btn_manual_spot)
 
         self.btn_clear_spots = QPushButton("Limpiar Todas")
         self.btn_clear_spots.setIcon(get_icon("trash", size=12))
         self.btn_clear_spots.setCursor(Qt.PointingHandCursor)
-        self.btn_clear_spots.setToolTip("Elimina todas las manchas y parches de curación de la imagen.")
+        self.btn_clear_spots.setToolTip("Elimina todas las manchas y trazos de inpainting de la imagen.")
         self.btn_clear_spots.clicked.connect(self._on_clear_clicked)
         row_actions.addWidget(self.btn_clear_spots)
         c_layout.addLayout(row_actions)
+
+        # 6. Pincel libre de borrado no local (PatchMatch + Poisson) y control de donante
+        row_inpaint = QHBoxLayout()
+        self.btn_inpaint_brush = QPushButton("Pincel Trazas")
+        self.btn_inpaint_brush.setIcon(get_icon("brush", size=12))
+        self.btn_inpaint_brush.setCheckable(True)
+        self.btn_inpaint_brush.setCursor(Qt.PointingHandCursor)
+        self.btn_inpaint_brush.setToolTip(
+            "Pinta trazos libres (estelas de satélites, aviones, cables) para reconstruirlos con\n"
+            "PatchMatch no local + Poisson preservando el grano del cielo. Clic derecho deshace el último trazo."
+        )
+        self.btn_inpaint_brush.toggled.connect(self._on_inpaint_brush_toggled)
+        row_inpaint.addWidget(self.btn_inpaint_brush)
+
+        self.btn_refresh_donor = QPushButton("Nuevo Donante")
+        self.btn_refresh_donor.setIcon(get_icon("refresh", size=12))
+        self.btn_refresh_donor.setCursor(Qt.PointingHandCursor)
+        self.btn_refresh_donor.setToolTip(
+            "Busca automáticamente un parche donante limpio alternativo (pick_donor_source)\n"
+            "para la mancha seleccionada (o la última añadida)."
+        )
+        self.btn_refresh_donor.clicked.connect(self.refresh_donor_requested.emit)
+        row_inpaint.addWidget(self.btn_refresh_donor)
+        c_layout.addLayout(row_inpaint)
+
+        self.row_inpaint_radius = PrecisionSliderRow(
+            "Radio Pincel:", 4, 60, 12, scale=1.0, decimals=0, label_width=110
+        )
+        self.slider_inpaint_radius = self.row_inpaint_radius.slider
+        self.spin_inpaint_radius = self.row_inpaint_radius.spin
+        self.slider_inpaint_radius.setToolTip("Grosor del pincel libre de borrado de trazas.")
+        self.slider_inpaint_radius.valueChanged.connect(self._on_inpaint_radius_changed)
+        self.spin_inpaint_radius.valueChanged.connect(lambda v: self.slider_inpaint_radius.setValue(int(v)))
+        c_layout.addWidget(self.row_inpaint_radius)
 
         self.sec_dust.set_content_widget(w_content)
         layout.addWidget(self.sec_dust)
@@ -194,7 +237,19 @@ class DustPanel(BaseDeveloperPanel):
 
     def _on_manual_spot_toggled(self, checked: bool) -> None:
         self._is_spot_mode_active = checked
+        if checked and self.btn_inpaint_brush.isChecked():
+            self.btn_inpaint_brush.setChecked(False)
         self.spot_mode_toggled.emit(checked)
+
+    def _on_inpaint_brush_toggled(self, checked: bool) -> None:
+        self._is_inpaint_brush_active = checked
+        if checked and self.btn_manual_spot.isChecked():
+            self.btn_manual_spot.setChecked(False)
+        self.inpaint_brush_toggled.emit(checked)
+
+    def _on_inpaint_radius_changed(self, val: int) -> None:
+        self._inpaint_radius = int(val)
+        self.inpaint_brush_radius_changed.emit(self._inpaint_radius)
 
     def _on_clear_clicked(self) -> None:
         self.clear_spots_requested.emit()
@@ -203,15 +258,20 @@ class DustPanel(BaseDeveloperPanel):
         self.interaction_finished.emit()
         self.action_committed.emit()
 
-    def update_spot_count(self, count: int) -> None:
-        """Actualiza la etiqueta con la cantidad de manchas curadas."""
-        self._spot_count = count
-        if count == 0:
+    def update_spot_count(self, count: int, stroke_count: Optional[int] = None) -> None:
+        """Actualiza la etiqueta con la cantidad de manchas y trazos libres curados."""
+        self._spot_count = int(count)
+        if stroke_count is not None:
+            self._stroke_count = int(stroke_count)
+        if self._spot_count == 0 and self._stroke_count == 0:
             self.lbl_status.setText("0 manchas en la imagen")
-        elif count == 1:
-            self.lbl_status.setText("1 mancha curada")
-        else:
-            self.lbl_status.setText(f"{count} manchas curadas")
+            return
+        parts = []
+        if self._spot_count > 0:
+            parts.append("1 mancha" if self._spot_count == 1 else f"{self._spot_count} manchas")
+        if self._stroke_count > 0:
+            parts.append("1 trazo" if self._stroke_count == 1 else f"{self._stroke_count} trazos")
+        self.lbl_status.setText(" · ".join(parts) + " curados")
 
     def reset_dust(self) -> None:
         """Restablece los controles a sus valores predeterminados."""
@@ -220,6 +280,7 @@ class DustPanel(BaseDeveloperPanel):
         self.chk_visualize.setChecked(False)
         self.combo_mode.setCurrentIndex(0)
         self.btn_manual_spot.setChecked(False)
+        self.btn_inpaint_brush.setChecked(False)
         self.clear_spots_requested.emit()
 
     @property

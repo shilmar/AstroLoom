@@ -79,6 +79,15 @@ class DeveloperState:
     star_diff_color: int = 50
     star_diff_mode_idx: int = 0
 
+    # Physical Optical FX (Bloom / Halation / Diffusion)
+    bloom_strength: int = 0
+    halation_strength: int = 0
+    diffusion_strength: int = 0
+    optical_fx_radius: int = 30
+    optical_fx_threshold: int = 45
+    halation_warmth: int = 65
+    optical_fx_scope_idx: int = 0  # 0: Estrellas, 1: Fondo Starless, 2: Solo Cielo, 3: Imagen Completa
+
     # Richardson-Lucy Deconvolution
     deconv_iterations: int = 0
     deconv_fwhm: int = 30
@@ -119,6 +128,7 @@ class DeveloperState:
     curve_scope_idx: int = 0  # 0: Global, 1: Cielo, 2: Suelo
     mask_layers: Optional[Dict[str, Any]] = None
     dust_spots: List[Dict[str, Any]] = field(default_factory=list)
+    inpaint_strokes: List[Dict[str, Any]] = field(default_factory=list)
     dust_sensitivity: int = 50
     dust_visualize: bool = False
     dust_visualize_threshold: int = 50
@@ -131,6 +141,15 @@ class DeveloperState:
             val = getattr(self, k)
             if k == "dust_spots" and val:
                 res[k] = [dict(s) if isinstance(s, dict) else s for s in val]
+            elif k == "inpaint_strokes" and val:
+                res[k] = [
+                    {
+                        "points": [list(p) for p in (s.get("points") or [])],
+                        "radius": float(s.get("radius", 0.008)),
+                    }
+                    for s in val
+                    if isinstance(s, dict)
+                ]
             elif k == "curves" and val:
                 res[k] = dict(val)
             elif k == "mask_layers" and val:
@@ -171,8 +190,22 @@ class DeveloperState:
                 round(float(s.get("x", 0.0)), 5),
                 round(float(s.get("y", 0.0)), 5),
                 round(float(s.get("radius", 0.015)), 5),
+                (
+                    round(float(s["source_offset"][0]), 5),
+                    round(float(s["source_offset"][1]), 5),
+                )
+                if s.get("source_offset") and len(s["source_offset"]) >= 2
+                else None,
             )
             for s in (self.dust_spots or ())
+            if isinstance(s, dict)
+        )
+        inpaint_strokes_key = tuple(
+            (
+                round(float(s.get("radius", 0.008)), 5),
+                tuple((round(float(p[0]), 4), round(float(p[1]), 4)) for p in (s.get("points") or ())),
+            )
+            for s in (self.inpaint_strokes or ())
             if isinstance(s, dict)
         )
         key_pre_lp = (
@@ -180,6 +213,7 @@ class DeveloperState:
             mask_key,
             extra_linear,
             dust_spots_key,
+            inpaint_strokes_key,
             str(self.dust_mode),
             int(self.gnd_edge_shift_val),
             int(self.gnd_feather_val),
@@ -290,6 +324,15 @@ class DeveloperState:
             int(self.star_diff_threshold),
             int(self.star_diff_color),
             int(self.star_diff_mode_idx),
+            (
+                int(self.bloom_strength),
+                int(self.halation_strength),
+                int(self.diffusion_strength),
+                int(self.optical_fx_radius),
+                int(self.optical_fx_threshold),
+                int(self.halation_warmth),
+                int(self.optical_fx_scope_idx),
+            ) if int(self.optical_fx_scope_idx) == 0 else (),
             bool(has_mask_layers),
         )
         return {
@@ -334,6 +377,12 @@ class DeveloperState:
         if int(self.orton_strength) > 0 and not has_starless:
             return False
         if int(self.star_diff_strength) > 0:
+            return False
+        if (
+            int(self.bloom_strength) > 0
+            or int(self.halation_strength) > 0
+            or int(self.diffusion_strength) > 0
+        ):
             return False
         if int(self.sharp_amount) > 0 or bool(self.sharp_mask_preview):
             return False

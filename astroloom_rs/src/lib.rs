@@ -223,6 +223,7 @@ fn astroloom_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // 20. Inpainting No-Local + Membrana Poisson y Rank Filter Fenwick (core/dust.py)
     m.add_function(wrap_pyfunction!(nonlocal::poisson_heal_donor_rs, m)?)?;
     m.add_function(wrap_pyfunction!(nonlocal::inpaint_nonlocal_poisson_rs, m)?)?;
+    m.add_function(wrap_pyfunction!(nonlocal::pick_donor_source_rs, m)?)?;
     m.add_function(wrap_pyfunction!(rank::rank_filter_fenwick_2d_rs, m)?)?;
     m.add_function(wrap_pyfunction!(rank::rank_filter_fenwick_rgb_rs, m)?)?;
 

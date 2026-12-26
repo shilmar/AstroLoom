@@ -30,6 +30,7 @@ class ViewerToolbar(QWidget):
     view_mode_changed = Signal(int)
     composite_toggled = Signal(bool)
     clipping_toggled = Signal(bool)
+    focus_peaking_toggled = Signal(bool)
     zoom_100_toggled = Signal(bool)
     zoom_fit_clicked = Signal()
     magnifier_toggled = Signal(bool)
@@ -42,6 +43,7 @@ class ViewerToolbar(QWidget):
         show_view_mode: bool = False,
         show_composite_btn: bool = False,
         show_clipping: bool = False,
+        show_focus_peaking: bool = False,
         show_zoom: bool = True,
         show_magnifier: bool = False,
     ):
@@ -147,6 +149,31 @@ class ViewerToolbar(QWidget):
             self.btn_zoom_fit.setToolTip("Ajusta la imagen completa a la ventana del visor.")
             self.btn_zoom_fit.clicked.connect(self._on_fit_clicked)
             self._layout.addWidget(self.btn_zoom_fit)
+            if show_focus_peaking:
+                self.btn_focus_peaking = QPushButton("Foco")
+                self.btn_focus_peaking.setIcon(
+                    get_icon("target", color=TEXT_SECONDARY, hover_color=TEXT_PRIMARY, active_color=ACCENT_CYAN, size=13)
+                )
+                self.btn_focus_peaking.setCheckable(True)
+                self.btn_focus_peaking.setCursor(Qt.PointingHandCursor)
+                self.btn_focus_peaking.setToolTip(
+                    "Focus Peaking (recomendado en zoom 1:1): resalta en verde los bordes de máxima nitidez."
+                )
+                self.btn_focus_peaking.toggled.connect(self.focus_peaking_toggled.emit)
+                self._layout.addWidget(self.btn_focus_peaking)
+            self._add_separator()
+        elif show_focus_peaking:
+            self.btn_focus_peaking = QPushButton("Foco")
+            self.btn_focus_peaking.setIcon(
+                get_icon("target", color=TEXT_SECONDARY, hover_color=TEXT_PRIMARY, active_color=ACCENT_CYAN, size=13)
+            )
+            self.btn_focus_peaking.setCheckable(True)
+            self.btn_focus_peaking.setCursor(Qt.PointingHandCursor)
+            self.btn_focus_peaking.setToolTip(
+                "Focus Peaking (recomendado en zoom 1:1): resalta en verde los bordes de máxima nitidez."
+            )
+            self.btn_focus_peaking.toggled.connect(self.focus_peaking_toggled.emit)
+            self._layout.addWidget(self.btn_focus_peaking)
             self._add_separator()
 
         # 5. Lupa de Inspección Flotante
@@ -253,6 +280,12 @@ class ViewerToolbar(QWidget):
             self.btn_magnifier.setChecked(checked)
             self.btn_magnifier.blockSignals(False)
 
+    def set_focus_peaking_checked(self, checked: bool) -> None:
+        if hasattr(self, 'btn_focus_peaking'):
+            self.btn_focus_peaking.blockSignals(True)
+            self.btn_focus_peaking.setChecked(checked)
+            self.btn_focus_peaking.blockSignals(False)
+
     def connect_canvas(self, canvas: QWidget) -> None:
         """Conecta automáticamente los controles de la barra a un lienzo compatible."""
         if hasattr(self, 'btn_zoom_100'):
@@ -269,6 +302,8 @@ class ViewerToolbar(QWidget):
             canvas.zoom_toggled.connect(lambda is_z, rx, ry: self.set_zoom_100_checked(is_z))
         if hasattr(self, 'btn_clipping') and hasattr(canvas, 'set_clipping_state'):
             self.clipping_toggled.connect(lambda chk: canvas.set_clipping_state(chk, chk))
+        if hasattr(self, 'btn_focus_peaking') and hasattr(canvas, 'set_focus_peaking'):
+            self.focus_peaking_toggled.connect(lambda chk: canvas.set_focus_peaking(chk))
         if hasattr(self, 'btn_magnifier') and hasattr(canvas, 'set_magnifier_active'):
             self.magnifier_toggled.connect(canvas.set_magnifier_active)
         if hasattr(canvas, 'magnifier_toggled') and hasattr(self, 'btn_magnifier'):

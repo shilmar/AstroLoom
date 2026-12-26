@@ -192,6 +192,19 @@ class CanvasToolbarMixin:
         self.btn_toggle_zoom.toggled.connect(self.on_toolbar_zoom_toggled)
         tb_layout.addWidget(self.btn_toggle_zoom)
 
+        # 4b. Botón Focus Peaking (resalte de foco recomendado en 1:1)
+        self.btn_focus_peaking = QPushButton("Foco")
+        self.btn_focus_peaking.setIcon(get_icon("target", color=TEXT_SECONDARY, hover_color=ON_PRIMARY, active_color=STATUS_SUCCESS, size=13))
+        self.btn_focus_peaking.setCheckable(True)
+        self.btn_focus_peaking.setCursor(Qt.PointingHandCursor)
+        self.btn_focus_peaking.setToolTip(
+            "Focus Peaking (recomendado en zoom 1:1): resalta en verde los bordes de máxima nitidez\n"
+            "para comprobar el foco real en primer plano terrestre y estrellas.\n"
+            "Atajo de teclado: Shift+F"
+        )
+        self.btn_focus_peaking.toggled.connect(self.on_toolbar_focus_peaking_toggled)
+        tb_layout.addWidget(self.btn_focus_peaking)
+
         # Separador vertical
         sep3 = QFrame()
         sep3.setFrameShape(QFrame.VLine)
@@ -340,6 +353,13 @@ class CanvasToolbarMixin:
         self.canvas.set_clipping_state(checked, checked)
         estado = "ACTIVADOS (Azul=Negros, Rojo=Blancos)" if checked else "DESACTIVADOS"
         self.log_message(f"[CANVAS] Indicadores de recorte: {estado}")
+
+    def on_toolbar_focus_peaking_toggled(self, checked: bool) -> None:
+        """Manejador al conmutar Focus Peaking en la barra superior."""
+        self.canvas.set_focus_peaking(checked)
+        estado = "ACTIVADO (Verde=Bordes en foco)" if checked else "DESACTIVADO"
+        self.log_message(f"[CANVAS] Focus Peaking: {estado}")
+        self._update_canvas_info_label()
 
     def _reset_auto_stf_ui(self) -> None:
         """Desactiva silenciosamente el modo Auto-STF de pantalla y libera su caché uint16."""
@@ -655,6 +675,12 @@ class CanvasToolbarMixin:
                 ori_txt = "Vertical" if self.canvas.split_orientation == "vertical" else "Horizontal"
                 self.lbl_tool_badge.setText(f"● Modo: Comparación Split ({ori_txt})")
                 self.lbl_tool_badge.setStyleSheet(f"color: {STATUS_INFO}; font-size: 12px; font-weight: 600;")
+            elif getattr(self.canvas, 'inpaint_brush_mode', False):
+                self.lbl_tool_badge.setText("● Modo: Pincel Borrar Trazas (Esc: salir)")
+                self.lbl_tool_badge.setStyleSheet(f"color: {STATUS_WARNING}; font-size: 12px; font-weight: 600;")
+            elif getattr(self.canvas, 'show_focus_peaking', False):
+                self.lbl_tool_badge.setText("● Modo: Focus Peaking (Shift+F)")
+                self.lbl_tool_badge.setStyleSheet(f"color: {STATUS_SUCCESS}; font-size: 12px; font-weight: 600;")
             else:
                 self.lbl_tool_badge.setText("● Modo: Vista General")
                 self.lbl_tool_badge.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px; font-weight: 500;")
@@ -720,6 +746,13 @@ class CanvasToolbarMixin:
                 return
 
         if event.key() == Qt.Key_Escape:
+            if hasattr(self, 'canvas') and getattr(self.canvas, 'inpaint_brush_mode', False):
+                if hasattr(self, 'panel_dust') and hasattr(self.panel_dust, 'btn_inpaint_brush'):
+                    self.panel_dust.btn_inpaint_brush.setChecked(False)
+                else:
+                    self.canvas.set_inpaint_brush_mode(False)
+                event.accept()
+                return
             if hasattr(self, 'canvas') and getattr(self.canvas, 'dust_spot_mode', False):
                 if hasattr(self, 'panel_dust') and hasattr(self.panel_dust, 'btn_manual_spot'):
                     self.panel_dust.btn_manual_spot.setChecked(False)
@@ -761,6 +794,11 @@ class CanvasToolbarMixin:
             return
         elif event.key() in (Qt.Key_F8, Qt.Key_BracketRight):
             self.toggle_right_panel()
+            event.accept()
+            return
+        elif event.key() == Qt.Key_F and (event.modifiers() & Qt.ShiftModifier):
+            if hasattr(self, 'btn_focus_peaking'):
+                self.btn_focus_peaking.setChecked(not self.btn_focus_peaking.isChecked())
             event.accept()
             return
         elif event.key() == Qt.Key_A:

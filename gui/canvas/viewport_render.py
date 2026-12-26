@@ -117,6 +117,8 @@ class CanvasViewportRenderMixin:
                 render_input,
                 show_shadows=self.show_clipping_shadows,
                 show_highlights=self.show_clipping_highlights,
+                show_focus_peaking=self.show_focus_peaking,
+                focus_peaking_threshold=self.focus_peaking_threshold,
                 out=self._render_buf,
             )
             qimg = QImage(buf, w, h, 4 * w, QImage.Format_RGB32)
@@ -156,6 +158,8 @@ class CanvasViewportRenderMixin:
         buf_attr: str,
         show_shadows: bool = False,
         show_highlights: bool = False,
+        show_focus_peaking: bool = False,
+        focus_peaking_threshold: float = 0.14,
     ) -> QPixmap:
         h, w = arr_u8.shape[:2]
         total_bytes = w * h * 4
@@ -167,6 +171,8 @@ class CanvasViewportRenderMixin:
             np.ascontiguousarray(arr_u8, dtype=np.uint8),
             show_shadows=show_shadows,
             show_highlights=show_highlights,
+            show_focus_peaking=show_focus_peaking,
+            focus_peaking_threshold=focus_peaking_threshold,
             out=out_buf,
         )
         return QPixmap.fromImage(QImage(rendered, w, h, 4 * w, QImage.Format_RGB32))
@@ -189,6 +195,8 @@ class CanvasViewportRenderMixin:
             "_render_buf",
             show_shadows=self.show_clipping_shadows,
             show_highlights=self.show_clipping_highlights,
+            show_focus_peaking=self.show_focus_peaking,
+            focus_peaking_threshold=self.focus_peaking_threshold,
         )
         self._base_pixmap_stale = False
 
@@ -295,6 +303,8 @@ class CanvasViewportRenderMixin:
             self._cached_display_u8,
             show_shadows=self.show_clipping_shadows,
             show_highlights=self.show_clipping_highlights,
+            show_focus_peaking=self.show_focus_peaking,
+            focus_peaking_threshold=self.focus_peaking_threshold,
             out=self._render_buf,
         )
         qimg = QImage(buf, w, h, 4 * w, QImage.Format_RGB32)
@@ -338,6 +348,8 @@ class CanvasViewportRenderMixin:
             self._cached_display_u8,
             show_shadows=self.show_clipping_shadows,
             show_highlights=self.show_clipping_highlights,
+            show_focus_peaking=self.show_focus_peaking,
+            focus_peaking_threshold=self.focus_peaking_threshold,
             out=self._render_buf,
         )
         qimg = QImage(buf, w, h, 4 * w, QImage.Format_RGB32)
@@ -351,6 +363,15 @@ class CanvasViewportRenderMixin:
         if self.show_clipping_shadows != show_shadows or self.show_clipping_highlights != show_highlights:
             self.show_clipping_shadows = show_shadows
             self.show_clipping_highlights = show_highlights
+            self._update_clipping_overlay()
+
+    def set_focus_peaking(self, enabled: bool, threshold: Optional[float] = None) -> None:
+        """Activa o desactiva el overlay de Focus Peaking (bordes de alto gradiente en verde)."""
+        enabled = bool(enabled)
+        new_thr = self.focus_peaking_threshold if threshold is None else float(np.clip(threshold, 0.02, 0.95))
+        if self.show_focus_peaking != enabled or abs(self.focus_peaking_threshold - new_thr) > 1e-6:
+            self.show_focus_peaking = enabled
+            self.focus_peaking_threshold = new_thr
             self._update_clipping_overlay()
 
     @property
@@ -799,6 +820,8 @@ class CanvasViewportRenderMixin:
             "crop_angle": self.crop_angle if self.crop_mode else 0.0,
             "show_shadows": self.show_clipping_shadows,
             "show_highlights": self.show_clipping_highlights,
+            "show_focus_peaking": self.show_focus_peaking,
+            "focus_peaking_threshold": self.focus_peaking_threshold,
             "split_enabled": self.split_view_enabled,
             "split_horiz": (self.split_orientation == "horizontal"),
             "split_pos": self.split_position,

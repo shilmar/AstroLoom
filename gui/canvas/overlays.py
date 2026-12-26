@@ -257,6 +257,37 @@ class CanvasOverlaysMixin:
     def clear_dust_spots(self) -> None:
         self._dust_tool.clear(self)
 
+    def get_selected_dust_spot_index(self) -> Optional[int]:
+        return self._dust_tool.selected_idx
+
+    @property
+    def inpaint_brush_mode(self) -> bool:
+        return self._inpaint_tool.active
+
+    @inpaint_brush_mode.setter
+    def inpaint_brush_mode(self, value: bool) -> None:
+        self._inpaint_tool.active = bool(value)
+
+    @property
+    def inpaint_strokes(self) -> List[Dict[str, Any]]:
+        return self._inpaint_tool.strokes
+
+    def set_inpaint_brush_mode(self, enabled: bool) -> None:
+        self._inpaint_tool.set_enabled(self, enabled)
+
+    def set_inpaint_brush_radius(self, radius_norm: float) -> None:
+        self._inpaint_tool.brush_radius = max(0.002, min(0.08, float(radius_norm)))
+        self.update()
+
+    def set_inpaint_strokes(self, strokes: List[Dict[str, Any]]) -> None:
+        self._inpaint_tool.set_strokes(self, strokes)
+
+    def get_inpaint_strokes(self) -> List[Dict[str, Any]]:
+        return self._inpaint_tool.get_strokes()
+
+    def clear_inpaint_strokes(self) -> None:
+        self._inpaint_tool.clear(self)
+
     def _hit_test_dust_spot(self, widget_pt: QPointF) -> Optional[int]:
         return self._dust_tool.hit_test(self, widget_pt)
 

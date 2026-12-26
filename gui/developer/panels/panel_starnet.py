@@ -395,6 +395,8 @@ class StarNetPanel(BaseDeveloperPanel):
         self.lbl_star_diff_color = self.panel_effects.lbl_star_diff_color
         self.combo_star_diff_mode = self.panel_effects.combo_star_diff_mode
 
+        self.box_optical_fx_tools = self.panel_effects.box_optical_fx_tools
+
         tools_layout.addWidget(self.box_orton_tools)
         tools_layout.addWidget(self.box_star_diff_tools)
 

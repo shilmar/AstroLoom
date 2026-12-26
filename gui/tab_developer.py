@@ -650,6 +650,9 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
         self.panel_dust.auto_detect_requested.connect(self._on_auto_detect_dust)
         self.panel_dust.visualize_toggled.connect(self._on_visualize_dust_toggled)
         self.panel_dust.spot_mode_toggled.connect(self._on_dust_spot_mode_toggled)
+        self.panel_dust.inpaint_brush_toggled.connect(self._on_inpaint_brush_toggled)
+        self.panel_dust.inpaint_brush_radius_changed.connect(self._on_inpaint_brush_radius_changed)
+        self.panel_dust.refresh_donor_requested.connect(self._on_refresh_dust_donor)
         self.panel_dust.clear_spots_requested.connect(self._on_clear_dust_spots)
         self.panel_dust.parameter_changed.connect(self._on_dust_parameter_changed)
         self.panel_dust.action_committed.connect(self._commit_action)
@@ -921,6 +924,10 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
         self.slider_star_diff_color = self.panel_effects.slider_star_diff_color
         self.lbl_star_diff_color = self.panel_effects.lbl_star_diff_color
         self.combo_star_diff_mode = self.panel_effects.combo_star_diff_mode
+        self.box_optical_fx_tools = self.panel_effects.box_optical_fx_tools
+        self.slider_bloom = self.panel_effects.slider_bloom
+        self.slider_halation = self.panel_effects.slider_halation
+        self.slider_diffusion = self.panel_effects.slider_diffusion
 
         # Conectar eventos de StarNet y Efectos delegados al panel
         self.panel_starnet.run_starnet_requested.connect(self.run_starnet)
@@ -988,6 +995,16 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
         self.panel_sharpening.row_ond_est.valueChanged.connect(self.on_ond_estructura_changed)
         self.panel_sharpening.row_ond_bg.valueChanged.connect(self.on_ond_fondo_changed)
         left_layout.addWidget(self.panel_sharpening)
+
+        # --- SECCIÓN 5d: Óptica Física (Resplandor / Halación / Difusión) ---
+        self.sec_optical_fx = CollapsibleSection(
+            "Óptica Física (Resplandor / Halación / Difusión)",
+            is_expanded=False,
+            on_reset=self.panel_effects.reset_optical_fx,
+            icon_name="sparkles",
+        )
+        self.sec_optical_fx.set_content_widget(self.box_optical_fx_tools)
+        left_layout.addWidget(self.sec_optical_fx)
 
         # Registro único de paneles paramétricos (contrato BaseDeveloperPanel)
         self._param_panels = (
@@ -1192,6 +1209,9 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
         self.canvas.bg_sample_mode_toggled.connect(self.panel_lp.set_sample_tool_active)
         self.canvas.dust_spots_changed.connect(self._on_canvas_dust_spots_changed)
         self.canvas.dust_spot_mode_toggled.connect(self.panel_dust.btn_manual_spot.setChecked)
+        self.canvas.dust_spot_donor_refresh_requested.connect(self._on_refresh_dust_donor)
+        self.canvas.inpaint_strokes_changed.connect(self._on_canvas_inpaint_strokes_changed)
+        self.canvas.inpaint_brush_mode_toggled.connect(self.panel_dust.btn_inpaint_brush.setChecked)
 
         # 4. Contenedor derecho: Historial + Histograma RGB en Vivo + Capas y Máscaras
         self.right_container = QWidget()

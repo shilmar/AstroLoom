@@ -499,6 +499,13 @@ class RenderMixin:
                 active_radius = max(active_radius, float(getattr(self, 'orton_radius', 40.0)))
             if float(getattr(self, 'star_diff_strength', 0.0)) > 1e-4:
                 active_radius = max(active_radius, float(getattr(self, 'star_diff_radius', 20.0)))
+            if hasattr(self, 'panel_effects') and self.panel_effects is not None:
+                if (
+                    getattr(self.panel_effects, '_bloom_strength', 0.0) > 1e-4
+                    or getattr(self.panel_effects, '_halation_strength', 0.0) > 1e-4
+                    or getattr(self.panel_effects, '_diffusion_strength', 0.0) > 1e-4
+                ):
+                    active_radius = max(active_radius, float(getattr(self.panel_effects, '_optical_fx_radius', 30.0)) * 1.5)
 
             # Margen perimetral: para filtros convolucionales (3-sigma). Acotado entre 64 px y 512 px
             pad_margin = int(min(512, max(64, round(3.0 * active_radius)))) if active_radius > 0 else 64

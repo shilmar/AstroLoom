@@ -75,6 +75,8 @@ uniform int u_has_before;
 
 uniform int u_show_shadows;
 uniform int u_show_highlights;
+uniform int u_show_focus_peaking;
+uniform float u_focus_peaking_threshold;
 
 uniform int u_split_enabled;
 uniform int u_split_horiz;
@@ -88,6 +90,14 @@ vec3 apply_lut16(sampler2D lut_tex, vec3 c) {
     float g = texelFetch(lut_tex, ivec2(idx.g & 255, idx.g >> 8), 0).r;
     float b = texelFetch(lut_tex, ivec2(idx.b & 255, idx.b >> 8), 0).r;
     return vec3(r, g, b);
+}
+
+float sample_after_luma(vec2 uv) {
+    vec3 c = texture(u_tex_after, uv).rgb;
+    if (u_use_lut_after == 1) {
+        c = apply_lut16(u_tex_lut_after, c);
+    }
+    return dot(c, vec3(0.2126, 0.7152, 0.0722));
 }
 
 void main() {
@@ -115,6 +125,16 @@ void main() {
         rgb = texture(u_tex_after, v_uv).rgb;
         if (u_use_lut_after == 1) {
             rgb = apply_lut16(u_tex_lut_after, rgb);
+        }
+        if (u_show_focus_peaking == 1) {
+            vec2 texel = 1.0 / vec2(max(textureSize(u_tex_after, 0), ivec2(1)));
+            float gx = sample_after_luma(v_uv + vec2(texel.x, 0.0)) - sample_after_luma(v_uv - vec2(texel.x, 0.0));
+            float gy = sample_after_luma(v_uv + vec2(0.0, texel.y)) - sample_after_luma(v_uv - vec2(0.0, texel.y));
+            float mag = length(vec2(gx, gy)) * 0.5;
+            if (mag > u_focus_peaking_threshold) {
+                float alpha = clamp((mag - u_focus_peaking_threshold) * 3.0, 0.45, 0.90);
+                rgb = mix(rgb, vec3(0.0, 0.949, 0.451), alpha);
+            }
         }
         if (u_show_shadows == 1 && (rgb.r <= 0.0 || rgb.g <= 0.0 || rgb.b <= 0.0)) {
             rgb = vec3(0.0, 0.47, 1.0);
@@ -584,6 +604,8 @@ if HAS_QOPENGL_WIDGET:
 
             funcs.glUniform1i(prog.uniformLocation("u_show_shadows"), 1 if state.get("show_shadows", False) else 0)
             funcs.glUniform1i(prog.uniformLocation("u_show_highlights"), 1 if state.get("show_highlights", False) else 0)
+            funcs.glUniform1i(prog.uniformLocation("u_show_focus_peaking"), 1 if state.get("show_focus_peaking", False) else 0)
+            funcs.glUniform1f(prog.uniformLocation("u_focus_peaking_threshold"), float(state.get("focus_peaking_threshold", 0.14)))
 
             split_on = bool(state.get("split_enabled", False)) and has_before
             funcs.glUniform1i(prog.uniformLocation("u_split_enabled"), 1 if split_on else 0)

@@ -177,6 +177,11 @@ fn map_u16(v: u16, lut: Option<&[u8]>) -> u8 {
 }
 
 #[inline(always)]
+fn luma_u8_norm(r: u8, g: u8, b: u8) -> f32 {
+    (0.2126 * (r as f32) + 0.7152 * (g as f32) + 0.0722 * (b as f32)) * (1.0 / 255.0)
+}
+
+#[inline(always)]
 fn write_pixel(
     r: u8,
     g: u8,
@@ -206,6 +211,20 @@ fn write_pixel(
     }
 }
 
+#[inline(always)]
+fn apply_focus_peaking_blend(r: u8, g: u8, b: u8, edge_mag: f32, threshold: f32) -> (u8, u8, u8) {
+    if edge_mag > threshold {
+        let alpha = ((edge_mag - threshold) * 3.0).clamp(0.45, 0.90);
+        let inv = 1.0 - alpha;
+        let nr = (r as f32 * inv).round().clamp(0.0, 255.0) as u8;
+        let ng = (g as f32 * inv + 242.0 * alpha).round().clamp(0.0, 255.0) as u8;
+        let nb = (b as f32 * inv + 115.0 * alpha).round().clamp(0.0, 255.0) as u8;
+        (nr, ng, nb)
+    } else {
+        (r, g, b)
+    }
+}
+
 /// Renderiza un fotograma de lienzo directamente a un buffer contiguo BGRA8888
 /// (compatible nativamente con QImage.Format_RGB32 / Format_ARGB32) sin conversiones NumPy.
 #[pyfunction]
@@ -221,7 +240,9 @@ fn write_pixel(
     lut_secondary=None,
     out=None,
     zoom_rect=None,
-    is_vertical=None
+    is_vertical=None,
+    show_focus_peaking=false,
+    focus_peaking_threshold=0.14
 ))]
 pub fn render_canvas_frame_rs<'py>(
     py: Python<'py>,
@@ -237,6 +258,8 @@ pub fn render_canvas_frame_rs<'py>(
     out: Option<&Bound<'py, PyByteArray>>,
     zoom_rect: Option<(usize, usize, usize, usize)>,
     is_vertical: Option<bool>,
+    show_focus_peaking: bool,
+    focus_peaking_threshold: f32,
 ) -> PyResult<Bound<'py, PyByteArray>> {
     let p_src = extract_image_source(primary_img)?;
     let (h, w) = p_src.dim();
@@ -300,6 +323,7 @@ pub fn render_canvas_frame_rs<'py>(
     let split_x = ((split_pos * w as f32).round() as usize).min(w);
     let split_y = ((split_pos * h as f32).round() as usize).min(h);
 
+    let fp_thresh = focus_peaking_threshold.clamp(0.02, 0.95);
     let total_bytes = out_h * out_w * 4;
 
     let process_buffer = |dest: &mut [u8]| {
@@ -307,6 +331,8 @@ pub fn render_canvas_frame_rs<'py>(
             .enumerate()
             .for_each(|(y_rel, row_bytes)| {
                 let y = zy + y_rel;
+                let ym = y.saturating_sub(1);
+                let yp = (y + 1).min(h - 1);
                 let is_sec_row = s_view.is_some() && is_horizontal && y < split_y;
 
                 for x_rel in 0..out_w {
@@ -327,8 +353,20 @@ pub fn render_canvas_frame_rs<'py>(
                         px_out[2] = r;
                         px_out[3] = 255;
                     } else {
-                        // Zona "Después" / Imagen principal: con soporte de alertas de recorte
-                        let (r, g, b) = p_view.get_pixel_u8(y, x, lut_slice);
+                        // Zona "Después" / Imagen principal: con soporte de alertas de recorte y focus peaking
+                        let (mut r, mut g, mut b) = p_view.get_pixel_u8(y, x, lut_slice);
+                        if show_focus_peaking && w >= 3 && h >= 3 {
+                            let xm = x.saturating_sub(1);
+                            let xp = (x + 1).min(w - 1);
+                            let (rl, gl, bl) = p_view.get_pixel_u8(y, xm, lut_slice);
+                            let (rr, gr, br) = p_view.get_pixel_u8(y, xp, lut_slice);
+                            let (ru, gu, bu) = p_view.get_pixel_u8(ym, x, lut_slice);
+                            let (rd, gd, bd) = p_view.get_pixel_u8(yp, x, lut_slice);
+                            let gx = luma_u8_norm(rr, gr, br) - luma_u8_norm(rl, gl, bl);
+                            let gy = luma_u8_norm(rd, gd, bd) - luma_u8_norm(ru, gu, bu);
+                            let mag = (gx * gx + gy * gy).sqrt() * 0.5;
+                            (r, g, b) = apply_focus_peaking_blend(r, g, b, mag, fp_thresh);
+                        }
                         write_pixel(r, g, b, clip_shadows, clip_highlights, px_out);
                     }
                 }

@@ -6,6 +6,7 @@ from gui.canvas.tool_plugins import (
     BgSampleTool,
     CanvasToolPlugin,
     DustSpotTool,
+    InpaintBrushTool,
     MeteorOverlayPlugin,
 )
 from gui.canvas.widget import HAS_RUST_BRUSH, HAS_RUST_RENDERER, MaskCanvas
@@ -16,6 +17,7 @@ __all__ = [
     "HAS_RUST_BRUSH",
     "CanvasToolPlugin",
     "DustSpotTool",
+    "InpaintBrushTool",
     "BgSampleTool",
     "MeteorOverlayPlugin",
 ]

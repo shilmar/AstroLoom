@@ -223,14 +223,73 @@ class LayerSyncMixin:
     def _on_dust_spot_mode_toggled(self, enabled: bool):
         """Activa o desactiva la colocación manual de manchas en el lienzo."""
         self.canvas.set_dust_spot_mode(enabled)
+        if hasattr(self, "_update_canvas_info_label"):
+            self._update_canvas_info_label()
+
+    def _on_inpaint_brush_toggled(self, enabled: bool):
+        """Activa o desactiva el pincel libre de inpainting no local (PatchMatch + Poisson)."""
+        self.canvas.set_inpaint_brush_mode(enabled)
+        if hasattr(self, "_update_canvas_info_label"):
+            self._update_canvas_info_label()
+
+    def _on_inpaint_brush_radius_changed(self, radius_val: int):
+        """Actualiza el radio normalizado del pincel de borrado libre."""
+        self.canvas.set_inpaint_brush_radius(float(radius_val) / 1500.0)
+
+    def _on_canvas_inpaint_strokes_changed(self):
+        """Responde al dibujo o borrado de trazos de inpainting no local sobre el lienzo."""
+        strokes = self.canvas.get_inpaint_strokes()
+        if hasattr(self, 'developer_state') and self.developer_state is not None:
+            self.developer_state.inpaint_strokes = strokes
+        if hasattr(self, 'panel_dust'):
+            self.panel_dust.update_spot_count(len(self.canvas.get_dust_spots()), len(strokes))
+        self._invalidate_pipeline_caches()
+        self.update_stretch_preview()
+        self._commit_action()
+
+    def _on_refresh_dust_donor(self, spot_idx: Optional[int] = None):
+        """Calcula un nuevo parche donante limpio mediante pick_donor_source para la mancha activa."""
+        target = self.preview_proxy if self.preview_proxy is not None else self.image_32bit
+        if target is None or not hasattr(self, "canvas"):
+            return
+        spots = self.canvas.get_dust_spots()
+        if not spots:
+            return
+        idx = spot_idx if (spot_idx is not None and 0 <= spot_idx < len(spots)) else self.canvas.get_selected_dust_spot_index()
+        if idx is None or not (0 <= idx < len(spots)):
+            idx = len(spots) - 1
+
+        from core.dust import pick_donor_source
+        sp = spots[idx]
+        cur_off = sp.get("source_offset")
+        avoid = (float(cur_off[0]), float(cur_off[1])) if (cur_off and len(cur_off) >= 2) else None
+        others = [s for i, s in enumerate(spots) if i != idx]
+        new_off = pick_donor_source(
+            target,
+            (float(sp["x"]), float(sp["y"])),
+            float(sp.get("radius", 0.015)),
+            existing_spots=others,
+            avoid_offset=avoid,
+        )
+        if new_off is None:
+            self.log_message("[Polvo] No se encontró otro parche donante limpio alternativo.")
+            return
+        spots[idx]["source_offset"] = [float(new_off[0]), float(new_off[1])]
+        self.canvas.set_dust_spots(spots)
+        if hasattr(self, 'developer_state') and self.developer_state is not None:
+            self.developer_state.dust_spots = spots
+        self.log_message(f"[Polvo] Parche donante actualizado para mancha #{idx + 1}.")
 
     def _on_clear_dust_spots(self):
-        """Elimina todas las manchas registradas y re-renderiza el revelador."""
+        """Elimina todas las manchas y trazos de inpainting registrados y re-renderiza el revelador."""
         self.canvas.clear_dust_spots()
+        if hasattr(self.canvas, "clear_inpaint_strokes"):
+            self.canvas.clear_inpaint_strokes()
         if hasattr(self, 'developer_state') and self.developer_state is not None:
             self.developer_state.dust_spots = []
-        self.panel_dust.update_spot_count(0)
-        self.log_message("Manchas de polvo eliminadas.")
+            self.developer_state.inpaint_strokes = []
+        self.panel_dust.update_spot_count(0, 0)
+        self.log_message("Manchas de polvo y trazos de inpainting eliminados.")
         self._invalidate_pipeline_caches()
         self.update_stretch_preview()
         self._commit_action()
@@ -252,7 +311,7 @@ class LayerSyncMixin:
         if hasattr(self, 'developer_state') and self.developer_state is not None:
             self.developer_state.dust_spots = spots
         if hasattr(self, 'panel_dust'):
-            self.panel_dust.update_spot_count(len(spots))
+            self.panel_dust.update_spot_count(len(spots), len(self.canvas.get_inpaint_strokes()))
         self._invalidate_pipeline_caches()
         self.update_stretch_preview()
         self._commit_action()

@@ -29,6 +29,7 @@ from gui.canvas.tool_plugins import (
     BgSampleTool,
     CanvasToolPlugin,
     DustSpotTool,
+    InpaintBrushTool,
     MeteorOverlayPlugin,
 )
 
@@ -71,6 +72,9 @@ class MaskCanvas(
     bg_sample_mode_toggled = Signal(bool)
     dust_spots_changed = Signal()
     dust_spot_mode_toggled = Signal(bool)
+    dust_spot_donor_refresh_requested = Signal(int)
+    inpaint_strokes_changed = Signal()
+    inpaint_brush_mode_toggled = Signal(bool)
     layer_move_offset_dragged = Signal(float, float) # (dx_norm, dy_norm) desplazamiento relativo
     layer_move_scale_wheel = Signal(float)           # factor multiplicativo de escala
     layer_move_finished = Signal()
@@ -167,9 +171,11 @@ class MaskCanvas(
         self.external_full_shape: Optional[Tuple[int, int]] = None
         self.external_sensor_center: Optional[Tuple[float, float]] = None
 
-        # Capa e indicadores de recorte de sombras (negros) y luces (blancos)
+        # Capa e indicadores de recorte de sombras (negros) y luces (blancos) + Focus Peaking
         self.show_clipping_shadows: bool = False
         self.show_clipping_highlights: bool = False
+        self.show_focus_peaking: bool = False
+        self.focus_peaking_threshold: float = 0.14
         self.clipping_overlay: Optional[QPixmap] = None
         self._cached_display_u8: Optional[np.ndarray] = None
         self._render_buf: Optional[bytearray] = None
@@ -216,9 +222,10 @@ class MaskCanvas(
 
         # Plugins de herramientas/overlays específicos de dominio (polvo, DBE/RBF, meteoros)
         self._dust_tool = DustSpotTool()
+        self._inpaint_tool = InpaintBrushTool()
         self._bg_sample_tool = BgSampleTool()
         self._meteor_overlay = MeteorOverlayPlugin()
-        self._tool_plugins: List[CanvasToolPlugin] = [self._dust_tool, self._bg_sample_tool]
+        self._tool_plugins: List[CanvasToolPlugin] = [self._dust_tool, self._inpaint_tool, self._bg_sample_tool]
 
         if self.enable_masking:
             self.update_brush_cursor()

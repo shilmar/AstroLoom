@@ -228,6 +228,12 @@ def compute_tile_pad_margin(
         active_radius = max(active_radius, float(getattr(state, "orton_radius", 40)))
     if float(getattr(state, "star_diff_strength", 0)) > 1e-2:
         active_radius = max(active_radius, float(getattr(state, "star_diff_radius", 20)))
+    if (
+        float(getattr(state, "bloom_strength", 0)) > 1e-2
+        or float(getattr(state, "halation_strength", 0)) > 1e-2
+        or float(getattr(state, "diffusion_strength", 0)) > 1e-2
+    ):
+        active_radius = max(active_radius, float(getattr(state, "optical_fx_radius", 30)) * 1.5)
 
     # 2-sigma halo clamped to [48, 192] eliminates border seams on large-radius Orton/StarDiff blurs
     # while bounding padded tile footprint under ~3.0x pixels instead of 4.0x.

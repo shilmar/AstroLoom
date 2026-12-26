@@ -18,6 +18,7 @@ from core.light_pollution import LP_PRESET_TINTS, apply_parametric_light_polluti
 from core.deconvolution import richardson_lucy_deconvolve
 from core.orton import apply_astronomical_orton
 from core.star_diffusion import apply_star_diffusion
+from core.optical_fx import apply_physical_optical_fx
 from core.mask_layers import (
     apply_all_mask_layers,
     apply_blend_mode,
@@ -134,6 +135,11 @@ def run_linear_stage(
                     sp_c["x"] = float(np.clip((sx - x1) / float(cw), 0.0, 1.0))
                     sp_c["y"] = float(np.clip((sy - y1) / float(ch), 0.0, 1.0))
                     sp_c["radius"] = float(r_px / float(max_crop))
+                    if sp.get("source_offset") and len(sp["source_offset"]) >= 2:
+                        sp_c["source_offset"] = (
+                            float(sp["source_offset"][0]) * (float(w_f) / float(cw)),
+                            float(sp["source_offset"][1]) * (float(h_f) / float(ch)),
+                        )
                     cropped_spots.append(sp_c)
                 base_img = (
                     apply_dust_healing(target_img, cropped_spots, mode=getattr(state, "dust_mode", "heal"))
@@ -144,6 +150,16 @@ def run_linear_stage(
                 base_img = apply_dust_healing(target_img, state.dust_spots, mode=getattr(state, "dust_mode", "heal"))
         else:
             base_img = target_img
+
+        # 0-bis. Borrado libre de trazas por PatchMatch no local + Poisson
+        if getattr(state, "inpaint_strokes", None):
+            from core.dust import apply_inpaint_strokes
+            base_img = apply_inpaint_strokes(
+                base_img,
+                state.inpaint_strokes,
+                crop_rect=crop_rect,
+                full_shape=full_shape,
+            )
 
         # 0a. Paletas Dual-Band OSC y Correcciones Estelares (Fase 1)
         dual_mode = getattr(state, "dualband_mode", "none")
@@ -679,6 +695,75 @@ def run_spatial_stage(
     return stretched
 
 
+def _run_optical_fx_on_array(
+    img: np.ndarray,
+    state: DeveloperState,
+    *,
+    sky_mask: Optional[np.ndarray] = None,
+    star_isolate: bool = False,
+    suppress_stars: bool = False,
+    is_scrubbing: bool = False,
+    crop_rect: Optional[Tuple[int, int, int, int]] = None,
+    full_shape: Optional[Tuple[int, int]] = None,
+    global_stats: Optional[Dict[str, float]] = None,
+    ref_min_dim: Optional[int] = None,
+    scale_vs_1_1: Optional[float] = None,
+) -> np.ndarray:
+    """Helper compartido para ejecutar Óptica Física con borrador rápido y escala 1:1 consistente."""
+    bloom_str = getattr(state, "bloom_strength", 0) / 100.0
+    hal_str = getattr(state, "halation_strength", 0) / 100.0
+    diff_str = getattr(state, "diffusion_strength", 0) / 100.0
+    if bloom_str <= 1e-4 and hal_str <= 1e-4 and diff_str <= 1e-4:
+        return img
+
+    orig_h, orig_w = img.shape[:2]
+    m2 = (sky_mask[..., 0] if sky_mask.ndim == 3 else sky_mask) if sky_mask is not None else None
+    if is_scrubbing and max(orig_w, orig_h) > 800:
+        sc_d = 800.0 / float(max(orig_w, orig_h))
+        dw, dh = max(32, int(orig_w * sc_d)), max(32, int(orig_h * sc_d))
+        in_arr = cv2.resize(img, (dw, dh), interpolation=cv2.INTER_AREA)
+        in_m = cv2.resize(m2, (dw, dh), interpolation=cv2.INTER_AREA) if m2 is not None else None
+    else:
+        in_arr = img
+        in_m = m2
+
+    opt_scale = (
+        float(scale_vs_1_1)
+        if scale_vs_1_1 is not None
+        else compute_scale_vs_1_1(in_arr.shape[1], full_shape, crop_rect)
+    )
+    if ref_min_dim is not None:
+        r_dim: Optional[int] = int(ref_min_dim)
+    elif full_shape is not None:
+        r_dim = int(min(full_shape))
+    elif global_stats and "ref_min_dim" in global_stats:
+        r_dim = int(global_stats["ref_min_dim"])
+    else:
+        r_dim = None
+
+    res = apply_physical_optical_fx(
+        in_arr,
+        bloom_strength=bloom_str,
+        halation_strength=hal_str,
+        diffusion_strength=diff_str,
+        radius=float(getattr(state, "optical_fx_radius", 30)),
+        threshold=float(getattr(state, "optical_fx_threshold", 45)) / 100.0,
+        halation_warmth=float(getattr(state, "halation_warmth", 65)) / 100.0,
+        ref_min_dim=r_dim,
+        scale_vs_1_1=opt_scale,
+        sky_mask=in_m,
+        star_isolate=star_isolate,
+        suppress_stars=suppress_stars,
+    )
+    if in_arr.shape[:2] != (orig_h, orig_w):
+        res_full = cv2.resize(res, (orig_w, orig_h), interpolation=cv2.INTER_LINEAR)
+        if m2 is not None:
+            m3 = np.clip(m2, 0.0, 1.0)[..., np.newaxis]
+            return np.ascontiguousarray(res_full * m3 + img * (1.0 - m3), dtype=np.float32)
+        return np.ascontiguousarray(res_full, dtype=np.float32)
+    return res
+
+
 def render_stars_layer(
     image_stars: np.ndarray,
     state: DeveloperState,
@@ -686,6 +771,9 @@ def render_stars_layer(
     precomputed_mask: Optional[np.ndarray] = None,
     apply_stretch: bool = True,
     is_scrubbing: bool = False,
+    crop_rect: Optional[Tuple[int, int, int, int]] = None,
+    full_shape: Optional[Tuple[int, int]] = None,
+    global_stats: Optional[Dict[str, float]] = None,
 ) -> np.ndarray:
     """Estirado, difusión estelar y enmascarado de la capa de estrellas (compartido por pipeline y exportación PSD)."""
     m_st = None
@@ -726,6 +814,15 @@ def render_stars_layer(
     st_stretched = _apply_star_diffusion_to_stars(
         st_stretched, state, star_diff_strength, sd_mode, precomputed_mask, is_scrubbing
     )
+    if int(getattr(state, "optical_fx_scope_idx", 0)) == 0:
+        st_stretched = _run_optical_fx_on_array(
+            st_stretched,
+            state,
+            is_scrubbing=is_scrubbing,
+            crop_rect=crop_rect,
+            full_shape=full_shape,
+            global_stats=global_stats,
+        )
     if m_st is not None:
         st_stretched = st_stretched * m_st[..., np.newaxis]
     return st_stretched
@@ -763,6 +860,9 @@ def run_composition_and_layers_stage(
             precomputed_mask=precomputed_mask,
             apply_stretch=bool(mask_layers and len(mask_layers) > 0),
             is_scrubbing=is_scrubbing,
+            crop_rect=crop_rect,
+            full_shape=full_shape,
+            global_stats=global_stats,
         )
 
     pre_layers_base = stretched
@@ -771,13 +871,37 @@ def run_composition_and_layers_stage(
     if abort_flag and abort_flag():
         return None
 
+    # 13b. Si Óptica Física está acotada a "Fondo sin Estrellas (Starless)" con StarNet+capas,
+    # aplicarla únicamente sobre image_starless antes de componer las capas (sin tocar estrellas ni suelo).
+    opt_scope_idx = int(getattr(state, "optical_fx_scope_idx", 0))
+    opt_active = (
+        getattr(state, "bloom_strength", 0) > 0
+        or getattr(state, "halation_strength", 0) > 0
+        or getattr(state, "diffusion_strength", 0) > 0
+    )
+    starless_for_layers = image_starless
+    starless_ver_for_layers = starless_version
+    opt_applied_on_starless = False
+    if opt_active and opt_scope_idx == 1 and image_starless is not None and mask_layers and len(mask_layers) > 0:
+        starless_for_layers = _run_optical_fx_on_array(
+            image_starless,
+            state,
+            sky_mask=precomputed_mask,
+            is_scrubbing=is_scrubbing,
+            crop_rect=crop_rect,
+            full_shape=full_shape,
+            global_stats=global_stats,
+        )
+        starless_ver_for_layers = None
+        opt_applied_on_starless = True
+
     # 14. Aplicación de Capas y Máscaras Locales
     if mask_layers and len(mask_layers) > 0:
         res_layers = apply_all_mask_layers(
             stretched,
             mask_layers,
             master_sky_mask=precomputed_mask,
-            starless_image=image_starless,
+            starless_image=starless_for_layers,
             stars_image=st_stretched,
             crop_rect=crop_rect,
             full_image_shape=full_shape,
@@ -786,7 +910,7 @@ def run_composition_and_layers_stage(
             use_cache=use_layer_cache,
             base_version=base_version,
             sky_mask_version=sky_mask_version,
-            starless_version=starless_version,
+            starless_version=starless_ver_for_layers,
             stars_version=(
                 stretched_stars_version
                 if (st_was_precomputed and stretched_stars_version is not None)
@@ -894,6 +1018,55 @@ def run_composition_and_layers_stage(
                 sky_mask=precomputed_mask,
                 scope=scope,
                 fit_scale=fit_scale,
+            )
+
+    # 14e. Óptica Física post-capas según ámbito seleccionado:
+    # 0: Estrellas (si no hubo StarNet -> aislamiento puntual Top-Hat + máscara cielo)
+    # 1: Fondo sin Estrellas (si no se aplicó ya a image_starless -> atenuación estelar + máscara cielo)
+    # 2: Solo Cielo (sin suelo -> máscara cielo con relleno de frontera)
+    # 3: Imagen Completa
+    if opt_active and not sharp_preview:
+        if opt_scope_idx == 0 and image_stars is None:
+            stretched = _run_optical_fx_on_array(
+                stretched,
+                state,
+                sky_mask=precomputed_mask,
+                star_isolate=True,
+                is_scrubbing=is_scrubbing,
+                crop_rect=crop_rect,
+                full_shape=full_shape,
+                global_stats=global_stats,
+            )
+        elif opt_scope_idx == 1 and not opt_applied_on_starless:
+            stretched = _run_optical_fx_on_array(
+                stretched,
+                state,
+                sky_mask=precomputed_mask,
+                suppress_stars=(image_starless is None),
+                is_scrubbing=is_scrubbing,
+                crop_rect=crop_rect,
+                full_shape=full_shape,
+                global_stats=global_stats,
+            )
+        elif opt_scope_idx == 2:
+            stretched = _run_optical_fx_on_array(
+                stretched,
+                state,
+                sky_mask=precomputed_mask,
+                is_scrubbing=is_scrubbing,
+                crop_rect=crop_rect,
+                full_shape=full_shape,
+                global_stats=global_stats,
+            )
+        elif opt_scope_idx == 3:
+            stretched = _run_optical_fx_on_array(
+                stretched,
+                state,
+                sky_mask=None,
+                is_scrubbing=is_scrubbing,
+                crop_rect=crop_rect,
+                full_shape=full_shape,
+                global_stats=global_stats,
             )
 
     # 15. Supresión de Halos en Frontera de Horizonte (Anti-Halo Clamping)
@@ -1118,7 +1291,7 @@ def is_state_wgpu_eligible(
     """True cuando la cadena WGPU cubre 1:1 todos los parámetros activos del DeveloperState."""
     if has_starless or int(view_layer_mode) == 2:
         return False
-    if getattr(state, "dust_spots", None) or getattr(state, "dust_visualize", False):
+    if getattr(state, "dust_spots", None) or getattr(state, "inpaint_strokes", None) or getattr(state, "dust_visualize", False):
         return False
     if getattr(state, "dualband_mode", "none") != "none" or getattr(state, "unclip_stars_val", 0) != 0:
         return False
@@ -1131,6 +1304,9 @@ def is_state_wgpu_eligible(
         or getattr(state, "denoise_val", 0) != 0
         or getattr(state, "banding_val", 0) != 0
         or getattr(state, "deconv_iterations", 0) != 0
+        or getattr(state, "bloom_strength", 0) != 0
+        or getattr(state, "halation_strength", 0) != 0
+        or getattr(state, "diffusion_strength", 0) != 0
     ):
         return False
     return True

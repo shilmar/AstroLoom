@@ -88,6 +88,7 @@ class CanvasMaskToolsMixin:
             self.eyedropper_active = False
             self.magnifier_active = False
             self.dust_spot_mode = False
+            self.inpaint_brush_mode = False
             self.bg_sample_mode = False
             self.enable_masking = False
             self.setCursor(Qt.SizeAllCursor)

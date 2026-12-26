@@ -294,9 +294,13 @@ Módulo no destructivo especializado en erradicar motas de polvo del sensor, som
   * *Inpainting Puro:* Reconstrucción fluida sin necesidad de zona donante mediante inpainting Navier-Stokes/Telea.
   * *Clonar (Directo):* Transferencia directa de píxeles desde el parche donante seleccionado con muestreo bilineal subpíxel.
 * **Detección Automática («Auto-Detectar»):** Escanea el cielo libre descartando estrellas y texturas complejas, encontrando las motas y seleccionando de forma automática parches donantes limpios y sin colisiones.
-* **Herramienta Manual en Lienzo («🎯 Colocar / Editar Manchas»):**
+* **Herramienta Manual en Lienzo («Añadir Manual»):**
   * *Clic izquierdo:* Añade una nueva mota bajo el cursor o haz clic y arrastra sobre una existente para reposicionarla.
   * *Clic derecho:* Elimina la mota sobre la que se hace clic.
+  * *Control del parche donante:* Al seleccionar/colocar una mancha puedes pulsar **`Alt + Clic`** (o el botón **«Nuevo Donante»**) para elegir automáticamente otro parche donante limpio (`pick_donor_source_rs`), o arrastrar directamente el círculo cian del donante.
+* **Pincel Libre de Borrado de Trazas («Pincel Trazas»):**
+  * Permite tachar con un trazo continuo estelas de satélites, aviones o cables en tomas únicas y reconstruirlas con *PatchMatch* no local + membrana de Poisson en 32 bits (preservando el grano natural del cielo y el rango HDR).
+  * *Clic derecho* con el pincel activo deshace el último trazo; el deslizador **Radio Pincel** ajusta el grosor y **`Esc`** sale del modo pincel.
 * **Modo de Diagnóstico («Visualizar Manchas» / Atajo `A`):**
   * Activa una vista de inspección por paso alto donde el cielo se vuelve negro y las motas de polvo brillan en blanco intenso.
   * Pulsa la tecla **`A`** en cualquier momento para alternar rápidamente entre la vista normal y la vista de diagnóstico.
@@ -414,6 +418,20 @@ Emula los filtros físicos de difusión estelar (como *Kenko Pro1D Pro Softon-A*
   * *Luz Suave (Soft Light):* Resplandor aterciopelado con cero oscurecimiento.
   * *Aditivo (Additive):* Energía lumínica directa para una atmósfera nocturna brillante y romántica.
 * *Nota:* Disponible de forma contextual al seleccionar la capa **⭐ Estrellas** en el Gestor de Capas o en el revelado general. Protege el horizonte y suelo terrestre mediante la máscara de cielo para no generar halos en luces terrestres ni relieve.
+
+#### 🔬 Óptica Física (Resplandor / Halación / Difusión)
+Sección independiente en el panel izquierdo del Revelador (disponible con o sin StarNet++) que opera en **luz lineal** mediante dispersión multi-octava $O(N)$ con núcleo estrecho y cola larga invariante a la resolución (Fit, Zoom 1:1 y exportación):
+* **Ámbito:** Permite acotar exactamente dónde actúan los efectos para evitar halos sobre la contaminación lumínica o siluetas de horizonte:
+  * *Solo Estrellas* (por defecto): aplica únicamente sobre la capa **Estrellas** si StarNet++ está activo (o aislando estrellas puntuales por morfología sin StarNet++), sin tocar la contaminación lumínica ni el suelo.
+  * *Fondo sin Estrellas (Starless)*: aplica solo a la capa nebular/Vía Láctea respetando la máscara de suelo.
+  * *Solo Cielo (sin suelo)*: estrellas + cielo protegiendo la frontera terrestre sin sangrado.
+  * *Imagen Completa*: aplica a toda la imagen (incluyendo focos terrestres).
+* **Resplandor (%):** (*Bloom*) Resplandor óptico suave alrededor de estrellas brillantes y altas luces con compuerta suave sin levantar el cielo oscuro.
+* **Halación (%):** (*Halation*) Simula la dispersión rojizo-cálida de emulsión analógica alrededor de focos intensos (luces urbanas en horizonte, estrellas brillantes).
+* **Difusión (Niebla, %):** Dispersión óptica conservadora de energía estilo filtro físico de niebla (*Pro-Mist / Softon*), suavizando micro-contraste alrededor de luces sin lavar el fondo oscuro.
+* **Controles avanzados (`⚙`):** **Radio Óptico** (5–100), **Umbral Luces** (0.10–0.95, por defecto 0.45) y **Calidez Halación** (0–100%).
+
+* **Focus Peaking (`Foco` / `Shift+F`):** Disponible en la barra superior del **Revelador** y del **Visor** junto a `1:1`; resalta en verde (`#00f273`) los bordes de máxima nitidez en GPU/CPU para comprobar el foco en primer plano terrestre y estrellas sin afectar al revelado ni a la exportación.
 
 ---
 

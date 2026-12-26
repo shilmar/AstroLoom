@@ -38,18 +38,22 @@ class CanvasToolPlugin:
 
 
 class DustSpotTool(CanvasToolPlugin):
-    """Herramienta interactiva de colocación, arrastre y borrado de manchas de polvo."""
+    """Herramienta interactiva de colocación, arrastre, donante y borrado de manchas de polvo."""
 
     def __init__(self) -> None:
         self.active: bool = False
         self.spots: List[Dict[str, Any]] = []
         self.hovered_idx: Optional[int] = None
+        self.selected_idx: Optional[int] = None
         self.dragging_idx: Optional[int] = None
+        self.dragging_donor: bool = False
         self.default_radius: float = 0.015
 
     def set_enabled(self, canvas, enabled: bool) -> None:
         self.active = bool(enabled)
         if self.active:
+            if getattr(canvas, "inpaint_brush_mode", False):
+                canvas.set_inpaint_brush_mode(False)
             if getattr(canvas, "bg_sample_mode", False):
                 canvas.set_bg_sample_mode(False)
             if getattr(canvas, "layer_brush_active", False):
@@ -59,6 +63,7 @@ class DustSpotTool(CanvasToolPlugin):
         else:
             self.hovered_idx = None
             self.dragging_idx = None
+            self.dragging_donor = False
             if not canvas.enable_masking:
                 canvas.setCursor(Qt.ArrowCursor)
         canvas.dust_spot_mode_toggled.emit(self.active)
@@ -66,6 +71,8 @@ class DustSpotTool(CanvasToolPlugin):
 
     def set_spots(self, canvas, spots: List[Dict[str, Any]]) -> None:
         self.spots = [dict(s) for s in spots]
+        if self.selected_idx is not None and self.selected_idx >= len(self.spots):
+            self.selected_idx = len(self.spots) - 1 if self.spots else None
         canvas.dust_spots_changed.emit()
         canvas.update()
 
@@ -76,9 +83,35 @@ class DustSpotTool(CanvasToolPlugin):
         if self.spots:
             self.spots.clear()
             self.hovered_idx = None
+            self.selected_idx = None
             self.dragging_idx = None
+            self.dragging_donor = False
             canvas.dust_spots_changed.emit()
             canvas.update()
+
+    def _hit_test_donor(self, canvas, widget_pt: QPointF) -> Optional[int]:
+        if not self.spots or not canvas.base_pixmap or canvas.base_pixmap.isNull():
+            return None
+        _, _, scale = canvas.get_render_geometry()
+        if scale <= 0:
+            return None
+        if canvas.is_zoomed and canvas.external_zoom_handler and canvas.external_full_shape is not None:
+            long_edge = float(max(canvas.external_full_shape))
+        else:
+            long_edge = float(max(canvas.base_pixmap.width(), canvas.base_pixmap.height()))
+
+        for idx in reversed(range(len(self.spots))):
+            spot = self.spots[idx]
+            off = spot.get("source_offset")
+            if not off or len(off) < 2:
+                continue
+            d_pt = canvas._norm_img_to_widget(spot["x"] + float(off[0]), spot["y"] + float(off[1]))
+            if d_pt is None:
+                continue
+            r_px = max(6.0, spot.get("radius", self.default_radius) * long_edge * scale)
+            if math.hypot(widget_pt.x() - d_pt.x(), widget_pt.y() - d_pt.y()) <= r_px + 4.0:
+                return idx
+        return None
 
     def hit_test(self, canvas, widget_pt: QPointF) -> Optional[int]:
         if not self.spots or not canvas.base_pixmap or canvas.base_pixmap.isNull():
@@ -108,10 +141,26 @@ class DustSpotTool(CanvasToolPlugin):
         target_rect, _, _ = canvas.get_render_geometry()
         if not target_rect.contains(pt):
             return False
+        donor_idx = self._hit_test_donor(canvas, pt)
         hit_idx = self.hit_test(canvas, pt)
         if event.button() == Qt.LeftButton:
+            if hit_idx is not None and (event.modifiers() & Qt.AltModifier):
+                self.selected_idx = hit_idx
+                if hasattr(canvas, "dust_spot_donor_refresh_requested"):
+                    canvas.dust_spot_donor_refresh_requested.emit(hit_idx)
+                canvas.update()
+                return True
+            if donor_idx is not None and hit_idx is None:
+                self.selected_idx = donor_idx
+                self.dragging_idx = donor_idx
+                self.dragging_donor = True
+                canvas.setCursor(Qt.ClosedHandCursor)
+                canvas.update()
+                return True
             if hit_idx is not None:
+                self.selected_idx = hit_idx
                 self.dragging_idx = hit_idx
+                self.dragging_donor = False
                 canvas.setCursor(Qt.ClosedHandCursor)
             else:
                 norm = canvas._widget_to_norm_img(pt)
@@ -122,12 +171,17 @@ class DustSpotTool(CanvasToolPlugin):
                         "radius": self.default_radius,
                         "strength": 1.0,
                     })
+                    self.selected_idx = len(self.spots) - 1
                     canvas.dust_spots_changed.emit()
             canvas.update()
             return True
         if event.button() == Qt.RightButton and hit_idx is not None:
             self.spots.pop(hit_idx)
             self.hovered_idx = None
+            if self.selected_idx == hit_idx:
+                self.selected_idx = None
+            elif self.selected_idx is not None and self.selected_idx > hit_idx:
+                self.selected_idx -= 1
             canvas.dust_spots_changed.emit()
             canvas.update()
             return True
@@ -140,24 +194,31 @@ class DustSpotTool(CanvasToolPlugin):
         if self.dragging_idx is not None and 0 <= self.dragging_idx < len(self.spots):
             norm = canvas._widget_to_norm_img(pt)
             if norm is not None:
-                self.spots[self.dragging_idx]["x"] = float(norm.x())
-                self.spots[self.dragging_idx]["y"] = float(norm.y())
+                sp = self.spots[self.dragging_idx]
+                if self.dragging_donor:
+                    sp["source_offset"] = [float(norm.x() - sp["x"]), float(norm.y() - sp["y"])]
+                else:
+                    sp["x"] = float(norm.x())
+                    sp["y"] = float(norm.y())
                 canvas.dust_spots_changed.emit()
                 canvas.update()
             return True
         hit_idx = self.hit_test(canvas, pt)
+        donor_idx = self._hit_test_donor(canvas, pt) if hit_idx is None else None
         if hit_idx != self.hovered_idx:
             self.hovered_idx = hit_idx
             canvas.update()
-        canvas.setCursor(Qt.PointingHandCursor if hit_idx is not None else Qt.CrossCursor)
+        canvas.setCursor(Qt.PointingHandCursor if (hit_idx is not None or donor_idx is not None) else Qt.CrossCursor)
         return True
 
     def on_mouse_release(self, canvas, event) -> bool:
         if not self.active or self.dragging_idx is None:
             return False
         self.dragging_idx = None
+        self.dragging_donor = False
         hit_idx = self.hit_test(canvas, event.position())
-        canvas.setCursor(Qt.PointingHandCursor if hit_idx is not None else Qt.CrossCursor)
+        donor_idx = self._hit_test_donor(canvas, event.position()) if hit_idx is None else None
+        canvas.setCursor(Qt.PointingHandCursor if (hit_idx is not None or donor_idx is not None) else Qt.CrossCursor)
         canvas.dust_spots_changed.emit()
         canvas.update()
         return True
@@ -183,7 +244,7 @@ class DustSpotTool(CanvasToolPlugin):
             sx, sy = s_pt.x(), s_pt.y()
             r_px = max(6.0, spot.get("radius", self.default_radius) * long_edge * scale)
 
-            is_active = (idx == self.hovered_idx or idx == self.dragging_idx)
+            is_active = (idx == self.hovered_idx or idx == self.dragging_idx or idx == self.selected_idx)
             if is_active:
                 pen_color = QColor(OVERLAY_MAGENTA)
                 fill_color = QColor(255, 64, 129, 65)
@@ -202,6 +263,175 @@ class DustSpotTool(CanvasToolPlugin):
             painter.setPen(QPen(cross_color, 1.0))
             painter.drawLine(QPointF(sx - 4, sy), QPointF(sx + 4, sy))
             painter.drawLine(QPointF(sx, sy - 4), QPointF(sx, sy + 4))
+
+            # Mostrar parche donante si existe y la herramienta está activa
+            off = spot.get("source_offset")
+            if self.active and off and len(off) >= 2:
+                d_pt = canvas._norm_img_to_widget(spot["x"] + float(off[0]), spot["y"] + float(off[1]))
+                if d_pt is not None:
+                    dx, dy = d_pt.x(), d_pt.y()
+                    donor_pen = QPen(QColor(STATUS_INFO), 1.5 if is_active else 1.1, Qt.DashLine)
+                    painter.setPen(donor_pen)
+                    painter.setBrush(QBrush(QColor(56, 189, 248, 35 if is_active else 18)))
+                    painter.drawLine(QPointF(sx, sy), QPointF(dx, dy))
+                    painter.drawEllipse(QPointF(dx, dy), r_px, r_px)
+
+        painter.restore()
+
+
+class InpaintBrushTool(CanvasToolPlugin):
+    """Pincel libre de borrado/inpainting no local (PatchMatch + Poisson) para trazas en toma única."""
+
+    def __init__(self) -> None:
+        self.active: bool = False
+        self.strokes: List[Dict[str, Any]] = []
+        self.brush_radius: float = 0.008  # normalizado respecto al lado mayor
+        self._current_points: Optional[List[List[float]]] = None
+        self._hover_pt: Optional[QPointF] = None
+
+    def set_enabled(self, canvas, enabled: bool) -> None:
+        self.active = bool(enabled)
+        if self.active:
+            if getattr(canvas, "dust_spot_mode", False):
+                canvas.set_dust_spot_mode(False)
+            if getattr(canvas, "bg_sample_mode", False):
+                canvas.set_bg_sample_mode(False)
+            if getattr(canvas, "layer_brush_active", False):
+                canvas.set_layer_brush_enabled(False)
+            canvas.layer_move_active = False
+            canvas.setCursor(Qt.CrossCursor)
+        else:
+            self._current_points = None
+            self._hover_pt = None
+            if not canvas.enable_masking:
+                canvas.setCursor(Qt.ArrowCursor)
+        if hasattr(canvas, "inpaint_brush_mode_toggled"):
+            canvas.inpaint_brush_mode_toggled.emit(self.active)
+        canvas.update()
+
+    def set_strokes(self, canvas, strokes: List[Dict[str, Any]]) -> None:
+        self.strokes = [
+            {"points": [[float(p[0]), float(p[1])] for p in (s.get("points") or [])], "radius": float(s.get("radius", self.brush_radius))}
+            for s in (strokes or [])
+            if isinstance(s, dict) and s.get("points")
+        ]
+        canvas.update()
+
+    def get_strokes(self) -> List[Dict[str, Any]]:
+        return [
+            {"points": [[float(p[0]), float(p[1])] for p in s["points"]], "radius": float(s["radius"])}
+            for s in self.strokes
+        ]
+
+    def clear(self, canvas) -> None:
+        if self.strokes or self._current_points:
+            self.strokes.clear()
+            self._current_points = None
+            if hasattr(canvas, "inpaint_strokes_changed"):
+                canvas.inpaint_strokes_changed.emit()
+            canvas.update()
+
+    def undo_last(self, canvas) -> bool:
+        if self.strokes:
+            self.strokes.pop()
+            if hasattr(canvas, "inpaint_strokes_changed"):
+                canvas.inpaint_strokes_changed.emit()
+            canvas.update()
+            return True
+        return False
+
+    def on_mouse_press(self, canvas, event) -> bool:
+        if not self.active:
+            return False
+        pt = event.position()
+        target_rect, _, _ = canvas.get_render_geometry()
+        if not target_rect.contains(pt):
+            return False
+        if event.button() == Qt.LeftButton:
+            norm = canvas._widget_to_norm_img(pt)
+            if norm is not None:
+                self._current_points = [[float(norm.x()), float(norm.y())]]
+                self._hover_pt = pt
+                canvas.update()
+                return True
+        elif event.button() == Qt.RightButton:
+            if self.undo_last(canvas):
+                return True
+        return False
+
+    def on_mouse_move(self, canvas, event) -> bool:
+        if not self.active:
+            return False
+        pt = event.position()
+        self._hover_pt = pt
+        if self._current_points is not None:
+            norm = canvas._widget_to_norm_img(pt)
+            if norm is not None:
+                nx, ny = float(norm.x()), float(norm.y())
+                last = self._current_points[-1]
+                if math.hypot(nx - last[0], ny - last[1]) >= 0.0015:
+                    self._current_points.append([nx, ny])
+                canvas.update()
+            return True
+        canvas.update()
+        return True
+
+    def on_mouse_release(self, canvas, event) -> bool:
+        if not self.active or self._current_points is None:
+            return False
+        pts = self._current_points
+        self._current_points = None
+        if pts:
+            self.strokes.append({"points": pts, "radius": float(self.brush_radius)})
+            if hasattr(canvas, "inpaint_strokes_changed"):
+                canvas.inpaint_strokes_changed.emit()
+        canvas.update()
+        return True
+
+    def draw(self, canvas, painter: QPainter) -> None:
+        if not self.active or not canvas.base_pixmap or canvas.base_pixmap.isNull():
+            return
+        _, _, scale = canvas.get_render_geometry()
+        if scale <= 0:
+            return
+        if canvas.is_zoomed and canvas.external_zoom_handler and canvas.external_full_shape is not None:
+            long_edge = float(max(canvas.external_full_shape))
+        else:
+            long_edge = float(max(canvas.base_pixmap.width(), canvas.base_pixmap.height()))
+
+        painter.save()
+        painter.setRenderHint(QPainter.Antialiasing, True)
+
+        def _draw_polyline(pts: List[List[float]], r_norm: float, color: QColor) -> None:
+            r_px = max(3.0, r_norm * long_edge * scale)
+            w_pts = []
+            for p in pts:
+                wp = canvas._norm_img_to_widget(p[0], p[1])
+                if wp is not None:
+                    w_pts.append(wp)
+            if not w_pts:
+                return
+            if len(w_pts) == 1:
+                painter.setPen(Qt.NoPen)
+                painter.setBrush(QBrush(color))
+                painter.drawEllipse(w_pts[0], r_px, r_px)
+            else:
+                pen = QPen(color, r_px * 2.0, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+                painter.setPen(pen)
+                painter.setBrush(Qt.NoBrush)
+                for i in range(len(w_pts) - 1):
+                    painter.drawLine(w_pts[i], w_pts[i + 1])
+
+        for st in self.strokes:
+            _draw_polyline(st["points"], st["radius"], QColor(255, 82, 82, 75))
+        if self._current_points:
+            _draw_polyline(self._current_points, self.brush_radius, QColor(255, 64, 129, 130))
+
+        if self._hover_pt is not None:
+            r_px = max(3.0, self.brush_radius * long_edge * scale)
+            painter.setPen(QPen(QColor(OVERLAY_WARN), 1.4, Qt.SolidLine))
+            painter.setBrush(Qt.NoBrush)
+            painter.drawEllipse(self._hover_pt, r_px, r_px)
 
         painter.restore()
 

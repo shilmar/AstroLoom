@@ -21,6 +21,7 @@ class EffectsPanel(BaseDeveloperPanel):
     # Reactive signals specific to Effects
     orton_changed = Signal(int, int, int, str, str)       # strength, radius, threshold, tint_key, mode_key
     star_diff_changed = Signal(int, int, int, int, str)   # strength, radius, threshold, color, mode_key
+    optical_fx_changed = Signal(int, int, int, int, int, int)  # bloom, halation, diffusion, radius, threshold, warmth
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
@@ -37,6 +38,14 @@ class EffectsPanel(BaseDeveloperPanel):
         self._star_diff_threshold: float = 0.45
         self._star_diff_color_boost: float = 0.50
         self._star_diff_mode: str = "screen"
+
+        self._bloom_strength: float = 0.0
+        self._halation_strength: float = 0.0
+        self._diffusion_strength: float = 0.0
+        self._optical_fx_radius: float = 30.0
+        self._optical_fx_threshold: float = 0.45
+        self._halation_warmth: float = 0.65
+        self._optical_fx_scope_idx: int = 0
 
         self._guard: bool = False
         self._setup_ui()
@@ -310,6 +319,163 @@ class EffectsPanel(BaseDeveloperPanel):
         box_sd_layout.addWidget(self.w_star_diff_advanced)
         layout.addWidget(self.box_star_diff_tools)
 
+        # =====================================================================
+        # 3. Óptica Física (Resplandor / Halación / Difusión en luz lineal)
+        # =====================================================================
+        self.box_optical_fx_tools = QWidget()
+        box_opt_layout = QVBoxLayout(self.box_optical_fx_tools)
+        box_opt_layout.setContentsMargins(6, 4, 6, 6)
+        box_opt_layout.setSpacing(6)
+
+        # Selector de ámbito (Estrellas / Fondo Starless / Solo Cielo / Imagen Completa)
+        row_opt_scope = QHBoxLayout()
+        row_opt_scope.setSpacing(6)
+        lbl_opt_scope = QLabel("Ámbito:")
+        lbl_opt_scope.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
+        row_opt_scope.addWidget(lbl_opt_scope)
+        self.combo_optical_fx_scope = QComboBox()
+        self.combo_optical_fx_scope.addItem("Solo Estrellas", "stars")
+        self.combo_optical_fx_scope.addItem("Fondo sin Estrellas (Starless)", "starless")
+        self.combo_optical_fx_scope.addItem("Solo Cielo (sin suelo)", "sky")
+        self.combo_optical_fx_scope.addItem("Imagen Completa", "global")
+        self.combo_optical_fx_scope.setToolTip(
+            "Limita dónde actúan Resplandor, Halación y Difusión:\n"
+            "• Solo Estrellas: aplica únicamente a la capa de estrellas (evita halos en contaminación lumínica y horizonte).\n"
+            "• Fondo sin Estrellas: aplica solo a nebulosas y Vía Láctea respetando el suelo.\n"
+            "• Solo Cielo: estrellas + cielo protegiendo el primer plano terrestre.\n"
+            "• Imagen Completa: toda la imagen (incluyendo luces terrestres)."
+        )
+        self.combo_optical_fx_scope.currentIndexChanged.connect(self._on_optical_fx_scope_changed)
+        row_opt_scope.addWidget(self.combo_optical_fx_scope, stretch=1)
+        box_opt_layout.addLayout(row_opt_scope)
+
+        # Resplandor físico (Bloom)
+        row_bloom = QHBoxLayout()
+        row_bloom.addWidget(self._make_resettable_label(QLabel("Resplandor:"), lambda: self.slider_bloom.setValue(0), "0%"))
+        self.lbl_bloom = QLabel("0%")
+        self.lbl_bloom.setStyleSheet(f"color: {ACCENT_COBALT}; font-weight: bold;")
+        self.lbl_bloom.setFixedWidth(34)
+        row_bloom.addWidget(self.lbl_bloom)
+        self.slider_bloom = QSlider(Qt.Horizontal)
+        self.slider_bloom.setRange(0, 100)
+        self.slider_bloom.setValue(0)
+        self.slider_bloom.setToolTip("Resplandor óptico (Bloom) multi-octava en luz lineal alrededor de altas luces y estrellas brillantes.")
+        self.slider_bloom.valueChanged.connect(self._on_bloom_changed)
+        self.slider_bloom.sliderPressed.connect(self.interaction_started.emit)
+        self.slider_bloom.sliderReleased.connect(self._on_slider_released)
+        row_bloom.addWidget(self.slider_bloom, stretch=1)
+
+        self.btn_optical_fx_expand = QPushButton("")
+        self.btn_optical_fx_expand.setIcon(get_icon("settings", color=TEXT_SECONDARY, active_color=ACCENT_COBALT, size=13))
+        self.btn_optical_fx_expand.setCheckable(True)
+        self.btn_optical_fx_expand.setChecked(False)
+        self.btn_optical_fx_expand.setToolTip("Despliega controles avanzados de radio óptico, umbral de altas luces y calidez de halación.")
+        self.btn_optical_fx_expand.setStyleSheet(
+            f"QPushButton {{ font-size: 12px; padding: 2px 6px; font-weight: bold; border-radius: 4px; background: {BG_INPUT}; color: {TEXT_SECONDARY}; border: 1px solid {BORDER_BASE}; }}"
+            f"QPushButton:hover {{ background: {BORDER_HOVER}; color: {ON_PRIMARY}; }}"
+            f"QPushButton:checked {{ background: rgba(47, 129, 247, 0.15); color: {ACCENT_COBALT}; border: 1px solid {ACCENT_COBALT}; }}"
+        )
+        self.btn_optical_fx_expand.toggled.connect(self._on_toggle_optical_fx_expand)
+        row_bloom.addWidget(self.btn_optical_fx_expand)
+        box_opt_layout.addLayout(row_bloom)
+
+        # Halación física (Halation)
+        row_hal = QHBoxLayout()
+        row_hal.addWidget(self._make_resettable_label(QLabel("Halación:"), lambda: self.slider_halation.setValue(0), "0%"))
+        self.lbl_halation = QLabel("0%")
+        self.lbl_halation.setStyleSheet(f"color: {ACCENT_COBALT}; font-weight: bold;")
+        self.lbl_halation.setFixedWidth(34)
+        row_hal.addWidget(self.lbl_halation)
+        self.slider_halation = QSlider(Qt.Horizontal)
+        self.slider_halation.setRange(0, 100)
+        self.slider_halation.setValue(0)
+        self.slider_halation.setToolTip("Halación (Halation): halo cálido/rojizo tipo emulsión analógica alrededor de focos intensos y estrellas.")
+        self.slider_halation.valueChanged.connect(self._on_halation_changed)
+        self.slider_halation.sliderPressed.connect(self.interaction_started.emit)
+        self.slider_halation.sliderReleased.connect(self._on_slider_released)
+        row_hal.addWidget(self.slider_halation, stretch=1)
+        box_opt_layout.addLayout(row_hal)
+
+        # Difusión física (Niebla / Pro-Mist)
+        row_diff = QHBoxLayout()
+        row_diff.addWidget(self._make_resettable_label(QLabel("Difusión (Niebla):"), lambda: self.slider_diffusion.setValue(0), "0%"))
+        self.lbl_diffusion = QLabel("0%")
+        self.lbl_diffusion.setStyleSheet(f"color: {ACCENT_COBALT}; font-weight: bold;")
+        self.lbl_diffusion.setFixedWidth(34)
+        row_diff.addWidget(self.lbl_diffusion)
+        self.slider_diffusion = QSlider(Qt.Horizontal)
+        self.slider_diffusion.setRange(0, 100)
+        self.slider_diffusion.setValue(0)
+        self.slider_diffusion.setToolTip("Difusión óptica conservadora de energía (efecto filtro de niebla Pro-Mist / Softon en luz lineal).")
+        self.slider_diffusion.valueChanged.connect(self._on_diffusion_changed)
+        self.slider_diffusion.sliderPressed.connect(self.interaction_started.emit)
+        self.slider_diffusion.sliderReleased.connect(self._on_slider_released)
+        row_diff.addWidget(self.slider_diffusion, stretch=1)
+        box_opt_layout.addLayout(row_diff)
+
+        # Parámetros avanzados colapsables Óptica Física
+        self.w_optical_fx_advanced = QWidget()
+        self.w_optical_fx_advanced.setVisible(False)
+        w_opt_layout = QVBoxLayout(self.w_optical_fx_advanced)
+        w_opt_layout.setContentsMargins(0, 2, 0, 0)
+        w_opt_layout.setSpacing(6)
+
+        row_opt_rt = QHBoxLayout()
+        row_opt_rt.setSpacing(10)
+
+        col_opt_rad = QVBoxLayout()
+        col_opt_rad.setSpacing(2)
+        row_opt_rad_lbl = QHBoxLayout()
+        row_opt_rad_lbl.addWidget(self._make_resettable_label(QLabel("Radio Óptico:"), lambda: self.slider_optical_fx_radius.setValue(30), "30"))
+        self.lbl_optical_fx_radius = QLabel("30")
+        self.lbl_optical_fx_radius.setStyleSheet(f"color: {ACCENT_COBALT}; font-weight: bold;")
+        row_opt_rad_lbl.addWidget(self.lbl_optical_fx_radius)
+        col_opt_rad.addLayout(row_opt_rad_lbl)
+        self.slider_optical_fx_radius = QSlider(Qt.Horizontal)
+        self.slider_optical_fx_radius.setRange(5, 100)
+        self.slider_optical_fx_radius.setValue(30)
+        self.slider_optical_fx_radius.valueChanged.connect(self._on_optical_fx_radius_changed)
+        self.slider_optical_fx_radius.sliderPressed.connect(self.interaction_started.emit)
+        self.slider_optical_fx_radius.sliderReleased.connect(self._on_slider_released)
+        col_opt_rad.addWidget(self.slider_optical_fx_radius)
+        row_opt_rt.addLayout(col_opt_rad)
+
+        col_opt_thr = QVBoxLayout()
+        col_opt_thr.setSpacing(2)
+        row_opt_thr_lbl = QHBoxLayout()
+        row_opt_thr_lbl.addWidget(self._make_resettable_label(QLabel("Umbral Luces:"), lambda: self.slider_optical_fx_threshold.setValue(45), "0.45"))
+        self.lbl_optical_fx_threshold = QLabel("0.45")
+        self.lbl_optical_fx_threshold.setStyleSheet(f"color: {ACCENT_COBALT}; font-weight: bold;")
+        row_opt_thr_lbl.addWidget(self.lbl_optical_fx_threshold)
+        col_opt_thr.addLayout(row_opt_thr_lbl)
+        self.slider_optical_fx_threshold = QSlider(Qt.Horizontal)
+        self.slider_optical_fx_threshold.setRange(10, 95)
+        self.slider_optical_fx_threshold.setValue(45)
+        self.slider_optical_fx_threshold.valueChanged.connect(self._on_optical_fx_threshold_changed)
+        self.slider_optical_fx_threshold.sliderPressed.connect(self.interaction_started.emit)
+        self.slider_optical_fx_threshold.sliderReleased.connect(self._on_slider_released)
+        col_opt_thr.addWidget(self.slider_optical_fx_threshold)
+        row_opt_rt.addLayout(col_opt_thr)
+        w_opt_layout.addLayout(row_opt_rt)
+
+        row_opt_warm = QHBoxLayout()
+        row_opt_warm.addWidget(self._make_resettable_label(QLabel("Calidez Halación:"), lambda: self.slider_halation_warmth.setValue(65), "65%"))
+        self.lbl_halation_warmth = QLabel("65%")
+        self.lbl_halation_warmth.setStyleSheet(f"color: {ACCENT_COBALT}; font-weight: bold;")
+        self.lbl_halation_warmth.setFixedWidth(34)
+        row_opt_warm.addWidget(self.lbl_halation_warmth)
+        self.slider_halation_warmth = QSlider(Qt.Horizontal)
+        self.slider_halation_warmth.setRange(0, 100)
+        self.slider_halation_warmth.setValue(65)
+        self.slider_halation_warmth.valueChanged.connect(self._on_halation_warmth_changed)
+        self.slider_halation_warmth.sliderPressed.connect(self.interaction_started.emit)
+        self.slider_halation_warmth.sliderReleased.connect(self._on_slider_released)
+        row_opt_warm.addWidget(self.slider_halation_warmth, stretch=1)
+        w_opt_layout.addLayout(row_opt_warm)
+
+        box_opt_layout.addWidget(self.w_optical_fx_advanced)
+        layout.addWidget(self.box_optical_fx_tools)
+
     # =========================================================================
     # Properties
     # =========================================================================
@@ -487,6 +653,62 @@ class EffectsPanel(BaseDeveloperPanel):
         )
         self.parameter_changed.emit()
 
+    def _on_toggle_optical_fx_expand(self, checked: bool) -> None:
+        self.w_optical_fx_advanced.setVisible(checked)
+
+    def _on_bloom_changed(self, val: int) -> None:
+        self._bloom_strength = val / 100.0
+        self.lbl_bloom.setText(f"{val}%")
+        if not self._guard:
+            self._emit_optical_fx_changed()
+
+    def _on_halation_changed(self, val: int) -> None:
+        self._halation_strength = val / 100.0
+        self.lbl_halation.setText(f"{val}%")
+        if not self._guard:
+            self._emit_optical_fx_changed()
+
+    def _on_diffusion_changed(self, val: int) -> None:
+        self._diffusion_strength = val / 100.0
+        self.lbl_diffusion.setText(f"{val}%")
+        if not self._guard:
+            self._emit_optical_fx_changed()
+
+    def _on_optical_fx_radius_changed(self, val: int) -> None:
+        self._optical_fx_radius = float(val)
+        self.lbl_optical_fx_radius.setText(f"{val}")
+        if not self._guard:
+            self._emit_optical_fx_changed()
+
+    def _on_optical_fx_threshold_changed(self, val: int) -> None:
+        self._optical_fx_threshold = val / 100.0
+        self.lbl_optical_fx_threshold.setText(f"{self._optical_fx_threshold:.2f}")
+        if not self._guard:
+            self._emit_optical_fx_changed()
+
+    def _on_halation_warmth_changed(self, val: int) -> None:
+        self._halation_warmth = val / 100.0
+        self.lbl_halation_warmth.setText(f"{val}%")
+        if not self._guard:
+            self._emit_optical_fx_changed()
+
+    def _on_optical_fx_scope_changed(self, idx: int) -> None:
+        self._optical_fx_scope_idx = int(idx)
+        if not self._guard:
+            self._emit_optical_fx_changed()
+            self.action_committed.emit()
+
+    def _emit_optical_fx_changed(self) -> None:
+        self.optical_fx_changed.emit(
+            self.slider_bloom.value(),
+            self.slider_halation.value(),
+            self.slider_diffusion.value(),
+            self.slider_optical_fx_radius.value(),
+            self.slider_optical_fx_threshold.value(),
+            self.slider_halation_warmth.value(),
+        )
+        self.parameter_changed.emit()
+
     # =========================================================================
     # Public Control API
     # =========================================================================
@@ -566,8 +788,36 @@ class EffectsPanel(BaseDeveloperPanel):
         self.set_star_diff_values(0, 20, 45, 50, 0)
         self._emit_star_diff_changed()
 
+    def reset_optical_fx(self) -> None:
+        """Reset physical Bloom / Halation / Diffusion controls to defaults."""
+        self._guard = True
+        try:
+            self.slider_bloom.setValue(0)
+            self._bloom_strength = 0.0
+            self.lbl_bloom.setText("0%")
+            self.slider_halation.setValue(0)
+            self._halation_strength = 0.0
+            self.lbl_halation.setText("0%")
+            self.slider_diffusion.setValue(0)
+            self._diffusion_strength = 0.0
+            self.lbl_diffusion.setText("0%")
+            self.slider_optical_fx_radius.setValue(30)
+            self._optical_fx_radius = 30.0
+            self.lbl_optical_fx_radius.setText("30")
+            self.slider_optical_fx_threshold.setValue(45)
+            self._optical_fx_threshold = 0.45
+            self.lbl_optical_fx_threshold.setText("0.45")
+            self.slider_halation_warmth.setValue(65)
+            self._halation_warmth = 0.65
+            self.lbl_halation_warmth.setText("65%")
+            self.combo_optical_fx_scope.setCurrentIndex(0)
+            self._optical_fx_scope_idx = 0
+        finally:
+            self._guard = False
+        self._emit_optical_fx_changed()
+
     def get_state(self) -> Dict[str, Any]:
-        """Captura el estado paramétrico de los efectos Orton y Difusión de estrellas."""
+        """Captura el estado paramétrico de los efectos Orton, Difusión de estrellas y Óptica Física."""
         return {
             "orton_strength": self.slider_orton.value(),
             "orton_radius": self.slider_orton_radius.value(),
@@ -579,6 +829,13 @@ class EffectsPanel(BaseDeveloperPanel):
             "star_diff_threshold": self.slider_star_diff_threshold.value(),
             "star_diff_color": self.slider_star_diff_color.value(),
             "star_diff_mode_idx": self.combo_star_diff_mode.currentIndex(),
+            "bloom_strength": self.slider_bloom.value(),
+            "halation_strength": self.slider_halation.value(),
+            "diffusion_strength": self.slider_diffusion.value(),
+            "optical_fx_radius": self.slider_optical_fx_radius.value(),
+            "optical_fx_threshold": self.slider_optical_fx_threshold.value(),
+            "halation_warmth": self.slider_halation_warmth.value(),
+            "optical_fx_scope_idx": self.combo_optical_fx_scope.currentIndex(),
         }
 
     def set_state(self, state: Dict[str, Any]) -> None:
@@ -634,6 +891,41 @@ class EffectsPanel(BaseDeveloperPanel):
                 self.combo_star_diff_mode.setCurrentIndex(idx)
                 modes = ["screen", "soft_light", "additive"]
                 self._star_diff_mode = modes[idx] if 0 <= idx < len(modes) else "screen"
+            if "bloom_strength" in state:
+                val = int(state["bloom_strength"])
+                self.slider_bloom.setValue(val)
+                self._bloom_strength = val / 100.0
+                self.lbl_bloom.setText(f"{val}%")
+            if "halation_strength" in state:
+                val = int(state["halation_strength"])
+                self.slider_halation.setValue(val)
+                self._halation_strength = val / 100.0
+                self.lbl_halation.setText(f"{val}%")
+            if "diffusion_strength" in state:
+                val = int(state["diffusion_strength"])
+                self.slider_diffusion.setValue(val)
+                self._diffusion_strength = val / 100.0
+                self.lbl_diffusion.setText(f"{val}%")
+            if "optical_fx_radius" in state:
+                val = int(state["optical_fx_radius"])
+                self.slider_optical_fx_radius.setValue(val)
+                self._optical_fx_radius = float(val)
+                self.lbl_optical_fx_radius.setText(f"{val}")
+            if "optical_fx_threshold" in state:
+                val = int(state["optical_fx_threshold"])
+                self.slider_optical_fx_threshold.setValue(val)
+                self._optical_fx_threshold = val / 100.0
+                self.lbl_optical_fx_threshold.setText(f"{self._optical_fx_threshold:.2f}")
+            if "halation_warmth" in state:
+                val = int(state["halation_warmth"])
+                self.slider_halation_warmth.setValue(val)
+                self._halation_warmth = val / 100.0
+                self.lbl_halation_warmth.setText(f"{val}%")
+            if "optical_fx_scope_idx" in state:
+                idx = int(state["optical_fx_scope_idx"])
+                if 0 <= idx < self.combo_optical_fx_scope.count():
+                    self.combo_optical_fx_scope.setCurrentIndex(idx)
+                    self._optical_fx_scope_idx = idx
         finally:
             self.block_signals(False)
 
@@ -645,7 +937,10 @@ class EffectsPanel(BaseDeveloperPanel):
             self.combo_orton_tint, self.combo_orton_mode,
             self.slider_star_diff, self.slider_star_diff_radius,
             self.slider_star_diff_threshold, self.slider_star_diff_color,
-            self.combo_star_diff_mode
+            self.combo_star_diff_mode,
+            self.slider_bloom, self.slider_halation, self.slider_diffusion,
+            self.slider_optical_fx_radius, self.slider_optical_fx_threshold,
+            self.slider_halation_warmth, self.combo_optical_fx_scope,
         ):
             if w is not None:
                 w.blockSignals(blocked)

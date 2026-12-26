@@ -207,6 +207,24 @@ def pick_donor_source(
 
     luma = precomputed_luma if precomputed_luma is not None else _to_luma(img)
 
+    if HAS_RUST_DUST and hasattr(astroloom_rs, "pick_donor_source_rs"):
+        spots_arg = None
+        if existing_spots:
+            spots_arg = [
+                (float(s["x"]), float(s["y"]), float(s.get("radius", radius_norm)))
+                for s in existing_spots
+            ]
+        avoid_arg = (float(avoid_offset[0]), float(avoid_offset[1])) if avoid_offset is not None else None
+        res_rs = astroloom_rs.pick_donor_source_rs(
+            np.ascontiguousarray(luma, dtype=np.float32),
+            float(target_norm[0]),
+            float(target_norm[1]),
+            float(radius_norm),
+            spots_arg,
+            avoid_arg,
+        )
+        return (float(res_rs[0]), float(res_rs[1])) if res_rs is not None else None
+
     rings = [2.4, 3.2, 4.2]
     num_angles = 16
     candidates: List[Tuple[float, float]] = []
@@ -555,6 +573,90 @@ def inpaint_mask_nonlocal(
     img_u8 = np.clip(np.asarray(img, dtype=np.float32) * 255.0, 0, 255).astype(np.uint8)
     healed_u8 = cv2.inpaint(img_u8, mask_u8, max(3, int(patch_radius)), cv2.INPAINT_TELEA)
     return healed_u8.astype(np.float32) / 255.0
+
+
+def rasterize_inpaint_strokes(
+    shape_hw: Tuple[int, int],
+    strokes: List[Dict[str, Any]],
+    *,
+    crop_rect: Optional[Tuple[int, int, int, int]] = None,
+    full_shape: Optional[Tuple[int, int]] = None,
+) -> np.ndarray:
+    """Rasteriza trazos normalizados de borrado libre en una máscara 2D float32 [0.0, 1.0]."""
+    h, w = int(shape_hw[0]), int(shape_hw[1])
+    mask_u8 = np.zeros((h, w), dtype=np.uint8)
+    if not strokes or h <= 0 or w <= 0:
+        return mask_u8.astype(np.float32)
+
+    if crop_rect is not None and full_shape is not None:
+        x1, y1, x2, y2 = crop_rect
+        h_f, w_f = int(full_shape[0]), int(full_shape[1])
+        cw = max(1.0, float(x2 - x1))
+        ch = max(1.0, float(y2 - y1))
+        sx_scale = float(w) / cw
+        sy_scale = float(h) / ch
+        long_edge_px = float(max(w_f, h_f)) * min(sx_scale, sy_scale)
+    else:
+        x1, y1 = 0, 0
+        h_f, w_f = h, w
+        sx_scale = 1.0
+        sy_scale = 1.0
+        long_edge_px = float(max(w, h))
+
+    for stroke in strokes:
+        pts = stroke.get("points") or []
+        if not pts:
+            continue
+        r_norm = float(stroke.get("radius", 0.008))
+        radius_px = max(2, int(round(r_norm * long_edge_px)))
+        thickness = max(3, radius_px * 2)
+
+        mapped: List[Tuple[int, int]] = []
+        for pt in pts:
+            px = int(round((float(pt[0]) * w_f - x1) * sx_scale))
+            py = int(round((float(pt[1]) * h_f - y1) * sy_scale))
+            mapped.append((px, py))
+
+        # Descartar trazos totalmente fuera del recorte activo
+        xs = [p[0] for p in mapped]
+        ys = [p[1] for p in mapped]
+        if max(xs) + radius_px < 0 or min(xs) - radius_px >= w or max(ys) + radius_px < 0 or min(ys) - radius_px >= h:
+            continue
+
+        if len(mapped) == 1:
+            cv2.circle(mask_u8, mapped[0], radius_px, 255, -1, lineType=cv2.LINE_AA)
+        else:
+            poly = np.array(mapped, dtype=np.int32).reshape((-1, 1, 2))
+            cv2.polylines(mask_u8, [poly], isClosed=False, color=255, thickness=thickness, lineType=cv2.LINE_AA)
+            cv2.circle(mask_u8, mapped[0], radius_px, 255, -1, lineType=cv2.LINE_AA)
+            cv2.circle(mask_u8, mapped[-1], radius_px, 255, -1, lineType=cv2.LINE_AA)
+
+    return (mask_u8.astype(np.float32) * (1.0 / 255.0))
+
+
+def apply_inpaint_strokes(
+    img: np.ndarray,
+    strokes: List[Dict[str, Any]],
+    *,
+    crop_rect: Optional[Tuple[int, int, int, int]] = None,
+    full_shape: Optional[Tuple[int, int]] = None,
+    patch_radius: int = 4,
+    search_radius: int = 48,
+    poisson_iters: int = 120,
+) -> np.ndarray:
+    """Aplica inpainting no local (PatchMatch + Poisson) sobre los trazos libres normalizados."""
+    if img is None or not strokes:
+        return img
+    hole_mask = rasterize_inpaint_strokes(img.shape[:2], strokes, crop_rect=crop_rect, full_shape=full_shape)
+    if not np.any(hole_mask > 0.5):
+        return img
+    return inpaint_mask_nonlocal(
+        img,
+        hole_mask,
+        patch_radius=patch_radius,
+        search_radius=search_radius,
+        poisson_iters=poisson_iters,
+    )
 
 
 def apply_rank_filter_fenwick(
