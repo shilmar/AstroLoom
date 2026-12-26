@@ -59,6 +59,11 @@ from core.panorama.geometry import (
     _compute_global_homographies,
 )
 from core.panorama.session import stack_panel_group
+from core.panorama.photometry import (
+    apply_photometric_vignette,
+    build_normalized_r2_map,
+    solve_joint_photometry,
+)
 
 def _spill_panel_layer(
     spill_dir: str,
@@ -671,12 +676,20 @@ def stitch_nightscape_panorama(
         ], dtype=np.float32)
 
         # -------------------------------------------------------------
-        # 5. Compensación de Ganancia Fotométrica por Bloques (BlocksGainCompensator)
+        # 5. Ajuste Fotométrico Conjunto y Viñeteado Radial Compartido
         # -------------------------------------------------------------
-        # Nivelación suave 2D sobre imágenes limpias (sin CLAHE) con viñeteo aplicado,
-        # eliminando tanto viñeteo residual como gradientes de contaminación lumínica entre paneles.
-        panel_gain_maps: List[Optional[np.ndarray]] = [None] * n
-        panel_gains = [1.0] * n
+        # Estima ganancias independientes por panel y canal RGB junto al modelo radial
+        # log V(r) = a*r² + b*r⁴ sobre los solapamientos en float32 con rechazo robusto IRLS.
+        panel_gains_rgb = np.ones((n, 3), dtype=np.float32)
+        joint_vig_a = 0.0
+        joint_vig_b = 0.0
+        lens_vig_active = bool(
+            getattr(settings, "lens_config", None) and settings.lens_config.get("apply_vignette")
+        )
+        estimate_joint_vig = bool(
+            settings.exposure_comp and getattr(settings, "vignette_auto", True) and not lens_vig_active
+        )
+        use_joint_vig = False
         src_for_gain = clean_imgs_small if (clean_imgs_small is not None and len(clean_imgs_small) == n) else (imgs_small if 'imgs_small' in locals() else None)
         if settings.exposure_comp and src_for_gain is not None:
             try:
@@ -691,49 +704,50 @@ def stitch_nightscape_panorama(
                     [0, gc_focal, gc_h / 2.0],
                     [0, 0, 1]
                 ], dtype=np.float32)
-                v_amt_gc = getattr(settings, 'vignette_amount', 0.35)
-                if getattr(settings, 'lens_config', None) and settings.lens_config.get('apply_vignette'):
-                    v_amt_gc = 0.0
-                gc_corners, gc_imgs, gc_masks = [], [], []
-                max_gc_dim = 0
+                v_amt_manual = 0.0 if (lens_vig_active or estimate_joint_vig) else float(getattr(settings, 'vignette_amount', 0.5))
+                r2_base = build_normalized_r2_map(gc_h, gc_w)
+                solid_mask = np.full((gc_h, gc_w), 255, dtype=np.uint8)
+                gc_corners, gc_imgs, gc_masks, gc_r2 = [], [], [], []
                 for idx_c in range(n):
                     im_sm = cv2.resize(src_for_gain[idx_c], (gc_w, gc_h), interpolation=cv2.INTER_AREA)
-                    if v_amt_gc > 0.01:
-                        im_f_gc = np.ascontiguousarray(im_sm.astype(np.float32) * (1.0 / 255.0))
-                        if HAS_RUST and hasattr(astroloom_rs, "apply_vignette_and_gain_rs"):
-                            astroloom_rs.apply_vignette_and_gain_rs(im_f_gc, float(v_amt_gc), 1.0)
-                        im_sm = (np.clip(im_f_gc, 0.0, 1.0) * 255.0).astype(np.uint8)
+                    im_f_gc = np.ascontiguousarray(im_sm.astype(np.float32) * (1.0 / 255.0))
+                    if v_amt_manual > 0.01 and HAS_RUST and hasattr(astroloom_rs, "apply_vignette_and_gain_rs"):
+                        astroloom_rs.apply_vignette_and_gain_rs(im_f_gc, v_amt_manual, 1.0)
                     c_gc, w_im_gc = _warp_panel_with_distortion(
-                        gc_warper, im_sm, K_gc, rmats_corr[idx_c].astype(np.float32),
+                        gc_warper, im_f_gc, K_gc, rmats_corr[idx_c].astype(np.float32),
                         lens_k1, lens_k2, gc_dcx, gc_dcy, cv2.INTER_LINEAR
                     )
-                    max_gc_dim = max(max_gc_dim, w_im_gc.shape[0], w_im_gc.shape[1])
-                    w_m_gc = (np.max(w_im_gc, axis=2) > 1).astype(np.uint8) * 255
+                    _, w_m_gc = _warp_panel_with_distortion(
+                        gc_warper, solid_mask, K_gc, rmats_corr[idx_c].astype(np.float32),
+                        lens_k1, lens_k2, gc_dcx, gc_dcy, cv2.INTER_NEAREST
+                    )
+                    _, w_r2_gc = _warp_panel_with_distortion(
+                        gc_warper, r2_base, K_gc, rmats_corr[idx_c].astype(np.float32),
+                        lens_k1, lens_k2, gc_dcx, gc_dcy, cv2.INTER_LINEAR
+                    )
                     gc_corners.append(c_gc)
                     gc_imgs.append(w_im_gc)
                     gc_masks.append(w_m_gc)
+                    gc_r2.append(w_r2_gc)
 
-                # Limitar bloques a ~6x6 por panel para que BlocksGainCompensator use <2 MB RAM y <30 ms
-                bl_size = max(48, int(max_gc_dim // 5))
-                if hasattr(cv2, "detail_BlocksGainCompensator") and max_gc_dim <= 1200:
-                    gain_comp = cv2.detail_BlocksGainCompensator(bl_size, bl_size, 1)
-                else:
-                    gain_comp = cv2.detail_GainCompensator()
-                gain_comp.feed(gc_corners, gc_imgs, gc_masks)
-                m_gains = gain_comp.getMatGains()
-                if len(m_gains) == n:
-                    for idx_c in range(n):
-                        g_arr = np.asarray(m_gains[idx_c], dtype=np.float32)
-                        if g_arr.ndim == 2 and (g_arr.shape[0] > 1 or g_arr.shape[1] > 1):
-                            panel_gain_maps[idx_c] = np.clip(g_arr, 0.65, 1.55)
-                            panel_gains[idx_c] = 1.0
-                        else:
-                            panel_gains[idx_c] = float(np.clip(g_arr.flat[0], 0.65, 1.55))
-                del gc_corners, gc_imgs, gc_masks
+                panel_gains_rgb, joint_vig_a, joint_vig_b = solve_joint_photometry(
+                    gc_imgs, gc_masks, gc_r2, gc_corners, estimate_vignette=estimate_joint_vig
+                )
+                use_joint_vig = estimate_joint_vig
+                logger.info(
+                    "Ajuste fotométrico conjunto: vig=(a=%.3f, b=%.3f, esquina=%.2fx), ganancias RGB=[%.3f..%.3f]",
+                    joint_vig_a,
+                    joint_vig_b,
+                    float(np.exp(joint_vig_a + joint_vig_b)),
+                    float(np.min(panel_gains_rgb)),
+                    float(np.max(panel_gains_rgb)),
+                )
+                del gc_corners, gc_imgs, gc_masks, gc_r2, r2_base, solid_mask
             except Exception as e_gc:
-                logger.warning(f"Compensador de ganancia por bloques omitido: {e_gc}")
-                panel_gain_maps = [None] * n
-                panel_gains = [1.0] * n
+                logger.warning(f"Ajuste fotométrico conjunto omitido: {e_gc}")
+                panel_gains_rgb = np.ones((n, 3), dtype=np.float32)
+                joint_vig_a, joint_vig_b = 0.0, 0.0
+                use_joint_vig = False
 
         if 'imgs_small' in locals():
             del imgs_small
@@ -844,29 +858,24 @@ def stitch_nightscape_panorama(
 
                 ih, iw = img_f.shape[:2]
 
-                # Compensación adaptativa de caída óptica / viñeteo calibrada y ganancia fotométrica
-                lens_vig_active = bool(
-                    getattr(settings, "lens_config", None) and settings.lens_config.get("apply_vignette")
-                )
-                v_amt = 0.0 if lens_vig_active else (
-                    getattr(settings, 'vignette_amount', 0.5) if settings.exposure_comp else 0.0
-                )
-                p_gain = float(panel_gains[i]) if i < len(panel_gains) else 1.0
-
+                # Compensación fotométrica (ganancias RGB + viñeteo radial conjunto o manual)
                 img_f = np.ascontiguousarray(img_f, dtype=np.float32)
-                astroloom_rs.apply_vignette_and_gain_rs(img_f, float(v_amt), p_gain)
+                p_gain_rgb = panel_gains_rgb[i] if i < len(panel_gains_rgb) else (1.0, 1.0, 1.0)
+                if use_joint_vig:
+                    apply_photometric_vignette(img_f, joint_vig_a, joint_vig_b, p_gain_rgb)
+                else:
+                    v_amt = 0.0 if lens_vig_active else (
+                        getattr(settings, 'vignette_amount', 0.5) if settings.exposure_comp else 0.0
+                    )
+                    if v_amt > 0.01:
+                        astroloom_rs.apply_vignette_and_gain_rs(img_f, float(v_amt), 1.0)
+                    apply_photometric_vignette(img_f, 0.0, 0.0, p_gain_rgb)
 
                 corner, w_img = _warp_panel_with_distortion(
                     warper, img_f, K, rmats_corr[i].astype(np.float32),
                     lens_k1, lens_k2, cur_dcx, cur_dcy, cv2.INTER_LINEAR
                 )
                 del img_f
-
-                if panel_gain_maps[i] is not None:
-                    h_gm, w_gm = w_img.shape[:2]
-                    g_smooth = cv2.resize(panel_gain_maps[i], (w_gm, h_gm), interpolation=cv2.INTER_CUBIC)
-                    g_smooth = np.clip(g_smooth, 0.65, 1.55)
-                    w_img = np.clip(w_img * g_smooth[..., np.newaxis], 0.0, 1.0)
 
                 gx = corner[0] - min_x
                 gy = corner[1] - min_y

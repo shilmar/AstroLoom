@@ -73,7 +73,8 @@ class PanoramaSettings:
     mount_mode: str = "tripod"             # "tripod" (trípode fijo) o "tracker" (star tracker)
     use_auto_mask: bool = True             # Desacoplamiento cielo/suelo con auto-máscara IA y anti-ghosting
     burst_use_mask: Optional[bool] = None  # Separar cielo/suelo en apilado ráfaga (None = hereda use_auto_mask)
-    vignette_amount: float = 0.5           # Fuerza de compensación de viñeteo (0.0 a 1.0)
+    vignette_amount: float = 0.5           # Fuerza de compensación de viñeteo manual (0.0 a 1.0)
+    vignette_auto: bool = True             # Ajuste conjunto automático de viñeteo log V(r) = a r² + b r⁴ y ganancias RGB
     star_matching: bool = True             # Alineación guiada por identificación de estrellas (asterismos)
     use_plate_solving: bool = True         # Plate solving local offline (catálogo ALCAT001)
     plate_catalog_profile: str = "lite"    # Perfil de catálogo: "lite", "standard", "deep"

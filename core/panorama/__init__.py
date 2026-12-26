@@ -33,6 +33,11 @@ from core.panorama.session import (
     save_panorama_session,
     stack_panel_group,
 )
+from core.panorama.photometry import (
+    apply_photometric_vignette,
+    build_normalized_r2_map,
+    solve_joint_photometry,
+)
 from core.panorama.stitcher import (
     stack_and_stitch_nightscape_panorama,
     stitch_nightscape_panorama,

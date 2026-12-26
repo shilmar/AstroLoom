@@ -1366,6 +1366,7 @@ class PanoramaTab(QWidget):
             use_auto_mask=self.chk_auto_mask_pano.isChecked(),
             burst_use_mask=self.chk_auto_mask.isChecked(),
             vignette_amount=(self.slider_vignette.value() / 100.0) if self.chk_exposure_comp.isChecked() else 0.0,
+            vignette_auto=self.chk_vignette_auto.isChecked() if self.chk_exposure_comp.isChecked() else False,
             view_pitch_deg=float(self.slider_pitch.value()),
             view_roll_deg=float(self.slider_roll.value()),
             view_yaw_deg=float(self.slider_yaw.value()),
