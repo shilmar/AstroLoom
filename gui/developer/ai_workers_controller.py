@@ -1268,7 +1268,8 @@ class AIWorkersMixin:
                 self.canvas.set_bg_sample_mode(False)
             if hasattr(self, "set_canvas_progress"):
                 self.set_canvas_progress(100, "Gradiente neutralizado")
-            self.log_message(success_log)
+            msg = success_log() if callable(success_log) else success_log
+            self.log_message(msg)
 
         def _on_err(err_msg: str):
             self._bg_worker = None
@@ -1305,7 +1306,7 @@ class AIWorkersMixin:
 
             undo_item = self._capture_bg_undo_item()
             img_ref = self.image_32bit
-            sky_m = self.current_mask if self.current_mask is not None else getattr(self.canvas, 'last_mask_array', None)
+            sky_m = self.current_mask if self.current_mask is not None else getattr(self.canvas, 'last_mask_array', None) if self.current_mask is not None else getattr(self.canvas, 'last_mask_array', None)
             pts_copy = list(pts)
 
             def _task():
@@ -1315,9 +1316,9 @@ class AIWorkersMixin:
                     sky_mask=sky_m,
                     box_size=box_size,
                     mode=mode,
-                    kernel="multiquadric",
-                    smoothing=0.15,
-                    epsilon=1.0,
+                    kernel="thin_plate_spline",
+                    smoothing=0.015,
+                    neutralize_background=(mode == "subtraction"),
                 )
                 return corrected
 
@@ -1336,7 +1337,7 @@ class AIWorkersMixin:
 
             undo_item = self._capture_bg_undo_item()
             img_ref = self.image_32bit
-            sky_m = self.current_mask
+            sky_m = self.current_mask if self.current_mask is not None else getattr(self.canvas, 'last_mask_array', None)
 
             self._run_bg_extraction_async(
                 lambda: extract_background_polynomial(img_ref, sky_mask=sky_m, degree=degree),
@@ -1376,22 +1377,32 @@ class AIWorkersMixin:
         img_ref = self.image_32bit
         sky_m = self.current_mask if self.current_mask is not None else getattr(self.canvas, 'last_mask_array', None)
 
+        abe_stats: Dict[str, int] = {}
+
         def _task():
             corrected, _ = auto_extract_background_sky(
                 img_ref,
                 sky_mask=sky_m,
                 box_size=box_size,
                 mode=mode,
-                smoothing=0.15,
-                kernel="multiquadric",
+                stats_out=abe_stats,
             )
             return corrected
+
+        def _format_abe_log() -> str:
+            if abe_stats.get("candidates"):
+                return (
+                    f"[ABE 1-CLIC] ✓ Gradiente neutralizado ({abe_stats['kept']}/{abe_stats['candidates']} "
+                    f"muestras limpias; -{abe_stats['rejected_structure']} estructura, "
+                    f"-{abe_stats['rejected_spatial']} residuo). Usa Ctrl+Z para revertir."
+                )
+            return "[ABE 1-CLIC] ✓ Gradiente neutralizado con éxito. Usa Ctrl+Z para revertir."
 
         self._run_bg_extraction_async(
             _task,
             undo_item,
             progress_msg="Extrayendo fondo automático (ABE)...",
-            success_log="[ABE 1-CLIC] ✓ Gradiente neutralizado con éxito. Usa Ctrl+Z para revertir.",
+            success_log=_format_abe_log,
             error_prefix="[ERROR ABE]",
             clear_samples=True,
         )
@@ -1424,23 +1435,25 @@ class AIWorkersMixin:
         self.lp_center_x = cx
         self.lp_center_y = cy
 
-        if hasattr(self, 'spin_lp_cx'):
-            self.spin_lp_cx.blockSignals(True)
-            self.spin_lp_cx.setValue(cx)
-            self.spin_lp_cx.blockSignals(False)
-        if hasattr(self, 'slider_lp_cx'):
-            self.slider_lp_cx.blockSignals(True)
-            self.slider_lp_cx.setValue(int(round(cx * 100.0)))
-            self.slider_lp_cx.blockSignals(False)
-
-        if hasattr(self, 'spin_lp_cy'):
-            self.spin_lp_cy.blockSignals(True)
-            self.spin_lp_cy.setValue(cy)
-            self.spin_lp_cy.blockSignals(False)
-        if hasattr(self, 'slider_lp_cy'):
-            self.slider_lp_cy.blockSignals(True)
-            self.slider_lp_cy.setValue(int(round(cy * 100.0)))
-            self.slider_lp_cy.blockSignals(False)
+        if hasattr(self, 'panel_lp') and self.panel_lp is not None:
+            self.panel_lp.set_center(cx, cy)
+        else:
+            if hasattr(self, 'spin_lp_cx'):
+                self.spin_lp_cx.blockSignals(True)
+                self.spin_lp_cx.setValue(cx)
+                self.spin_lp_cx.blockSignals(False)
+            if hasattr(self, 'slider_lp_cx'):
+                self.slider_lp_cx.blockSignals(True)
+                self.slider_lp_cx.setValue(int(round(cx * 100.0)))
+                self.slider_lp_cx.blockSignals(False)
+            if hasattr(self, 'spin_lp_cy'):
+                self.spin_lp_cy.blockSignals(True)
+                self.spin_lp_cy.setValue(cy)
+                self.spin_lp_cy.blockSignals(False)
+            if hasattr(self, 'slider_lp_cy'):
+                self.slider_lp_cy.blockSignals(True)
+                self.slider_lp_cy.setValue(int(round(cy * 100.0)))
+                self.slider_lp_cy.blockSignals(False)
 
         if hasattr(self, 'btn_lp_expand') and not self.btn_lp_expand.isChecked():
             self.btn_lp_expand.setChecked(True)

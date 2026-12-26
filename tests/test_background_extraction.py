@@ -13,10 +13,15 @@ import sys
 import time
 import cv2
 import numpy as np
+import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from core.background_extraction import generate_sky_sample_points, extract_background_rbf
+from core.background_extraction import (
+    generate_sky_sample_points,
+    extract_background_rbf,
+    auto_extract_background_sky,
+)
 
 
 def test_grid_generation_and_ground_exclusion():
@@ -38,6 +43,7 @@ def test_grid_generation_and_ground_exclusion():
     print(f"   [PASS] {len(pts)} puntos generados. 100% de puntos restringidos al cielo libre.")
 
 
+@pytest.mark.perf
 def test_rbf_gradient_reduction_subtractive():
     print("-> Test 2: Neutralización de gradiente no lineal complejo con estrellas (Modo Sustracción)...")
     h, w = 800, 1200
@@ -206,6 +212,103 @@ def test_anti_ringing_horizon_glow():
     min_corr = corrected[..., 0].min()
     assert min_corr > 0.02, f"Se detectó un foso negro en la corrección: min={min_corr:.4f}"
     print(f"   [PASS] Sin sobreoscilación (bg.max={bg.max():.4f} <= {max_sample*1.06:.4f}, min_corr={min_corr:.4f}).")
+
+
+def test_abe_preserves_milky_way_and_neutralizes_lp_dome():
+    """Verifica que ABE excluye la Vía Láctea, elimina una cúpula de LP curva y neutraliza su tinte."""
+    h, w = 600, 900
+    y, x = np.mgrid[:h, :w].astype(np.float32)
+    yn, xn = y / h, x / w
+    sky_mask = (yn < 0.70).astype(np.float32)
+
+    dome = np.exp(-0.5 * (((xn - 0.30) / 0.35) ** 2 + ((yn - 0.72) / 0.28) ** 2))
+    true_bg = np.stack([
+        0.04 + 0.22 * dome,
+        0.04 + 0.14 * dome,
+        0.05 + 0.06 * dome,
+    ], axis=-1).astype(np.float32)
+
+    mw_dist = np.abs((xn - 0.55) * 0.8 + (yn - 0.35) * 0.6)
+    mw_band = 0.14 * np.exp(-0.5 * (mw_dist / 0.08) ** 2)
+    rng = np.random.default_rng(42)
+    mw_tex = cv2.GaussianBlur(rng.normal(0, 0.05, (h, w)).astype(np.float32), (21, 21), 5.0)
+    mw = np.clip(mw_band * (1.0 + 3.0 * mw_tex), 0.0, 0.30)
+    mw_rgb = np.stack([mw * 1.1, mw * 1.0, mw * 0.85], axis=-1)
+
+    stars = np.zeros_like(true_bg)
+    for _ in range(1500):
+        sx, sy = int(rng.integers(0, w)), int(rng.integers(0, int(h * 0.70)))
+        cv2.circle(stars, (sx, sy), int(rng.integers(1, 3)), (0.6, 0.65, 0.7), -1)
+
+    noise = rng.normal(0, 0.004, (h, w, 3)).astype(np.float32)
+    img = np.clip(true_bg + mw_rgb + stars + noise, 0.0, 1.0).astype(np.float32)
+    img[sky_mask < 0.5] = 0.02
+
+    stats = {}
+    corrected, bg_model = auto_extract_background_sky(img, sky_mask=sky_mask, stats_out=stats)
+
+    clean_sky = (sky_mask > 0.5) & (mw < 0.005) & (stars[..., 0] == 0)
+    mw_core = (sky_mask > 0.5) & (mw > 0.08) & (stars[..., 0] == 0)
+
+    std_orig = float(np.std(true_bg[clean_sky, 0]))
+    std_corr = float(np.std(corrected[clean_sky, 0]))
+    reduction_pct = (1.0 - std_corr / std_orig) * 100.0
+
+    # El modelo de fondo no debe absorber el núcleo de la Vía Láctea
+    mw_eaten_ratio = abs(float(np.median(bg_model[mw_core, 0] - true_bg[mw_core, 0]))) / float(np.median(mw_rgb[mw_core, 0]))
+    # La dominante cromática ámbar (R-B) en cielo limpio debe neutralizarse
+    cast_orig = abs(float(np.median(true_bg[clean_sky, 0] - true_bg[clean_sky, 2])))
+    cast_corr = abs(float(np.median(corrected[clean_sky, 0] - corrected[clean_sky, 2])))
+
+    assert stats.get("rejected_structure", 0) + stats.get("rejected_spatial", 0) > 0
+    assert reduction_pct > 80.0, f"Reducción de gradiente insuficiente: {reduction_pct:.1f}%"
+    assert mw_eaten_ratio < 0.06, f"ABE absorbió señal de Vía Láctea: {mw_eaten_ratio*100:.1f}%"
+    assert cast_corr < cast_orig * 0.25, f"Dominante cromática no neutralizada: {cast_corr:.4f} vs {cast_orig:.4f}"
+    np.testing.assert_allclose(corrected[sky_mask < 0.5], img[sky_mask < 0.5], atol=1e-5)
+
+
+def test_abe_preserves_large_deep_sky_nebula():
+    """Verifica que una nebulosa extensa (~35% del encuadre) no deforma el modelo de fondo ABE."""
+    h, w = 500, 700
+    y, x = np.mgrid[:h, :w].astype(np.float32)
+    yn, xn = y / h, x / w
+
+    # Gradiente lineal/curvo suave + nebulosa roja extensa en el centro
+    true_bg = np.stack([
+        0.06 + 0.10 * xn + 0.06 * yn,
+        0.05 + 0.07 * xn + 0.05 * yn,
+        0.05 + 0.04 * xn + 0.04 * yn,
+    ], axis=-1).astype(np.float32)
+
+    neb = 0.18 * np.exp(-0.5 * (((xn - 0.50) / 0.12) ** 2 + ((yn - 0.48) / 0.12) ** 2))
+    neb_rgb = np.stack([neb * 1.2, neb * 0.5, neb * 0.6], axis=-1).astype(np.float32)
+    rng = np.random.default_rng(7)
+    img = np.clip(true_bg + neb_rgb + rng.normal(0, 0.003, (h, w, 3)), 0.0, 1.0).astype(np.float32)
+
+    corrected, bg_model = auto_extract_background_sky(img, mode="subtraction")
+
+    outer_sky = neb < 0.005
+    neb_core = neb > 0.10
+    bg_err_neb = abs(float(np.median(bg_model[neb_core, 0] - true_bg[neb_core, 0]))) / float(np.median(neb_rgb[neb_core, 0]))
+    std_orig = float(np.std(true_bg[outer_sky, 0]))
+    std_corr = float(np.std(corrected[outer_sky, 0]))
+
+    assert std_corr < std_orig * 0.25, f"Gradiente residual alto: {std_corr:.4f} vs {std_orig:.4f}"
+    assert bg_err_neb < 0.15, f"ABE absorbió demasiada nebulosa: {bg_err_neb*100:.1f}%"
+
+
+def test_generate_sample_points_handles_proxy_resolution_mismatch():
+    """Verifica que generate_sky_sample_points funciona cuando img_rgb es un preview_proxy más pequeño que (h, w)."""
+    h, w = 2000, 3000
+    sky_mask = np.ones((h, w), dtype=np.float32)
+    sky_mask[int(h * 0.65):, :] = 0.0
+    proxy = np.full((400, 600, 3), 0.12, dtype=np.float32)
+
+    pts = generate_sky_sample_points(h, w, sky_mask=sky_mask, img_rgb=proxy, box_size=25)
+    assert len(pts) >= 8
+    for nx, ny in pts:
+        assert 0.0 <= nx <= 1.0 and 0.0 <= ny <= 1.0
+        assert int(round(ny * (h - 1))) < int(h * 0.65)
 
 
 if __name__ == "__main__":

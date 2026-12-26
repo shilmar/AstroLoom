@@ -185,16 +185,22 @@ def apply_parametric_light_pollution(
     # Campo ponderado 3D (H, W, 3)
     weight_3d = dome_2d[..., np.newaxis] * c_eff[np.newaxis, np.newaxis, :]
 
-    # 4. Aplicación de la reducción
+    # 4. Aplicación de la reducción (paridad exacta con apply_parametric_light_pollution_rs)
     if mode == "subtractive":
-        # Sustracción aditiva calibrada al pedestal de fondo
-        # strength modula la cantidad de flujo parásito eliminado
-        pedestal_scale = 0.12 * strength
-        out = img_rgb - (weight_3d * pedestal_scale)
+        # Sustracción física con compresión suave de sombras (preserva estrellas sin recortar negros a 0)
+        sub = weight_3d * (0.25 * strength)
+        max_sub = np.maximum(img_rgb, 0.0) * 0.85
+        sub_eff = (sub * max_sub) / np.maximum(np.sqrt(sub * sub + max_sub * max_sub), 1e-6)
+        out = img_rgb - sub_eff
     else:
-        # Modo por defecto "attenuate" (atenuación multiplicativa de brillo y saturación espuria)
-        # Factor máximo de atenuación al 100% de fuerza: 75%
-        decay_factor = weight_3d * (strength * 0.75)
+        # Modo por defecto "attenuate" con protección suave de altas luces/estrellas sobre el horizonte
+        lum = np.clip(
+            0.2126 * img_rgb[..., 0] + 0.7152 * img_rgb[..., 1] + 0.0722 * img_rgb[..., 2],
+            0.0,
+            1.0,
+        )
+        hl_prot = (1.0 - 0.65 * (lum * lum))[..., np.newaxis]
+        decay_factor = weight_3d * (strength * 0.75) * hl_prot
         out = img_rgb * (1.0 - decay_factor)
 
     return np.clip(out, 0.0, 1.0).astype(np.float32)
@@ -206,32 +212,46 @@ def estimate_light_pollution_center(
 ) -> Tuple[float, float]:
     """
     Analiza la imagen para detectar automáticamente la ubicación más probable del centro de la cúpula de luz
-    en el horizonte (X, Y normalizados en [0.0, 1.0]).
+    en el horizonte (X, Y normalizados en [0.0, 1.0]) mediante apertura anti-estrellas y convolución
+    normalizada inmune a los ceros de la máscara de suelo y bordes.
     """
-    h, w = img_rgb.shape[:2]
-    # Muestreo a baja resolución para análisis robusto inmune a estrellas individuales
     small_h, small_w = 120, 160
     small_img = cv2.resize(img_rgb, (small_w, small_h), interpolation=cv2.INTER_AREA)
 
-    # Luminancia ponderada
-    lum = 0.2126 * small_img[..., 0] + 0.7152 * small_img[..., 1] + 0.0722 * small_img[..., 2]
+    lum = (
+        0.2126 * small_img[..., 0]
+        + 0.7152 * small_img[..., 1]
+        + 0.0722 * small_img[..., 2]
+    ).astype(np.float32)
+
+    # Apertura morfológica ligera para eliminar estrellas brillantes y reflejos puntuales
+    k_open = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+    lum_clean = cv2.morphologyEx(lum, cv2.MORPH_OPEN, k_open)
 
     if sky_mask is not None:
-        small_mask = cv2.resize(sky_mask, (small_w, small_h), interpolation=cv2.INTER_LINEAR)
-        lum = lum * small_mask
+        m = np.squeeze(sky_mask).astype(np.float32)
+        small_mask = np.clip(cv2.resize(m, (small_w, small_h), interpolation=cv2.INTER_LINEAR), 0.0, 1.0)
+        # Convolución normalizada: el suelo (0) no arrastra el pico hacia arriba lejos del horizonte
+        num = cv2.GaussianBlur(lum_clean * small_mask, (25, 25), 7.0, borderType=cv2.BORDER_REPLICATE)
+        den = cv2.GaussianBlur(small_mask, (25, 25), 7.0, borderType=cv2.BORDER_REPLICATE)
+        valid = (small_mask > 0.35) & (den > 0.15)
+        blurred = np.where(valid, num / np.maximum(den, 1e-4), -1.0).astype(np.float32)
+    else:
+        blurred = cv2.GaussianBlur(lum_clean, (25, 25), 7.0, borderType=cv2.BORDER_REPLICATE)
 
-    # Desenfoque gaussiano amplio para aislar el resplandor difuso del cielo
-    blurred = cv2.GaussianBlur(lum, (31, 31), 10.0)
-
-    # Buscar el pico en el 60% inferior de la toma (zona cercana al horizonte)
-    start_y = int(small_h * 0.40)
+    # Buscar preferentemente en el 65% inferior (zona cercana al horizonte); respaldo a todo el cielo si es suelo
+    start_y = int(small_h * 0.35)
     sub_region = blurred[start_y:, :]
-    min_val, max_val, min_loc, max_loc = cv2.minMaxLoc(sub_region)
-
-    best_x = float(max_loc[0]) / float(small_w)
-    best_y = float(max_loc[1] + start_y) / float(small_h)
+    _, max_val, _, max_loc = cv2.minMaxLoc(sub_region)
+    if max_val <= 0.0:
+        _, _, _, max_loc = cv2.minMaxLoc(blurred)
+        best_x = float(max_loc[0]) / float(max(small_w - 1, 1))
+        best_y = float(max_loc[1]) / float(max(small_h - 1, 1))
+    else:
+        best_x = float(max_loc[0]) / float(max(small_w - 1, 1))
+        best_y = float(max_loc[1] + start_y) / float(max(small_h - 1, 1))
 
     return (
-        float(np.clip(best_x, 0.05, 0.95)),
-        float(np.clip(best_y, 0.50, 0.98))
+        float(np.clip(best_x, 0.02, 0.98)),
+        float(np.clip(best_y, 0.35, 0.98))
     )

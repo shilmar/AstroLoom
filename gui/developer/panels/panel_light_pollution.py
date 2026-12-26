@@ -556,6 +556,23 @@ class LightPollutionPanel(BaseDeveloperPanel):
         self.parameter_changed.emit()
         self.action_committed.emit()
 
+    def set_center(self, cx: float, cy: float) -> None:
+        """Sincroniza el centro (cx, cy) de la cúpula en el panel y sus widgets sin disparar señales."""
+        cx = float(np.clip(cx, 0.0, 1.0))
+        cy = float(np.clip(cy, 0.0, 1.0))
+        self.lp_center_x = cx
+        self.lp_center_y = cy
+        for w in (self.spin_lp_cx, self.slider_lp_cx, self.spin_lp_cy, self.slider_lp_cy):
+            w.blockSignals(True)
+        try:
+            self.spin_lp_cx.setValue(cx)
+            self.slider_lp_cx.setValue(int(round(cx * 100.0)))
+            self.spin_lp_cy.setValue(cy)
+            self.slider_lp_cy.setValue(int(round(cy * 100.0)))
+        finally:
+            for w in (self.spin_lp_cx, self.slider_lp_cx, self.spin_lp_cy, self.slider_lp_cy):
+                w.blockSignals(False)
+
     def set_custom_tint(self, r: float, g: float, b: float) -> None:
         """Sets custom sampled tint and activates custom mode."""
         self.lp_custom_tint = (float(r), float(g), float(b))

@@ -251,22 +251,25 @@ class PipetteShortcutsMixin:
             cy = float(np.clip(cy, 0.0, 1.0))
             self.lp_center_x = cx
             self.lp_center_y = cy
-            if hasattr(self, 'spin_lp_cx'):
-                self.spin_lp_cx.blockSignals(True)
-                self.spin_lp_cx.setValue(cx)
-                self.spin_lp_cx.blockSignals(False)
-            if hasattr(self, 'slider_lp_cx'):
-                self.slider_lp_cx.blockSignals(True)
-                self.slider_lp_cx.setValue(int(round(cx * 100.0)))
-                self.slider_lp_cx.blockSignals(False)
-            if hasattr(self, 'spin_lp_cy'):
-                self.spin_lp_cy.blockSignals(True)
-                self.spin_lp_cy.setValue(cy)
-                self.spin_lp_cy.blockSignals(False)
-            if hasattr(self, 'slider_lp_cy'):
-                self.slider_lp_cy.blockSignals(True)
-                self.slider_lp_cy.setValue(int(round(cy * 100.0)))
-                self.slider_lp_cy.blockSignals(False)
+            if hasattr(self, 'panel_lp') and self.panel_lp is not None:
+                self.panel_lp.set_center(cx, cy)
+            else:
+                if hasattr(self, 'spin_lp_cx'):
+                    self.spin_lp_cx.blockSignals(True)
+                    self.spin_lp_cx.setValue(cx)
+                    self.spin_lp_cx.blockSignals(False)
+                if hasattr(self, 'slider_lp_cx'):
+                    self.slider_lp_cx.blockSignals(True)
+                    self.slider_lp_cx.setValue(int(round(cx * 100.0)))
+                    self.slider_lp_cx.blockSignals(False)
+                if hasattr(self, 'spin_lp_cy'):
+                    self.spin_lp_cy.blockSignals(True)
+                    self.spin_lp_cy.setValue(cy)
+                    self.spin_lp_cy.blockSignals(False)
+                if hasattr(self, 'slider_lp_cy'):
+                    self.slider_lp_cy.blockSignals(True)
+                    self.slider_lp_cy.setValue(int(round(cy * 100.0)))
+                    self.slider_lp_cy.blockSignals(False)
             if hasattr(self, 'btn_lp_center_pipette'):
                 self.btn_lp_center_pipette.setChecked(False)
             self._eyedropper_target = 'wb'
@@ -283,8 +286,8 @@ class PipetteShortcutsMixin:
                 h_lp, w_lp = self._cache_ms_pre_lp_img.shape[:2]
                 ix = int(np.clip(coords[0] * w_lp, 0, w_lp - 1))
                 iy = int(np.clip(coords[1] * h_lp, 0, h_lp - 1))
-                patch = self._cache_ms_pre_lp_img[max(0, iy - 2):min(h_lp, iy + 3), max(0, ix - 2):min(w_lp, ix + 3)]
-                r, g, b = np.mean(patch, axis=(0, 1))[:3]
+                patch = self._cache_ms_pre_lp_img[max(0, iy - 5):min(h_lp, iy + 6), max(0, ix - 5):min(w_lp, ix + 6)]
+                r, g, b = np.median(patch, axis=(0, 1))[:3]
 
             max_c = max(1e-4, max(r, g, b))
             tint = (float(r / max_c), float(g / max_c), float(b / max_c))

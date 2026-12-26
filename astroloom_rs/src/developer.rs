@@ -1879,7 +1879,7 @@ pub fn apply_parametric_light_pollution_rs<'py>(
         let inv_h = 1.0f32 / height.max(0.01);
         let is_quad = (exponent - 2.0).abs() < 1e-3;
         let half_exp = exponent.max(0.5) * 0.5;
-        let ped_scale = 0.12f32 * strength;
+        let ped_scale = 0.25f32 * strength;
         let att_scale = strength * 0.75f32;
 
         let mut dx_row = Vec::with_capacity(w);
@@ -1917,13 +1917,25 @@ pub fn apply_parametric_light_pollution_rs<'py>(
                 let b = unsafe { *img_view.uget((y, x, 2)) };
 
                 if subtractive {
-                    row_slice[idx] = (r - dome * c_eff_r * ped_scale).clamp(0.0, 1.0);
-                    row_slice[idx + 1] = (g - dome * c_eff_g * ped_scale).clamp(0.0, 1.0);
-                    row_slice[idx + 2] = (b - dome * c_eff_b * ped_scale).clamp(0.0, 1.0);
+                    let sr = dome * c_eff_r * ped_scale;
+                    let sg = dome * c_eff_g * ped_scale;
+                    let sb = dome * c_eff_b * ped_scale;
+                    let mr = r.max(0.0) * 0.85;
+                    let mg = g.max(0.0) * 0.85;
+                    let mb = b.max(0.0) * 0.85;
+                    let er = (sr * mr) / (sr * sr + mr * mr).sqrt().max(1e-6);
+                    let eg = (sg * mg) / (sg * sg + mg * mg).sqrt().max(1e-6);
+                    let eb = (sb * mb) / (sb * sb + mb * mb).sqrt().max(1e-6);
+                    row_slice[idx] = (r - er).clamp(0.0, 1.0);
+                    row_slice[idx + 1] = (g - eg).clamp(0.0, 1.0);
+                    row_slice[idx + 2] = (b - eb).clamp(0.0, 1.0);
                 } else {
-                    row_slice[idx] = (r * (1.0 - dome * c_eff_r * att_scale)).clamp(0.0, 1.0);
-                    row_slice[idx + 1] = (g * (1.0 - dome * c_eff_g * att_scale)).clamp(0.0, 1.0);
-                    row_slice[idx + 2] = (b * (1.0 - dome * c_eff_b * att_scale)).clamp(0.0, 1.0);
+                    let lum = (0.2126 * r + 0.7152 * g + 0.0722 * b).clamp(0.0, 1.0);
+                    let hl_prot = 1.0 - 0.65 * lum * lum;
+                    let factor = dome * att_scale * hl_prot;
+                    row_slice[idx] = (r * (1.0 - factor * c_eff_r)).clamp(0.0, 1.0);
+                    row_slice[idx + 1] = (g * (1.0 - factor * c_eff_g)).clamp(0.0, 1.0);
+                    row_slice[idx + 2] = (b * (1.0 - factor * c_eff_b)).clamp(0.0, 1.0);
                 }
             }
         });

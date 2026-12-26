@@ -751,7 +751,20 @@ class RenderMixin:
         self._cache_ms_linear_img = out_lin
         self._cache_ms_stretch_key = key_stretch
         self._cache_ms_stretch_img = out_str
+        ms_state = state if state is not None else DeveloperState.from_dict(self._capture_state(include_mask_layers=False))
         st = self.panel_stretch.get_state() if hasattr(self, 'panel_stretch') else {}
+        lp_sig = (
+            round(float(ms_state.lp_val), 4),
+            round(float(ms_state.lp_cx), 4),
+            round(float(ms_state.lp_cy), 4),
+            round(float(ms_state.lp_w), 4),
+            round(float(ms_state.lp_h), 4),
+            int(ms_state.lp_tint_idx),
+            tuple(round(float(v), 4) for v in ms_state.lp_custom_tint),
+            int(ms_state.lp_tint_strength),
+            int(ms_state.lp_mode_idx),
+            bool(ms_state.lp_legacy_1d),
+        )
         self._cache_ms_stretch_sig = (
             st.get("stretch_mode", "mtf"),
             st.get("ghs_color_mode", "luma"),
@@ -767,7 +780,7 @@ class RenderMixin:
             bool(getattr(self, "starless_is_stretched", False)),
             round(float(getattr(self, "temp_val", 0.0)), 4),
             round(float(getattr(self, "tint_val", 0.0)), 4),
-            round(float(getattr(self, "lp_reduction", 0.0)) * 100.0, 4),
+            lp_sig,
         )
         curve_sig = (
             tuple((m, tuple(pts)) for m, pts in sorted(self.curve_widget.get_state().items()))
@@ -776,7 +789,6 @@ class RenderMixin:
         )
         gnd_ai_enabled = bool(getattr(self, "gnd_ai_denoise_enabled", False))
         gnd_ai_buf = getattr(self, "_cache_ground_ai", None) if gnd_ai_enabled else None
-        ms_state = state if state is not None else DeveloperState.from_dict(self._capture_state(include_mask_layers=False))
         self._cache_ms_graded_img = out_grd
         self._cache_ms_graded_sig = (
             self._cache_ms_stretch_sig,
@@ -2045,7 +2057,18 @@ class RenderMixin:
             bool(state.starless_is_stretched),
             round(float(state.temp_val), 4),
             round(float(state.tint_val), 4),
-            round(float(state.lp_val), 4),
+            (
+                round(float(state.lp_val), 4),
+                round(float(state.lp_cx), 4),
+                round(float(state.lp_cy), 4),
+                round(float(state.lp_w), 4),
+                round(float(state.lp_h), 4),
+                int(state.lp_tint_idx),
+                tuple(round(float(v), 4) for v in state.lp_custom_tint),
+                int(state.lp_tint_strength),
+                int(state.lp_mode_idx),
+                bool(state.lp_legacy_1d),
+            ),
         )
         cached_pre_contrast = (
             getattr(self, '_cache_ms_stretch_img', None)

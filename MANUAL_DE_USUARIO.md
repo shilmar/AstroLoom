@@ -250,22 +250,22 @@ La atmósfera, la luna y los núcleos urbanos generan gradientes y cúpulas de l
 Permite modelar con precisión matemática la superficie del fondo cósmico y sustraerla o dividirla para lograr un cielo homogéneo, plano y libre de dominantes:
 
 * **Modelos Disponibles:**
-  * **Muestreo RBF (Puntos 2D) (Recomendado):** Interpolación multiescala bidimensional ejecutada de forma nativa en Rust (`fit_and_eval_rbf_proxy` y `apply_bg_model_fused`) mediante muestreo interactivo DBE. Procesa imágenes Full-Frame de 24 MP en apenas 37 ms ($15.2\times$ más rápido que SciPy) y reduce en más de 1.3 GB el consumo de memoria RAM, modelando gradientes caóticos, asimétricos o con múltiples cúpulas urbanas.
-  * **Cuadrático (Grado 2):** Ajusta una superficie parabólica analítica suave para corregir viñeteo residual o resplandores amplios.
-  * **Lineal (Grado 1):** Ajusta un plano inclinado bidimensional para rampas luminosas en una dirección fija.
+  * **Muestreo RBF (Puntos 2D) (Recomendado):** Interpolación multiescala bidimensional ejecutada de forma nativa en Rust (`fit_and_eval_rbf_proxy` y `apply_bg_model_fused` con kernel *Thin-Plate Spline* calibrado) mediante muestreo interactivo DBE. Procesa imágenes Full-Frame de 24 MP en milisegundos, modelando gradientes caóticos, asimétricos o con múltiples cúpulas urbanas, y neutralizando la dominante cromática del fondo en modo sustracción.
+  * **Cuadrático (Grado 2):** Ajusta una superficie parabólica analítica mediante *sigma-clipping* iterativo asimétrico (excluye estrellas y Vía Láctea sin recortar la cúpula del horizonte), con pedestal neutro de cielo oscuro y mezcla sin halos sobre la máscara de suelo.
+  * **Lineal (Grado 1):** Ajusta un plano inclinado bidimensional con el mismo filtrado iterativo de estrellas para rampas luminosas en una dirección fija.
 * **Herramientas de Muestreo Interactivo (Modo RBF):**
   * **Botón "Puntos" (Edición en Lienzo):** Activa el modo de edición interactiva directamente en el visor de imagen:
     * *Clic izquierdo:* Añadir una nueva muestra de fondo o hacer clic y arrastrar para reubicar una muestra existente.
     * *Clic derecho:* Eliminar la muestra seleccionada bajo el cursor.
-  * **Botón "Rejilla Auto":** Genera automáticamente una distribución inteligente de puntos en el cielo, excluyendo de forma estricta el suelo terrestre y descartando estrellas mediante análisis estadístico por percentil bajo.
+  * **Botón "Rejilla Auto":** Genera automáticamente una distribución inteligente de puntos (`12×9`) en el cielo limpio, excluyendo suelo por fracción real de máscara, estrellas mediante mediana con *kappa-sigma clipping*, y Vía Láctea/nebulosas mediante detección de estructura local (MAD sin pendiente) y *sigma-clipping* espacial iterativo.
   * **Botón "Borrar":** Elimina al instante todos los puntos de muestreo activos en el lienzo.
-  * **Caja Muestra (px):** Ajusta el radio de análisis (10 a 60 px) para promediar el cielo en cada ancla sin ser afectado por estrellas tenues.
+  * **Caja Muestra (px):** Ajusta el radio de análisis (10 a 60 px) para estimar el cielo en cada ancla sin contaminación estelar.
   * **Modo de Corrección:**
-    * *Sustracción:* Para resplandores aditivos de luz (contaminación lumínica, claridad crepuscular o brillo lunar).
-    * *División:* Para gradientes ópticos multiplicativos (viñeteo o transmisión óptica desigual).
-* **Botón "Auto Gradiente 1-Clic (ABE)" (Novedad v0.17.0):**
+    * *Sustracción:* Para resplandores aditivos de luz (contaminación lumínica, claridad crepuscular o brillo lunar), neutralizando además la dominante cromática del cielo hacia un pedestal neutro oscuro.
+    * *División:* Para gradientes ópticos multiplicativos (viñeteo o transmisión óptica desigual), preservando el balance de color original por canal.
+* **Botón "Auto Gradiente 1-Clic (ABE)" (Mejorado):**
   * Extracción automática de fondo (*Automatic Background Extraction*).
-  * Realiza un muestreo no supervisado instantáneo en el cielo libre de estrellas y suelo, genera una rejilla inteligente de muestras y extrae la superficie de gradiente RBF con un solo clic, sin necesidad de definir puntos manuales.
+  * Ejecuta con un solo clic el muestreo no supervisado con caja adaptativa a la resolución, descarte de Vía Láctea y nebulosas por estructura local y *sigma-clipping* espacial asimétrico, y ajuste *Thin-Plate Spline* (`smoothing=0.015`) con neutralización de fondo en modo sustracción.
 * **Botón "Eliminar Gradientes":** Aplica la neutralización analítica sobre el fondo del cielo protegiendo el 100% de la silueta del terreno terrestre. La operación se integra por completo en el historial de **Deshacer (`Ctrl+Z`) y Rehacer (`Ctrl+Y`)**.
 
 #### B. Reducción Paramétrica y Cúpula 2D de Contaminación Lumínica
@@ -273,7 +273,7 @@ Modela analíticamente cúpulas de luz urbanas situadas en el horizonte mediante
 
 * **Atenuar Cúpula (%):** Deslizador principal de reducción de brillo parásito en el cielo.
 * **Botón "Cúpula 2D":** Despliega los controles analíticos avanzados:
-  * **Centro X / Centro Y:** Ubicación espacial del foco de la ciudad. Puedes usar el botón **"Pinchar Centro"** para hacer clic directamente sobre el punto más brillante del horizonte en el lienzo, o pulsar **"Auto-Detectar"** para análisis automático por luminancia.
+  * **Centro X / Centro Y:** Ubicación espacial del foco de la ciudad. Puedes usar el botón **"Pinchar Centro"** para hacer clic directamente sobre el punto más brillante del horizonte en el lienzo, o pulsar **"Auto-Detectar"** para localizar automáticamente el foco mediante apertura anti-estrellas y convolución normalizada inmune al suelo y bordes.
   * **Ancho (W) y Alto (H):** Controlan la dispersión horizontal y el ascenso vertical de la cúpula hacia el cenit.
   * **Tinte Cromático:** Selector de fuente lumínica:
     * *Vapor de Sodio (Ámbar):* Tinte clásico de lámparas de sodio a baja/alta presión (589 nm).
@@ -282,9 +282,9 @@ Modela analíticamente cúpulas de luz urbanas situadas en el horizonte mediante
     * *Atenuación Neutra:* Atenuación pura de luminancia sin desbalance de color.
     * *Personalizado:* Muestreado directamente o elegido manualmente.
   * **Cuadradito de Color (Swatch):** Muestra en tiempo real el color de tinte actualmente activo. Haz clic sobre él para abrir el selector de color del sistema (`QColorDialog`) y ajustar o seleccionar manualmente cualquier color RGB.
-  * **Botón "Muestrear Color":** Activa la pipeta interactiva en el lienzo. Al hacer clic sobre cualquier zona con resplandor, analiza el búfer lineal pre-LP y extrae el tinte espectral exacto sin artefactos de estirado.
+  * **Botón "Muestrear Color":** Activa la pipeta interactiva en el lienzo. Al hacer clic sobre cualquier zona con resplandor, toma la mediana `11×11` (inmune a estrellas) del búfer lineal pre-LP y extrae el tinte espectral exacto sin artefactos de estirado.
   * **Neutralización (%):** Porcentaje de corrección cromática selectiva (0% = atenuación neutra, 100% = neutralización cromática completa).
-  * **Modo (Atenuación Suave vs Sustracción Física):** *Atenuación* reduce proporcionalmente el brillo; *Sustracción* retira el flujo de fotones aditivo del resplandor de fondo.
+  * **Modo (Atenuación Suave vs Sustracción Física):** *Atenuación Suave* reduce proporcionalmente el resplandor con protección de altas luces para no apagar las estrellas del horizonte; *Sustracción Física* retira el flujo aditivo de polución con compresión suave en sombras (preserva estrellas sin recortar los negros lineales a cero).
 
 #### C. Corrección y Curación de Manchas de Polvo del Sensor (Sensor Dust Healing)
 Módulo no destructivo especializado en erradicar motas de polvo del sensor, sombras y anillos (*donuts*) en áreas lisas de cielo o fondo:

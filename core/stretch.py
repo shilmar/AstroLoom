@@ -410,52 +410,108 @@ def apply_curve_lut(img_rgb: np.ndarray, lut: np.ndarray) -> np.ndarray:
     return np.interp(np.clip(img_rgb, 0.0, 1.0), lut_x, lut_mono).astype(np.float32)
     
 def extract_background_polynomial(
-    img_rgb: np.ndarray, 
-    sky_mask: np.ndarray = None, 
+    img_rgb: np.ndarray,
+    sky_mask: np.ndarray = None,
     degree: int = 2
 ) -> np.ndarray:
     """
-    Modela el fondo del cielo mediante una superficie polinómica 2D (grado 1 o 2).
-    Al ajustarse solo con píxeles puros de cielo, es 100% inmune a siluetas de árboles y suelo.
+    Modela el fondo del cielo mediante una superficie polinómica 2D (grado 1 o 2)
+    con sigma-clipping iterativo asimétrico (preserva cúpulas de LP y rechaza
+    estrellas/Vía Láctea) y pedestal neutro de cielo oscuro.
     """
     h, w, c = img_rgb.shape
-    
+
     # Reducir resolución para estimación ultrarrápida y resistente a estrellas
     scale = max(1, min(h, w) // 300)
-    small_h, small_w = h // scale, w // scale
-    
+    small_h, small_w = max(8, h // scale), max(8, w // scale)
+
     small_img = cv2.resize(img_rgb, (small_w, small_h), interpolation=cv2.INTER_AREA)
-    
+
     if sky_mask is not None:
         m = np.squeeze(sky_mask).astype(np.float32)
         if m.shape != (small_h, small_w):
             small_mask = cv2.resize(m, (small_w, small_h), interpolation=cv2.INTER_NEAREST)
         else:
             small_mask = m
-        # Retirar borde del suelo para muestreo puro
-        k = cv2.getStructuringElement(cv2.MORPH_RECT, (5, 5))
+        # Erosión moderada (3x3) para evitar píxeles mixtos del horizonte sin perder la franja de LP
+        k = cv2.getStructuringElement(cv2.MORPH_RECT, (3, 3))
         valid_sky = (cv2.erode((small_mask > 0.5).astype(np.uint8), k) > 0)
+        if int(valid_sky.sum()) < 16:
+            valid_sky = (small_mask > 0.5)
     else:
         valid_sky = np.ones((small_h, small_w), dtype=bool)
 
+    valid_flat = valid_sky.ravel()
+    n_valid = int(valid_flat.sum())
+    if n_valid < 6:
+        return np.clip(img_rgb, 0.0, 1.0).astype(np.float32)
+
     # Coordenadas normalizadas [-1, 1]
     y, x = np.mgrid[:small_h, :small_w]
-    x_norm = (x / (small_w - 1.0)) * 2.0 - 1.0
-    y_norm = (y / (small_h - 1.0)) * 2.0 - 1.0
+    x_norm = (x / max(small_w - 1.0, 1.0)) * 2.0 - 1.0
+    y_norm = (y / max(small_h - 1.0, 1.0)) * 2.0 - 1.0
 
-    # Términos del polinomio cuadrático: 1, x, y, x^2, y^2, x*y
     if degree == 1:
         A = np.column_stack([np.ones(x_norm.size), x_norm.ravel(), y_norm.ravel()])
     else:
         A = np.column_stack([
-            np.ones(x_norm.size), 
+            np.ones(x_norm.size),
             x_norm.ravel(), y_norm.ravel(),
-            (x_norm**2).ravel(), (y_norm**2).ravel(), (x_norm * y_norm).ravel()
+            (x_norm ** 2).ravel(), (y_norm ** 2).ravel(), (x_norm * y_norm).ravel(),
         ])
 
-    valid_flat = valid_sky.ravel()
     A_valid = A[valid_flat]
-    
+    vals_rgb = small_img.reshape(-1, c)[valid_flat].astype(np.float64)
+
+    # Descartar únicamente píxeles saturados inicialmente y refinar con sigma-clipping asimétrico
+    if c >= 3:
+        lum_all = 0.2126 * vals_rgb[:, 0] + 0.7152 * vals_rgb[:, 1] + 0.0722 * vals_rgb[:, 2]
+    else:
+        lum_all = vals_rgb[:, 0]
+    keep = np.isfinite(lum_all) & (lum_all <= 0.96)
+    min_keep = max(16, n_valid // 5)
+    if int(keep.sum()) < min_keep:
+        keep = np.isfinite(lum_all)
+
+    coeff = None
+    for _ in range(4):
+        coeff, _, _, _ = np.linalg.lstsq(A_valid[keep], vals_rgb[keep], rcond=None)
+        pred = A_valid @ coeff
+        diff = vals_rgb - pred
+        if c >= 3:
+            res_lum = 0.2126 * diff[:, 0] + 0.7152 * diff[:, 1] + 0.0722 * diff[:, 2]
+            res_pos = np.maximum(res_lum, np.max(diff, axis=1) * 0.8)
+        else:
+            res_lum = diff[:, 0]
+            res_pos = res_lum
+
+        rp_k = res_pos[keep]
+        med_r = float(np.median(rp_k))
+        lower = rp_k[rp_k <= med_r]
+        sig_lo = float(np.median(med_r - lower)) * 1.4826 if len(lower) > 2 else 0.0
+        sig_eff = max(sig_lo, 1e-4)
+
+        rl_med = float(np.median(res_lum[keep]))
+        new_keep = (
+            np.isfinite(lum_all)
+            & (lum_all <= 0.96)
+            & (res_pos <= med_r + 2.2 * sig_eff)
+            & (res_lum >= rl_med - 3.5 * sig_eff)
+        )
+        if int(new_keep.sum()) < min_keep or np.array_equal(new_keep, keep):
+            break
+        keep = new_keep
+
+    coeff, _, _, _ = np.linalg.lstsq(A_valid[keep], vals_rgb[keep], rcond=None)
+
+    # Pedestal neutro anclado al cielo oscuro (P20 de luminancia del fondo ajustado)
+    pred_clean = A_valid[keep] @ coeff
+    if c >= 3:
+        pred_lum = 0.2126 * pred_clean[:, 0] + 0.7152 * pred_clean[:, 1] + 0.0722 * pred_clean[:, 2]
+        ped_scalar = np.float32(np.percentile(pred_lum, 20))
+    else:
+        ped_scalar = np.float32(np.percentile(pred_clean[:, 0], 20))
+
     # Vectores 1D normalizados [-1, 1] en float32 fuera del bucle RGB (evita mallas 2D float64)
     x_fn = ((np.arange(w, dtype=np.float32) / np.float32(max(w - 1, 1))) * np.float32(2.0) - np.float32(1.0))[None, :]
     y_fn = ((np.arange(h, dtype=np.float32) / np.float32(max(h - 1, 1))) * np.float32(2.0) - np.float32(1.0))[:, None]
@@ -464,39 +520,25 @@ def extract_background_polynomial(
         y_fn_sq = y_fn * y_fn
 
     corrected_channels = []
-    
     for ch in range(c):
-        vals = small_img[..., ch].ravel()[valid_flat]
-        
-        # Rechazo de estrellas brillantes (percentil 10 a 65 del cielo)
-        p_low, p_high = np.percentile(vals, [5, 60])
-        samples = (vals >= p_low) & (vals <= p_high)
-        
-        # Ajuste analítico por mínimos cuadrados
-        coeff, _, _, _ = np.linalg.lstsq(A_valid[samples], vals[samples], rcond=None)
-        
-        # Evaluar superficie completa a escala real mediante broadcasting 1D en float32
         if degree == 1:
-            c0, c1, c2 = (np.float32(v) for v in coeff)
+            c0, c1, c2 = (np.float32(v) for v in coeff[:, ch])
             bg_full = (c0 + c1 * x_fn) + c2 * y_fn
         else:
-            c0, c1, c2, c3, c4, c5 = (np.float32(v) for v in coeff)
+            c0, c1, c2, c3, c4, c5 = (np.float32(v) for v in coeff[:, ch])
             bg_full = (c0 + c1 * x_fn + c3 * x_fn_sq) + (c2 * y_fn + c4 * y_fn_sq) + (c5 * y_fn) * x_fn
-                       
-        # Substracción preservando el valor medio
-        pedestal = np.float32(np.median(vals[samples]))
-        ch_corr = img_rgb[..., ch] - bg_full + pedestal
-        corrected_channels.append(ch_corr)
-        
+
+        corrected_channels.append(img_rgb[..., ch] - bg_full + ped_scalar)
+
     corrected = np.stack(corrected_channels, axis=-1)
-    
+
     if sky_mask is not None:
-        m_full = cv2.resize(np.squeeze(sky_mask).astype(np.float32), (w, h), interpolation=cv2.INTER_LINEAR)
-        ksize = int(max(15, (min(h, w) // 150) | 1))
-        if ksize % 2 == 0: ksize += 1
-        m_smooth = cv2.GaussianBlur(m_full, (ksize, ksize), sigmaX=ksize/3.0)[..., np.newaxis]
-        return np.clip((corrected * m_smooth) + (img_rgb * (1.0 - m_smooth)), 0.0, 1.0).astype(np.float32)
-        
+        m_full = np.squeeze(sky_mask).astype(np.float32)
+        if m_full.shape[:2] != (h, w):
+            m_full = cv2.resize(m_full, (w, h), interpolation=cv2.INTER_LINEAR)
+        m_clip = np.clip(m_full, 0.0, 1.0)[..., np.newaxis]
+        return np.clip((corrected * m_clip) + (img_rgb * (1.0 - m_clip)), 0.0, 1.0).astype(np.float32)
+
     return np.clip(corrected, 0.0, 1.0).astype(np.float32)
     
 def apply_clarity(img_rgb: np.ndarray, strength: float = 0.0, ref_min_dim: int | None = None) -> np.ndarray:
