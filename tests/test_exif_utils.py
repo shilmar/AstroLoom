@@ -120,3 +120,105 @@ def test_rawpy_fallback_only_when_needed_and_handles_datetime(tmp_path, monkeypa
     assert shot["iso"] == 1600
     assert shot["aperture"] == pytest.approx(2.0)
     assert calls["rawpy"] == 1
+
+
+def test_rust_fast_path_maps_canonical_keys_without_rawpy(tmp_path, monkeypatch):
+    clear_exif_cache()
+    raw_path = tmp_path / "night_01.cr3"
+    raw_path.write_bytes(b"dummy")
+    expected_ts = datetime.datetime(2026, 8, 12, 23, 34, 36).timestamp()
+
+    import astroloom_rs
+
+    monkeypatch.setattr(
+        astroloom_rs,
+        "scan_raw_metadata_rs",
+        lambda _p: {
+            "is_valid": True,
+            "exposure_time": 20.0,
+            "iso": 3200,
+            "f_number": 1.8,
+            "focal_length": 24.0,
+            "focal_length_35mm": 24,
+            "make": "NIKON",
+            "model": "Z6",
+            "lens_model": "NIKKOR Z 24mm f/1.8 S",
+            "datetime": "2026:08:12 23:34:36",
+        },
+    )
+
+    def _boom(_p):
+        raise AssertionError("rawpy.imread no debe abrirse si Rust ya entregó los campos EXIF")
+
+    monkeypatch.setitem(sys.modules, "rawpy", types.SimpleNamespace(imread=_boom, ThumbFormat=types.SimpleNamespace(JPEG=1)))
+
+    exif = read_fast_exif(
+        str(raw_path),
+        require=("exp", "iso", "aperture", "focal_length_mm", "focal_length_35mm", "lens_model", "timestamp"),
+        allow_raw_thumb=True,
+        allow_raw_other=True,
+    )
+    assert exif["exp"] == pytest.approx(20.0)
+    assert exif["iso"] == 3200
+    assert exif["aperture"] == pytest.approx(1.8)
+    assert exif["focal_length_mm"] == pytest.approx(24.0)
+    assert exif["focal_length_35mm"] == pytest.approx(24.0)
+    assert exif["lens_model"] == "NIKKOR Z 24mm f/1.8 S"
+    assert exif["timestamp"] == pytest.approx(expected_ts)
+
+
+def test_extract_shot_exif_consumes_rust_batch_item_without_disk_reread(tmp_path, monkeypatch):
+    clear_exif_cache()
+    raw_path = tmp_path / "trail_01.nef"
+    raw_path.write_bytes(b"dummy")
+    expected_ts = datetime.datetime(2026, 8, 12, 23, 34, 36).timestamp()
+
+    import core.exif_utils as exif_mod
+
+    monkeypatch.setattr(
+        exif_mod,
+        "read_fast_exif",
+        lambda *a, **kw: (_ for _ in ()).throw(AssertionError("No debe reabrir disco si meta_batch_item ya está completo")),
+    )
+
+    shot = extract_shot_exif(
+        str(raw_path),
+        meta_batch_item={
+            "exposure_time": 15.0,
+            "iso": 1600,
+            "f_number": 2.8,
+            "datetime": "2026:08:12 23:34:36",
+        },
+    )
+    assert shot["exp"] == pytest.approx(15.0)
+    assert shot["iso"] == 1600
+    assert shot["aperture"] == pytest.approx(2.8)
+    assert shot["timestamp"] == pytest.approx(expected_ts)
+    assert shot["time_str"] == "23:34:36"
+
+
+def test_read_fast_exif_reads_fits_header_via_rust(tmp_path):
+    clear_exif_cache()
+    fits_path = tmp_path / "light_01.fits"
+    cards = [
+        "SIMPLE  =                    T",
+        "BITPIX  =                   16",
+        "NAXIS   =                    2",
+        "NAXIS1  =                   16",
+        "NAXIS2  =                   16",
+        "EXPTIME =                 30.0",
+        "DATE-OBS= '2026-08-12T23:34:36'",
+        "INSTRUME= 'ASI2600MC'",
+        "END",
+    ]
+    header = bytearray(b" " * 2880)
+    for i, c in enumerate(cards):
+        raw = c.encode("ascii")[:80]
+        header[i * 80 : i * 80 + len(raw)] = raw
+    fits_path.write_bytes(bytes(header) + b"\x00" * 2880)
+
+    expected_ts = datetime.datetime(2026, 8, 12, 23, 34, 36).timestamp()
+    exif = read_fast_exif(str(fits_path), require=("exp", "timestamp"), allow_fits=True)
+    assert exif["exp"] == pytest.approx(30.0)
+    assert exif["timestamp"] == pytest.approx(expected_ts)
+    assert exif["model"] == "ASI2600MC"

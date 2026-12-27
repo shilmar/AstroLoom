@@ -185,7 +185,7 @@ def extract_shot_exif(filepath: str, meta_batch_item: Optional[Dict[str, Any]] =
     Extrae tiempo de exposición, ISO, apertura (FNumber) y fecha/hora de un archivo fotográfico, RAW o FITS.
     Retorna un diccionario con valores numéricos y cadenas formateadas listas para la UI.
     """
-    from core.exif_utils import read_fast_exif
+    from core.exif_utils import _parse_exif_datetime, _to_float, _to_int, read_fast_exif
 
     exp: Optional[float] = None
     iso: Optional[int] = None
@@ -194,10 +194,19 @@ def extract_shot_exif(filepath: str, meta_batch_item: Optional[Dict[str, Any]] =
     dt_obj: Optional[datetime.datetime] = None
 
     if meta_batch_item:
-        exp = meta_batch_item.get("exposure_time")
-        iso = meta_batch_item.get("iso")
-        ts = meta_batch_item.get("timestamp")
-        if ts is not None and isinstance(ts, (int, float)) and ts > 0:
+        e = _to_float(meta_batch_item.get("exposure_time"))
+        if e and e > 0.0:
+            exp = e
+        iv = _to_int(meta_batch_item.get("iso"))
+        if iv and iv > 0:
+            iso = iv
+        fn = _to_float(meta_batch_item.get("f_number") if meta_batch_item.get("f_number") is not None else meta_batch_item.get("aperture"))
+        if fn and fn > 0.0:
+            aperture = fn
+        ts = _to_float(meta_batch_item.get("timestamp"))
+        if not (ts and ts > 0.0):
+            ts = _parse_exif_datetime(meta_batch_item.get("datetime"))
+        if ts and ts > 0.0:
             timestamp = float(ts)
             try:
                 dt_obj = datetime.datetime.fromtimestamp(timestamp)
