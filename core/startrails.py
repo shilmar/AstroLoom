@@ -40,6 +40,19 @@ except ImportError:
     HAS_RUST = False
 
 
+def _eval_decay_factor(r: float, decay_type: str) -> float:
+    """Evalúa la curva de decaimiento normalizada en [0.0, 1.0] (1.0 en r=0, 0.0 en r>=1)."""
+    if r >= 1.0:
+        return 0.0
+    if r <= 0.0:
+        return 1.0
+    if decay_type == "smooth":
+        return float(np.cos(r * (np.pi / 2.0)) ** 2)
+    if decay_type == "exponential":
+        return float(np.exp(-3.0 * r))
+    return 1.0 - r
+
+
 def compute_comet_weights(
     n_frames: int,
     tail_frames: int,
@@ -48,14 +61,19 @@ def compute_comet_weights(
     min_floor: float = 0.0
 ) -> np.ndarray:
     """
-    Calcula el vector 1D de ponderación temporal para simular el efecto de cabeza de cometa y estela.
+    Calcula el vector 1D de ponderación temporal para cometa y modos creativos de trazas.
 
     :param n_frames: Número total de tomas en la serie.
-    :param tail_frames: Longitud efectiva de la estela en fotogramas (>= 1).
+    :param tail_frames: Longitud efectiva de la estela/rampa en fotogramas (>= 1).
     :param decay_type: Perfil de decaimiento: "linear", "smooth" (coseno) o "exponential".
-    :param direction: "backward" (la toma más reciente es la cabeza y el pasado se desvanece),
-                      "forward" (la toma más antigua es la cabeza y el futuro se desvanece),
-                      "bidirectional" (doble sentido: brillo máximo central y colas afiladas en ambos extremos).
+    :param direction:
+        - "backward": cabeza al final y cola desvanecida hacia el pasado.
+        - "forward": cabeza al inicio y cola desvanecida hacia el futuro.
+        - "bidirectional": máximo central con colas simétricas en ambos extremos.
+        - "fade_in": fundido inicial (rampa creciente hasta 1.0 y traza completa después).
+        - "fade_out": fundido final (traza completa y rampa decreciente al final).
+        - "flash_in": destello inicial brillante que decae a una traza base visible.
+        - "flash_out": traza base visible que culmina en un destello final brillante.
     :param min_floor: Cota mínima de luminancia de fondo (entre 0.0 y 0.50).
     :return: Array 1D float32 de longitud n_frames con pesos en [min_floor, 1.0].
     """
@@ -64,6 +82,28 @@ def compute_comet_weights(
 
     tail_len = max(1, min(n_frames, int(tail_frames)))
     min_floor = float(np.clip(min_floor, 0.0, 0.50))
+
+    # Modos creativos de fundido (fade_in / fade_out) y destello (flash_in / flash_out)
+    if direction in ("fade_in", "fade_out"):
+        weights = np.ones(n_frames, dtype=np.float32)
+        ramp_span = max(1.0, float(tail_len - 1))
+        for i in range(tail_len):
+            r = 1.0 - (float(i) / ramp_span) if tail_len > 1 else 1.0
+            factor = _eval_decay_factor(r, decay_type)
+            weights[i] = float(np.clip(min_floor + (1.0 - min_floor) * factor, min_floor, 1.0))
+        return weights if direction == "fade_in" else weights[::-1].copy()
+
+    if direction in ("flash_in", "flash_out"):
+        # Mantener una estela base visible (~35%) aunque min_floor sea 0
+        flash_base = max(min_floor, 0.35)
+        weights = np.full(n_frames, flash_base, dtype=np.float32)
+        ramp_span = max(1.0, float(tail_len - 1))
+        for i in range(tail_len):
+            r = float(i) / ramp_span if tail_len > 1 else 0.0
+            factor = _eval_decay_factor(r, decay_type)
+            weights[i] = float(np.clip(flash_base + (1.0 - flash_base) * factor, flash_base, 1.0))
+        return weights if direction == "flash_in" else weights[::-1].copy()
+
     weights = np.full(n_frames, min_floor, dtype=np.float32)
 
     c = (n_frames - 1) / 2.0
@@ -648,7 +688,7 @@ def generate_startrail(
     if lens_cfg is not None and master_flat is not None and lens_cfg.get("apply_vignette", False):
         lens_cfg["apply_vignette"] = False
 
-    # 2. Ponderación para efecto cometa
+    # 2. Ponderación para efecto cometa / modos creativos
     comet_weights = None
     if mode == "comet":
         cp = comet_params or {}
@@ -951,11 +991,11 @@ def generate_startrail(
             if i == ref_idx:
                 ref_frame = work_img.copy()
 
-            curr_weight = comet_weights[i] if (mode == "comet" and comet_weights is not None) else 1.0
+            curr_weight = comet_weights[i] if comet_weights is not None else 1.0
 
             t0_step_acc = time.perf_counter()
             if sky_acc is None:
-                sky_acc = (work_img * curr_weight).astype(np.float32) if (mode == "comet" and comet_weights is not None) else work_img.copy()
+                sky_acc = (work_img * curr_weight).astype(np.float32) if comet_weights is not None else work_img.copy()
             else:
                 curr_dilated_stars = None
                 if fill_gaps:
@@ -968,7 +1008,7 @@ def generate_startrail(
                         kernel=gap_kernel
                     )
                     t_gap_fill += time.perf_counter() - t0_gap
-                w_bridge = (0.5 * (prev_weight + curr_weight)) if (mode == "comet" and comet_weights is not None) else 1.0
+                w_bridge = (0.5 * (prev_weight + curr_weight)) if comet_weights is not None else 1.0
                 astroloom_rs.accumulate_startrail_step_rs(
                     sky_acc,
                     np.ascontiguousarray(work_img, dtype=np.float32),

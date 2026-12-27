@@ -316,6 +316,11 @@ class MeteorWorker(BaseCancelableWorker):
         astrometry: Optional[Dict[str, Any]] = self.params.get("astrometry")
         base_radiant_pt: Optional[Tuple[float, float]] = self.params.get("radiant_point")
 
+        def _check_cancel() -> None:
+            if self._is_cancelled:
+                raise InterruptedError("Operación cancelada por el usuario.")
+
+        _check_cancel()
         if lens_cfg is not None:
             from core.lens_profiles import apply_lens_correction_to_frame, apply_lens_correction_to_mask
             if not base_is_custom_sky:
@@ -323,6 +328,7 @@ class MeteorWorker(BaseCancelableWorker):
             if ground_mask is not None and not mask_already_corrected:
                 ground_mask = apply_lens_correction_to_mask(ground_mask, lens_cfg)
 
+        _check_cancel()
         new_ref_idx = old_ref_idx
         radiant_pt = None
         if (
@@ -344,6 +350,7 @@ class MeteorWorker(BaseCancelableWorker):
                     progress_callback=self.progress.emit,
                     lens_config=lens_cfg,
                 )
+                _check_cancel()
                 new_ref_idx = target_idx
                 radiant_pt = estimate_radiant_intersection(candidates, base_img.shape[:2])
                 if astrometry is not None:
@@ -355,6 +362,7 @@ class MeteorWorker(BaseCancelableWorker):
         radiant_pt_t: Optional[Tuple[float, float]] = None
         warped_base: Optional[np.ndarray] = None
 
+        _check_cancel()
         if mount_mode != "star_tracker" and target_ts is not None and astrometry is not None:
             timestamps = astrometry.get("timestamps") or {}
             t_ref = float(timestamps.get(new_ref_idx, 0.0)) if new_ref_idx is not None else 0.0
@@ -374,6 +382,7 @@ class MeteorWorker(BaseCancelableWorker):
                         if anchor_idx != new_ref_idx:
                             self.progress.emit(3, f"Cargando cielo ancla cercano ({os.path.basename(scanned_files[anchor_idx])})...")
                             anchor_img = load_image_as_float32(scanned_files[anchor_idx])
+                            _check_cancel()
                             if lens_cfg is not None:
                                 from core.lens_profiles import apply_lens_correction_to_frame
                                 anchor_img = apply_lens_correction_to_frame(anchor_img, lens_cfg)
@@ -385,6 +394,7 @@ class MeteorWorker(BaseCancelableWorker):
                             base_img = warp_sky_to_time(base_img, H_ref_to_t, ground_mask=ground_mask, feather_px=feather)
                     else:
                         base_img = warp_sky_to_time(base_img, H_ref_to_t, ground_mask=ground_mask, feather_px=feather)
+                    _check_cancel()
 
                     warped_base = base_img
                     reprojected_override = {}
@@ -419,7 +429,9 @@ class MeteorWorker(BaseCancelableWorker):
             lens_config=lens_cfg,
             cancel_check=lambda: self._is_cancelled,
             reprojected_override=reprojected_override,
+            flux_boost_map=self.params.get("flux_boost_map"),
         )
+        _check_cancel()
         self.task_finished.emit(
             {
                 "fused": fused,
@@ -522,6 +534,8 @@ class MeteorTab(QWidget):
         self.worker: Optional[MeteorWorker] = None
         self.proxy_worker: Optional[MeteorWorker] = None
         self.ai_worker: Optional[AIHorizonWorker] = None
+        self._loading_fuse_base: bool = False
+        self._fuse_base_gen: int = 0
 
         self._setup_ui()
 
@@ -1029,11 +1043,40 @@ class MeteorTab(QWidget):
 
         cull_l.addLayout(bar_cull)
 
+        # Control de brillo individual para el meteoro seleccionado
+        self.cand_boost_bar = QWidget()
+        boost_row = QHBoxLayout(self.cand_boost_bar)
+        boost_row.setContentsMargins(2, 0, 2, 0)
+        boost_row.setSpacing(10)
+        self.lbl_cand_boost_id = QLabel("Sin traza seleccionada")
+        self.lbl_cand_boost_id.setMinimumWidth(140)
+        self.lbl_cand_boost_id.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px; font-weight: 600;")
+        boost_row.addWidget(self.lbl_cand_boost_id)
+
+        self.slider_cand_boost = PrecisionSliderRow(
+            title="Brillo Individual",
+            min_val=25,
+            max_val=300,
+            default_val=100,
+            scale=100.0,
+            unit="x",
+            decimals=2,
+            label_width=115,
+        )
+        self.slider_cand_boost.setToolTip(
+            "Ajusta la luminosidad solo del meteoro seleccionado preservando su gradiente longitudinal.\n"
+            "Se combina con el Realce de Flujo global y se guarda en la sesión .meteorloom (doble clic: 1.00x)."
+        )
+        self.slider_cand_boost.setEnabled(False)
+        self.slider_cand_boost.valueChanged.connect(self._on_cand_boost_changed)
+        boost_row.addWidget(self.slider_cand_boost, 1)
+        cull_l.addWidget(self.cand_boost_bar)
+
         # Tabla de candidatos
-        self.table_cull = QTableWidget(0, 8)
+        self.table_cull = QTableWidget(0, 9)
         self.table_cull.setHorizontalHeaderLabels([
             "Incluir", "ID", "Fotograma", "Clasificación",
-            "Longitud", "Ángulo", "Brillo Pico", "Divergencia Radiante"
+            "Longitud", "Ángulo", "Brillo Pico", "Brillo", "Divergencia Radiante"
         ])
         self.table_cull.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
         self.table_cull.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
@@ -1043,6 +1086,7 @@ class MeteorTab(QWidget):
         self.table_cull.horizontalHeader().setSectionResizeMode(5, QHeaderView.ResizeToContents)
         self.table_cull.horizontalHeader().setSectionResizeMode(6, QHeaderView.ResizeToContents)
         self.table_cull.horizontalHeader().setSectionResizeMode(7, QHeaderView.ResizeToContents)
+        self.table_cull.horizontalHeader().setSectionResizeMode(8, QHeaderView.ResizeToContents)
         self.table_cull.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table_cull.setSelectionMode(QAbstractItemView.SingleSelection)
         apply_compact_table_style(self.table_cull)
@@ -1100,6 +1144,8 @@ class MeteorTab(QWidget):
             if len(sizes) >= 2 and sizes[1] > 60:
                 self._last_cull_height = sizes[1]
         self.table_cull.setVisible(visible)
+        if hasattr(self, 'cand_boost_bar'):
+            self.cand_boost_bar.setVisible(visible)
         if hasattr(self, 'btn_toggle_cull_panel'):
             self.btn_toggle_cull_panel.blockSignals(True)
             self.btn_toggle_cull_panel.setChecked(visible)
@@ -1626,8 +1672,28 @@ class MeteorTab(QWidget):
         self.worker.cancelled.connect(self._on_worker_cancelled)
         self.worker.start()
 
+    def _reset_action_buttons(self) -> None:
+        self.btn_scan.setText("ESCANEAR SERIE DE METEOROS")
+        self.btn_scan.setStyleSheet(STYLE_RUN_IDLE)
+        self.btn_scan.setEnabled(True)
+        self.btn_fuse.setText("FUSIONAR LLUVIA DE METEOROS")
+        self.btn_fuse.setStyleSheet(STYLE_RUN_IDLE)
+        self.btn_fuse.setEnabled(True)
+
     def _on_fuse_clicked(self) -> None:
+        if self._loading_fuse_base:
+            self._fuse_base_gen += 1
+            self._loading_fuse_base = False
+            self.progress_bar.setVisible(False)
+            if hasattr(self, 'canvas_footer'):
+                self.canvas_footer.hide_progress()
+            self._reset_action_buttons()
+            self.log("Fusión cancelada por el usuario.")
+            return
         if self.worker is not None and self.worker.isRunning():
+            if self.worker.task_type == "fuse_meteors":
+                self.worker.cancel()
+                self.btn_fuse.setText("Cancelando...")
             return
         if self.proxy_worker is not None and self.proxy_worker.isRunning():
             self.proxy_worker.cancel()
@@ -1657,13 +1723,20 @@ class MeteorTab(QWidget):
                 self.log(f"Cargando fotograma maestro a resolución nativa ({os.path.basename(target_ref_path)})...")
                 if hasattr(self, 'canvas_footer'):
                     self.canvas_footer.set_progress(0, "Cargando fotograma maestro...")
-                self.btn_fuse.setEnabled(False)
+                self._loading_fuse_base = True
+                self._fuse_base_gen += 1
+                gen = self._fuse_base_gen
+                self.btn_fuse.setText("DETENER FUSIÓN")
+                self.btn_fuse.setStyleSheet(STYLE_RUN_ACTIVE)
+                self.btn_fuse.setEnabled(True)
                 self.btn_scan.setEnabled(False)
 
                 def _base_ok(loaded):
+                    if gen != self._fuse_base_gen:
+                        return
+                    self._loading_fuse_base = False
                     if loaded is None:
-                        self.btn_fuse.setEnabled(True)
-                        self.btn_scan.setEnabled(True)
+                        self._reset_action_buttons()
                         if hasattr(self, "canvas_footer"):
                             self.canvas_footer.hide_progress()
                             self.canvas_footer.show_notice("No hay imagen base de referencia cargada.")
@@ -1674,8 +1747,10 @@ class MeteorTab(QWidget):
                     self._launch_fuse_worker(loaded, target_ref_path)
 
                 def _base_err(msg: str):
-                    self.btn_fuse.setEnabled(True)
-                    self.btn_scan.setEnabled(True)
+                    if gen != self._fuse_base_gen:
+                        return
+                    self._loading_fuse_base = False
+                    self._reset_action_buttons()
                     if hasattr(self, "canvas_footer"):
                         self.canvas_footer.hide_progress()
                     self.log(f"Error cargando fotograma maestro: {msg}")
@@ -1693,7 +1768,9 @@ class MeteorTab(QWidget):
             self.canvas_footer.set_progress(0, "Iniciando composición...")
         self.progress_bar.setVisible(True)
         self.progress_bar.setValue(0)
-        self.btn_fuse.setEnabled(False)
+        self.btn_fuse.setText("DETENER FUSIÓN")
+        self.btn_fuse.setStyleSheet(STYLE_RUN_ACTIVE)
+        self.btn_fuse.setEnabled(True)
         self.btn_scan.setEnabled(False)
 
         lens_cfg, mask_already_corrected = self._build_lens_state()
@@ -1702,6 +1779,7 @@ class MeteorTab(QWidget):
             "candidates": self.candidates,
             "homographies": self.homographies_map,
             "boost_flux": self.slider_boost.float_value(),
+            "flux_boost_map": {c.id: float(getattr(c, "flux_boost", 1.0)) for c in self.candidates},
             "include_sporadics": self.chk_include_sporadics.isChecked(),
             "ground_mask": self.current_mask,
             "scanned_files": self._scanned_files,
@@ -1733,10 +1811,7 @@ class MeteorTab(QWidget):
         self.progress_bar.setVisible(False)
         if hasattr(self, 'canvas_footer'):
             self.canvas_footer.hide_progress()
-        self.btn_scan.setText("ESCANEAR SERIE DE METEOROS")
-        self.btn_scan.setStyleSheet(STYLE_RUN_IDLE)
-        self.btn_scan.setEnabled(True)
-        self.btn_fuse.setEnabled(True)
+        self._reset_action_buttons()
 
         if task_type == "scan_meteors":
             data = result
@@ -1826,10 +1901,7 @@ class MeteorTab(QWidget):
         self.progress_bar.setVisible(False)
         if hasattr(self, 'canvas_footer'):
             self.canvas_footer.hide_progress()
-        self.btn_scan.setText("ESCANEAR SERIE DE METEOROS")
-        self.btn_scan.setStyleSheet(STYLE_RUN_IDLE)
-        self.btn_scan.setEnabled(True)
-        self.btn_fuse.setEnabled(True)
+        self._reset_action_buttons()
         QMessageBox.critical(self, "Error de Procesado", err_msg)
         self.log(f"ERROR: {err_msg}")
 
@@ -1837,10 +1909,7 @@ class MeteorTab(QWidget):
         self.progress_bar.setVisible(False)
         if hasattr(self, 'canvas_footer'):
             self.canvas_footer.hide_progress()
-        self.btn_scan.setText("ESCANEAR SERIE DE METEOROS")
-        self.btn_scan.setStyleSheet(STYLE_RUN_IDLE)
-        self.btn_scan.setEnabled(True)
-        self.btn_fuse.setEnabled(True)
+        self._reset_action_buttons()
         self.log("Operación cancelada por el usuario.")
 
     # -------------------------------------------------------------
@@ -2117,6 +2186,7 @@ class MeteorTab(QWidget):
             include_sporadics=self.chk_include_sporadics.isChecked(),
             sky_src_override=sky_src_override,
             H_sky_override_full=H_sky_override,
+            flux_boost_map={c.id: float(getattr(c, "flux_boost", 1.0)) for c in self.candidates},
         )
 
         self._effective_homographies = eff_hmap
@@ -2198,6 +2268,8 @@ class MeteorTab(QWidget):
             len_item = QTableWidgetItem(f"{c.length_px:.1f} px")
             ang_item = QTableWidgetItem(f"{c.angle_deg:.1f}°")
             flux_item = QTableWidgetItem(f"{c.peak_flux:.2f}")
+            c_boost = float(getattr(c, "flux_boost", 1.0))
+            boost_item = QTableWidgetItem(f"{c_boost:.2f}x")
             div_str = f"{c.divergence_angle_deg:.1f}°" if c.divergence_angle_deg is not None else "-"
             div_item = QTableWidgetItem(div_str)
 
@@ -2208,10 +2280,45 @@ class MeteorTab(QWidget):
             self.table_cull.setItem(row, 4, len_item)
             self.table_cull.setItem(row, 5, ang_item)
             self.table_cull.setItem(row, 6, flux_item)
-            self.table_cull.setItem(row, 7, div_item)
+            self.table_cull.setItem(row, 7, boost_item)
+            self.table_cull.setItem(row, 8, div_item)
 
         self.lbl_cand_summary.setText(f"{meteors_active}/{len(self.candidates)} meteoros seleccionados")
         self.table_cull.blockSignals(False)
+        self._sync_cand_boost_slider()
+
+    def _sync_cand_boost_slider(self) -> None:
+        if not hasattr(self, "slider_cand_boost"):
+            return
+        rows = self.table_cull.selectionModel().selectedRows() if self.table_cull.selectionModel() else []
+        if not rows or rows[0].row() >= len(self.candidates):
+            self.slider_cand_boost.blockSignals(True)
+            self.slider_cand_boost.setValue(100)
+            self.slider_cand_boost.setEnabled(False)
+            self.slider_cand_boost.blockSignals(False)
+            self.lbl_cand_boost_id.setText("Sin traza seleccionada")
+            return
+        c = self.candidates[rows[0].row()]
+        self.slider_cand_boost.blockSignals(True)
+        self.slider_cand_boost.setEnabled(True)
+        self.slider_cand_boost.setValue(int(round(float(getattr(c, "flux_boost", 1.0)) * 100)))
+        self.slider_cand_boost.blockSignals(False)
+        self.lbl_cand_boost_id.setText(f"Traza #{c.id:02d}")
+
+    def _on_cand_boost_changed(self) -> None:
+        rows = self.table_cull.selectionModel().selectedRows() if self.table_cull.selectionModel() else []
+        if not rows or rows[0].row() >= len(self.candidates):
+            return
+        row = rows[0].row()
+        c = self.candidates[row]
+        val = self.slider_cand_boost.float_value()
+        c.flux_boost = float(val)
+        self.table_cull.blockSignals(True)
+        item = self.table_cull.item(row, 7)
+        if item is not None:
+            item.setText(f"{val:.2f}x")
+        self.table_cull.blockSignals(False)
+        self._on_preview_params_changed()
 
     def _on_cull_item_changed(self, item: QTableWidgetItem) -> None:
         if item.column() == 0:
@@ -2263,6 +2370,7 @@ class MeteorTab(QWidget):
         self._update_radiant_overlay()
 
     def _on_cull_selection_changed(self) -> None:
+        self._sync_cand_boost_slider()
         rows = self.table_cull.selectionModel().selectedRows()
         if not rows:
             self.canvas.clear_highlight_reticle()
@@ -2758,6 +2866,7 @@ class MeteorTab(QWidget):
         homographies_map = self._effective_homographies or self.homographies_map
         include_sporadics = self.chk_include_sporadics.isChecked()
         boost_flux = self.slider_boost.float_value()
+        flux_boost_map = {c.id: float(getattr(c, "flux_boost", 1.0)) for c in candidates}
 
         def _save() -> Optional[str]:
             b = base
@@ -2773,6 +2882,7 @@ class MeteorTab(QWidget):
                 boost_flux=boost_flux,
                 lens_config=lens_cfg,
                 return_path=True,
+                flux_boost_map=flux_boost_map,
             )
 
         def _on_ok(saved_path: Optional[str]) -> None:

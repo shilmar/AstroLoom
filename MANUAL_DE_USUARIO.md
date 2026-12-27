@@ -768,11 +768,11 @@ Especializado en transformar cientos de fotos fijas en espectaculares círculos 
   1. `1. Calibración y Tomas`: carga las tomas *Lights*, *Darks*, *Flats*, *Bias* y *Suelo*.
   2. `Corrección Óptica de Lente (.lcp)`: activa opcionalmente la rectificación de distorsión geométrica y TCA (si hay *Master Flat*, el viñeteo del perfil se desactiva automáticamente).
   3. `2. Fusión de Suelo Limpio (Separación Cielo / Suelo)`: define o detecta por IA la máscara de horizonte justo tras elegir el perfil óptico, alineada automáticamente con la geometría del objetivo.
-  4. `3. Algoritmo de Trazas (Cielo)`: elige *Máximo Estándar* o *Efecto Cometa*, supresión de satélites, relleno de huecos y realce de color estelar.
+  4. `3. Algoritmo de Trazas (Cielo)`: elige *Máximo Estándar* o *Modos Creativos (Cometa / Fundido / Destello)*, supresión de satélites, relleno de huecos y realce de color estelar.
   5. `4. Vídeo Time-Lapse de la Circumpolar (Opcional)` y `5. Exportación y Acabado`.
-* **Modos de Apilado:**
+* **Modos de Apilado y Modos Creativos:**
   * *Máximo (Lighten):* El modo clásico que mantiene los trazos continuos sin oscurecer.
-  * *Efecto Cometa:* Añade una cola decreciente a cada estrella para emular una lluvia de meteoros.
+  * *Cometa y Modos Creativos (Fundido / Destello):* Permite elegir dirección de cometa (*hacia atrás*, *hacia adelante*, *doble simétrico*) o perfiles de *Fundido inicial (`Fade In`)*, *Fundido final (`Fade Out`)*, *Destello inicial (`Flash In`)* y *Destello final (`Flash Out`)* combinados con curvas *lineal*, *cosenoidal* o *exponencial*.
   * *Relleno de Huecos (Gap Filling):* Si la cámara tardó 1 segundo entre foto y foto, este filtro rellena las micro-interrupciones para que las trazas sean líneas continuas perfectas.
 * **Purga Inteligente Anti-Satélites por Transformada de Hough (Novedad v0.17.0):**
   * Detección geométrica lineal ultrarrápida a escala 50% basada en `cv2.HoughLinesP` con evaluación monocanal.
@@ -851,7 +851,8 @@ En el panel lateral izquierdo encontrarás los controles que gobiernan el algori
 1. Pulsa **"ESCANEAR SERIE DE METEOROS"**.
 2. El motor procesará en segundo plano todas las tomas a gran velocidad. Al finalizar, la tabla inferior (**Galería de Trazas Detectadas / Culling Interactivo**) se poblará automáticamente con cada candidato hallado.
 La tabla de culling es la herramienta central de supervisión del fotógrafo:
-* **Información por Traza:** Cada fila muestra la casilla de inclusión, el ID único, el nombre de archivo origen, su clasificación (*Meteoro Radiante*, *Esporádico*, *Satélite*, *Avión*), longitud en píxeles, ángulo de inclinación, brillo de pico y divergencia en grados respecto al radiante.
+* **Información por Traza:** Cada fila muestra la casilla de inclusión, el ID único, el nombre de archivo origen, su clasificación (*Meteoro Radiante*, *Esporádico*, *Satélite*, *Avión*), longitud en píxeles, ángulo de inclinación, brillo de pico, multiplicador de brillo individual y divergencia en grados respecto al radiante.
+* **Brillo Individual por Meteoro:** Al seleccionar cualquier traza en la tabla, el deslizador **`Brillo Individual`** (`0.25x`–`3.00x`, doble clic para restablecer a `1.00x`) permite realzar o atenuar solo ese bólido preservando intacto su gradiente longitudinal (cabeza brillante y cola decreciente). Se combina multiplicativamente con el *Realce de Flujo* global, se refleja al instante en el preview proxy temporal, se respeta al exportar el PSD multicapa y se persiste automáticamente en la sesión `.meteorloom`.
 * **Acciones Masivas Rápidas:**
   * **"Incluir Todos":** Activa todas las trazas del lote.
   * **"Descartar Aviones/Satélites":** Desmarca con un solo clic cualquier traza clasificada como avión o satélite.

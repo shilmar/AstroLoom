@@ -68,6 +68,7 @@ class MeteorCandidate:
     dist_to_radiant_px: Optional[float] = None
     divergence_angle_deg: Optional[float] = None
     line_continuity: float = 1.0                           # Fracción [0.0, 1.0] de iluminación continua a lo largo del haz
+    flux_boost: float = 1.0                                # Multiplicador individual de brillo (preserva el gradiente)
 
 
 @dataclass
@@ -1671,6 +1672,20 @@ def _extract_meteor_net_patch(
     return x1_p, y1_p, x2_p, y2_p, delta.astype(np.float32), mask_final.astype(np.float32)
 
 
+def _resolve_candidate_flux_boost(
+    cand_id: int,
+    cand_boost: float,
+    global_boost: float,
+    flux_boost_map: Optional[Dict[int, float]] = None,
+) -> float:
+    """Combina el multiplicador global con el ajuste individual del candidato (>= 0)."""
+    if flux_boost_map is not None and cand_id in flux_boost_map:
+        per_cand = float(flux_boost_map[cand_id])
+    else:
+        per_cand = float(cand_boost)
+    return max(0.0, float(global_boost) * max(0.0, per_cand))
+
+
 def compose_meteor_shower_image(
     base_image: np.ndarray,
     candidates: List[MeteorCandidate],
@@ -1683,6 +1698,7 @@ def compose_meteor_shower_image(
     lens_config: Optional[Dict[str, Any]] = None,
     cancel_check: Optional[Callable[[], bool]] = None,
     reprojected_override: Optional[Dict[int, Tuple[Tuple[float, float], Tuple[float, float]]]] = None,
+    flux_boost_map: Optional[Dict[int, float]] = None,
 ) -> np.ndarray:
     """
     Funde los meteoros aprobados sobre la imagen base limpia. Aísla el flujo fotométrico
@@ -1733,7 +1749,10 @@ def compose_meteor_shower_image(
             else:
                 bg_base = np.percentile(out_img, 30, axis=(0, 1) if out_img.ndim > 2 else 0)
 
-            patch_calibrated = bg_base + delta * boost_flux
+            eff_boost = _resolve_candidate_flux_boost(
+                c.id, getattr(c, "flux_boost", 1.0), boost_flux, flux_boost_map
+            )
+            patch_calibrated = bg_base + delta * eff_boost
 
             H = homographies_map.get(c.frame_index)
             if H is not None:
@@ -1880,6 +1899,7 @@ def build_meteor_proxy_cache(
     sporadic_flux_pad = np.zeros(pad_shape, dtype=np.float32)
     has_shower = False
     has_sporadics = False
+    cand_patches: List[Dict[str, Any]] = []
 
     # Agrupar por archivo y decodificar con load_fast_meteor_frame (half_size 5x-10x más rápido)
     by_file: Dict[str, List[MeteorCandidate]] = {}
@@ -1945,9 +1965,21 @@ def build_meteor_proxy_cache(
                     net_flux, (T_roi @ H_to_pad).astype(np.float32), (rw, rh),
                     flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0.0,
                 )
+                c_boost = max(0.0, float(getattr(c, "flux_boost", 1.0)))
+                cand_patches.append({
+                    "id": int(c.id),
+                    "is_sporadic": bool(c.is_sporadic),
+                    "rx1": rx1,
+                    "ry1": ry1,
+                    "rx2": rx2,
+                    "ry2": ry2,
+                    "flux": warped.astype(np.float32),
+                    "flux_boost": c_boost,
+                })
+                scaled_warped = warped if abs(c_boost - 1.0) < 1e-6 else (warped * c_boost)
                 target_layer = sporadic_flux_pad if c.is_sporadic else shower_flux_pad
                 roi = target_layer[ry1:ry2, rx1:rx2]
-                np.maximum(roi, warped, out=roi)
+                np.maximum(roi, scaled_warped, out=roi)
                 if c.is_sporadic:
                     has_sporadics = True
                 else:
@@ -1986,6 +2018,8 @@ def build_meteor_proxy_cache(
         "sporadic_flux_pad": sporadic_flux_pad,
         "has_shower": has_shower,
         "has_sporadics": has_sporadics,
+        "cand_patches": cand_patches,
+        "_pad_boost_sig": tuple((p["id"], round(p["flux_boost"], 4)) for p in cand_patches),
     }
 
 
@@ -1996,6 +2030,7 @@ def render_meteor_proxy_at_time(
     include_sporadics: bool = True,
     sky_src_override: Optional[np.ndarray] = None,
     H_sky_override_full: Optional[np.ndarray] = None,
+    flux_boost_map: Optional[Dict[int, float]] = None,
 ) -> np.ndarray:
     """Renderiza en RAM el preview compuesto proxy en O(1) rotando el cielo y la capa precompuesta.
 
@@ -2028,6 +2063,25 @@ def render_meteor_proxy_at_time(
     ox, oy = proxy_cache["pad_origin"]
     T_pad_to_ref_p = np.array([[1.0, 0.0, float(ox)], [0.0, 1.0, float(oy)], [0.0, 0.0, 1.0]], dtype=np.float64)
     H_pad_to_t = (H_sky_p @ T_pad_to_ref_p).astype(np.float32)
+
+    # Re-componer pads en RAM (<2 ms) solo si cambió algún multiplicador individual
+    cand_patches = proxy_cache.get("cand_patches")
+    if flux_boost_map is not None and cand_patches:
+        new_sig = tuple(
+            (p["id"], round(max(0.0, float(flux_boost_map.get(p["id"], p["flux_boost"]))), 4))
+            for p in cand_patches
+        )
+        if new_sig != proxy_cache.get("_pad_boost_sig"):
+            shower_pad = proxy_cache["shower_flux_pad"]
+            sporadic_pad = proxy_cache["sporadic_flux_pad"]
+            shower_pad.fill(0.0)
+            sporadic_pad.fill(0.0)
+            for p, (_, mult) in zip(cand_patches, new_sig):
+                target = sporadic_pad if p["is_sporadic"] else shower_pad
+                roi = target[p["ry1"]:p["ry2"], p["rx1"]:p["rx2"]]
+                patch_f = p["flux"] if abs(mult - 1.0) < 1e-6 else (p["flux"] * mult)
+                np.maximum(roi, patch_f, out=roi)
+            proxy_cache["_pad_boost_sig"] = new_sig
 
     has_shower = proxy_cache.get("has_shower", False)
     has_sporadics = proxy_cache.get("has_sporadics", False)
@@ -2071,6 +2125,7 @@ def export_meteor_layered_psd(
     boost_flux: float = 1.0,
     lens_config: Optional[Dict[str, Any]] = None,
     return_path: bool = False,
+    flux_boost_map: Optional[Dict[int, float]] = None,
 ) -> Any:
     """
     Exporta la composición en un archivo PSD de 16 bits donde cada
@@ -2108,7 +2163,10 @@ def export_meteor_layered_psd(
                 x1_p, y1_p, x2_p, y2_p, delta, mask_final = extracted
 
                 # Flujo neto aislado (0.0 estricto en el fondo del cielo)
-                net_flux = np.maximum(0.0, delta) * boost_flux
+                eff_boost = _resolve_candidate_flux_boost(
+                    c.id, getattr(c, "flux_boost", 1.0), boost_flux, flux_boost_map
+                )
+                net_flux = np.maximum(0.0, delta) * eff_boost
                 if net_flux.ndim == 3:
                     net_flux = net_flux * mask_final[..., None]
                 else:
@@ -2424,6 +2482,8 @@ def load_meteor_session(
         for pt_key in ("start_pt", "end_pt", "reprojected_start", "reprojected_end"):
             if c_dict.get(pt_key) is not None:
                 c_dict[pt_key] = (float(c_dict[pt_key][0]), float(c_dict[pt_key][1]))
+        if "flux_boost" in c_dict and c_dict["flux_boost"] is not None:
+            c_dict["flux_boost"] = float(np.clip(float(c_dict["flux_boost"]), 0.0, 10.0))
         candidates.append(MeteorCandidate(**c_dict))
     data["candidates"] = candidates
 

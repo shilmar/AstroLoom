@@ -413,7 +413,7 @@ class StartrailsTab(QWidget):
         self.rb_lighten.toggled.connect(self._on_mode_toggled)
         modes_layout.addWidget(self.rb_lighten)
 
-        self.rb_comet = QRadioButton("Efecto Cometa / Estela Progresiva (Fade)")
+        self.rb_comet = QRadioButton("Modos Creativos (Cometa / Fundido / Destello)")
         self.rb_comet.toggled.connect(self._on_mode_toggled)
         modes_layout.addWidget(self.rb_comet)
 
@@ -447,13 +447,17 @@ class StartrailsTab(QWidget):
         row_decay.addWidget(self.combo_decay)
         comet_layout.addLayout(row_decay)
 
-        # Dirección
+        # Dirección / Estilo creativo
         row_dir = QHBoxLayout()
-        row_dir.addWidget(QLabel("Dirección:"))
+        row_dir.addWidget(QLabel("Estilo / Dirección:"))
         self.combo_dir = QComboBox()
-        self.combo_dir.addItem("Hacia atrás (Cola en tomas pasadas)", "backward")
-        self.combo_dir.addItem("Hacia adelante (Cola en tomas futuras)", "forward")
-        self.combo_dir.addItem("Doble / Ambos sentidos (Simétrico)", "bidirectional")
+        self.combo_dir.addItem("Cometa hacia atrás (Cola en pasado)", "backward")
+        self.combo_dir.addItem("Cometa hacia adelante (Cola en futuro)", "forward")
+        self.combo_dir.addItem("Cometa doble / Simétrico", "bidirectional")
+        self.combo_dir.addItem("Fundido inicial (Fade In)", "fade_in")
+        self.combo_dir.addItem("Fundido final (Fade Out)", "fade_out")
+        self.combo_dir.addItem("Destello inicial (Flash In)", "flash_in")
+        self.combo_dir.addItem("Destello final (Flash Out)", "flash_out")
         row_dir.addWidget(self.combo_dir)
         comet_layout.addLayout(row_dir)
 
@@ -901,7 +905,7 @@ class StartrailsTab(QWidget):
     # GESTIÓN DE EVENTOS Y ACCIONES
     # -------------------------------------------------------------
     def _on_mode_toggled(self) -> None:
-        """Muestra u oculta los controles específicos del efecto cometa."""
+        """Muestra u oculta los controles específicos del efecto cometa y modos creativos."""
         is_comet = self.rb_comet.isChecked()
         self.container_comet.setVisible(is_comet)
 
