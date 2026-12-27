@@ -94,7 +94,7 @@ def test_p0_3_substacking_no_double_calibration():
     dummy = np.full((32, 32, 3), 0.2, dtype=np.float32)
     with (
         patch("core.substacking.load_image_as_float32", return_value=dummy) as mock_load,
-        patch("core.substacking.calibrate_light", side_effect=AssertionError("Doble calibración prohibida")),
+        patch("core.stacking.calibration.calibrate_light", side_effect=AssertionError("Doble calibración prohibida")),
         patch("core.substacking.detect_sky_stars", return_value=([], None, 0)),
     ):
         idx, kps, desc, gray = sub._detect_single_frame_features(

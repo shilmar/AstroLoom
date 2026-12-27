@@ -19,21 +19,22 @@ Implementa:
 
 import os
 import gc
+import shutil
+import tempfile
 import cv2
 import time
 import numpy as np
 from typing import Optional, List, Dict, Any, Callable, Tuple
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
 from core.stacking import (
     load_image_as_float32,
     get_image_dimensions,
     detect_sky_stars,
-    refine_star_centroids,
-    calibrate_light,
     create_master_dark,
     create_master_flat,
     create_master_bias,
+    save_frame_float32,
     compose_sky_ground_with_anti_ghosting
 )
 from core.startrails import compute_target_video_dims
@@ -77,18 +78,26 @@ def _detect_single_frame_features(
     master_flat: Optional[np.ndarray],
     master_bias: Optional[np.ndarray],
     lens_config: Optional[Dict[str, Any]] = None,
+    dark_pedestal: Optional[float] = None,
+    bias_pedestal: Optional[float] = None,
+    target_dims: Optional[Tuple[int, int]] = None,
+    frame_cache_dir: Optional[str] = None,
+    cached_frame_paths: Optional[Dict[int, str]] = None,
 ) -> Tuple[int, Optional[List[Any]], Optional[np.ndarray], Optional[np.ndarray]]:
     """
     Tarea multihilo: carga y calibra la toma, detecta estrellas en el cielo y devuelve keypoints/descriptores.
+    Si se aporta `frame_cache_dir`, guarda el frame calibrado/rectificado/redimensionado en disco para evitar
+    decodificar y demosaizar el archivo RAW dos veces.
     """
     try:
-        raw_f32 = load_image_as_float32(
+        calibrated = load_image_as_float32(
             path,
             master_dark=master_dark,
             master_flat=master_flat,
             master_bias=master_bias,
+            dark_pedestal=dark_pedestal,
+            bias_pedestal=bias_pedestal,
         )
-        calibrated = raw_f32
 
         if lens_config is not None:
             from core.lens_profiles import apply_lens_correction_to_frame
@@ -102,6 +111,19 @@ def _detect_single_frame_features(
 
         curr_kps, curr_desc, _ = detect_sky_stars(calibrated, sky_mask=cur_mask, max_stars=3000)
         curr_gray = (np.clip(cv2.cvtColor(calibrated, cv2.COLOR_RGB2GRAY), 0.0, 1.0) * 255.0).astype(np.uint8)
+
+        if frame_cache_dir is not None and cached_frame_paths is not None and target_dims is not None:
+            tw, th = target_dims
+            cached_arr = (
+                cv2.resize(calibrated, (tw, th), interpolation=cv2.INTER_AREA)
+                if (tw != w or th != h)
+                else calibrated
+            )
+            cache_path = os.path.join(frame_cache_dir, f"sub_{idx:05d}.bin")
+            save_frame_float32(cache_path, cached_arr)
+            cached_frame_paths[idx] = cache_path
+            del cached_arr
+
         del calibrated
         return idx, curr_kps, curr_desc, curr_gray
     except Exception as e:
@@ -119,6 +141,11 @@ def compute_adjacent_homographies(
     progress_callback: Optional[Callable[[int, str], None]] = None,
     abort_flag: Optional[Callable[[], bool]] = None,
     lens_config: Optional[Dict[str, Any]] = None,
+    dark_pedestal: Optional[float] = None,
+    bias_pedestal: Optional[float] = None,
+    target_dims: Optional[Tuple[int, int]] = None,
+    frame_cache_dir: Optional[str] = None,
+    cached_frame_paths: Optional[Dict[int, str]] = None,
 ) -> List[np.ndarray]:
     """
     Calcula la cadena de homografías entre fotogramas consecutivos adyacentes de forma concurrente multihilo:
@@ -182,13 +209,15 @@ def compute_adjacent_homographies(
         while next_submit < n_files and len(in_flight) < max_in_flight:
             fut = executor.submit(
                 _detect_single_frame_features,
-                next_submit, files[next_submit], sky_mask, master_dark, master_flat, master_bias, lens_config
+                next_submit, files[next_submit], sky_mask, master_dark, master_flat, master_bias, lens_config,
+                dark_pedestal, bias_pedestal, target_dims, frame_cache_dir, cached_frame_paths,
             )
             in_flight[fut] = next_submit
             next_submit += 1
 
         while in_flight:
-            for fut in as_completed(list(in_flight.keys())):
+            done, _ = wait(in_flight.keys(), return_when=FIRST_COMPLETED)
+            for fut in done:
                 in_flight.pop(fut, None)
                 if abort_flag and abort_flag():
                     executor.shutdown(wait=False, cancel_futures=True)
@@ -210,11 +239,11 @@ def compute_adjacent_homographies(
                 if next_submit < n_files:
                     nfut = executor.submit(
                         _detect_single_frame_features,
-                        next_submit, files[next_submit], sky_mask, master_dark, master_flat, master_bias, lens_config
+                        next_submit, files[next_submit], sky_mask, master_dark, master_flat, master_bias, lens_config,
+                        dark_pedestal, bias_pedestal, target_dims, frame_cache_dir, cached_frame_paths,
                     )
                     in_flight[nfut] = next_submit
                     next_submit += 1
-                break
 
     _resolve_ready_pairs()
     frame_features.clear()
@@ -365,20 +394,52 @@ def run_rolling_substack(
     # Radio anti-ghosting escalado proporcionalmente a la resolución de salida
     ag_radius_scaled = max(3, int(round(ag_radius * scale_x)))
 
-    # 3. Pre-cálculo multihilo de homografías adyacentes O(N)
-    adjacent_H = compute_adjacent_homographies(
-        files=files,
-        sky_mask=mask,
-        master_dark=master_dark,
-        master_flat=master_flat,
-        master_bias=master_bias,
-        cpu_workers=cpu_workers,
-        progress_callback=progress_callback,
-        abort_flag=abort_flag,
-        lens_config=lens_cfg,
+    # 3. Precalcular pedestales CFA y caché temporal en disco (evita decodificar cada RAW dos veces)
+    dark_pedestal = (
+        float(np.median(master_dark))
+        if (master_dark is not None and master_dark.ndim == 2)
+        else None
     )
+    bias_pedestal = (
+        float(np.median(master_bias))
+        if (master_bias is not None and master_bias.ndim == 2)
+        else None
+    )
+    frame_cache_dir = None
+    cached_frame_paths: Dict[int, str] = {}
+    est_cache_bytes = n_files * tw * th * 3 * 4
+    try:
+        if est_cache_bytes < int(shutil.disk_usage(tempfile.gettempdir()).free * 0.50):
+            frame_cache_dir = tempfile.mkdtemp(prefix="astro_sub_")
+    except OSError:
+        frame_cache_dir = None
+
+    # Pre-cálculo multihilo de homografías adyacentes O(N)
+    try:
+        adjacent_H = compute_adjacent_homographies(
+            files=files,
+            sky_mask=mask,
+            master_dark=master_dark,
+            master_flat=master_flat,
+            master_bias=master_bias,
+            cpu_workers=cpu_workers,
+            progress_callback=progress_callback,
+            abort_flag=abort_flag,
+            lens_config=lens_cfg,
+            dark_pedestal=dark_pedestal,
+            bias_pedestal=bias_pedestal,
+            target_dims=(tw, th),
+            frame_cache_dir=frame_cache_dir,
+            cached_frame_paths=cached_frame_paths,
+        )
+    except Exception:
+        if frame_cache_dir and os.path.exists(frame_cache_dir):
+            shutil.rmtree(frame_cache_dir, ignore_errors=True)
+        raise
 
     if abort_flag and abort_flag():
+        if frame_cache_dir and os.path.exists(frame_cache_dir):
+            shutil.rmtree(frame_cache_dir, ignore_errors=True)
         raise InterruptedError("Operación cancelada por el usuario.")
 
     # 4. Preparación de Salida de Vídeo
@@ -404,10 +465,16 @@ def run_rolling_substack(
         fourcc = cv2.VideoWriter_fourcc(*'mp4v')
         video_writer = cv2.VideoWriter(output_video_path, fourcc, float(video_fps), (tw, th))
         if not video_writer.isOpened():
+            if frame_cache_dir and os.path.exists(frame_cache_dir):
+                shutil.rmtree(frame_cache_dir, ignore_errors=True)
             raise RuntimeError(f"No se pudo inicializar el codificador de vídeo para '{output_video_path}'.")
 
     # 5. Bucle de Ventana Deslizante con FIFO Buffer a resolución de trabajo
     frame_cache: Dict[int, np.ndarray] = {}
+    clean_sky_cache: Dict[int, np.ndarray] = {}
+    sky_sel = (mask_2d > 0.5) if (has_mask and mask_2d is not None) else None
+    has_sky_pixels = bool(sky_sel is not None and np.any(sky_sel))
+    mask_3d = mask_2d[..., np.newaxis] if (has_mask and mask_2d is not None) else None
     target_indices = list(range(0, n_files, max(1, stride)))
     total_frames_to_write = len(target_indices)
 
@@ -431,22 +498,43 @@ def run_rolling_substack(
             keys_to_evict = [k for k in frame_cache.keys() if k < w_start]
             for k in keys_to_evict:
                 del frame_cache[k]
+                clean_sky_cache.pop(k, None)
+                old_bin = cached_frame_paths.pop(k, None)
+                if old_bin and os.path.exists(old_bin):
+                    try:
+                        os.remove(old_bin)
+                    except OSError:
+                        pass
 
-            # Carga, calibración y redimensionado de tomas faltantes directamente a (tw, th)
+            # Reutilizar frames pre-decodificados (evita segundo demosaicing RAW) o cargar bajo demanda
             for idx in curr_window_indices:
                 if idx not in frame_cache:
-                    f_cal = load_image_as_float32(
-                        files[idx],
-                        master_dark=master_dark,
-                        master_flat=master_flat,
-                        master_bias=master_bias,
-                    )
-                    if lens_cfg is not None:
-                        from core.lens_profiles import apply_lens_correction_to_frame
-                        f_cal = apply_lens_correction_to_frame(f_cal, lens_cfg)
-                    if is_scaled:
-                        f_cal = cv2.resize(f_cal, (tw, th), interpolation=cv2.INTER_AREA)
-                    frame_cache[idx] = f_cal.astype(np.float32)
+                    bin_path = cached_frame_paths.get(idx)
+                    if bin_path and os.path.exists(bin_path):
+                        f_cal = np.fromfile(bin_path, dtype=np.float32).reshape((th, tw, 3))
+                    else:
+                        f_cal = load_image_as_float32(
+                            files[idx],
+                            master_dark=master_dark,
+                            master_flat=master_flat,
+                            master_bias=master_bias,
+                            dark_pedestal=dark_pedestal,
+                            bias_pedestal=bias_pedestal,
+                        )
+                        if lens_cfg is not None:
+                            from core.lens_profiles import apply_lens_correction_to_frame
+                            f_cal = apply_lens_correction_to_frame(f_cal, lens_cfg)
+                        if is_scaled:
+                            f_cal = cv2.resize(f_cal, (tw, th), interpolation=cv2.INTER_AREA)
+                        f_cal = f_cal.astype(np.float32, copy=False)
+                    frame_cache[idx] = f_cal
+                    if has_mask and mask_3d is not None and sky_sel is not None:
+                        sky_bg = (
+                            np.median(f_cal[sky_sel], axis=0)
+                            if has_sky_pixels
+                            else np.array([0.05, 0.05, 0.05], dtype=np.float32)
+                        )
+                        clean_sky_cache[idx] = (f_cal * mask_3d) + (sky_bg * (1.0 - mask_3d))
 
             if k_window == window_size:
                 local_weights = weights_base
@@ -462,17 +550,7 @@ def run_rolling_substack(
                 H_j_to_target = chain_homography(adjacent_H, idx, target_idx)
                 # Escalar homografía a la resolución de vídeo
                 H_scaled = T_mat @ H_j_to_target @ T_inv if is_scaled else H_j_to_target
-
-                # Neutralizar suelo en la toma fuente antes de rotar para evitar fantasmas
-                clean_sky_j = None
-                if has_mask and mask_2d is not None:
-                    sky_pixels = frame_j[mask_2d > 0.5]
-                    if len(sky_pixels) > 0:
-                        sky_bg = np.median(sky_pixels, axis=0)
-                    else:
-                        sky_bg = np.array([0.05, 0.05, 0.05], dtype=np.float32)
-                    m3 = mask_2d[..., np.newaxis]
-                    clean_sky_j = (frame_j * m3) + (sky_bg * (1.0 - m3))
+                clean_sky_j = clean_sky_cache.get(idx) if has_mask else None
 
                 warp_tasks.append((
                     w_pos, idx, target_idx, frame_j, H_scaled,
@@ -563,6 +641,9 @@ def run_rolling_substack(
         if video_writer is not None:
             video_writer.release()
         frame_cache.clear()
+        clean_sky_cache.clear()
+        if frame_cache_dir and os.path.exists(frame_cache_dir):
+            shutil.rmtree(frame_cache_dir, ignore_errors=True)
         gc.collect()
 
     t_total = time.perf_counter() - t_start

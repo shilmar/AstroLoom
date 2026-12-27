@@ -882,3 +882,65 @@ def test_2_15_compose_in_place_does_not_mutate_sky_mask():
 
     compose_sky_ground_with_anti_ghosting(sky, gnd, mask, in_place=True)
     assert np.array_equal(mask, orig)
+
+
+def test_4_1_and_4_2_substacking_single_decode_pedestals_and_cached_clean_sky(tmp_path):
+    """run_rolling_substack debe decodificar cada frame 1 sola vez, pasar pedestales y cachear clean_sky_j."""
+    h, w = 64, 64
+    paths = []
+    for i in range(4):
+        p = str(tmp_path / f"f{i}.tif")
+        tifffile.imwrite(p, _make_starfield(h, w, bg=0.2, seed=100 + i), photometric="rgb")
+        paths.append(p)
+    out_mp4 = str(tmp_path / "out.mp4")
+    sky_mask = np.zeros((h, w), dtype=np.float32)
+    sky_mask[: h // 2, :] = 1.0
+
+    from core.stacking import load_image_as_float32 as _real_load
+    load_calls = []
+    pedestal_seen = []
+
+    def _spy_load(path, *args, **kwargs):
+        load_calls.append(path)
+        pedestal_seen.append(kwargs.get("dark_pedestal"))
+        return _real_load(path, *args, **kwargs)
+
+    median_calls = []
+    _real_median = np.median
+
+    def _spy_median(*args, **kwargs):
+        median_calls.append(1)
+        return _real_median(*args, **kwargs)
+
+    fake_dark_2d = np.full((h, w), 0.05, dtype=np.float32)
+    with (
+        patch("core.substacking.create_master_dark", return_value=fake_dark_2d),
+        patch("core.substacking.load_image_as_float32", side_effect=_spy_load),
+        patch("core.substacking.np.median", side_effect=_spy_median),
+    ):
+        run_rolling_substack(
+            files=paths,
+            output_video_path=out_mp4,
+            window_size=3,
+            stride=1,
+            mask=sky_mask,
+            dark_files=[paths[0]],
+            video_resolution="original",
+            cpu_workers=2,
+        )
+
+    # 4.1: exactamente 1 carga por fotograma (4 en total, no 8) + pedestal 2D precalculado
+    assert len(load_calls) == 4
+    assert all(p is not None and abs(p - 0.05) < 1e-5 for p in pedestal_seen)
+    # 4.2: 1 mediana de dark_pedestal + 1 mediana de sky_bg por cada uno de los 4 frames (5 en total, no 11+)
+    assert len(median_calls) == 5
+
+
+def test_4_3_compute_adjacent_homographies_uses_wait_first_completed():
+    """compute_adjacent_homographies debe usar wait(..., FIRST_COMPLETED) en lugar de as_completed."""
+    import inspect
+    import core.substacking as sub_mod
+
+    src = inspect.getsource(sub_mod.compute_adjacent_homographies)
+    assert "FIRST_COMPLETED" in src
+    assert "as_completed" not in src
