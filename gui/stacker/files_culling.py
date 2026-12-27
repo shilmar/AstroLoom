@@ -19,10 +19,6 @@ from gui.icons import get_icon
 class StackerFilesCullingMixin:
     """Gestión de series de archivos, tablas, cribado de calidad y Blink."""
 
-    def _apply_styles(self) -> None:
-        """Los estilos base provienen de gui.theme (Cosmic Dark Pro)."""
-        pass
-
     def log_message(self, text: str):
         log_hub.log("Apilador", text)
 
@@ -300,16 +296,6 @@ class StackerFilesCullingMixin:
             self.table_widget_ground.clear_files()
             self.log_message("Lista de Suelo vaciada.")
 
-    def on_file_include_toggled(self, tab_name: str, filepath: str, is_included: bool):
-        """Gestiona la inclusión/exclusión de tomas para el apilado (retrocompatibilidad)."""
-        if tab_name == "Lights":
-            if is_included:
-                self.excluded_lights.discard(filepath)
-            else:
-                self.excluded_lights.add(filepath)
-            self.table_widget_lights.set_excluded_files(self.excluded_lights)
-            self._update_culling_summary_label()
-
     def _on_lights_files_changed(self, files: list):
         self._update_culling_summary_label()
 
@@ -476,18 +462,6 @@ class StackerFilesCullingMixin:
                 f"(Score: {score_str}, FWHM: {fwhm_str}, Estrellas: {best.star_count})"
             )
 
-    def on_light_double_clicked(self, *args):
-        selected_path = None
-        if args and hasattr(args[0], 'row'):
-            row = self.table_widget_lights.table.row(args[0])
-            if 0 <= row < len(self.lights_list):
-                selected_path = self.lights_list[row]
-        if not selected_path:
-            selected_path = self.table_widget_lights.selected_file() or (self.lights_list[0] if self.lights_list else None)
-        if selected_path:
-            self.load_frame_to_canvas(selected_path)
-            self.open_blink_viewer()
-
     def open_blink_viewer(self):
         """Abre el visor interactivo Blink para revisar tomas a alta velocidad y cribar con teclado."""
         lights = self.lights_list
@@ -540,9 +514,6 @@ class StackerFilesCullingMixin:
         self.excluded_lights = set(excluded_set)
         self.table_widget_lights.set_excluded_files(self.excluded_lights)
         self._update_culling_summary_label()
-
-    def _sync_row_inclusion_checkbox(self, filepath: str, is_included: bool):
-        self.table_widget_lights.set_excluded_files(self.excluded_lights)
 
     def _is_lens_preview_active(self) -> bool:
         lens_w = getattr(self, "lens_widget", None)
@@ -597,15 +568,3 @@ class StackerFilesCullingMixin:
             self._display_ref_image(raw_ref)
         finally:
             self.unsetCursor()
-
-    def on_ground_double_clicked(self, *args):
-        selected_path = None
-        if args and hasattr(args[0], 'row'):
-            row = self.table_widget_ground.table.row(args[0])
-            if 0 <= row < len(self.ground_list):
-                selected_path = self.ground_list[row]
-        if not selected_path:
-            selected_path = self.table_widget_ground.selected_file() or (self.ground_list[0] if self.ground_list else None)
-        if selected_path:
-            self.load_frame_to_canvas(selected_path)
-            self.log_message(f"[SUELO] Vista previa de suelo: {os.path.basename(selected_path)}")

@@ -1,16 +1,13 @@
 """Integración Kappa-Sigma en streaming, composición anti-ghosting cielo/suelo/agua y focus stacking."""
-from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor
 import gc
-import multiprocessing as mp
 import os
-import threading
-from typing import Any, Callable, List, Optional, Tuple
+from typing import Callable, Optional, Tuple
 
 import astroloom_rs
 import cv2
 import numpy as np
 
-from core.stacking.calibration import calibrate_light
 from core.stacking.io import HAS_RUST, load_image_as_float32, save_frame_float32
 
 
@@ -46,24 +43,6 @@ def _run_chunk_kernel(
 
     # Rechazo estricto en CPU (Kappa-Sigma Ponderado en Rust Rayon)
     return astroloom_rs.kappa_sigma_kernel(flat_data, float(kappa), weights_arr).reshape((actual_rows, w, c))
-
-
-def _process_single_chunk_cpu(args):
-    source_arrays, y_start, y_end, w, c, kappa, lp_method, lp_strength = args[:8]
-    weights = args[8] if len(args) > 8 else None
-    stack_method = args[9] if len(args) > 9 else "kappa_sigma"
-    actual_rows = y_end - y_start
-    n_frames = len(source_arrays)
-    weights_arr = (
-        np.ones(n_frames, dtype=np.float32)
-        if weights is None
-        else np.ascontiguousarray(weights, dtype=np.float32)
-    )
-    flat_data = _load_chunk_flat(source_arrays, y_start, y_end, w, c)
-    chunk_result = _run_chunk_kernel(
-        flat_data, actual_rows, w, c, kappa, lp_method, lp_strength, weights_arr, stack_method
-    )
-    return y_start, y_end, chunk_result
 
 
 def stream_stack_auto(

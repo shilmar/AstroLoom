@@ -1,7 +1,6 @@
 """Carga de imágenes RAW/TIFF/FITS/XISF en float32, dimensiones y gestión de almacenamiento."""
-import gc
 import os
-from typing import Any, Callable, List, Optional, Tuple
+from typing import Any, Optional
 
 import astroloom_rs
 import cv2

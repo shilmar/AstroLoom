@@ -39,7 +39,6 @@ from core.stacking.compositing import (
     _compute_ground_focus_energy,
     _estimate_ground_ecc_affine,
     _load_chunk_flat,
-    _process_single_chunk_cpu,
     _run_chunk_kernel,
     compose_sky_ground_with_anti_ghosting,
     compose_three_region_with_anti_ghosting,

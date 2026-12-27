@@ -15,11 +15,7 @@ from typing import List, Optional, Tuple, Dict, Any, Callable, Union
 import cv2
 import numpy as np
 
-try:
-    import astroloom_rs
-    HAS_RUST = True
-except ImportError:
-    HAS_RUST = False
+import astroloom_rs
 
 
 @dataclass

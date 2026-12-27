@@ -112,7 +112,6 @@ class StackerTab(
         self.worker = None
 
         self._setup_ui()
-        self._apply_styles()
 
     def shutdown(self) -> None:
         from gui.base_worker import stop_qthreads_on

@@ -4,7 +4,7 @@ import gc
 import os
 import tempfile
 import threading
-from typing import Any, Callable, List, Optional, Tuple
+from typing import Any
 
 import astroloom_rs
 import cv2
@@ -12,7 +12,7 @@ import numpy as np
 import rawpy
 
 from core.banding import suppress_cmos_banding
-from core.io_utils import RAW_EXTENSIONS, is_raw_file as _is_raw_file
+from core.io_utils import is_raw_file as _is_raw_file
 from core.stacking.io import HAS_RUST, get_image_dimensions, get_raw_cfa_dimensions, load_image_as_float32
 from core.work_gate import estimate_frame_work_bytes, get_global_work_gate
 

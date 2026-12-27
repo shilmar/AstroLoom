@@ -1,28 +1,22 @@
 """Detección de estrellas, alineación de cielo/reflejos en agua, TPS y tarea de registro por toma."""
-import gc
 import os
-from typing import Any, Callable, List, Optional, Tuple
+from typing import Optional
 
 import astroloom_rs
 import cv2
 import numpy as np
 
-from core.banding import suppress_cmos_banding
 from core.io_utils import is_raw_file as _is_raw_file
 from core.stacking.calibration import (
     apply_linear_fit_normalization,
-    calibrate_light,
-    compute_sky_background_stats,
     preprocess_subframe_lp,
 )
 from core.stacking.io import (
-    HAS_RUST,
     _load_memmap_master,
     get_raw_cfa_dimensions,
     load_image_as_float32,
     save_frame_float32,
 )
-from core.work_gate import estimate_frame_work_bytes, get_global_work_gate
 
 
 def detect_sky_stars(image_rgb: np.ndarray, sky_mask: np.ndarray = None, max_stars: int = 3500):

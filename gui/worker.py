@@ -10,9 +10,7 @@ import tempfile
 import time
 import cv2
 import numpy as np
-import tifffile
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from typing import Optional, List, Dict, Tuple, Callable, Any, Union
 
 from PySide6.QtCore import Signal
 from gui.base_worker import BaseCancelableWorker
@@ -20,30 +18,25 @@ from gui.base_worker import BaseCancelableWorker
 from core.config_manager import load_config
 from core.work_gate import get_global_work_gate, estimate_frame_work_bytes
 from core.stacking import (
-    load_image_as_float32, 
+    load_image_as_float32,
     get_image_dimensions,
     detect_sky_stars,
     detect_reflection_stars,
-    refine_star_centroids,
     stream_stack_auto,
     create_master_bias,
     create_master_dark,
     create_master_flat,
-    calibrate_light,
     preprocess_subframe_lp,
     compute_sky_background_stats,
     align_single_light_task,
     save_frame_float32,
     evaluate_storage_mode,
-    StorageModeDecision,
-    compose_sky_ground_with_anti_ghosting,
     compose_three_region_with_anti_ghosting,
     focus_stack_ground_frames,
     build_sky_exclusion_mask,
     estimate_smooth_sky_background,
     apply_sky_gradient_offset,
 )
-from core.starnet_onnx import run_starnet_onnx
 from core.icc_manager import (
     extract_icc_profile, 
     get_icc_profile_bytes, 
