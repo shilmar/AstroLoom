@@ -257,10 +257,12 @@ def create_master_flat(
 
 
 def calibrate_light(
-    light_img: np.ndarray, 
-    master_dark: np.ndarray = None, 
+    light_img: np.ndarray,
+    master_dark: np.ndarray = None,
     master_flat: np.ndarray = None,
-    master_bias: np.ndarray = None
+    master_bias: np.ndarray = None,
+    dark_pedestal: float = None,
+    bias_pedestal: float = None,
 ) -> np.ndarray:
     """Aplica calibración con operaciones in-place."""
     if light_img.ndim == 3:
@@ -274,8 +276,8 @@ def calibrate_light(
         np.subtract(light_img, master_dark, out=light_img)
         if master_bias is not None:
             # Si master_dark ya tiene bias restado (mediana cercana a 0 frente a bias), restar también master_bias
-            dark_med = float(np.median(master_dark))
-            bias_med = float(np.median(master_bias))
+            dark_med = float(dark_pedestal) if dark_pedestal is not None else float(np.median(master_dark))
+            bias_med = float(bias_pedestal) if bias_pedestal is not None else float(np.median(master_bias))
             if abs(dark_med) < 0.25 * max(1e-4, abs(bias_med)):
                 np.subtract(light_img, master_bias, out=light_img)
     elif master_bias is not None:

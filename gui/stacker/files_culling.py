@@ -195,28 +195,16 @@ class StackerFilesCullingMixin:
         self.add_files_to_tab(target_name, paths)
 
     def add_files_to_tab(self, tab_name: str, paths: list):
-        """Añade tomas a la pestaña indicada, deduplicando y actualizando vista previa si procede."""
+        """Añade tomas a la pestaña indicada, deduplicando O(N+M) sin bloquear el hilo UI."""
         if not paths:
             return
 
-        # Verificación concurrente multihilo de cabeceras en Rust (Fase 17)
-        import time
-        t0 = time.perf_counter()
-        meta_batch = scan_raw_batch_metadata(paths)
-        elapsed = time.perf_counter() - t0
-        if meta_batch:
-            first_meta = next(iter(meta_batch.values()), {})
-            if first_meta.get("is_valid"):
-                cam = f"{first_meta.get('make', '')} {first_meta.get('model', '')}".strip()
-                res_str = f"{first_meta.get('raw_width', 0)}x{first_meta.get('raw_height', 0)}"
-                cam_info = f" [{cam}, {res_str}]" if cam or res_str != "0x0" else ""
-                self.log_message(f"✓ [INGESTA] {len(paths)} tomas verificadas en {elapsed:.3f}s{cam_info}")
-
         if tab_name == "Lights":
-            first_add = (len(self.lights_list) == 0) or (not getattr(self, "current_ref_path", None))
-            new_paths = [p for p in paths if p not in self.lights_list]
+            existing = set(self.lights_list)
+            first_add = (len(existing) == 0) or (not getattr(self, "current_ref_path", None))
+            new_paths = [p for p in dict.fromkeys(paths) if p not in existing]
             if new_paths:
-                self.table_widget_lights.add_files(new_paths, meta_batch=meta_batch)
+                self.table_widget_lights.add_files(new_paths)
             if first_add and self.lights_list:
                 self.current_ref_path = self.lights_list[0]
                 self.table_widget_lights.set_reference_index(0)
@@ -228,28 +216,36 @@ class StackerFilesCullingMixin:
             self.log_message(f"Añadidos {len(new_paths)} Lights (Total: {len(self.lights_list)})")
 
         elif tab_name == "Darks":
-            new_paths = [p for p in paths if p not in self.darks_list]
-            self.table_widget_darks.add_files(new_paths, meta_batch=meta_batch)
+            existing = set(self.darks_list)
+            new_paths = [p for p in dict.fromkeys(paths) if p not in existing]
+            if new_paths:
+                self.table_widget_darks.add_files(new_paths)
             self.tabs_files.setCurrentIndex(1)
             self.log_message(f"Añadidos {len(new_paths)} Darks (Total: {len(self.darks_list)})")
 
         elif tab_name == "Flats":
-            new_paths = [p for p in paths if p not in self.flats_list]
-            self.table_widget_flats.add_files(new_paths, meta_batch=meta_batch)
+            existing = set(self.flats_list)
+            new_paths = [p for p in dict.fromkeys(paths) if p not in existing]
+            if new_paths:
+                self.table_widget_flats.add_files(new_paths)
             self.tabs_files.setCurrentIndex(2)
             if hasattr(self, "lens_widget"):
                 self.lens_widget.set_has_master_flat(bool(self.flats_list))
             self.log_message(f"Añadidos {len(new_paths)} Flats (Total: {len(self.flats_list)})")
 
         elif tab_name == "Bias":
-            new_paths = [p for p in paths if p not in self.bias_list]
-            self.table_widget_bias.add_files(new_paths, meta_batch=meta_batch)
+            existing = set(self.bias_list)
+            new_paths = [p for p in dict.fromkeys(paths) if p not in existing]
+            if new_paths:
+                self.table_widget_bias.add_files(new_paths)
             self.tabs_files.setCurrentIndex(3)
             self.log_message(f"Añadidos {len(new_paths)} Bias (Total: {len(self.bias_list)})")
 
         else:
-            new_paths = [p for p in paths if p not in self.ground_list]
-            self.table_widget_ground.add_files(new_paths, meta_batch=meta_batch)
+            existing = set(self.ground_list)
+            new_paths = [p for p in dict.fromkeys(paths) if p not in existing]
+            if new_paths:
+                self.table_widget_ground.add_files(new_paths)
             self.tabs_files.setCurrentIndex(4)
             active_ground_cnt = len([p for p in self.ground_list if p not in self.table_widget_ground.excluded_files])
             if active_ground_cnt >= 2 and self.combo_ground.currentIndex() != 3:
@@ -264,6 +260,28 @@ class StackerFilesCullingMixin:
                 self.log_message(
                     f"Añadida(s) {len(new_paths)} toma(s) de Suelo. Modo suelo actualizado a 'Usar Toma de Pestaña Suelo'."
                 )
+
+        # Verificación informativa de cabeceras fuera del hilo UI (la tabla ya escanea en QThread)
+        if new_paths:
+            from gui.base_worker import run_latest_wins
+            scan_paths = list(new_paths)
+
+            def _scan():
+                import time
+                t0 = time.perf_counter()
+                return scan_raw_batch_metadata(scan_paths), time.perf_counter() - t0
+
+            def _on_scan_ok(res):
+                meta_batch, elapsed = res
+                if meta_batch:
+                    first_meta = next(iter(meta_batch.values()), {})
+                    if first_meta.get("is_valid"):
+                        cam = f"{first_meta.get('make', '')} {first_meta.get('model', '')}".strip()
+                        res_str = f"{first_meta.get('raw_width', 0)}x{first_meta.get('raw_height', 0)}"
+                        cam_info = f" [{cam}, {res_str}]" if cam or res_str != "0x0" else ""
+                        self.log_message(f"✓ [INGESTA] {len(scan_paths)} tomas verificadas en {elapsed:.3f}s{cam_info}")
+
+            run_latest_wins(self, f"ingest_meta_{tab_name}", _scan, _on_scan_ok, lambda _err: None)
 
     def clear_current_tab_files(self):
         idx = self.tabs_files.currentIndex()
@@ -527,8 +545,7 @@ class StackerFilesCullingMixin:
             if cfg:
                 from core.lens_profiles import apply_lens_correction_to_frame
                 preview = apply_lens_correction_to_frame(raw_ref, cfg)
-                if (preview < 0.0).any():
-                    preview = np.where(preview < 0.0, 0.0, preview)
+                np.maximum(preview, 0.0, out=preview)
                 display_img = preview
         self.canvas.load_image(display_img)
         if hasattr(self, 'canvas_footer') and display_img is not None:

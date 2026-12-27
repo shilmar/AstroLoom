@@ -19,19 +19,38 @@ from core.stacking.io import (
 )
 
 
-def detect_sky_stars(image_rgb: np.ndarray, sky_mask: np.ndarray = None, max_stars: int = 3500):
+_POW_06_LUT = np.clip(
+    np.power(np.linspace(0.0, 1.0, 4096, dtype=np.float32), 0.6) * 255.0, 0, 255
+).astype(np.uint8)
+
+
+def detect_sky_stars(
+    image_rgb: np.ndarray,
+    sky_mask: np.ndarray = None,
+    max_stars: int = 3500,
+    pre_eroded_mask: Optional[np.ndarray] = None,
+):
     h, w = image_rgb.shape[:2]
     gray = cv2.cvtColor(image_rgb, cv2.COLOR_RGB2GRAY)
 
-    if sky_mask is not None:
+    if pre_eroded_mask is not None:
+        mask_clean = pre_eroded_mask
+    elif sky_mask is not None:
         mask_u8 = ((sky_mask > 0.4) * 255).astype(np.uint8)
-        kernel_erode = cv2.getStructuringElement(cv2.MORPH_RECT, (25, 25))
-        mask_clean = cv2.erode(mask_u8, kernel_erode)
+        if max(h, w) >= 512:
+            sw, sh = max(16, w // 4), max(16, h // 4)
+            m_s = cv2.resize(mask_u8, (sw, sh), interpolation=cv2.INTER_NEAREST)
+            m_s = cv2.erode(m_s, cv2.getStructuringElement(cv2.MORPH_RECT, (7, 7)))
+            mask_clean = cv2.resize(m_s, (w, h), interpolation=cv2.INTER_NEAREST)
+        else:
+            kernel_erode = cv2.getStructuringElement(cv2.MORPH_RECT, (25, 25))
+            mask_clean = cv2.erode(mask_u8, kernel_erode)
     else:
         mask_clean = np.full((h, w), 255, dtype=np.uint8)
 
     masked_gray = cv2.bitwise_and(gray, gray, mask=mask_clean)
-    stretched = np.clip(np.power(masked_gray, 0.6) * 255.0, 0, 255).astype(np.uint8)
+    lut_idx = np.clip(masked_gray * np.float32(4095.0), 0, 4095).astype(np.uint16)
+    stretched = _POW_06_LUT[lut_idx]
 
     kernel_tophat = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
     stars_isolated = cv2.morphologyEx(stretched, cv2.MORPH_TOPHAT, kernel_tophat)

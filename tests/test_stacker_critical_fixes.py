@@ -944,3 +944,97 @@ def test_4_3_compute_adjacent_homographies_uses_wait_first_completed():
     src = inspect.getsource(sub_mod.compute_adjacent_homographies)
     assert "FIRST_COMPLETED" in src
     assert "as_completed" not in src
+
+
+def test_4_5_calibrate_light_skips_median_with_precomputed_pedestals():
+    """calibrate_light no debe recalcular np.median cuando recibe dark_pedestal y bias_pedestal."""
+    from core.stacking.calibration import calibrate_light
+
+    light = np.full((32, 32, 3), 0.5, dtype=np.float32)
+    dark = np.full((32, 32, 3), 0.01, dtype=np.float32)
+    bias = np.full((32, 32, 3), 0.10, dtype=np.float32)
+
+    with patch("core.stacking.calibration.np.median", side_effect=AssertionError("No debe llamar np.median")):
+        out = calibrate_light(
+            light,
+            master_dark=dark,
+            master_bias=bias,
+            dark_pedestal=0.01,
+            bias_pedestal=0.10,
+        )
+
+    assert np.allclose(out, 0.39, atol=1e-5)
+
+
+def test_4_6_detect_sky_stars_lut_and_pre_eroded_mask():
+    """detect_sky_stars debe aceptar pre_eroded_mask y funcionar en >=512px usando erosión reducida y LUT."""
+    h, w = 512, 512
+    img = _make_starfield(h, w, bg=0.08, seed=77)
+    sky_mask = np.ones((h, w), dtype=np.float32)
+    sky_mask[h - 60 :, :] = 0.0
+
+    # Camino con máscara grande (>=512px) sin pre_eroded_mask
+    kp1, desc1, _ = detect_sky_stars(img, sky_mask=sky_mask)
+    assert desc1 is not None and len(kp1) >= 20
+
+    # Camino con pre_eroded_mask no debe llamar a cv2.erode
+    pre = np.ones((h, w), dtype=np.uint8) * 255
+    with patch("core.stacking.alignment.cv2.erode", side_effect=AssertionError("No debe erosionar")):
+        kp2, desc2, _ = detect_sky_stars(img, sky_mask=sky_mask, pre_eroded_mask=pre)
+    assert desc2 is not None and len(kp2) >= 20
+
+
+def test_4_7_add_files_to_tab_deduplicates_without_blocking_ui(qapp, tmp_path):
+    """add_files_to_tab debe deduplicar con set (incluyendo duplicados internos) y escanear fuera del hilo UI."""
+    from gui.tab_stacker import StackerTab
+    from tests.conftest import close_widget
+
+    tab = StackerTab()
+    try:
+        p0 = str(tmp_path / "l0.tif")
+        p1 = str(tmp_path / "l1.tif")
+        tifffile.imwrite(p0, np.full((16, 16, 3), 0.2, dtype=np.float32), photometric="rgb")
+        tifffile.imwrite(p1, np.full((16, 16, 3), 0.2, dtype=np.float32), photometric="rgb")
+
+        async_jobs = []
+        with (
+            patch(
+                "gui.stacker.files_culling.scan_raw_batch_metadata",
+                side_effect=AssertionError("No debe bloquear el hilo UI"),
+            ),
+            patch("gui.base_worker.run_latest_wins", side_effect=lambda *a, **kw: async_jobs.append(a[1])),
+        ):
+            tab.add_files_to_tab("Lights", [p0, p0, p1, p1])
+
+        assert tab.lights_list == [p0, p1]
+        assert any(name.startswith("ingest_meta_Lights") for name in async_jobs)
+    finally:
+        close_widget(tab, qapp)
+
+
+def test_4_8_display_ref_image_clamps_in_place(qapp):
+    """_display_ref_image debe recortar negativos in-place sin usar np.where."""
+    from gui.tab_stacker import StackerTab
+    from tests.conftest import close_widget
+
+    tab = StackerTab()
+    try:
+        raw = np.full((32, 32, 3), 0.2, dtype=np.float32)
+        rectified = np.full((32, 32, 3), -0.1, dtype=np.float32)
+        rectified[16:, :, :] = 0.4
+        shown = []
+        tab.canvas.load_image = shown.append
+
+        with (
+            patch.object(tab, "_is_lens_preview_active", return_value=True),
+            patch.object(tab.lens_widget, "build_lens_config", return_value={"lens_name": "Test"}),
+            patch("core.lens_profiles.apply_lens_correction_to_frame", return_value=rectified),
+        ):
+            tab._display_ref_image(raw)
+
+        # In-place sobre rectified: el mismo buffer fue acotado a >= 0.0
+        assert shown[0] is rectified
+        assert float(np.min(rectified)) == 0.0
+        assert np.isclose(float(np.max(rectified)), 0.4, atol=1e-5)
+    finally:
+        close_widget(tab, qapp)

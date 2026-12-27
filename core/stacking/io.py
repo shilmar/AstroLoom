@@ -348,7 +348,14 @@ def load_image_as_float32(
     # Calibración para imágenes no-RAW que ya vienen desmosaizadas
     if (master_dark is not None or master_flat is not None or master_bias is not None) and res.ndim == 3:
         from core.stacking.calibration import calibrate_light
-        res = calibrate_light(res, master_dark=master_dark, master_flat=master_flat, master_bias=master_bias)
+        res = calibrate_light(
+            res,
+            master_dark=master_dark,
+            master_flat=master_flat,
+            master_bias=master_bias,
+            dark_pedestal=dark_pedestal,
+            bias_pedestal=bias_pedestal,
+        )
 
     return res
 

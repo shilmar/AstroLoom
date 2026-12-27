@@ -267,16 +267,10 @@ class StackingWorker(BaseCancelableWorker):
             self.status_changed.emit(f"[Fase 2/4] Preparando toma de referencia: {os.path.basename(ref_path)}")
             
             icc_profile = self.config.get("icc_profile", "srgb")
-            dark_pedestal = (
-                float(np.median(master_dark))
-                if (master_dark is not None and master_dark.ndim == 2)
-                else None
-            )
-            bias_pedestal = (
-                float(np.median(master_bias))
-                if (master_bias is not None and master_bias.ndim == 2)
-                else None
-            )
+            need_dark_ped = master_dark is not None and (master_dark.ndim == 2 or master_bias is not None)
+            need_bias_ped = master_bias is not None and (master_bias.ndim == 2 or master_dark is not None)
+            dark_pedestal = float(np.median(master_dark)) if need_dark_ped else None
+            bias_pedestal = float(np.median(master_bias)) if need_bias_ped else None
             calib_pedestals = (dark_pedestal, bias_pedestal)
             ref_raw = load_image_as_float32(
                 ref_path,
