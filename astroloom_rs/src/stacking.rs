@@ -41,23 +41,48 @@ pub fn kappa_sigma_kernel<'py>(
             .for_each_init(
                 || {
                     let cap = if n_frames > STACK_BUF_CAP { n_frames } else { 0 };
-                    (vec![0.0f32; cap], vec![0.0f32; cap])
+                    (
+                        vec![0.0f32; cap],
+                        vec![0.0f32; cap],
+                        vec![0.0f32; cap],
+                        vec![0.0f32; cap],
+                    )
                 },
-                |(heap_v, heap_d), (p, out_pixel)| {
+                |(heap_v, heap_d, heap_ov, heap_ow), (p, out_pixel)| {
                     let mut stack_v = [0.0f32; STACK_BUF_CAP];
                     let mut stack_d = [0.0f32; STACK_BUF_CAP];
+                    let mut stack_ov = [0.0f32; STACK_BUF_CAP];
+                    let mut stack_ow = [0.0f32; STACK_BUF_CAP];
 
-                    let (v_buf, d_buf): (&mut [f32], &mut [f32]) = if n_frames <= STACK_BUF_CAP {
-                        (&mut stack_v[..n_frames], &mut stack_d[..n_frames])
+                    let (v_buf, d_buf, orig_v, orig_w): (
+                        &mut [f32],
+                        &mut [f32],
+                        &mut [f32],
+                        &mut [f32],
+                    ) = if n_frames <= STACK_BUF_CAP {
+                        (
+                            &mut stack_v[..n_frames],
+                            &mut stack_d[..n_frames],
+                            &mut stack_ov[..n_frames],
+                            &mut stack_ow[..n_frames],
+                        )
                     } else {
-                        (&mut heap_v[..n_frames], &mut heap_d[..n_frames])
+                        (
+                            &mut heap_v[..n_frames],
+                            &mut heap_d[..n_frames],
+                            &mut heap_ov[..n_frames],
+                            &mut heap_ow[..n_frames],
+                        )
                     };
 
+                    // Lectura única de data_view (evita segunda pasada strided sobre RAM/L3)
                     let mut cnt_val = 0usize;
                     for i in 0..n_frames {
                         let val = unsafe { *data_view.uget((i, p)) };
                         if val > -0.5 {
                             v_buf[cnt_val] = val;
+                            orig_v[cnt_val] = val;
+                            orig_w[cnt_val] = unsafe { *weights_slice.get_unchecked(i) };
                             cnt_val += 1;
                         }
                     }
@@ -106,10 +131,10 @@ pub fn kappa_sigma_kernel<'py>(
 
                     let mut s = 0.0f64;
                     let mut w_sum = 0.0f64;
-                    for i in 0..n_frames {
-                        let val = unsafe { *data_view.uget((i, p)) };
-                        if val > -0.5 && val >= low && val <= high {
-                            let w = unsafe { *weights_slice.get_unchecked(i) } as f64;
+                    for i in 0..cnt_val {
+                        let val = orig_v[i];
+                        if val >= low && val <= high {
+                            let w = orig_w[i] as f64;
                             s += (val as f64) * w;
                             w_sum += w;
                         }

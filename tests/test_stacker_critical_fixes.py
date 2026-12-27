@@ -1038,3 +1038,45 @@ def test_4_8_display_ref_image_clamps_in_place(qapp):
         assert np.isclose(float(np.max(rectified)), 0.4, atol=1e-5)
     finally:
         close_widget(tab, qapp)
+
+
+def test_4_4_kappa_sigma_kernel_single_pass_parity():
+    """Verifica paridad exacta de kappa_sigma_kernel (1 sola lectura strided) en rutas stack y heap."""
+    import astroloom_rs
+
+    def _ref_pixel(col, weights, kappa=2.2):
+        v = col[col > -0.5].copy()
+        if v.size == 0:
+            return 0.0
+        med, low, high = 0.0, -np.inf, np.inf
+        for it in range(3):
+            med = float(np.median(v))
+            mad = float(np.median(np.abs(v - med)))
+            sigma = 1.4826 * mad + 1e-6
+            low = med - kappa * sigma
+            high = med + kappa * sigma
+            if it < 2 and v.size >= 5:
+                nxt = v[(v >= low) & (v <= high)]
+                if nxt.size == v.size or nxt.size < 3:
+                    break
+                v = nxt
+            else:
+                break
+        ok = (col > -0.5) & (col >= low) & (col <= high)
+        w_sum = float(np.sum(weights[ok].astype(np.float64)))
+        if w_sum > 0.0:
+            return float(np.sum(col[ok].astype(np.float64) * weights[ok].astype(np.float64)) / w_sum)
+        return med
+
+    rng = np.random.default_rng(123)
+    for n_frames in (12, 150):  # stack (<=128) y heap (>128)
+        data = rng.normal(0.25, 0.02, (n_frames, 32)).astype(np.float32)
+        data[0, ::3] = 0.95       # outlier
+        data[1, ::4] = -1.0       # centinela inválido
+        data[:, 0] = -1.0         # columna completamente inválida -> 0.0
+        weights = rng.uniform(0.2, 1.5, n_frames).astype(np.float32)
+
+        got = np.asarray(astroloom_rs.kappa_sigma_kernel(np.ascontiguousarray(data), 2.2, weights))
+        exp = np.array([_ref_pixel(data[:, p], weights, 2.2) for p in range(data.shape[1])], dtype=np.float32)
+        assert np.allclose(got, exp, atol=1e-6), f"mismatch for n={n_frames}: max={np.max(np.abs(got - exp))}"
+        assert got[0] == 0.0
