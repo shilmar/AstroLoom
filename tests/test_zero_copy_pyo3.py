@@ -53,6 +53,7 @@ def test_zero_copy_buffer_reuse_identity():
     assert np.any(arr[..., :3] > 0), "Los canales de color deben contener datos renderizados"
 
 
+@pytest.mark.perf
 def test_zero_allocation_in_high_frequency_loop():
     """Comprueba que durante un ciclo continuo (ej. arrastre de slider a 60 FPS) el consumo neto de RAM no aumenta."""
     h, w = 100, 100
@@ -246,6 +247,7 @@ def test_zero_copy_gil_release_multithreading():
         t.start()
     for t in threads:
         t.join(timeout=5.0)
+        assert not t.is_alive(), "Hilo concurrente bloqueado en llamada Rust"
 
     assert len(errors) == 0, f"Errores en ejecución concurrente con Rust: {errors}"
 

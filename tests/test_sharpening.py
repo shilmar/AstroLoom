@@ -96,10 +96,13 @@ def test_sharpening_pipeline_integration():
         sharp_masking=20,
         sharp_scope_idx=2  # Global
     )
+    state_zero = DeveloperState(sharp_amount=0, sharp_scope_idx=2)
+    res_zero = apply_developer_pipeline(img, state_zero, is_preview=True)
     res_sharp = apply_developer_pipeline(img, state_sharp, is_preview=True)
     assert res_sharp is not None
     assert res_sharp.shape == (80, 80, 3)
     assert not np.isnan(res_sharp).any()
+    assert float(np.max(np.abs(res_sharp - res_zero))) > 0.05, "sharp_amount=80 no produjo efecto real en los bordes"
 
     # 2. Pipeline con previsualización de máscara de bordes (Alt-drag / Botón Ojo)
     state_preview = DeveloperState(

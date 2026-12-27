@@ -236,16 +236,19 @@ def test_realce_multiescala_color_preservation():
 
     out = realce_multiescala_ondiculas(img_rgb, fuerza_estructura=0.5, reduccion_fondo=0.2)
 
-    # Comprobamos que el ratio de cromaticidad R / G se preserva en zonas donde G > 0
+    # Comprobamos que los ratios de cromaticidad R/G y B/G se preservan en zonas donde G > 0
     for quad_slice in [
         (slice(0, 32), slice(0, 32)),
         (slice(0, 32), slice(32, 64)),
         (slice(32, 64), slice(0, 32)),
         (slice(32, 64), slice(32, 64))
     ]:
-        ratio_orig = img_rgb[quad_slice][..., 0] / np.maximum(img_rgb[quad_slice][..., 1], 1e-6)
-        ratio_out = out[quad_slice][..., 0] / np.maximum(out[quad_slice][..., 1], 1e-6)
-        np.testing.assert_allclose(ratio_out, ratio_orig, rtol=1e-3, atol=1e-4)
+        rg_orig = img_rgb[quad_slice][..., 0] / np.maximum(img_rgb[quad_slice][..., 1], 1e-6)
+        rg_out = out[quad_slice][..., 0] / np.maximum(out[quad_slice][..., 1], 1e-6)
+        bg_orig = img_rgb[quad_slice][..., 2] / np.maximum(img_rgb[quad_slice][..., 1], 1e-6)
+        bg_out = out[quad_slice][..., 2] / np.maximum(out[quad_slice][..., 1], 1e-6)
+        np.testing.assert_allclose(rg_out, rg_orig, rtol=1e-3, atol=1e-4)
+        np.testing.assert_allclose(bg_out, bg_orig, rtol=1e-3, atol=1e-4)
 
 
 def test_wavelet_grayscale_2d_and_boundary_cases():

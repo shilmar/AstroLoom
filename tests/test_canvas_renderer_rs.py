@@ -82,10 +82,10 @@ def test_render_canvas_split_view():
         split_orientation="vertical"
     )
     arr_v = np.frombuffer(buf_v, dtype=np.uint8).reshape((h, w, 4))
-    # Mitad izquierda (< 10) debe ser 'secondary' (0.2 -> ~51)
-    assert arr_v[10, 2, 0] < 100, "Lado izquierdo debe mostrar 'secondary'"
-    # Mitad derecha (>= 10) debe ser 'primary' (0.8 -> ~204)
-    assert arr_v[10, 15, 0] > 150, "Lado derecho debe mostrar 'primary'"
+    # Mitad izquierda (< 10) debe ser 'secondary' (0.2 -> 51)
+    assert abs(int(arr_v[10, 2, 0]) - 51) <= 2, f"Lado izquierdo inesperado: {arr_v[10, 2, 0]}"
+    # Mitad derecha (>= 10) debe ser 'primary' (0.8 -> 204)
+    assert abs(int(arr_v[10, 15, 0]) - 204) <= 2, f"Lado derecho inesperado: {arr_v[10, 15, 0]}"
 
     # 2. Cortina Horizontal al 50%
     buf_h = astroloom_rs.render_canvas_frame_rs(
@@ -95,10 +95,10 @@ def test_render_canvas_split_view():
         split_orientation="horizontal"
     )
     arr_h = np.frombuffer(buf_h, dtype=np.uint8).reshape((h, w, 4))
-    # Mitad superior (< 10) debe ser 'secondary'
-    assert arr_h[2, 10, 0] < 100, "Mitad superior debe mostrar 'secondary'"
-    # Mitad inferior (>= 10) debe ser 'primary'
-    assert arr_h[15, 10, 0] > 150, "Mitad inferior debe mostrar 'primary'"
+    # Mitad superior (< 10) debe ser 'secondary' (0.2 -> 51)
+    assert abs(int(arr_h[2, 10, 0]) - 51) <= 2, f"Mitad superior inesperada: {arr_h[2, 10, 0]}"
+    # Mitad inferior (>= 10) debe ser 'primary' (0.8 -> 204)
+    assert abs(int(arr_h[15, 10, 0]) - 204) <= 2, f"Mitad inferior inesperada: {arr_h[15, 10, 0]}"
 
 
 def test_render_canvas_lut_and_preallocated():
@@ -131,8 +131,17 @@ def test_canvas_widget_integration(qapp):
         assert canvas.base_pixmap.height() == 100
         assert abs(canvas.base_pixmap.toImage().pixelColor(50, 50).red() - int(round(0.7 * 255))) <= 2
 
+        # Imagen con sombras empastadas (0.0) y luces quemadas (1.0) para validar colores de alerta
+        clipped = img_f32.copy()
+        clipped[10, 10] = 0.0
+        clipped[20, 20] = 1.0
+        canvas.load_image(clipped, display_stretched=clipped)
         canvas.set_clipping_state(True, True)
-        assert canvas.base_pixmap is not None
+        qimg = canvas.base_pixmap.toImage()
+        c_sh = qimg.pixelColor(10, 10)
+        c_hi = qimg.pixelColor(20, 20)
+        assert c_sh.blue() > c_sh.red() + 100, f"Sombra empastada no pintada azul: {c_sh.getRgb()}"
+        assert c_hi.red() > c_hi.blue() + 100, f"Alta luz quemada no pintada rojo: {c_hi.getRgb()}"
 
         u8_frame = np.full((100, 100, 3), 128, dtype=np.uint8)
         canvas.update_display_u8(u8_frame)

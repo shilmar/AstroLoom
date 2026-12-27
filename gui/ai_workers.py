@@ -141,15 +141,20 @@ class AIHorizonWorker(QThread):
                 target,
                 feather_radius=self.feather_radius,
                 threshold=self.threshold,
-                force_algorithmic=self.force_algorithmic
+                force_algorithmic=self.force_algorithmic,
+                cancel_check=lambda: self._is_cancelled,
             )
             if self._is_cancelled:
                 self.cancelled.emit()
                 return
             self.finished_success.emit(mask, method)
+        except InterruptedError:
+            self.cancelled.emit()
         except Exception as e:
             if not self._is_cancelled:
                 self.error_occurred.emit(str(e))
+            else:
+                self.cancelled.emit()
 
 
 class ModelDownloadWorker(QThread):

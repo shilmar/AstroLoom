@@ -89,6 +89,7 @@ def test_curve_widget_mode_rgb_monotonicity():
 # 2. TEST: PATRÓN CRASH SENTINEL PARA INICIALIZACIÓN GPU
 # ==============================================================================
 
+@pytest.mark.gpu
 def test_gpu_crash_sentinel_normal_operation(tmp_path, monkeypatch):
     """Verifica que durante una inicialización normal el archivo marcador se limpie automáticamente."""
     marker_path = str(tmp_path / "gpu-init.marker")
@@ -99,6 +100,7 @@ def test_gpu_crash_sentinel_normal_operation(tmp_path, monkeypatch):
     assert not gpu_be._CRASH_SENTINEL_TRIGGERED
 
 
+@pytest.mark.gpu
 def test_gpu_crash_sentinel_catches_prior_crash(tmp_path, monkeypatch):
     """Verifica que si existe un marcador previo (cuelgue de driver), desactive la GPU de forma segura."""
     marker_path = str(tmp_path / "gpu-init.marker")

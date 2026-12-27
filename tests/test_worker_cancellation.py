@@ -41,11 +41,13 @@ def test_ai_horizon_worker_qthread_cancellation(qapp, monkeypatch):
 
     started = threading.Event()
 
-    def fake_detect(*args, **kwargs):
+    def fake_detect(*args, cancel_check=None, **kwargs):
+        assert cancel_check is not None, "AIHorizonWorker debe pasar cancel_check"
         started.set()
-        # Simula trabajo breve mientras el hilo principal activa cancel()
-        threading.Event().wait(0.05)
-        return np.zeros((32, 32), dtype=np.float32), "mock"
+        deadline = threading.Event()
+        while not cancel_check():
+            deadline.wait(0.01)
+        raise InterruptedError("cancelled")
 
     monkeypatch.setattr(ai_horizon_mod, "auto_detect_sky_mask", fake_detect)
     worker = AIHorizonWorker(np.zeros((32, 32, 3), dtype=np.float32), force_algorithmic=True)

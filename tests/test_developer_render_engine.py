@@ -58,10 +58,12 @@ def test_render_engine_zoom_and_pan(qapp):
 
         tab.on_canvas_zoom_toggled(True, 0.5, 0.5)
         assert tab.is_zoomed_100 is True
+        crop_before = tab._zoom_crop_rect
 
         tab.on_canvas_pan_started()
         tab.on_canvas_pan_moved(10, -10)
         tab.on_canvas_pan_finished()
+        assert tab._zoom_crop_rect != crop_before or not tab.canvas._pan_visual_offset.isNull()
 
         tab.on_canvas_zoom_toggled(False, 0.5, 0.5)
         assert tab.is_zoomed_100 is False
@@ -79,6 +81,9 @@ def test_render_engine_update_stretch_preview(qapp):
 
         tab.update_stretch_preview(immediate=True)
         assert tab._last_rendered_preview is not None
+        assert tab._last_rendered_preview.shape == (80, 80, 3)
+        assert np.isfinite(tab._last_rendered_preview).all()
+        assert float(np.mean(tab._last_rendered_preview)) > 0.1
     finally:
         close_widget(tab, qapp)
 

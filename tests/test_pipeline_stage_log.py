@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import numpy as np
+import pytest
 
 from gui.developer.developer_state import DeveloperState
 from gui.developer.pipeline import apply_developer_pipeline, format_stage_log
@@ -163,6 +164,7 @@ def test_gpu_success_logs_queued_readback_and_respects_is_export(caplog):
     assert "(resident, start=1, chunks=1)" in msg
 
 
+@pytest.mark.gpu
 def test_wgpu_session_reports_last_chain_timing():
     import pytest
     import astroloom_rs

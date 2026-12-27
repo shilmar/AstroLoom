@@ -12,6 +12,7 @@ import threading
 import time
 
 import numpy as np
+import pytest
 import tifffile
 from PySide6.QtWidgets import QWidget
 
@@ -147,6 +148,7 @@ def test_run_async_export_success_error_and_double_click_guard(qapp, tmp_path):
     owner.close()
 
 
+@pytest.mark.perf
 def test_web_export_dialog_defers_large_float_normalization_to_worker(qapp):
     from gui.dialog_web_export import WebExportDialog
 

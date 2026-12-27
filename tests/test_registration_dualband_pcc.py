@@ -107,6 +107,18 @@ def test_registration_tps():
     print(f"  -> MEJORA EN ESQUINAS: {improvement:.1f}% de reducción de distorsión periférica.")
     assert rmse_TPS_corners < 1.0, f"TPS error too high: {rmse_TPS_corners}"
     assert rmse_TPS_corners < rmse_H_corners * 0.40, "TPS did not significantly improve over Homography"
+
+    # Validar generalización TPS en puntos intermedios (held-out) no usados para el ajuste
+    ho_x = np.random.default_rng(7).uniform(120, w - 120, 40).astype(np.float32)
+    ho_y = np.random.default_rng(8).uniform(120, h - 120, 40).astype(np.float32)
+    ho_ref = np.column_stack([ho_x, ho_y])
+    ho_r = np.linalg.norm(ho_ref - [cx, cy], axis=1, keepdims=True) / (w / 2.0)
+    ho_t = (ho_ref - [cx, cy]) @ rot_mat.T + [cx, cy] + [12.0, -8.0]
+    ho_curr = (ho_t + (ho_t - [cx, cy]) * (k1 * (ho_r ** 2))).astype(np.float32)
+    hsx = cv2.remap(map_x, ho_ref[:, 0].reshape(1, -1), ho_ref[:, 1].reshape(1, -1), cv2.INTER_LINEAR).ravel()
+    hsy = cv2.remap(map_y, ho_ref[:, 0].reshape(1, -1), ho_ref[:, 1].reshape(1, -1), cv2.INTER_LINEAR).ravel()
+    rmse_heldout = float(np.sqrt(np.mean(np.sum((ho_curr - np.column_stack([hsx, hsy])) ** 2, axis=1))))
+    assert rmse_heldout < 1.0, f"TPS held-out error too high: {rmse_heldout:.3f} px"
     print("  [OK] Prueba de registro TPS completada exitosamente.")
 
 
@@ -327,9 +339,10 @@ def test_pcc_calibration():
     bg_med = np.median(calibrated, axis=(0, 1))
     assert np.allclose(bg_med, 0.05, atol=0.015), f"Fondo neutro desplazado: {bg_med}"
 
-    # Fallback sin catálogo externo (bp_rp_catalog=None) debe devolver ganancias finitas positivas
+    # Fallback sin catálogo externo (bp_rp_catalog=None) debe devolver ganancias finitas positivas y kg=1.0
     fb_kr, fb_kg, fb_kb = fit_theil_sen_pcc(stars_phot, bp_rp_catalog=None)
-    assert fb_kr > 0.0 and fb_kg > 0.0 and fb_kb > 0.0
+    assert np.isfinite(fb_kr) and np.isfinite(fb_kb)
+    assert fb_kg == 1.0 and fb_kr > 0.0 and fb_kb > 0.0
     print("  [OK] Prueba de calibración fotométrica PCC completada exitosamente.")
 
 

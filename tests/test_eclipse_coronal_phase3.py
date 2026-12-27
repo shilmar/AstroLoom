@@ -1,24 +1,10 @@
 # tests/test_eclipse_coronal_phase3.py
 """
 Test Suite para la Fase 3 de Filtros Coronales en AstroLoom:
-1. Filtro WOW Bilateral Guiado (Wavelet-Optimized Whitening Edge-Aware / Auchere et al. 2023):
-   - Paso a-trous B3 con soporte bilateral de pares simetricos.
-   - Paridad numerica estricta Rust (Rayon) vs NumPy fallback (diferencia < 1e-5).
-   - Aceleracion de rendimiento en Rust.
-   - Convolucion separable normalizada B3 (Rust vs Python).
-   - Preservacion de polaridad de estructuras tenues sin inversion de signo (Issue #4).
-2. Filtro NAFE (Noise Adaptive Fuzzy Equalization / Miloslav Druckmuller 2013, ApJS 207, 25):
-   - Vecindario difuso de 129 px con 12 componentes gaussianas sigma_m = 2^(m/2).
-   - Compuerta de ruido en el eje de intensidad (12x ruido en corona exterior).
-   - Propiedad matematica: entrada plana genera 0.5 exacto en toda la imagen.
-   - Convoluciones FFT bidimensionales aceleradas.
-   - Modo de fusion Overlay y rango visual acotado [0, 1].
-3. Encadenamiento Angular en NRGF (partial_annuli='chain'):
-   - Mitigacion de discontinuidades en isofotas y anillos espurios en encuadres recortados o Luna descentrada.
-   - Encadenamiento diferencial evaluado exclusivamente sobre sectores angulares compartidos.
-4. Exportacion Multicapa a PSD de Capas Coronales Estandarizadas:
-   - Capas: 00 Referencia, 01 NRGF, 02 WOW Edge-Aware, 09 NAFE, 11 Steerable G2, 15 Larson-Sekanina, 16 SWAP, Fondo HDR Base.
-   - Modos de fusion exactos ('norm', 'over') y opacidades calibradas de la literatura astrofisica.
+- WOW Bilateral Guiado (edge-aware)
+- NAFE (propiedad plana -> 0.5 y rango [0, 1])
+- Encadenamiento angular NRGF (partial_annuli='chain')
+- Exportación multicapa PSD de capas coronales
 """
 import os
 import sys

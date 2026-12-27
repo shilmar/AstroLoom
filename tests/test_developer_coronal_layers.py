@@ -791,46 +791,49 @@ class TestMainWindowFullSignalFlow:
         from gui.main_window import MainWindow
 
         win = MainWindow()
+        try:
+            # Create temporary base TIFF
+            base_path = str(tmp_path / "mw_test_base.tif")
+            h, w = 40, 50
+            base_img = np.random.uniform(0.1, 0.9, size=(h, w, 3)).astype(np.float32)
+            tifffile.imwrite(base_path, base_img, photometric='rgb')
 
-        # Create temporary base TIFF
-        base_path = str(tmp_path / "mw_test_base.tif")
-        h, w = 40, 50
-        base_img = np.random.uniform(0.1, 0.9, size=(h, w, 3)).astype(np.float32)
-        tifffile.imwrite(base_path, base_img, photometric='rgb')
+            raster_layers = [
+                {
+                    "name": "01 - NRGF",
+                    "image_data": np.random.uniform(0, 1, size=(h, w, 3)).astype(np.float32),
+                    "blend_mode": BLEND_MODE_SCREEN,
+                    "opacity": 0.15
+                },
+                {
+                    "name": "03 - MGN Multiescala",
+                    "image_data": np.random.uniform(0, 1, size=(h, w, 3)).astype(np.float32),
+                    "blend_mode": BLEND_MODE_LUMINOSITY,
+                    "opacity": 0.40
+                },
+            ]
 
-        raster_layers = [
-            {
-                "name": "01 - NRGF",
-                "image_data": np.random.uniform(0, 1, size=(h, w, 3)).astype(np.float32),
-                "blend_mode": BLEND_MODE_SCREEN,
-                "opacity": 0.15
-            },
-            {
-                "name": "03 - MGN Multiescala",
-                "image_data": np.random.uniform(0, 1, size=(h, w, 3)).astype(np.float32),
-                "blend_mode": BLEND_MODE_LUMINOSITY,
-                "opacity": 0.40
-            },
-        ]
+            # Initially not on Developer tab (e.g. on Stacker tab 0)
+            win.tab_widget.setCurrentIndex(0)
+            assert win.tab_widget.currentIndex() == 0
 
-        # Initially not on Developer tab (e.g. on Stacker tab 0)
-        win.tab_widget.setCurrentIndex(0)
-        assert win.tab_widget.currentIndex() == 0
+            # Emit stack export signal from Eclipse tab
+            win.tab_eclipse.export_coronal_stack_to_developer.emit(base_path, raster_layers)
 
-        # Emit stack export signal from Eclipse tab
-        win.tab_eclipse.export_coronal_stack_to_developer.emit(base_path, raster_layers)
+            # Verify automatic switch to Developer tab (index 1)
+            assert win.tab_widget.currentIndex() == 1
 
-        # Verify automatic switch to Developer tab (index 1)
-        assert win.tab_widget.currentIndex() == 1
-
-        # Verify developer tab loaded base and layers
-        dev = win.tab_developer
-        assert dev.image_32bit is not None
-        assert dev.image_32bit.shape[:2] == (h, w)
-        assert len(dev.mask_layers_widget.layers) == 3
-        assert dev.mask_layers_widget.layers[0].name == "03 - MGN Multiescala"
-        assert dev.mask_layers_widget.layers[1].name == "01 - NRGF"
-        assert dev.mask_layers_widget.layers[2].mask_type == MASK_TYPE_IMAGE_BASE
+            # Verify developer tab loaded base and layers
+            dev = win.tab_developer
+            assert dev.image_32bit is not None
+            assert dev.image_32bit.shape[:2] == (h, w)
+            assert len(dev.mask_layers_widget.layers) == 3
+            assert dev.mask_layers_widget.layers[0].name == "03 - MGN Multiescala"
+            assert dev.mask_layers_widget.layers[1].name == "01 - NRGF"
+            assert dev.mask_layers_widget.layers[2].mask_type == MASK_TYPE_IMAGE_BASE
+        finally:
+            from tests.conftest import close_widget
+            close_widget(win, self.app)
 
 
 class TestProjectIOMultipleRasterLayersWithBrush:

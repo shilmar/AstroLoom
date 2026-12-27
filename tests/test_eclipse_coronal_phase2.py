@@ -1,20 +1,9 @@
 # tests/test_eclipse_coronal_phase2.py
 """
 Test Suite para la Fase 2 de Filtros Coronales en AstroLoom:
-1. Filtro Steerable G2 (Freeman & Adelson 1991):
-   - Tensor de estructura Weickert y 2ª derivada orientable.
-   - Paridad matemática Rust vs. NumPy fallback (diferencia < 1e-4).
-   - Rendimiento acelerado en Rust con Rayon.
-2. Filtro Larson–Sekanina con protección de protuberancias:
-   - Interpolador de Keys cúbico exacto (a = -0.5).
-   - Máscara de exceso cromático H-alfa (red_excess_mask).
-   - Supresión de artefactos / copias fantasma oscuras en el limbo.
-   - Paridad matemática Rust vs. Python fallback.
-3. Filtro SWAP de compresión polar angular (Seaton et al. 2023 / Misión PROBA2):
-   - Modo autónomo completo de visualización espacial.
-   - Mediana móvil circular en coordenadas polares con aceleración Rust Rayon.
-   - Verificación de rango normalizado [0, 1] y compresión de rango dinámico.
-4. Robustez de fallback sin Rust (HAS_RUST = False) y estabilidad en 3D (RGB) y 2D (L).
+- Steerable G2 (Freeman & Adelson 1991)
+- Larson-Sekanina con protección de protuberancias
+- SWAP (compresión polar angular)
 """
 import os
 import sys

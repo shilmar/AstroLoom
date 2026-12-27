@@ -73,6 +73,14 @@ def test_stack_panel_group_tripod_aligns_wide_sky_without_doubling(tmp_path: Pat
         if local_max > 0.38:
             peak_hits += 1
     assert peak_hits >= int(0.85 * len(star_xs)), f"Solo {peak_hits}/{len(star_xs)} estrellas quedaron alineadas"
+    # Comprobar ausencia de estrellas fantasma duplicadas en las coordenadas desplazadas de shot1
+    ghost_hits = 0
+    for x, y in zip(star_xs, star_ys):
+        gx, gy = int(round(x + 14.0)), int(round(y + 10.0))
+        if 3 <= gx < res_mask.shape[1] - 3 and 3 <= gy < sky_y_end - 3:
+            if float(np.max(res_mask[gy - 1:gy + 2, gx - 1:gx + 2])) > 0.38:
+                ghost_hits += 1
+    assert ghost_hits <= 1, f"Se detectaron {ghost_hits} estrellas duplicadas (fantasma) en posición desplazada"
 
     # El suelo estático no debe haberse desplazado ni borrado
     gnd_err = float(np.mean(np.abs(res_mask[sky_y_end + 8:, :] - im0[sky_y_end + 8:, :])))

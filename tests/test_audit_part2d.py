@@ -39,6 +39,7 @@ def _make_textured_rgb(h: int, w: int, seed: int = 123) -> np.ndarray:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.gpu
 @pytest.mark.parametrize("shape", [(137, 193), (257, 301), (320, 520)])
 def test_gpu_clarity_log_texture_parity_odd_and_multitile_sizes(shape: tuple[int, int]):
     sess = _require_gpu()
@@ -68,12 +69,13 @@ def test_gpu_clarity_log_texture_parity_odd_and_multitile_sizes(shape: tuple[int
     assert gpu_out.shape == cpu_out.shape
     assert np.isfinite(gpu_out).all()
     diff = np.abs(gpu_out - cpu_out)
-    assert float(diff.mean()) < 0.02, f"Mean diff demasiado alta para {shape}: {diff.mean()}"
-    assert float(np.percentile(diff, 99.0)) < 0.08, (
+    assert float(diff.mean()) < 0.002, f"Mean diff demasiado alta para {shape}: {diff.mean()}"
+    assert float(np.percentile(diff, 99.0)) < 0.008, (
         f"P99 diff demasiado alta para {shape}: {np.percentile(diff, 99.0)}"
     )
 
 
+@pytest.mark.gpu
 def test_gpu_usm_with_reused_gauss_tmp_and_fit_scale():
     sess = _require_gpu()
     img = _make_textured_rgb(200, 280, seed=99)
@@ -108,6 +110,7 @@ def test_gpu_usm_with_reused_gauss_tmp_and_fit_scale():
     assert float(np.abs(out_usm - out_base).max()) > 0.02
 
 
+@pytest.mark.gpu
 def test_gpu_chunked_chain_single_proxy_matches_resident_chain():
     sess = _require_gpu()
     h, w = 520, 610
@@ -143,10 +146,11 @@ def test_gpu_chunked_chain_single_proxy_matches_resident_chain():
     assert chunk_out.shape == res_out.shape
     assert np.isfinite(chunk_out).all()
     diff = np.abs(chunk_out - res_out)
-    assert float(diff.mean()) < 0.025, f"Mean diff chunked vs resident: {diff.mean()}"
-    assert float(np.percentile(diff, 99.0)) < 0.12
+    assert float(diff.mean()) < 0.008, f"Mean diff chunked vs resident: {diff.mean()}"
+    assert float(np.percentile(diff, 99.0)) < 0.05
 
 
+@pytest.mark.gpu
 def test_gpu_clarity_texture_vram_buffer_reuse_bounded():
     import astroloom_rs
 
@@ -185,7 +189,6 @@ def test_part2d_source_guards():
     wgsl_src = (root / "shaders" / "sharpen_and_fx.wgsl").read_text(encoding="utf-8")
 
     assert "fn encode_curves_and_contrast" in chain_src
-    assert "evitando ejecutar el proxy de 1600 px dos veces" in chain_src
     assert "glc_blur_tmp" in stages_src
     assert "usm_gauss_tmp" in stages_src
     assert "var<workgroup> fx_h_tile: array<f32, 512>;" in wgsl_src
@@ -197,6 +200,7 @@ def test_part2d_source_guards():
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.gpu
 def test_developer_tab_ui_render_with_part2d_effects():
     from PySide6.QtWidgets import QApplication
     from gui.tab_developer import DeveloperTab

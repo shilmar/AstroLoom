@@ -64,6 +64,13 @@ def test_calibrate_flat_then_lens_correction_no_overcorrection():
     assert rectified[h // 2, w // 2, 0] == pytest.approx(0.5, abs=1e-2)
     assert rectified[4, 4, 0] == pytest.approx(0.5, abs=2e-2)
 
+    # Sin Master Flat y apply_vignette=True, las esquinas SÍ deben recibir ganancia de compensación
+    flat_img = np.full((h, w, 3), 0.5, dtype=np.float32)
+    cfg_vig = profile_to_grid_config(prof, has_master_flat=False, apply_vignette=True)
+    rect_vig = apply_lens_correction_to_frame(flat_img, cfg_vig)
+    assert rect_vig[h // 2, w // 2, 0] == pytest.approx(0.5, abs=1e-2)
+    assert rect_vig[4, 4, 0] > rect_vig[h // 2, w // 2, 0] + 0.03
+
 
 def test_grid_cache_reuses_instance_and_mask_stays_synced():
     prof = _sample_profile()

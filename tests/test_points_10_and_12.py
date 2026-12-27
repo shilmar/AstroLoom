@@ -46,6 +46,7 @@ def test_point10_unversioned_arrays_skip_caches_and_vram():
     assert float(specs[0]["mask"][75, 75]) == pytest.approx(1.0)
 
 
+@pytest.mark.gpu
 def test_point10_gpu_no_stale_vram_hit_for_unversioned_buffer():
     from core.gpu_backend import get_wgpu_session, is_wgpu_available
 

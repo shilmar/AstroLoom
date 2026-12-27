@@ -83,6 +83,7 @@ def test_build_wgpu_chain_config_maps_developer_state():
     assert cfg.curve_rgb_lut is not None and len(cfg.curve_rgb_lut) == 4096
 
 
+@pytest.mark.gpu
 def test_wgpu_chain_config_parity_across_entry_points():
     if not is_wgpu_available():
         pytest.skip("WGPU adapter unavailable")

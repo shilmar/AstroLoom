@@ -34,6 +34,7 @@ def _make_high_contrast_sky(h: int = 256, w: int = 256) -> tuple[np.ndarray, np.
     return np.ascontiguousarray(img, dtype=np.float32), np.ascontiguousarray(mask, dtype=np.float32)
 
 
+@pytest.mark.gpu
 def test_p1_05_gpu_cpu_usm_and_clarity_parity():
     """#5: USM con sobel > 1.0, Claridad con fit_scale > 1.25 y ground_tone clamp en GPU vs CPU."""
     from core.gpu_backend import clear_wgpu_pool, get_wgpu_session, is_wgpu_available
@@ -71,9 +72,9 @@ def test_p1_05_gpu_cpu_usm_and_clarity_parity():
         gpu_out = sess.run_developer_chain(
             img_id,
             midtone=state.mtf_val,
-            sharp_amount=0.85,
-            sharp_radius=1.8,
-            sharp_masking=0.70,
+            sharp_amount=float(state.sharp_amount),
+            sharp_radius=state.sharp_radius / 10.0,
+            sharp_masking=float(state.sharp_masking),
             clarity_log=0.45,
             texture_log=0.35,
             gnd_ev=2.0,
@@ -88,9 +89,9 @@ def test_p1_05_gpu_cpu_usm_and_clarity_parity():
         gpu_1x = sess.run_developer_chain(
             img_id,
             midtone=state.mtf_val,
-            sharp_amount=0.85,
-            sharp_radius=1.8,
-            sharp_masking=0.70,
+            sharp_amount=float(state.sharp_amount),
+            sharp_radius=state.sharp_radius / 10.0,
+            sharp_masking=float(state.sharp_masking),
             clarity_log=0.45,
             texture_log=0.35,
             gnd_ev=2.0,
@@ -102,6 +103,7 @@ def test_p1_05_gpu_cpu_usm_and_clarity_parity():
         clear_wgpu_pool()
 
 
+@pytest.mark.gpu
 def test_p1_06_prefix_cache_detects_middle_lut_mutation_and_empty_ghs():
     """#6: PrefixCache hashea toda la LUT (>256 elementos) y ghs_lut vacío no corrompe/crashea."""
     from core.gpu_backend import clear_wgpu_pool, get_wgpu_session, is_wgpu_available
@@ -138,7 +140,7 @@ def test_p1_06_prefix_cache_detects_middle_lut_mutation_and_empty_ghs():
 
 
 def test_p1_10_devloom_zip_and_png_bounds_reject_bomb(tmp_path: Path):
-    """#10: Cabecera PNG gigante y project.json >64 MiB se rechazan sin OOM."""
+    """#10: Cabecera PNG gigante se rechaza sin OOM."""
     bad_zip = tmp_path / "bomb.devloom"
     # PNG falsificado de 1_000_000 x 1_000_000 RGBA -> 4e12 muestras (debe rechazarse antes de asignar)
     ihdr_data = struct.pack(">IIBBBBB", 1_000_000, 1_000_000, 8, 6, 0, 0, 0)
@@ -184,11 +186,15 @@ def test_p1_10_path_traversal_and_xml_hardening(tmp_path: Path):
     from core.lens_profiles import parse_lcp_file, parse_lensfun_file
     from core.project_io import resolve_source_image_path
 
-    # 1. i18n
+    # 1. i18n: path traversal siempre debe rechazarse (incluso con un JSON real fuera de locales/)
     mgr = I18nManager()
-    outside_json = Path(mgr._locales_dir).parent / "manifest.json"
-    if outside_json.exists():
-        assert mgr.load_language("../manifest") is False
+    assert mgr.load_language("../manifest") is False
+    outside_tmp = Path(mgr._locales_dir).parent / "_tmp_traversal_probe.json"
+    outside_tmp.write_text('{"probe": "ok"}', encoding="utf-8")
+    try:
+        assert mgr.load_language("../_tmp_traversal_probe") is False
+    finally:
+        outside_tmp.unlink(missing_ok=True)
 
     # 2. project_io
     secret = tmp_path / "outside.tif"

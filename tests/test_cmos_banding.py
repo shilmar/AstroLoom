@@ -161,6 +161,6 @@ if __name__ == "__main__":
     print("\n=== RUNNING CMOS BANDING REDUCTION TEST SUITE ===")
     test_horizontal_banding_suppression()
     test_vertical_and_both_banding_suppression()
-    test_high_resolution_performance()
+    test_high_resolution_stability()
     test_nightscape_horizon_protection()
     print("\nALL CMOS BANDING TESTS PASSED SUCCESSFULLY!")

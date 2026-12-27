@@ -1,9 +1,8 @@
 # tests/test_performance_phase3.py
 """
-Pruebas de verificación de paridad numérica y rendimiento para la Fase 3:
+Pruebas de verificación de paridad numérica para la Fase 3:
 1. generate_luminance_mask_rs frente a implementación en Python.
 2. generate_color_range_mask_rs frente a implementación en Python / OpenCV.
-3. Rendimiento en imágenes de alta resolución (24 MP).
 """
 import time  # kept minimal if needed
 import pytest

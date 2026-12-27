@@ -306,14 +306,14 @@ def test_aspect_ratio_perpendicularity():
 
     # El vector P0 -> P1 en píxeles de pantalla es (0.1 * 160, -0.2 * 90) = (16, -18) px
     # Un vector perpendicular a (16, -18) en píxeles es (18, 16) px
-    # Partiendo de P0=(80, 45) px, desplazarse a lo largo del vector perpendicular llega a (98, 61) px
-    # Como este desplazamiento es puramente perpendicular a la dirección del gradiente,
-    # el valor del gradiente en (80, 45) y en (98, 61) debe ser idéntico (cresta / inicio = 1.0)
-    val_center = m_rs[45, 80]
-    val_perp = m_rs[61, 98]
+    # Evaluamos en el punto medio (t=0.5) para que el clamp en P0 no oculte errores de ángulo.
+    mid_x, mid_y = 88, 36
+    perp_x, perp_y = mid_x + 18, mid_y + 16
+    val_mid = m_rs[mid_y, mid_x]
+    val_perp = m_rs[perp_y, perp_x]
 
-    assert abs(val_center - 1.0) < 1e-2, f"P0 debe tener valor 1.0, obtuvo {val_center}"
-    assert abs(val_perp - val_center) < 0.02, f"Puntos a lo largo de la línea perpendicular deben tener el mismo valor. Centro: {val_center}, Perp: {val_perp}"
+    assert 0.2 < val_mid < 0.8, f"Punto medio debe estar en zona activa del gradiente, obtuvo {val_mid}"
+    assert abs(val_perp - val_mid) < 0.02, f"Puntos perpendiculares deben coincidir. Mid: {val_mid}, Perp: {val_perp}"
 
 
 def test_radial_gradient_zoom_draft_crop_consistency():

@@ -59,7 +59,7 @@ def test_ai_workers_deconv_psf(qapp):
         assert psf is not None
         assert psf.ndim == 2
         assert psf.shape[0] > 0
-        assert abs(np.sum(psf) - 1.0) < 1e-2
+        assert abs(np.sum(psf) - 1.0) < 1e-5
     finally:
         close_widget(tab, qapp)
 

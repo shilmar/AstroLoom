@@ -87,3 +87,34 @@ def test_calibrate_pcc_falls_back_without_catalog_and_respects_sky_mask():
 
     assert res["mode"] == "insufficient"
     assert res["num_stars"] < 10
+
+
+def test_fit_theil_sen_pcc_real_recovers_gains_and_rejects_outlier():
+    """Ejercita fit_theil_sen_pcc real sin mocks: recupera ganancias, ignora outlier y cubre <6 estrellas."""
+    bp_rp = np.linspace(0.1, 1.8, 12, dtype=np.float64)
+    true_kr, true_kb = 1.25, 0.80
+    # Flujos sintéticos neutros en G2V (BP-RP=0.82) escalados por la inversa de las ganancias a recuperar
+    stars = [
+        {
+            "flux_r": 100.0 / true_kr,
+            "flux_g": 100.0,
+            "flux_b": 100.0 / true_kb,
+        }
+        for _ in bp_rp
+    ]
+    # Inyectar un outlier severo (no debe corromper Theil-Sen)
+    stars[-1] = {"flux_r": 5000.0, "flux_g": 100.0, "flux_b": 1.0}
+
+    kr, kg, kb = pcc.fit_theil_sen_pcc(stars, bp_rp_catalog=bp_rp)
+    assert kg == 1.0
+    assert np.isfinite(kr) and np.isfinite(kb)
+    assert abs(kr - true_kr) < 0.05
+    assert abs(kb - true_kb) < 0.05
+
+    # Modo locus (sin catálogo) también debe recuperar el balance y mantener kg=1.0
+    l_kr, l_kg, l_kb = pcc.fit_theil_sen_pcc(stars, bp_rp_catalog=None)
+    assert l_kg == 1.0 and np.isfinite(l_kr) and np.isfinite(l_kb)
+    assert abs(l_kr - true_kr) < 0.05 and abs(l_kb - true_kb) < 0.05
+
+    # Con menos de 6 estrellas devuelve identidad
+    assert pcc.fit_theil_sen_pcc(stars[:5], bp_rp_catalog=bp_rp[:5]) == (1.0, 1.0, 1.0)

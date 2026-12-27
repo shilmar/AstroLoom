@@ -164,7 +164,8 @@ def test_metadata_scan_worker_parallel(qapp):
 
 
 def test_metadata_scan_worker_cancellation(qapp):
-    """Verifica que la cancelación detiene el escaneo inmediatamente sin errores."""
+    """Verifica que la cancelación cooperativa detiene el escaneo en vuelo y pre-ejecución."""
+    # Pre-ejecución
     paths = [f"cancel_photo_{i:03d}.jpg" for i in range(20)]
     worker = MetadataScanWorker(paths=paths, max_workers=2)
     worker.cancel()
@@ -174,4 +175,16 @@ def test_metadata_scan_worker_cancellation(qapp):
     worker.progress.connect(lambda c, t, p, m: results.append(p))
     worker.run()
     assert len(results) == 0
+
+    # En vuelo: cancelar justo al recibir el primer progreso
+    worker2 = MetadataScanWorker(paths=paths, max_workers=1)
+    seen = []
+
+    def _on_prog(curr, total, path, meta):
+        seen.append(path)
+        worker2.cancel()
+
+    worker2.progress.connect(_on_prog)
+    worker2.run()
+    assert 1 <= len(seen) < len(paths), f"Se esperaba detener antes de {len(paths)}, procesó {len(seen)}"
 

@@ -34,6 +34,7 @@ def _make_sample_rgb(h: int = 64, w: int = 64) -> np.ndarray:
     return np.ascontiguousarray(np.clip(img, 0.0, 1.0), dtype=np.float32)
 
 
+@pytest.mark.gpu
 def test_p2_14_compose_layers_gpu_vibrance_matches_cpu_rust():
     """#14: compose_layers.wgsl::adjust_sat_vib coincide con apply_layer_adjustments_fused en +vib y -vib."""
     from core.gpu_backend import clear_wgpu_pool, get_wgpu_session, is_wgpu_available
@@ -177,6 +178,7 @@ def test_p2_14_ai_denoise_and_horizon_normalize_uint16(tmp_path):
     assert captured_inputs and float(captured_inputs[0][0, 0, 0, 0]) < -1.0
 
 
+@pytest.mark.perf
 def test_p2_15_caches_bounded_gpu_lock_and_worker_cancel(tmp_path):
     """#15: _WGPU_STATE_LOCK, cotas LRU en _SOLVE_CACHE/_GRID_CACHE, EclipseWorker sin wait y StarNet parent/one-shot."""
     from PySide6.QtWidgets import QApplication

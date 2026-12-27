@@ -1116,16 +1116,18 @@ pub fn assemble_starnet_tiles_rs<'py>(
 
         for (t_idx, &(y, x, _, _)) in parsed_coords.iter().enumerate() {
             for ty in 0..actual_tile_size {
-                let iy = y + ty;
-                if iy >= orig_h {
+                let iy = y as isize + ty as isize - border as isize;
+                if iy < 0 || iy >= orig_h as isize {
                     continue;
                 }
+                let iy = iy as usize;
                 let yw = y_w[ty];
                 for tx in 0..actual_tile_size {
-                    let ix = x + tx;
-                    if ix >= orig_w {
+                    let ix = x as isize + tx as isize - border as isize;
+                    if ix < 0 || ix >= orig_w as isize {
                         continue;
                     }
+                    let ix = ix as usize;
                     let w = yw * x_w[tx];
                     let img_idx = (iy * orig_w + ix) * 3;
                     for c in 0..3 {

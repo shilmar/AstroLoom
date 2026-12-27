@@ -30,9 +30,14 @@ def test_convert_colorspace_in_gamut_roundtrip(dtype, scale, src, dst):
     restored = convert_colorspace(converted, src_space=dst, dst_space=src)
     assert restored.dtype == dtype
 
-    tol = 3.0 / scale if scale > 1.0 else 1e-4
     diff = np.abs(restored.astype(np.float32) / scale - img.astype(np.float32) / scale)
-    assert np.median(diff) < tol
+    if scale > 1.0:
+        # En enteros, canales oscuros mezclados con canales saturados amplifican ±0.5 LSB en la matriz inversa
+        assert np.mean(diff) < 1.5 / scale
+        assert np.percentile(diff, 99) <= 5.0 / scale
+        assert np.max(diff) <= 18.0 / scale
+    else:
+        assert np.max(diff) < 1e-4
 
 
 @pytest.mark.parametrize("src,dst", [

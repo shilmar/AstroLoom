@@ -38,8 +38,11 @@ def test_system_info_ram():
 
     # 3. Decisión de modo de almacenamiento en stacking
     decision = evaluate_storage_mode("auto", 10, 4000, 3000, 3, has_ground=False)
-    assert decision.use_ram in (True, False)
-    assert "RAM" in decision.description or "SSD" in decision.description
+    assert isinstance(decision.use_ram, bool)
+    assert decision.estimated_ram_mb > 0 if hasattr(decision, "estimated_ram_mb") else bool(decision.description)
+    # Fuerza explícitamente los dos modos de usuario
+    assert evaluate_storage_mode("ram", 10, 4000, 3000, 3, has_ground=False).use_ram is True
+    assert evaluate_storage_mode("disk", 10, 4000, 3000, 3, has_ground=False).use_ram is False
 
 
 def _create_synthetic_fits(filepath: str, shape: tuple, bitpix: int, data_arr: np.ndarray):
@@ -168,8 +171,7 @@ def test_export_developer_psd_parallel_adjustment_layers(tmp_path):
     """Verifica que el procesamiento multihilo de capas de ajuste reales funcione correctamente y emita progreso."""
     from core.psd_export import export_developer_psd, HAS_PSD_ENGINE
     from core.mask_layers import MaskLayer, MASK_TYPE_BRUSH
-    if not HAS_PSD_ENGINE:
-        pytest.skip("Motor PSD no disponible.")
+    assert HAS_PSD_ENGINE is True, "Motor PSD nativo requerido"
 
     h, w = 60, 80
     comp = np.random.rand(h, w, 3).astype(np.float32)
@@ -210,8 +212,7 @@ def test_export_developer_psd_algorithmic_masks_and_order(tmp_path):
     from core.psd_export import export_developer_psd, HAS_PSD_ENGINE
     from core.mask_layers import MaskLayer, MASK_TYPE_LUMA, MASK_TYPE_GRADIENT_RADIAL, MASK_TYPE_BRUSH
 
-    if not HAS_PSD_ENGINE:
-        pytest.skip("Motor PSD no disponible.")
+    assert HAS_PSD_ENGINE is True, "Motor PSD nativo requerido"
 
     h, w = 48, 64
     comp = np.full((h, w, 3), 0.4, dtype=np.float32)
@@ -258,8 +259,7 @@ def test_export_developer_psd_interleaved_system_layers_and_no_double_exposure(t
         MASK_TYPE_GRADIENT_LINEAR, MASK_TYPE_BRUSH,
     )
 
-    if not HAS_PSD_ENGINE:
-        pytest.skip("Motor PSD no disponible.")
+    assert HAS_PSD_ENGINE is True, "Motor PSD nativo requerido"
 
     h, w = 32, 32
     base = np.full((h, w, 3), 0.1, dtype=np.float32)

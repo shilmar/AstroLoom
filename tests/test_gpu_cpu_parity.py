@@ -27,6 +27,8 @@ from gui.developer.pipeline import apply_developer_pipeline
 from gui.developer.pipeline_stages import build_wgpu_chain_config
 from gui.developer.tile_engine import compute_global_pipeline_stats
 
+pytestmark = pytest.mark.gpu
+
 
 @contextlib.contextmanager
 def _cpu_only():
@@ -635,10 +637,10 @@ def test_combo_resident_prefix_cache_and_preview_parity(scene_256):
         st,
         label="combo_resident_cold",
         curve_luts=luts,
-        mae=0.012,
-        max_abs=0.15,
-        mae_u8=3.0,
-        p99_u8=10.0,
+        mae=0.002,
+        max_abs=0.02,
+        mae_u8=0.5,
+        p99_u8=2.0,
     )
 
     cfg = build_wgpu_chain_config(st, luts)
@@ -703,19 +705,19 @@ def test_combo_chunked_and_tile_u8_parity():
         gpu_res,
         gpu_chunked,
         label="chunked_vs_resident",
-        mae=3e-3,
-        max_abs=0.05,
-        mae_u8=1.0,
-        p99_u8=3.0,
+        mae=0.001,
+        max_abs=0.015,
+        mae_u8=0.5,
+        p99_u8=2.0,
     )
     _assert_parity(
         cpu_out,
         gpu_chunked,
         label="chunked_vs_cpu",
-        mae=8e-3,
-        max_abs=0.10,
-        mae_u8=2.0,
-        p99_u8=7.0,
+        mae=0.002,
+        max_abs=0.02,
+        mae_u8=0.5,
+        p99_u8=2.0,
     )
 
     # Verificar continuidad en el borde exacto del chunk (x=512, y=512)
@@ -755,9 +757,31 @@ def test_combo_chunked_and_tile_u8_parity():
     )
     cpu_crop_u8 = np.rint(np.clip(cpu_out[oy : oy + oh, ox : ox + ow], 0.0, 1.0) * 255.0).astype(np.int16)
     du8 = np.abs(tile_u8.astype(np.int16) - cpu_crop_u8)
-    assert float(np.mean(du8)) <= 2.5 and float(np.percentile(du8, 99)) <= 8.0, (
-        f"[tile_u8_vs_cpu] MAE_u8={np.mean(du8):.3f} p99_u8={np.percentile(du8, 99):.1f}"
+    assert float(np.mean(du8)) <= 1.0 and float(np.percentile(du8, 99)) <= 3.0 and int(np.max(du8)) <= 8, (
+        f"[tile_u8_vs_cpu] MAE_u8={np.mean(du8):.3f} p99_u8={np.percentile(du8, 99):.1f} max_u8={np.max(du8)}"
     )
+
+
+def test_chain_boundary_zeros_ones_hdr_and_odd_masks():
+    """Verifica bordes exactos 0.0, 1.0, HDR > 1.0, dimensiones impares y máscaras todo 0 / todo 1."""
+    sess = _require_gpu()
+    img, _ = _make_scene(257, 193, seed=404)
+    img[0:4, 0:4] = 0.0
+    img[4:8, 4:8] = 1.0
+    img[8:12, 8:12] = 1.8
+    st = DeveloperState(
+        temp_val=50, sat_sky_val=115, bp_val=0.01, mtf_val=0.25,
+        contrast_val=12, sharp_amount=35, sharp_radius=12, clarity_log_val=20,
+    )
+    luts = _make_curve_luts()
+    for m_name, m_val in (("zeros", 0.0), ("ones", 1.0)):
+        mask = np.full(img.shape[:2], m_val, dtype=np.float32)
+        _run_chain_vs_cpu(
+            sess, img, mask, st,
+            label=f"boundary_hdr_{m_name}",
+            curve_luts=luts,
+            mae=0.002, max_abs=0.02, mae_u8=0.5, p99_u8=2.0,
+        )
 
 
 # ---------------------------------------------------------------------------

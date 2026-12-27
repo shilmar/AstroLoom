@@ -374,4 +374,30 @@ def test_legacy_inverted_brush_mask_migrated_on_load():
         assert np.max(np.abs(l_out["brush_mask"] - (1.0 - bm))) < 1e-4
 
 
+def test_load_corrupt_devloom_raises():
+    """Un .devloom truncado/corrupto debe fallar de forma controlada sin dejar estado inválido."""
+    import zipfile
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        bad_zip = os.path.join(tmpdir, "corrupt.devloom")
+        with open(bad_zip, "wb") as f:
+            f.write(b"NOT_A_ZIP_ARCHIVE")
+        try:
+            load_devloom_project(bad_zip)
+            raised = False
+        except (zipfile.BadZipFile, ValueError, RuntimeError):
+            raised = True
+        assert raised is True
+
+        no_manifest = os.path.join(tmpdir, "missing_manifest.devloom")
+        with zipfile.ZipFile(no_manifest, "w") as zf:
+            zf.writestr("other.txt", "hello")
+        try:
+            load_devloom_project(no_manifest)
+            raised2 = False
+        except (KeyError, ValueError, RuntimeError):
+            raised2 = True
+        assert raised2 is True
+
+
 

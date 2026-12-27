@@ -1,9 +1,4 @@
-"""Tests de UI (PySide6 offscreen sobre DeveloperTab real) para verificar los hallazgos de la auditoría senior.
-
-Los tests de regresión sobre defectos aún no parcheados usan `@pytest.mark.xfail(strict=True)`
-para demostrar de forma determinista que el defecto se reproduce en la UI sin romper la suite.
-Al aplicar cada corrección del informe (`docs/INFORME_REVISION_CODIGO_SENIOR.md`), basta retirar el `xfail`.
-"""
+"""Tests de UI (PySide6 offscreen sobre DeveloperTab real) para verificar los hallazgos de la auditoría senior."""
 from __future__ import annotations
 
 import os
@@ -90,6 +85,7 @@ def test_ui_fit_to_zoom_async_transition_stays_consistent(qapp):
 
 
 
+@pytest.mark.gpu
 def test_ui_wgpu_fit_vs_cpu_basic_parity(qapp):
     """Verifica paridad visual CPU vs GPU WGPU desde DeveloperTab en imagen >= 1 MP (caso base)."""
     from core.gpu_backend import is_wgpu_available
@@ -118,8 +114,10 @@ def test_ui_wgpu_fit_vs_cpu_basic_parity(qapp):
 
         assert cpu_ref.shape == gpu_out.shape
         assert np.isfinite(gpu_out).all()
-        mae = float(np.mean(np.abs(cpu_ref - gpu_out)))
-        assert mae < 0.015, f"Divergencia básica CPU vs GPU Fit en UI: MAE={mae:.5f}"
+        diff = np.abs(cpu_ref - gpu_out)
+        mae = float(np.mean(diff))
+        p99 = float(np.percentile(diff, 99.0))
+        assert mae < 0.005 and p99 < 0.02, f"Divergencia básica CPU vs GPU Fit en UI: MAE={mae:.5f}, p99={p99:.5f}"
     finally:
         tab.clear_session()
         tab.close()
@@ -155,6 +153,7 @@ def test_ui_apply_preset_on_stretched_image_no_spurious_auto_mtf(qapp):
 
 
 
+@pytest.mark.gpu
 def test_ui_clear_session_releases_wgpu_pool(qapp):
     from core.gpu_backend import get_wgpu_pool_stats, is_wgpu_available
     from gui.tab_developer import DeveloperTab
@@ -176,6 +175,7 @@ def test_ui_clear_session_releases_wgpu_pool(qapp):
         tab.close()
 
 
+@pytest.mark.gpu
 def test_ui_gnd_edge_shift_gpu_vs_cpu_parity(qapp):
     from core.gpu_backend import is_wgpu_available
     from gui.tab_developer import DeveloperTab
@@ -186,12 +186,19 @@ def test_ui_gnd_edge_shift_gpu_vs_cpu_parity(qapp):
     tab = DeveloperTab()
     try:
         _load_synthetic_image_in_tab(tab, h=1024, w=1024, with_mask=True)
+        tab.panel_ground_sky.set_state({"gnd_ev_val": 150, "gnd_edge_shift_val": 0})
+        tab.gnd_ev_val = 1.5
+        tab.gnd_edge_shift_val = 0
+        tab.update_stretch_preview(immediate=True, synchronous=True)
+        cpu_no_shift = tab._last_rendered_preview.copy()
+
         tab.panel_ground_sky.set_state({"gnd_ev_val": 150, "gnd_edge_shift_val": 15})
         tab.gnd_ev_val = 1.5
         tab.gnd_edge_shift_val = 15
 
         tab.update_stretch_preview(immediate=True, synchronous=True)
         cpu_ref = tab._last_rendered_preview.copy()
+        assert float(np.max(np.abs(cpu_ref - cpu_no_shift))) > 0.05, "gnd_edge_shift_val=15 no tuvo efecto en CPU"
 
         tab.update_stretch_preview(immediate=True, synchronous=False)
         assert tab._wgpu_resident_id is not None, "WGPU cayó silenciosamente a CPU sin probar paridad real"

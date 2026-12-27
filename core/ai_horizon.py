@@ -132,7 +132,8 @@ def detect_sky_mask_ai(
     image_rgb: np.ndarray,
     feather_radius: int = 7,
     threshold: float = 0.5,
-    model_path: Optional[str] = None
+    model_path: Optional[str] = None,
+    cancel_check=None,
 ) -> np.ndarray:
     """
     Segmentación semántica profunda del cielo y suelo usando el modelo ONNX U²-Net.
@@ -173,11 +174,17 @@ def detect_sky_mask_ai(
     net_in = (net_in - mean) / std
     net_in = net_in.transpose(2, 0, 1)[np.newaxis, ...].astype(np.float32)
 
+    if cancel_check and cancel_check():
+        raise InterruptedError("Detección de horizonte cancelada")
+
     # Inferencia ONNX (sesión cacheada en CPU para U²-Net 320x320)
     from core.onnx_runtime import create_inference_session
     sess = create_inference_session(path, use_cache=True, force_cpu=True)
     input_name = sess.get_inputs()[0].name
     outputs = sess.run(None, {input_name: net_in})
+
+    if cancel_check and cancel_check():
+        raise InterruptedError("Detección de horizonte cancelada")
 
     # d0 es la predicción combinada de U²-Net
     pred = outputs[0].squeeze()  # (320, 320)
@@ -198,6 +205,9 @@ def detect_sky_mask_ai(
     # Refinado guiado de microestructuras (ramas y follaje)
     r_guide = max(5, int(feather_radius * 2))
     refined = fast_guided_filter(gray_guide, mask_coarse, radius=r_guide, eps=1e-3)
+
+    if cancel_check and cancel_check():
+        raise InterruptedError("Detección de horizonte cancelada")
 
     # Recuperación adaptativa de ramas finas en resolución nativa
     refined = _recover_fine_foliage(refined, gray_guide)
@@ -393,7 +403,8 @@ def auto_detect_sky_mask(
     image_rgb: np.ndarray,
     feather_radius: int = 7,
     threshold: float = 0.5,
-    force_algorithmic: bool = False
+    force_algorithmic: bool = False,
+    cancel_check=None,
 ) -> Tuple[np.ndarray, str]:
     """
     Función de alto nivel para detección automática en 1 clic.
@@ -404,19 +415,26 @@ def auto_detect_sky_mask(
         Tuple[np.ndarray, str]: (mascara_float32, nombre_del_metodo_utilizado)
     """
     t_start = time.perf_counter()
+    if cancel_check and cancel_check():
+        raise InterruptedError("Detección de horizonte cancelada")
     if not force_algorithmic and is_ai_model_available():
         try:
             mask = detect_sky_mask_ai(
                 image_rgb, 
                 feather_radius=feather_radius, 
-                threshold=threshold
+                threshold=threshold,
+                cancel_check=cancel_check,
             )
             elapsed = time.perf_counter() - t_start
             return mask, f"IA U²-Net ({elapsed:.2f}s)"
+        except InterruptedError:
+            raise
         except Exception as e:
             # Fallback en caso de error imprevisto en tiempo de inferencia
             pass
 
+    if cancel_check and cancel_check():
+        raise InterruptedError("Detección de horizonte cancelada")
     mask = detect_sky_mask_algorithmic(image_rgb, feather_radius=feather_radius)
     elapsed = time.perf_counter() - t_start
     return mask, f"Algorítmico ({elapsed:.2f}s)"

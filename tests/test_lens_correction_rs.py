@@ -111,3 +111,17 @@ def test_remap_mask_bilinear_stays_bounded():
     assert float(out_mask.max()) <= 1.0
     assert out_mask[5, w // 2] == pytest.approx(1.0)
     assert out_mask[h - 5, w // 2] == pytest.approx(0.0)
+
+
+def test_lens_remap_odd_and_tiny_dimensions_and_nocrop_mask():
+    """Dimensiones impares y pequeñas (15x17) y remap_mask_f32 sin auto_crop."""
+    h, w = 15, 17
+    img = np.full((h, w, 3), 0.3, dtype=np.float32)
+    grid = astroloom_rs.LensRemapGrid(w, h, k1=0.05, auto_crop=False)
+    out = grid.remap_image_f32(img)
+    assert out.shape == (h, w, 3) and np.isfinite(out).all()
+
+    mask = np.ones((h, w), dtype=np.float32)
+    out_m = grid.remap_mask_f32(mask)
+    assert out_m.shape == (h, w) and np.isfinite(out_m).all()
+    assert float(out_m.min()) >= 0.0 and float(out_m.max()) <= 1.0

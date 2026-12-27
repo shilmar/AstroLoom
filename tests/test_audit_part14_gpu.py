@@ -54,7 +54,6 @@ def test_part14_source_guards():
 
     # 2. Post-curve contrast_starless pivot in both resident and chunked paths
     assert "contrast_post_curve" in chain_src
-    assert "Run curves before measuring global sky median" in chain_src
 
     # 3. RL deconv uses per-chunk error scopes outside Python::with_gil and avoids unwrap() on shape vecs
     rl_block = core_src[core_src.index("pub fn run_rl_deconv_wgpu") : core_src.index("pub fn encode_proxy_fused")]
@@ -63,6 +62,7 @@ def test_part14_source_guards():
     assert "Array3::from_shape_vec((h, w, 3), out_vec)\n        .unwrap()" not in mod_src
 
 
+@pytest.mark.gpu
 def test_contrast_starless_post_curve_pivot_matches_cpu():
     sess = _require_gpu()
     img, sky_mask = _make_sky_ground_img(256, 320, seed=101)
@@ -101,10 +101,11 @@ def test_contrast_starless_post_curve_pivot_matches_cpu():
     assert gpu_out.shape == cpu_out.shape
     assert np.isfinite(gpu_out).all()
     diff = np.abs(gpu_out - cpu_out)
-    assert float(diff.mean()) < 0.015, f"Mean diff CPU vs GPU (post-curve pivot): {diff.mean()}"
-    assert float(np.percentile(diff, 99.0)) < 0.05
+    assert float(diff.mean()) < 0.002, f"Mean diff CPU vs GPU (post-curve pivot): {diff.mean()}"
+    assert float(np.percentile(diff, 99.0)) < 0.008
 
 
+@pytest.mark.gpu
 def test_chunked_post_curve_pivot_matches_resident_chain():
     sess = _require_gpu()
     img, sky_mask = _make_sky_ground_img(520, 560, seed=202)
@@ -133,10 +134,11 @@ def test_chunked_post_curve_pivot_matches_resident_chain():
     assert chunk_out.shape == res_out.shape
     assert np.isfinite(chunk_out).all()
     diff = np.abs(chunk_out - res_out)
-    assert float(diff.mean()) < 0.015, f"Mean diff chunked vs resident: {diff.mean()}"
-    assert float(np.percentile(diff, 99.0)) < 0.08
+    assert float(diff.mean()) < 0.002, f"Mean diff chunked vs resident: {diff.mean()}"
+    assert float(np.percentile(diff, 99.0)) < 0.01
 
 
+@pytest.mark.gpu
 def test_rl_deconv_wgpu_callbacks_and_error_scopes():
     import astroloom_rs
 

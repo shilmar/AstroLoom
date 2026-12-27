@@ -66,6 +66,7 @@ def test_2c_light_pollution_rust_matches_python_reference():
     img = rng.uniform(0.05, 0.7, (h, w, 3)).astype(np.float32)
     mask = rng.uniform(0.0, 1.0, (h, w)).astype(np.float32)
 
+    assert lp_mod.HAS_RUST is True
     for mode in ("attenuate", "subtractive"):
         for crop_rect, full_shape in ((None, None), ((100, 120, 228, 216), (400, 500))):
             out_rs = lp_mod.apply_parametric_light_pollution(
@@ -122,6 +123,7 @@ def test_2c_pcc_median_mad_and_star_detection_match_numpy():
     assert abs(med_rs - med_np) < 1e-5
     assert abs(std_rs - std_np) < 1e-5
 
+    assert pcc_mod.HAS_RUST is True
     stars_rs = pcc_mod.detect_stars_photometry(img, max_stars=50)
     with patch.object(pcc_mod, "HAS_RUST", False):
         stars_py = pcc_mod.detect_stars_photometry(img, max_stars=50)

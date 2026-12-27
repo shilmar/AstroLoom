@@ -1,9 +1,9 @@
 # tests/test_performance_phase2.py
 """
-Pruebas unitarias y de rendimiento para la Fase 2:
-1. Generación y selección de Mipmaps multi-escala por capa (proxy_preview <= 1600, proxy_draft <= 1000).
-2. Caché de Composición Incremental (Sub-composite Cache) y aceleración O(1) de get_canvas_below_layer.
-3. Desacoplamiento y despacho asíncrono con AsyncPipelineManager / QThreadPool.
+Pruebas unitarias para la Fase 2:
+1. Mipmaps multi-escala por capa (proxy_preview <= 1600, proxy_draft <= 1000).
+2. Caché de Composición Incremental (Sub-composite Cache) y get_canvas_below_layer.
+3. Despacho asíncrono con AsyncPipelineManager / QThreadPool.
 """
 import time
 import numpy as np

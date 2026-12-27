@@ -79,14 +79,22 @@ def test_focus_stack_ground_compensates_focus_breathing_shift():
     sky_mask = np.zeros((h, w), dtype=np.float32)
     sky_mask[:40, :] = 1.0
 
+    fused_unaligned = focus_stack_ground_frames(
+        [ref_blur_left, mov_sharp],
+        sky_mask=sky_mask,
+        align_frames=False,
+        pyramid_levels=4,
+    )
     fused_aligned = focus_stack_ground_frames(
         [ref_blur_left, mov_sharp],
         sky_mask=sky_mask,
         align_frames=True,
         pyramid_levels=4,
     )
+    mae_unaligned = float(np.mean(np.abs(fused_unaligned[52:118, 12:148] - ref[52:118, 12:148])))
     mae_aligned = float(np.mean(np.abs(fused_aligned[52:118, 12:148] - ref[52:118, 12:148])))
     assert mae_aligned < 0.05
+    assert mae_aligned < mae_unaligned * 0.6, f"ECC alignment did not improve MAE: {mae_aligned:.4f} vs {mae_unaligned:.4f}"
 
 
 def test_stacker_ui_focus_stack_selection_and_star_tracker_disabled(qapp, tmp_path):

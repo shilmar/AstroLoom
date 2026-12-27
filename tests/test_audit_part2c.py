@@ -201,7 +201,7 @@ def test_rust_gil_release_guards_present_in_source():
     assert "py.allow_threads(GpuContext::enumerate_adapters)" in gpu_src
     assert ".allow_threads(|| get_or_init_engine" in gpu_src
     assert "self.engine.upload_resident_rgb" in gpu_src
-    assert "I/O + decodificación Big-Endian en paralelo liberando el GIL" in (root / "fits_io.rs").read_text(encoding="utf-8")
+    assert "py.allow_threads(||" in (root / "fits_io.rs").read_text(encoding="utf-8")
     assert "compute_starnet_grid_and_mtf" in (root / "ai_preprocessing.rs").read_text(encoding="utf-8")
     stack_src = (root / "stacking.rs").read_text(encoding="utf-8")
     assert stack_src.count(".for_each_init(") >= 3

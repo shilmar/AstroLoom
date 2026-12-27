@@ -247,6 +247,7 @@ def test_builtin_presets_catalog():
 # 5. TEST: RENDERIZADO ULTRA-RÁPIDO DE MINIATURAS
 # ==============================================================================
 
+@pytest.mark.perf
 def test_preset_thumbnail_fast_pipeline():
     """Verifica que apply_developer_pipeline renderice una miniatura en < 15 ms."""
     import time

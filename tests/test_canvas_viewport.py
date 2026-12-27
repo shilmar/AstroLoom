@@ -174,6 +174,7 @@ def test_set_refined_mask_dirty_rect_invalidates_qimage_cache_key(qapp):
     assert canvas._mask_overlay_buf[35, 35, 3] > 0
 
 
+@pytest.mark.gpu
 def test_gpu_u16_lut_path_skips_cpu_render_and_renders_glsl(qapp):
     canvas = MaskCanvas(enable_masking=False, use_gpu_viewport=True)
     canvas.resize(128, 128)
@@ -253,6 +254,7 @@ def test_cpu_split_view_renders_before_and_after_pixels(qapp):
         close_widget(canvas, qapp)
 
 
+@pytest.mark.gpu
 def test_gpu_split_view_renders_before_and_after_pixels(qapp):
     import os
     if os.environ.get("QT_QPA_PLATFORM") == "offscreen":

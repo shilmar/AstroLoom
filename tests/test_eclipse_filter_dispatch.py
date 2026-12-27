@@ -47,6 +47,7 @@ def test_nrgf_partial_annuli_validation_and_modes():
     out_chain = apply_nrgf(img, 20.0, 20.0, radius_min=14.0, partial_annuli="chain")
     assert out_obs.shape == img.shape and np.isfinite(out_obs).all()
     assert out_chain.shape == img.shape and np.isfinite(out_chain).all()
+    assert float(np.max(np.abs(out_obs - out_chain))) > 1e-4, "partial_annuli='chain' debe diferir de 'observed' en encuadre descentrado"
 
     with pytest.raises(ValueError):
         apply_nrgf(img, 20.0, 20.0, radius_min=14.0, partial_annuli="invalid")

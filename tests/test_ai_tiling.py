@@ -139,6 +139,33 @@ def test_assemble_starnet_tiles_gradient_blending():
     assert np.allclose(reconstructed, orig_img, atol=1e-4)
 
 
+def test_assemble_starnet_tiles_hann_blending():
+    """Verifica que use_hann=True mezcle solapes suavemente y reconstruya el gradiente."""
+    h, w = 180, 220
+    gy = np.broadcast_to(np.linspace(0.1, 0.85, h, dtype=np.float32)[:, None], (h, w))
+    gx = np.broadcast_to(np.linspace(0.2, 0.90, w, dtype=np.float32)[None, :], (h, w))
+    orig_img = np.stack([gy * 0.6 + gx * 0.4, gx, 1.0 - gy * 0.5], axis=-1).astype(np.float32)
+
+    tile_size = 64
+    stride = 32
+    tiles_4d, coords, _, _ = astroloom_rs.prepare_starnet_tiles_rs(
+        orig_img, tile_size=tile_size, stride=stride, is_linear=False
+    )
+    reconstructed = astroloom_rs.assemble_starnet_tiles_rs(
+        tiles_4d,
+        coords,
+        orig_h=h,
+        orig_w=w,
+        stride=stride,
+        tile_size=tile_size,
+        is_linear=False,
+        use_hann=True,
+    )
+    assert reconstructed.shape == (h, w, 3)
+    assert np.isfinite(reconstructed).all()
+    assert float(np.max(np.abs(reconstructed - orig_img))) < 1e-3
+
+
 def test_assemble_starnet_tiles_accepts_list_of_3d():
     """Comprueba que assemble_starnet_tiles_rs acepte una lista de arrays 3D (H, W, 3)."""
     h, w = 150, 150

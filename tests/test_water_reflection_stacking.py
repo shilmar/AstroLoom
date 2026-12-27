@@ -103,7 +103,7 @@ def test_reflection_star_detector_and_geometry_helpers():
 
     # Sin estrellas: no debe saturar con ruido
     pts_empty, _ = detect_reflection_stars(np.clip(img, 0.0, 1.0), mask)
-    assert len(pts_empty) < 5
+    assert len(pts_empty) == 0, f"Falsas estrellas en ruido puro: {len(pts_empty)}"
 
     # Inyectar 20 estrellas tenues reflejadas
     yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)

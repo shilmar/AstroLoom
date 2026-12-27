@@ -180,6 +180,7 @@ def test_reproducibility_constraints_and_ci_python_alignment():
     assert 'naga = { version = "25.0.1"' in cargo_toml
 
 
+@pytest.mark.gpu
 def test_wgpu_full_pipeline_parity_on_active_hardware_backend(tmp_path: Path):
     """Verifica paridad GPU vs CPU de todos los kernels wgpu 25 en el backend hardware activo."""
     import os

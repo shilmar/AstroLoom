@@ -238,39 +238,42 @@ def test_fuse_hdr_bracketing_with_equalize_sky_gradient():
 
 
 def test_eclipse_tab_phase2_ui_components(qapp):
+    from tests.conftest import close_widget
     tab = EclipseTab()
+    try:
+        # 1. Verificar checkbox de gradiente crepuscular
+        assert hasattr(tab, "chk_twilight_gradient")
+        assert tab.chk_twilight_gradient.text().startswith("Ecualizar gradiente de cielo crepuscular")
+        assert tab.chk_twilight_gradient.isChecked() is False
 
-    # 1. Verificar checkbox de gradiente crepuscular
-    assert hasattr(tab, "chk_twilight_gradient")
-    assert tab.chk_twilight_gradient.text().startswith("Ecualizar gradiente de cielo crepuscular")
-    assert tab.chk_twilight_gradient.isChecked() is False
+        # 2. Verificar que FNRGF está en combo_filter_algo en index 7
+        assert tab.combo_filter_algo.count() >= 8
+        fnrgf_text = tab.combo_filter_algo.itemText(7)
+        assert "FNRGF" in fnrgf_text and "Fourier" in fnrgf_text
 
-    # 2. Verificar que FNRGF está en combo_filter_algo en index 7
-    assert tab.combo_filter_algo.count() >= 8
-    fnrgf_text = tab.combo_filter_algo.itemText(7)
-    assert "FNRGF" in fnrgf_text and "Fourier" in fnrgf_text
+        # 3. Verificar contenedor FNRGF y sus controles
+        assert hasattr(tab, "container_fnrgf")
+        assert hasattr(tab, "spin_fnrgf_order")
+        assert hasattr(tab, "slider_blend_fnrgf")
+        assert hasattr(tab, "slider_reach_fnrgf")
 
-    # 3. Verificar contenedor FNRGF y sus controles
-    assert hasattr(tab, "container_fnrgf")
-    assert hasattr(tab, "spin_fnrgf_order")
-    assert hasattr(tab, "slider_blend_fnrgf")
-    assert hasattr(tab, "slider_reach_fnrgf")
+        assert tab.spin_fnrgf_order.value() == 4
+        assert tab.slider_blend_fnrgf.value() == 55
+        assert tab.slider_reach_fnrgf.value() == 35
 
-    assert tab.spin_fnrgf_order.value() == 4
-    assert tab.slider_blend_fnrgf.value() == 55
-    assert tab.slider_reach_fnrgf.value() == 35
-
-    # 4. Probar cambio a índice 7 en el combo
-    tab.combo_filter_algo.setCurrentIndex(7)
-    assert not tab.container_fnrgf.isHidden()
-    assert tab.container_steerable.isHidden()
-    assert tab.container_mgn.isHidden()
-    assert tab.container_ls.isHidden()
-    assert tab.container_swap.isHidden()
-    assert tab.container_nrgf.isHidden()
-    assert tab.container_nafe.isHidden()
-    assert tab.container_wow.isHidden()
-    assert not tab.chk_detail_rings.isHidden()
+        # 4. Probar cambio a índice 7 en el combo
+        tab.combo_filter_algo.setCurrentIndex(7)
+        assert not tab.container_fnrgf.isHidden()
+        assert tab.container_steerable.isHidden()
+        assert tab.container_mgn.isHidden()
+        assert tab.container_ls.isHidden()
+        assert tab.container_swap.isHidden()
+        assert tab.container_nrgf.isHidden()
+        assert tab.container_nafe.isHidden()
+        assert tab.container_wow.isHidden()
+        assert not tab.chk_detail_rings.isHidden()
+    finally:
+        close_widget(tab, qapp)
 
 
 def test_phase2_1_proxy_ui_and_state(qapp):

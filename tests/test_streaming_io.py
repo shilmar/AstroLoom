@@ -64,3 +64,18 @@ def test_empty_batch():
     """Verifica que un lote vacío devuelva un diccionario vacío sin errores."""
     res = astroloom_rs.scan_raw_batch_metadata_rs([])
     assert res == {}
+
+
+def test_zero_byte_and_unicode_paths(tmp_path):
+    """Archivo de 0 bytes y ruta con caracteres Unicode no deben provocar pánico."""
+    zero_path = str(tmp_path / "vacío_ñ_0bytes.tif")
+    with open(zero_path, "wb"):
+        pass
+    uni_path = str(tmp_path / "toma_cielo_ñ_á.tif")
+    tifffile.imwrite(uni_path, np.zeros((16, 24, 3), dtype=np.uint16), photometric="rgb")
+
+    res = astroloom_rs.scan_raw_batch_metadata_rs([zero_path, uni_path])
+    assert res[zero_path]["is_valid"] is False
+    assert res[zero_path]["error"] is not None
+    assert res[uni_path]["is_valid"] is True
+    assert (res[uni_path]["height"], res[uni_path]["width"]) == (16, 24)

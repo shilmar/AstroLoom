@@ -188,6 +188,7 @@ def test_sanitize_finite_f32_and_fits_boundaries(tmp_path):
 # === 3. Randomized CPU vs GPU parity fuzz tests ===
 
 
+@pytest.mark.gpu
 @pytest.mark.parametrize("seed", [11, 22, 33, 44, 55, 66])
 def test_fuzz_atrous_cpu_gpu_parity(seed):
     _require_gpu()
@@ -208,6 +209,7 @@ def test_fuzz_atrous_cpu_gpu_parity(seed):
     _assert_finite_parity(cpu, gpu, label=f"atrous seed={seed} {h}x{w} mask={mask_kind} est={est} bg={bg} step={step}")
 
 
+@pytest.mark.gpu
 @pytest.mark.parametrize("seed", [101, 202, 303, 404, 505, 606])
 def test_fuzz_denoise_cpu_gpu_parity(seed):
     _require_gpu()
@@ -230,6 +232,7 @@ def test_fuzz_denoise_cpu_gpu_parity(seed):
     _assert_finite_parity(cpu, gpu, label=f"denoise seed={seed} {h}x{w} mask={mask_kind}")
 
 
+@pytest.mark.gpu
 @pytest.mark.parametrize("seed", [7, 17, 27, 37])
 def test_fuzz_compose_layers_cpu_gpu_parity(seed):
     _require_gpu()
@@ -260,9 +263,10 @@ def test_fuzz_compose_layers_cpu_gpu_parity(seed):
         cpu = apply_all_mask_layers(img, layers, master_sky_mask=smooth_mask, full_image_shape=(h, w), use_cache=False)
     gpu = compose_layers_gpu_if_eligible(img, layers, master_sky_mask=smooth_mask, full_image_shape=(h, w))
     assert gpu is not None
-    _assert_finite_parity(cpu, gpu, label=f"compose_layers seed={seed}", mae=5e-3)
+    _assert_finite_parity(cpu, gpu, label=f"compose_layers seed={seed}", mae=2e-3, max_abs=0.02)
 
 
+@pytest.mark.gpu
 @pytest.mark.parametrize("seed", [1, 2, 3, 4, 5, 6])
 def test_fuzz_developer_chain_tone_clarity_usm_parity(seed):
     sess = _require_gpu()
@@ -318,4 +322,4 @@ def test_fuzz_developer_chain_tone_clarity_usm_parity(seed):
     finally:
         sess.release_image(img_id)
 
-    _assert_finite_parity(cpu, gpu, label=f"chain seed={seed} {h}x{w} mask={mask_kind} ghs={use_ghs}", mae=1.2e-2)
+    _assert_finite_parity(cpu, gpu, label=f"chain seed={seed} {h}x{w} mask={mask_kind} ghs={use_ghs}", mae=2e-3, max_abs=0.025)

@@ -141,6 +141,7 @@ def test_hough_purge_methods_comparison():
         assert np.max(cleaned) < 0.05, f"Modo {m} no eliminó la traza completamente"
 
 
+@pytest.mark.perf
 def test_generate_startrail_end_to_end_with_hough():
     """Prueba de integración de extremo a extremo: generate_startrail con purga Hough."""
     with tempfile.TemporaryDirectory() as tmp_dir:
@@ -195,21 +196,41 @@ def test_generate_startrail_end_to_end_with_hough():
         assert metrics_purged["t_streak_detection"] > 0.0
 
 
-def test_startrails_gui_algorithm_selector(qapp):
-    """Verifica que StartrailsTab tiene el selector de algoritmo de purga configurado con Hough."""
+def test_startrails_gui_algorithm_selector(qapp, monkeypatch):
+    """Verifica que StartrailsTab propaga streak_method='hough' y 'hybrid' al StartrailWorker."""
+    import gui.tab_startrails as st_mod
+
+    captured_params = []
+
+    class _FakeWorker:
+        def __init__(self, params):
+            captured_params.append(params)
+            self.progress = type("S", (), {"connect": lambda *a: None})()
+            self.task_finished = type("S", (), {"connect": lambda *a: None})()
+            self.cancelled = type("S", (), {"connect": lambda *a: None})()
+            self.error = type("S", (), {"connect": lambda *a: None})()
+
+        def isRunning(self):
+            return False
+
+        def start(self):
+            pass
+
+    monkeypatch.setattr(st_mod, "StartrailWorker", _FakeWorker)
     tab = StartrailsTab()
     try:
-        assert hasattr(tab, "combo_streak_method")
         assert tab.combo_streak_method.count() >= 3
-
         assert tab.combo_streak_method.currentData() == "hough"
+        tab.files_list = ["a.tif", "b.tif"]
+        tab.chk_clean_ground.setChecked(False)
+        tab._on_run_clicked()
+        assert captured_params and captured_params[-1]["streak_method"] == "hough"
 
-        params = {
-            "suppress_streaks": tab.chk_suppress_streaks.isChecked(),
-            "streak_sensitivity": float(tab.combo_streak_sens.currentData() or 0.5),
-            "streak_method": str(tab.combo_streak_method.currentData() or "hough"),
-        }
-        assert params["streak_method"] == "hough"
+        idx_hybrid = tab.combo_streak_method.findData("hybrid")
+        assert idx_hybrid >= 0
+        tab.combo_streak_method.setCurrentIndex(idx_hybrid)
+        tab._on_run_clicked()
+        assert captured_params[-1]["streak_method"] == "hybrid"
     finally:
         close_widget(tab, qapp)
 

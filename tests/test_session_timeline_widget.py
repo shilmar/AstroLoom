@@ -144,36 +144,36 @@ def test_blink_dialog_eclipse_mode_and_collage_selection(qapp):
 
     # files[1] no está seleccionada para collage inicialmente
     dlg = BlinkDialog(file_list=files, excluded_files={files[1]}, metadata_cache=cache, mode="eclipse")
+    try:
+        # 1. Comprobar headers y modo
+        assert dlg.mode == "eclipse"
+        assert dlg.table_blink.horizontalHeaderItem(1).text() == "Collage"
+        assert "Al Collage" in dlg.btn_keep.text()
+        assert "Quitar" in dlg.btn_discard.text()
 
-    # 1. Comprobar headers y modo
-    assert dlg.mode == "eclipse"
-    assert dlg.table_blink.horizontalHeaderItem(1).text() == "Collage"
-    assert "Al Collage" in dlg.btn_keep.text()
-    assert "Quitar" in dlg.btn_discard.text()
+        # 2. Comprobar badges y estados en tabla
+        assert dlg.timeline.mode == "eclipse"
+        assert "en collage" in dlg.lbl_blink_summary.text()
 
-    # 2. Comprobar badges y estados en tabla
-    assert dlg.timeline.mode == "eclipse"
-    assert "en collage" in dlg.lbl_blink_summary.text()
+        # Frame 0 (incluido)
+        assert "EN COLLAGE" in dlg.lbl_status_badge.text()
+        assert dlg.table_blink.item(0, 1).text() == "COL"
+        assert dlg.table_blink.item(1, 1).text() == "·"
 
-    # Frame 0 (incluido)
-    assert "EN COLLAGE" in dlg.lbl_status_badge.text()
-    assert dlg.table_blink.item(0, 1).text() == "COL"
-    assert dlg.table_blink.item(1, 1).text() == "·"
+        # 3. Navegar al frame 1 (no incluido en collage, pero toma válida disponible)
+        dlg.set_current_index(1)
+        assert "DISPONIBLE" in dlg.lbl_status_badge.text()
 
-    # 3. Navegar al frame 1 (no incluido en collage, pero toma válida disponible)
-    dlg.set_current_index(1)
-    assert "DISPONIBLE" in dlg.lbl_status_badge.text()
+        # 4. Incluir frame 1 en collage
+        dlg.keep_current_frame()
+        assert files[1] not in dlg.excluded_files
+        assert dlg.table_blink.item(1, 1).text() == "COL"
 
-    # 4. Incluir frame 1 en collage
-    dlg.keep_current_frame()
-    assert files[1] not in dlg.excluded_files
-    assert dlg.table_blink.item(1, 1).text() == "COL"
-
-    # 5. Timeline offscreen render
-    dlg.timeline.resize(600, 72)
-    dlg.timeline.repaint()
-
-    close_widget(dlg, qapp)
+        # 5. Timeline offscreen render
+        dlg.timeline.resize(600, 72)
+        dlg.timeline.repaint()
+    finally:
+        close_widget(dlg, qapp)
 
 
 def test_blink_dialog_async_metadata_population(qapp, monkeypatch):
@@ -195,24 +195,24 @@ def test_blink_dialog_async_metadata_population(qapp, monkeypatch):
     monkeypatch.setattr(core.startrails, "extract_shot_exif", lambda path: meta_mock)
 
     dlg = BlinkDialog(file_list=files, metadata_cache=None)
+    try:
+        # La tabla debe tener filas inmediatas
+        assert dlg.table_blink.rowCount() == 2
+        assert dlg.table_blink.item(0, 2).text() == "async_01.jpg"
 
-    # La tabla debe tener filas inmediatas
-    assert dlg.table_blink.rowCount() == 2
-    assert dlg.table_blink.item(0, 2).text() == "async_01.jpg"
+        # Esperar a que el worker asíncrono emita la señal y se procese en el bucle Qt
+        import time
+        for _ in range(50):
+            qapp.processEvents()
+            if dlg.table_blink.item(0, 3).text() == "2.5s":
+                break
+            time.sleep(0.02)
 
-    # Esperar a que el worker asíncrono emita la señal y se procese en el bucle Qt
-    import time
-    for _ in range(50):
-        qapp.processEvents()
-        if dlg.table_blink.item(0, 3).text() == "2.5s":
-            break
-        time.sleep(0.02)
-
-    assert dlg.table_blink.item(0, 3).text() == "2.5s"
-    assert dlg.table_blink.item(0, 4).text() == "800"
-    assert dlg._metadata_cache[files[0]]["exp_str"] == "2.5s"
-
-    close_widget(dlg, qapp)
+        assert dlg.table_blink.item(0, 3).text() == "2.5s"
+        assert dlg.table_blink.item(0, 4).text() == "800"
+        assert dlg._metadata_cache[files[0]]["exp_str"] == "2.5s"
+    finally:
+        close_widget(dlg, qapp)
 
 
 def test_eclipse_phase_band_colors_and_auto_contacts(qapp):

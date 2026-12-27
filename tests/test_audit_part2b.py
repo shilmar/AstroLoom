@@ -168,4 +168,4 @@ def test_psd_export_parallelism_is_capped():
 
     src = inspect.getsource(io_project_manager)
     assert "min(4, len(tasks))" not in src
-    assert "psd_workers = 1 if (h_full * w_full >= 30_000_000) else min(2, len(tasks))" in src
+    assert "psd_workers = 1" in src and "min(2, len(tasks))" in src

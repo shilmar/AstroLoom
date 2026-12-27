@@ -514,6 +514,7 @@ class TestLogLumaEquivariance:
 # ===========================================================================
 # 7. Compute Kernels wgpu + Pool VRAM Reciclado (Paso 7)
 # ===========================================================================
+@pytest.mark.gpu
 class TestWgpuComputeAndVramPool:
     def test_wgpu_probe_and_pool_lru_lifecycle(self):
         import astroloom_rs

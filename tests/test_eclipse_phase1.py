@@ -123,22 +123,26 @@ def test_fuse_hdr_bracketing_with_dual_thermal():
 
 def test_eclipse_canvas_double_radius(qapp):
     """Verifica que EclipseCanvas gestione y dibuje tanto el limbo como la máscara interna."""
+    from tests.conftest import close_widget
     canvas = EclipseCanvas()
-    canvas.resize(400, 400)
+    try:
+        canvas.resize(400, 400)
 
-    # Imagen de prueba
-    test_img = np.full((200, 200, 3), 0.3, dtype=np.float32)
-    canvas.set_image(test_img)
+        # Imagen de prueba
+        test_img = np.full((200, 200, 3), 0.3, dtype=np.float32)
+        canvas.set_image(test_img)
 
-    # Parámetros de doble radio: R=50px, Offset=-4.0px -> Mask=46.0px
-    canvas.set_guide_params(100.0, 100.0, r=50.0, show=True, mask_offset=-4.0)
+        # Parámetros de doble radio: R=50px, Offset=-4.0px -> Mask=46.0px
+        canvas.set_guide_params(100.0, 100.0, r=50.0, show=True, mask_offset=-4.0)
 
-    assert canvas.radius == 50.0
-    assert canvas.mask_offset == -4.0
-    assert canvas.show_guide is True
+        assert canvas.radius == 50.0
+        assert canvas.mask_offset == -4.0
+        assert canvas.show_guide is True
 
-    # Renderizado en paintEvent sin excepciones
-    canvas.repaint()
+        # Renderizado en paintEvent sin excepciones
+        canvas.repaint()
+    finally:
+        close_widget(canvas, qapp)
 
 
 def test_eclipse_tab_mask_offset_ui(qapp):

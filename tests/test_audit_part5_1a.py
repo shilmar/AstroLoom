@@ -209,6 +209,7 @@ def test_hue_luma_curves_preserve_luminance_and_boost_saturation():
     assert float(out_boost[0, 0, 0]) > 0.99  # R sube en lugar de quedarse clavado en v=0.8
 
 
+@pytest.mark.gpu
 @pytest.mark.parametrize("scope_idx", [0, 1, 2])
 def test_curve_scope_cpu_vs_wgpu_parity(scope_idx):
     """Paridad exacta CPU vs WGPU para ámbito Global (0), Solo Cielo (1) y Solo Suelo (2)."""
