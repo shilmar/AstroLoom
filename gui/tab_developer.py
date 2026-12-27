@@ -437,6 +437,9 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
         self.tile_manager = AsyncTileManager(self)
         self.tile_manager.mosaic_ready.connect(self._on_tile_mosaic_ready)
 
+        # Registro en coordinador central RAM/VRAM (evicciones ordenadas bajo presión)
+        self._register_memory_coordinator()
+
         # Memoria de tamaños para paneles ocultables 
         self._last_left_panel_width = 380
         self._last_right_panel_width = 360
@@ -2037,8 +2040,84 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
             except Exception:
                 pass
 
+    def _register_memory_coordinator(self) -> None:
+        from core.memory_coordinator import memory_coordinator
+        tag = f"dev_{id(self)}"
+        self._mem_coord_tag = tag
+        memory_coordinator.register(
+            f"{tag}:tiles",
+            lambda n: self.tile_manager.trim_cache_bytes(n) if hasattr(self, "tile_manager") else 0,
+            priority=10,
+            domain="ram",
+        )
+        memory_coordinator.register(
+            f"{tag}:buffer_cache",
+            lambda n: self.buffer_cache.trim_ram(n) if hasattr(self, "buffer_cache") else 0,
+            priority=20,
+            domain="ram",
+        )
+        memory_coordinator.register(
+            f"{tag}:undo_spill",
+            lambda n: self.trim_history_ram(n) if hasattr(self, "trim_history_ram") else 0,
+            priority=30,
+            domain="ram",
+        )
+        memory_coordinator.register(
+            f"{tag}:onnx",
+            self._trim_onnx_if_idle,
+            priority=40,
+            domain="both",
+        )
+        memory_coordinator.register(
+            f"{tag}:wgpu_vram",
+            self._trim_wgpu_vram,
+            priority=50,
+            domain="vram",
+        )
+
+    def _trim_onnx_if_idle(self, _target_bytes: int) -> int:
+        ai_busy = any(
+            getattr(self, attr, None) is not None and getattr(self, attr).isRunning()
+            for attr in ("sn_worker", "ai_denoise_worker", "ground_ai_denoise_worker")
+        )
+        if ai_busy:
+            return 0
+        try:
+            from core.onnx_runtime import clear_session_cache, _SESSION_CACHE
+            n_sess = len(_SESSION_CACHE)
+            if n_sess <= 0:
+                return 0
+            clear_session_cache()
+            return n_sess * 128 * 1024 * 1024
+        except Exception:
+            return 0
+
+    def _trim_wgpu_vram(self, _target_bytes: int) -> int:
+        try:
+            from core.gpu_backend import clear_wgpu_pool
+            self._release_wgpu_resident()
+            clear_wgpu_pool()
+            return 256 * 1024 * 1024
+        except Exception:
+            return 0
+
+    def _unregister_memory_coordinator(self) -> None:
+        tag = getattr(self, "_mem_coord_tag", None)
+        if not tag:
+            return
+        from core.memory_coordinator import memory_coordinator
+        for suffix in ("tiles", "buffer_cache", "undo_spill", "onnx", "wgpu_vram"):
+            memory_coordinator.unregister(f"{tag}:{suffix}")
+        self._mem_coord_tag = None
+
     def shutdown(self) -> None:
         from gui.base_worker import stop_qthreads_on
+
+        self._unregister_memory_coordinator()
+        if hasattr(self, "_close_undo_spill_store"):
+            self._close_undo_spill_store()
+        if hasattr(self, "buffer_cache"):
+            self.buffer_cache.close()
 
         for attr in (
             "_undo_debounce_timer",

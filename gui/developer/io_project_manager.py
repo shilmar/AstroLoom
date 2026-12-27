@@ -550,6 +550,8 @@ class ProjectIOMixin:
                 self._undo_debounce_timer.stop()
             self.undo_stack.clear()
             self.redo_stack.clear()
+            if hasattr(self, "_clear_undo_spills"):
+                self._clear_undo_spills()
             self._last_committed_state = self._capture_state()
             self._update_undo_redo_buttons()
 
@@ -1722,6 +1724,8 @@ class ProjectIOMixin:
             # 6. Resetear historial de Deshacer/Rehacer al estado recién cargado
             self.undo_stack.clear()
             self.redo_stack.clear()
+            if hasattr(self, "_clear_undo_spills"):
+                self._clear_undo_spills()
             self._last_committed_state = self._capture_state()
             self._update_undo_redo_buttons()
 

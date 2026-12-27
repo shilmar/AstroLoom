@@ -176,45 +176,176 @@ class HistoryPresetsMixin:
     """Mixin que gestiona el historial Undo/Redo, serialización de estado y presets de revelado."""
     MAX_UNDO_STEPS = 50
     MAX_UNDO_RAM_BYTES = 1536 * 1024 * 1024  # 1.5 GB de presupuesto para snapshots pesados
+    UNDO_MIN_SPILL_BYTES = 4 * 1024 * 1024   # Volcar arrays >= 4 MB con LZ4 al exceder RAM
+
+    def _get_undo_spill_store(self):
+        store = getattr(self, "_undo_spill_store", None)
+        if store is None:
+            from core.buffer_cache import SpillArrayStore
+            store = SpillArrayStore()
+            self._undo_spill_store = store
+        return store
+
+    def _clear_undo_spills(self) -> None:
+        store = getattr(self, "_undo_spill_store", None)
+        if store is not None:
+            store.clear()
+
+    def _close_undo_spill_store(self) -> None:
+        store = getattr(self, "_undo_spill_store", None)
+        if store is not None:
+            store.close()
+            self._undo_spill_store = None
 
     @staticmethod
-    def _estimate_history_entry_bytes(obj) -> int:
-        """Suma los bytes de todos los arrays NumPy contenidos en una entrada de historial."""
+    def _collect_spill_ids(obj, out: set) -> None:
+        from core.buffer_cache import SpillToken
+        if isinstance(obj, SpillToken):
+            out.add(obj.slot_id)
+        elif isinstance(obj, dict):
+            for v in obj.values():
+                HistoryPresetsMixin._collect_spill_ids(v, out)
+        elif isinstance(obj, (list, tuple)):
+            for v in obj:
+                HistoryPresetsMixin._collect_spill_ids(v, out)
+
+    def _gc_orphan_undo_spills(self) -> None:
+        store = getattr(self, "_undo_spill_store", None)
+        if store is None or len(store) == 0:
+            return
+        live_ids: set[int] = set()
+        self._collect_spill_ids(getattr(self, "undo_stack", ()), live_ids)
+        self._collect_spill_ids(getattr(self, "redo_stack", ()), live_ids)
+        store.retain_only(live_ids)
+
+    def _spill_history_entry(self, entry: Any) -> int:
+        """Vuelca a disco LZ4 los arrays pesados de un snapshot de historial. Devuelve bytes liberados."""
+        if not isinstance(entry, dict):
+            return 0
+        min_bytes = int(getattr(self, "UNDO_MIN_SPILL_BYTES", 4 * 1024 * 1024))
+        live_ptrs = {
+            id(getattr(self, attr, None))
+            for attr in (
+                "image_32bit",
+                "image_starless",
+                "raw_linear_starless",
+                "image_stars",
+                "current_mask",
+                "_cache_starless_ai",
+                "_cache_ground_ai",
+            )
+            if getattr(self, attr, None) is not None
+        }
+        store = self._get_undo_spill_store()
+        freed = 0
+        for key, val in list(entry.items()):
+            if isinstance(val, np.ndarray) and val.nbytes >= min_bytes and id(val) not in live_ptrs:
+                tok = store.spill(val)
+                if tok is not None:
+                    entry[key] = tok
+                    freed += int(val.nbytes)
+        return freed
+
+    def _hydrate_history_entry(self, entry: Any) -> bool:
+        """Restaura desde disco LZ4 cualquier SpillToken en un snapshot antes de aplicarlo."""
+        if not isinstance(entry, dict):
+            return True
+        from core.buffer_cache import SpillToken
+        store = getattr(self, "_undo_spill_store", None)
+        for key, val in list(entry.items()):
+            if isinstance(val, SpillToken):
+                if store is None:
+                    return False
+                arr = store.restore(val, delete=True)
+                if arr is None:
+                    return False
+                entry[key] = arr
+        return True
+
+    def trim_history_ram(self, target_bytes: int) -> int:
+        """Libera RAM del historial volcando snapshots pesados antiguos a disco LZ4 sin perder pasos."""
+        if target_bytes <= 0:
+            return 0
+        freed = 0
+        for stack in (getattr(self, "redo_stack", []), getattr(self, "undo_stack", [])):
+            for entry in stack:
+                if freed >= target_bytes:
+                    break
+                freed += self._spill_history_entry(entry)
+        self._gc_orphan_undo_spills()
+        return freed
+
+    @staticmethod
+    def _estimate_history_entry_bytes(obj, _seen: Optional[set] = None) -> int:
+        """Suma los bytes de los arrays NumPy en una entrada de historial sin doble conteo de referencias compartidas."""
+        if _seen is None:
+            _seen = set()
         if isinstance(obj, np.ndarray):
+            arr_id = id(obj)
+            if arr_id in _seen:
+                return 0
+            _seen.add(arr_id)
             return int(obj.nbytes)
         if isinstance(obj, dict):
-            return sum(HistoryPresetsMixin._estimate_history_entry_bytes(v) for v in obj.values())
+            return sum(HistoryPresetsMixin._estimate_history_entry_bytes(v, _seen) for v in obj.values())
         if isinstance(obj, (list, tuple)):
-            return sum(HistoryPresetsMixin._estimate_history_entry_bytes(v) for v in obj)
+            return sum(HistoryPresetsMixin._estimate_history_entry_bytes(v, _seen) for v in obj)
+        img_data = getattr(obj, "image_data", None)
+        if isinstance(img_data, np.ndarray):
+            return HistoryPresetsMixin._estimate_history_entry_bytes(img_data, _seen)
         return 0
 
     def _trim_history_stacks(self) -> None:
-        """Acota undo_stack por pasos y por presupuesto de RAM sin romper la continuidad del historial."""
+        """Acota undo_stack por pasos y por presupuesto de RAM (prefiriendo spill LZ4 antes de descartar)."""
         max_steps = getattr(self, "MAX_UNDO_STEPS", 50)
         while len(self.undo_stack) > max_steps:
             self.undo_stack.pop(0)
 
         budget = getattr(self, "MAX_UNDO_RAM_BYTES", 1536 * 1024 * 1024)
         if budget <= 0:
+            self._gc_orphan_undo_spills()
             return
 
         redo_stack = getattr(self, "redo_stack", [])
-        undo_sizes = [self._estimate_history_entry_bytes(e) for e in self.undo_stack]
-        redo_sizes = [self._estimate_history_entry_bytes(e) for e in redo_stack]
+        seen_ids: set[int] = set()
+        undo_sizes = [self._estimate_history_entry_bytes(e, seen_ids) for e in self.undo_stack]
+        redo_sizes = [self._estimate_history_entry_bytes(e, seen_ids) for e in redo_stack]
         total_bytes = sum(undo_sizes) + sum(redo_sizes)
 
-        # 1. Vaciar primero entradas antiguas de redo_stack si superamos presupuesto
+        # 1. Preferir volcado a disco LZ4 antes de perder pasos de historial (redo antiguo -> undo antiguo)
+        if total_bytes > budget:
+            for idx, entry in enumerate(redo_stack):
+                if total_bytes <= budget:
+                    break
+                if redo_sizes[idx] > 0:
+                    freed = self._spill_history_entry(entry)
+                    if freed > 0:
+                        redo_sizes[idx] = max(0, redo_sizes[idx] - freed)
+                        total_bytes -= freed
+
+        if total_bytes > budget:
+            heavy_undo_indices = [i for i, s in enumerate(undo_sizes) if s > 0]
+            # Conservar el snapshot pesado más reciente en RAM para que Ctrl+Z inmediato sea instantáneo
+            for idx in heavy_undo_indices[:-1]:
+                if total_bytes <= budget:
+                    break
+                freed = self._spill_history_entry(self.undo_stack[idx])
+                if freed > 0:
+                    undo_sizes[idx] = max(0, undo_sizes[idx] - freed)
+                    total_bytes -= freed
+
+        # 2. Respaldo si el spill está desactivado o el disco lleno: expulsar entradas antiguas
         while total_bytes > budget and redo_stack and any(s > 0 for s in redo_sizes):
             redo_stack.pop(0)
             total_bytes -= redo_sizes.pop(0)
 
-        # 2. Expulsar desde el inicio de undo_stack hasta soltar el snapshot pesado más antiguo,
-        # conservando siempre al menos 1 snapshot pesado reciente para poder deshacer el último cambio.
         while total_bytes > budget and sum(1 for s in undo_sizes if s > 0) > 1:
             first_heavy = next(i for i, s in enumerate(undo_sizes) if s > 0)
             for _ in range(first_heavy + 1):
                 self.undo_stack.pop(0)
                 total_bytes -= undo_sizes.pop(0)
+
+        self._gc_orphan_undo_spills()
 
     def reset_wb(self):
         """Restablece el balance de blancos delegando en el panel de color."""
@@ -454,6 +585,7 @@ class HistoryPresetsMixin:
         if hasattr(self, 'undo_stack'):
             self.undo_stack.clear()
             self.redo_stack.clear()
+            self._clear_undo_spills()
             self._last_committed_state = None
             self._update_undo_redo_buttons()
 
@@ -1206,6 +1338,10 @@ class HistoryPresetsMixin:
             self._is_undoing_or_redoing = True
         try:
             target = src_stack.pop()
+            if not self._hydrate_history_entry(target):
+                if hasattr(self, "log_message"):
+                    self.log_message(f"[AVISO] {verb}: no se pudo restaurar snapshot temporal desde disco.")
+                return
             op_type = target.get("type")
 
             if op_type in ("crop", "bg_extract", "lens_correction"):

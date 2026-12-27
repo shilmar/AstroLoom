@@ -170,6 +170,7 @@ class MaskCanvas(
         self.external_crop_rect: Optional[Tuple[int, int, int, int]] = None
         self.external_full_shape: Optional[Tuple[int, int]] = None
         self.external_sensor_center: Optional[Tuple[float, float]] = None
+        self._zoom_refining_badge: bool = False
 
         # Capa e indicadores de recorte de sombras (negros) y luces (blancos) + Focus Peaking
         self.show_clipping_shadows: bool = False

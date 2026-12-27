@@ -356,6 +356,24 @@ class PipelineBufferCache:
         if old_cache:
             drop_async(old_cache)
 
+    def trim_ram(self, target_bytes: int) -> int:
+        """Libera al menos target_bytes de RAM volcando a disco (si aplica) o desalojando entradas LRU."""
+        if target_bytes <= 0:
+            return 0
+        from core.interaction_clock import drop_async
+        freed = 0
+        evicted_arrays = []
+        with self._lock:
+            while freed < target_bytes and self._cache:
+                ev_key, ev_entry = self._cache.popitem(last=False)
+                self._current_bytes = max(0, self._current_bytes - ev_entry.nbytes)
+                freed += ev_entry.nbytes
+                self._spill_entry(ev_key, ev_entry)
+                evicted_arrays.append(ev_entry.arr)
+        if evicted_arrays:
+            drop_async(evicted_arrays)
+        return freed
+
     def close(self) -> None:
         """Libera RAM y elimina el directorio temporal de spill."""
         with self._lock:
@@ -367,3 +385,170 @@ class PipelineBufferCache:
     def __len__(self) -> int:
         with self._lock:
             return len(self._cache) + len(self._disk_lru)
+
+
+@dataclass(frozen=True)
+class SpillToken:
+    """Marcador ligero que sustituye a un np.ndarray volcado a disco con LZ4."""
+    slot_id: int
+    shape: Tuple[int, ...]
+    dtype: np.dtype
+    nbytes: int
+
+
+class SpillArrayStore:
+    """Almacén LZ4 temporal para volcar snapshots pesados (p. ej. undo_stack) fuera de RAM."""
+
+    def __init__(
+        self,
+        max_disk_bytes: int = 4 * 1024 * 1024 * 1024,
+        spill_dir: Optional[str] = None,
+    ):
+        self._lock = threading.RLock()
+        disable_env = os.environ.get("ASTROLOOM_DISABLE_SPILL", "").strip().lower() in ("1", "true", "yes")
+        self._enabled = not disable_env
+        self._max_disk_bytes = max(0, int(max_disk_bytes))
+        self._custom_spill_dir = spill_dir
+        self._spill_dir: Optional[str] = None
+        self._owns_spill_dir = False
+        self._finalizer = None
+        self._slots: Dict[int, _DiskSlot] = {}
+        self._disk_bytes = 0
+        self._next_slot_id = 1
+        self.spill_writes = 0
+        self.spill_reads = 0
+
+    @property
+    def disk_bytes(self) -> int:
+        with self._lock:
+            return self._disk_bytes
+
+    def _ensure_dir(self) -> Optional[str]:
+        if not self._enabled or self._max_disk_bytes <= 0:
+            return None
+        if self._spill_dir and os.path.isdir(self._spill_dir):
+            return self._spill_dir
+        try:
+            if self._custom_spill_dir:
+                os.makedirs(self._custom_spill_dir, exist_ok=True)
+                self._spill_dir = self._custom_spill_dir
+                self._owns_spill_dir = False
+            else:
+                self._spill_dir = tempfile.mkdtemp(prefix="astroloom_undo_spill_")
+                self._owns_spill_dir = True
+                self._finalizer = weakref.finalize(self, _cleanup_dir, self._spill_dir)
+                atexit.register(_cleanup_dir, self._spill_dir)
+            return self._spill_dir
+        except Exception as exc:
+            logger.debug(f"[SpillArrayStore] No se pudo crear directorio temporal: {exc}")
+            self._enabled = False
+            return None
+
+    def _remove_slot_locked(self, slot_id: int) -> None:
+        slot = self._slots.pop(slot_id, None)
+        if slot is None:
+            return
+        self._disk_bytes = max(0, self._disk_bytes - slot.disk_bytes)
+        try:
+            if os.path.isfile(slot.path):
+                os.remove(slot.path)
+        except Exception:
+            pass
+
+    def spill(self, arr: np.ndarray) -> Optional[SpillToken]:
+        """Comprime y escribe arr a disco devolviendo un SpillToken, o None si no cabe/falla."""
+        if not isinstance(arr, np.ndarray) or arr.nbytes <= 0:
+            return None
+        with self._lock:
+            sdir = self._ensure_dir()
+            if sdir is None:
+                return None
+            try:
+                arr_c = np.ascontiguousarray(arr)
+                raw_mv = memoryview(arr_c).cast("B")
+                if _HAS_LZ4:
+                    payload = imagecodecs.lz4_encode(raw_mv, level=1)
+                    compressed = True
+                else:
+                    payload = bytes(raw_mv)
+                    compressed = False
+
+                payload_len = len(payload)
+                if self._disk_bytes + payload_len > self._max_disk_bytes:
+                    return None
+
+                slot_id = self._next_slot_id
+                self._next_slot_id += 1
+                fpath = os.path.join(sdir, f"undo_{slot_id:06d}.bin")
+                with open(fpath, "wb") as f:
+                    f.write(payload)
+
+                self._slots[slot_id] = _DiskSlot(
+                    slot_id=slot_id,
+                    path=fpath,
+                    shape=arr_c.shape,
+                    dtype=arr_c.dtype,
+                    raw_bytes=int(arr_c.nbytes),
+                    disk_bytes=payload_len,
+                    compressed=compressed,
+                )
+                self._disk_bytes += payload_len
+                self.spill_writes += 1
+                return SpillToken(slot_id=slot_id, shape=arr_c.shape, dtype=arr_c.dtype, nbytes=int(arr_c.nbytes))
+            except Exception as exc:
+                logger.debug(f"[SpillArrayStore] Error volcando array a disco: {exc}")
+                return None
+
+    def restore(self, token: SpillToken, *, delete: bool = True) -> Optional[np.ndarray]:
+        """Restaura un array desde su SpillToken."""
+        with self._lock:
+            slot = self._slots.get(token.slot_id)
+            if slot is None:
+                return None
+            try:
+                with open(slot.path, "rb") as f:
+                    payload = f.read()
+                if slot.compressed and _HAS_LZ4:
+                    raw = bytearray(slot.raw_bytes)
+                    imagecodecs.lz4_decode(payload, out=raw)
+                    arr = np.frombuffer(raw, dtype=slot.dtype).reshape(slot.shape)
+                else:
+                    arr = np.frombuffer(bytearray(payload), dtype=slot.dtype).reshape(slot.shape)
+                self.spill_reads += 1
+                if delete:
+                    self._remove_slot_locked(token.slot_id)
+                return arr
+            except Exception as exc:
+                logger.debug(f"[SpillArrayStore] Error restaurando slot {token.slot_id}: {exc}")
+                self._remove_slot_locked(token.slot_id)
+                return None
+
+    def discard(self, token: SpillToken) -> None:
+        with self._lock:
+            self._remove_slot_locked(token.slot_id)
+
+    def retain_only(self, live_slot_ids: set[int]) -> int:
+        """Elimina del disco cualquier slot huérfano que ya no esté referenciado."""
+        removed = 0
+        with self._lock:
+            orphans = [sid for sid in self._slots.keys() if sid not in live_slot_ids]
+            for sid in orphans:
+                self._remove_slot_locked(sid)
+                removed += 1
+        return removed
+
+    def clear(self) -> None:
+        with self._lock:
+            for sid in list(self._slots.keys()):
+                self._remove_slot_locked(sid)
+
+    def close(self) -> None:
+        with self._lock:
+            self.clear()
+            if self._owns_spill_dir and self._spill_dir:
+                _cleanup_dir(self._spill_dir)
+                self._spill_dir = None
+
+    def __len__(self) -> int:
+        with self._lock:
+            return len(self._slots)

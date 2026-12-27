@@ -363,6 +363,8 @@ def _run_single_scale_tiled(
 
             try:
                 outputs = session.run([output_name], {input_name: tensor_in})
+                if not np.isfinite(outputs[0]).all():
+                    raise ValueError("Salida no finita (NaN/Inf) en inferencia NAFNet.")
             except Exception as run_err:
                 if len(batch_coords) > 1:
                     batch_size = 1
@@ -383,6 +385,8 @@ def _run_single_scale_tiled(
                         input_name = session.get_inputs()[0].name
                         output_name = session.get_outputs()[0].name
                         outputs = session.run([output_name], {input_name: tensor_in})
+                        if not np.isfinite(outputs[0]).all():
+                            raise ValueError("Salida no finita (NaN/Inf) en inferencia NAFNet (CPU).")
                     except Exception as cpu_err:
                         gc.collect()
                         raise cpu_err
@@ -406,6 +410,8 @@ def _run_single_scale_tiled(
     clean_out = astroloom_rs.reconstruct_hann_tiling_rs(
         accumulator_img, accumulator_weights, orig_h, orig_w
     )
+    if not np.isfinite(clean_out).all():
+        raise ValueError("Reconstrucción NAFNet contiene valores no finitos (NaN/Inf).")
     return np.clip(clean_out, 0.0, 1.0).astype(np.float32)
 
 
@@ -622,5 +628,8 @@ def run_nafnet_tiled_inference(
         float(m_param),
         d_hf_protected,
     )
+
+    if not np.isfinite(clean_stretched).all():
+        raise ValueError("Resultado final NAFNet contiene valores no finitos (NaN/Inf).")
 
     return clean_stretched

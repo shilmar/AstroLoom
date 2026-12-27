@@ -147,6 +147,30 @@ class TileCache:
         if old_cache or old_ms:
             drop_async((old_cache, old_ms))
 
+    def trim_bytes(self, target_bytes: int) -> int:
+        """Desaloja teselas y hitos más antiguos hasta liberar al menos target_bytes."""
+        if target_bytes <= 0:
+            return 0
+        freed = 0
+        evicted: list[np.ndarray] = []
+        with self._lock:
+            while freed < target_bytes and self._milestones:
+                ev_k, arr = self._milestones.popitem(last=False)
+                self._milestone_versions.pop(ev_k, None)
+                nb = int(arr.nbytes)
+                self._milestone_bytes = max(0, self._milestone_bytes - nb)
+                freed += nb
+                evicted.append(arr)
+            while freed < target_bytes and self._cache:
+                _, arr = self._cache.popitem(last=False)
+                nb = int(arr.nbytes)
+                self._current_bytes = max(0, self._current_bytes - nb)
+                freed += nb
+                evicted.append(arr)
+        if evicted:
+            drop_async(evicted)
+        return freed
+
     def reset_stats(self) -> None:
         with self._lock:
             self.hits = 0
@@ -1218,6 +1242,9 @@ class AsyncTileManager(QObject):
     def clear_cache(self) -> None:
         self.cancel_all()
         self.engine.cache.clear()
+
+    def trim_cache_bytes(self, target_bytes: int) -> int:
+        return self.engine.cache.trim_bytes(target_bytes)
 
     def assemble_active_linear_u16_mosaic(self) -> Optional[Tuple[Tuple[int, int, int, int], Any, np.ndarray]]:
         """Assemble the 16-bit linear mosaic for the currently active 1:1 viewport if all tiles are cached."""

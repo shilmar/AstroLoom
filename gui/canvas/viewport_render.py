@@ -43,6 +43,7 @@ class CanvasViewportRenderMixin:
         """Limpia la imagen del lienzo, liberando pixmaps y overlays asociados."""
         self.orig_rgb = None
         self._cached_display_u8 = None
+        self._zoom_refining_badge = False
         self._cached_u16 = None
         self._cached_lut_u8 = None
         self._render_buf = None
@@ -965,6 +966,41 @@ class CanvasViewportRenderMixin:
         if getattr(self, "_pinned_readouts", None):
             from gui.canvas.readouts import draw_pinned_readouts
             draw_pinned_readouts(self, painter)
+
+        # Insignia discreta de refinado 1:1 en el pie del lienzo
+        if getattr(self, "_zoom_refining_badge", False) and self.is_zoomed:
+            self._draw_zoom_refining_badge(painter)
+
+    def set_zoom_refining(self, active: bool) -> None:
+        """Activa o desactiva la insignia de refinado 1:1 en el pie del lienzo."""
+        flag = bool(active)
+        if getattr(self, "_zoom_refining_badge", False) != flag:
+            self._zoom_refining_badge = flag
+            self.update()
+
+    def _draw_zoom_refining_badge(self, painter: QPainter) -> None:
+        """Dibuja una píldora discreta en el borde inferior indicando refinado de teselas 1:1."""
+        label = translate_text("Refinando 1:1...")
+        painter.save()
+        font = painter.font()
+        font.setPointSize(9)
+        font.setBold(True)
+        painter.setFont(font)
+        fm = painter.fontMetrics()
+        tw = fm.horizontalAdvance(label)
+        th = fm.height()
+        pad_x, pad_y = 12, 5
+        bw = tw + pad_x * 2
+        bh = th + pad_y * 2
+        bx = (self.width() - bw) * 0.5
+        by = max(8.0, float(self.height() - bh - 12))
+        rect = QRectF(bx, by, float(bw), float(bh))
+        painter.setBrush(QBrush(QColor(18, 22, 30, 212)))
+        painter.setPen(QPen(QColor(ACCENT_COBALT), 1.0))
+        painter.drawRoundedRect(rect, bh * 0.5, bh * 0.5)
+        painter.setPen(QColor(TEXT_PRIMARY))
+        painter.drawText(rect, Qt.AlignCenter, label)
+        painter.restore()
 
     def set_external_crop(
         self, 

@@ -373,6 +373,9 @@ class AIWorkersMixin:
         progress.setValue(0)
         progress.setAutoClose(True)
 
+        from core.memory_coordinator import memory_coordinator
+        memory_coordinator.ensure_headroom(int(self.image_32bit.nbytes) * 3)
+
         from gui.ai_workers import AIDenoiseWorker
         # Procesar la base estirada en rango visible sRGB para evitar deriva matemática en NAFNet
         base_src = self._get_stretched_base_for_ai()
@@ -393,6 +396,9 @@ class AIWorkersMixin:
 
         def on_finished(denoised_rgb):
             progress.close()
+            if denoised_rgb is None or not np.isfinite(denoised_rgb).all():
+                self.log_message("[ERROR IA SUELO] Resultado NAFNet no finito (NaN/Inf); descartado sin guardar en caché.")
+                return
             self._cache_ground_ai = denoised_rgb
             self.gnd_ai_denoise_enabled = True
             self.log_message("✓ [IA SUELO] Reducción de ruido NAFNet en suelo calculada y almacenada en memoria caché.")
@@ -562,6 +568,9 @@ class AIWorkersMixin:
         progress.setValue(0)
         progress.setAutoClose(True)
 
+        from core.memory_coordinator import memory_coordinator
+        memory_coordinator.ensure_headroom(int(self.image_starless.nbytes) * 3)
+
         from gui.ai_workers import AIDenoiseWorker
         c_strength = float(getattr(self, 'denoise_color_strength', 0.5))
         chk_overlap = getattr(getattr(self, 'mask_layers_widget', None), 'chk_sl_ai_high_overlap', None)
@@ -586,6 +595,9 @@ class AIWorkersMixin:
 
         def on_finished(denoised_rgb):
             progress.close()
+            if denoised_rgb is None or not np.isfinite(denoised_rgb).all():
+                self.log_message("[ERROR IA DENOISE] Resultado NAFNet no finito (NaN/Inf); descartado sin guardar en caché.")
+                return
             self._cache_starless_ai = denoised_rgb
             self.starless_ai_denoise_enabled = True
             self.log_message("✓ [IA DENOISE] Reducción de ruido NAFNet completada y almacenada en memoria caché.")

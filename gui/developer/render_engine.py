@@ -7,7 +7,7 @@ import cv2
 import numpy as np
 from typing import Optional, Dict, Any, List, Tuple
 
-from PySide6.QtCore import Qt, QTimer, QPoint, QEvent
+from PySide6.QtCore import Qt, QTimer, QPoint, QEvent, QObject, QRunnable, QThreadPool, Signal
 from PySide6.QtGui import QImage, QPixmap, QCursor, QColor
 from PySide6.QtWidgets import QApplication
 
@@ -81,6 +81,84 @@ from core.display_transfer import (
 logger = logging.getLogger(__name__)
 
 
+def _prepare_zoom_draft_crops(
+    image_32bit: np.ndarray,
+    image_starless: Optional[np.ndarray],
+    image_stars: Optional[np.ndarray],
+    current_mask: Optional[np.ndarray],
+    rect: Tuple[int, int, int, int],
+    dw: int,
+    dh: int,
+) -> Tuple[np.ndarray, Optional[np.ndarray], Optional[np.ndarray], Optional[np.ndarray]]:
+    """Extrae y reescala a 0.5x los recortes activos de Zoom 1:1 (apto para hilo de fondo)."""
+    from gui.developer.tile_engine import _crop_aligned_slice
+
+    h_f, w_f = image_32bit.shape[:2]
+    base_sub = _crop_aligned_slice(image_32bit, rect, (h_f, w_f))
+    base_d = np.ascontiguousarray(cv2.resize(base_sub, (dw, dh), interpolation=cv2.INTER_AREA), dtype=np.float32)
+
+    sl_sub = _crop_aligned_slice(image_starless, rect, (h_f, w_f))
+    starless_d = (
+        np.ascontiguousarray(cv2.resize(sl_sub, (dw, dh), interpolation=cv2.INTER_AREA), dtype=np.float32)
+        if sl_sub is not None
+        else None
+    )
+
+    st_sub = _crop_aligned_slice(image_stars, rect, (h_f, w_f))
+    stars_d = (
+        np.ascontiguousarray(cv2.resize(st_sub, (dw, dh), interpolation=cv2.INTER_AREA), dtype=np.float32)
+        if st_sub is not None
+        else None
+    )
+
+    mask_d = None
+    if current_mask is not None:
+        m_src = current_mask[..., 0] if current_mask.ndim == 3 else current_mask
+        m_sub = _crop_aligned_slice(m_src, rect, (h_f, w_f))
+        if m_sub is not None:
+            if float(m_sub.max()) > 1.05:
+                m_sub = m_sub * (1.0 / 255.0)
+            m_rs = cv2.resize(m_sub, (dw, dh), interpolation=cv2.INTER_AREA)
+            mask_d = np.ascontiguousarray(m_rs, dtype=np.float32)
+
+    return base_d, starless_d, stars_d, mask_d
+
+
+class _ZoomDraftCropSignals(QObject):
+    ready = Signal(int, object, object)  # (gen, dc_key, crops_tuple)
+
+
+class _ZoomDraftCropWorker(QRunnable):
+    """Prepara el recorte 0.5x de Zoom 1:1 fuera del hilo UI para evitar micro-tirones en 45-60 MP."""
+
+    def __init__(
+        self,
+        gen: int,
+        dc_key: tuple,
+        image_32bit: np.ndarray,
+        image_starless: Optional[np.ndarray],
+        image_stars: Optional[np.ndarray],
+        current_mask: Optional[np.ndarray],
+        rect: Tuple[int, int, int, int],
+        dw: int,
+        dh: int,
+    ):
+        super().__init__()
+        self.setAutoDelete(True)
+        self.gen = gen
+        self.dc_key = dc_key
+        self._args = (image_32bit, image_starless, image_stars, current_mask, rect, dw, dh)
+        self.signals = _ZoomDraftCropSignals()
+
+    def run(self) -> None:
+        try:
+            crops = _prepare_zoom_draft_crops(*self._args)
+            self.signals.ready.emit(self.gen, self.dc_key, crops)
+        except Exception as exc:
+            logger.debug(f"[ZoomDraftCropWorker] Error preparando recorte borrador 1:1: {exc}")
+            self.signals.ready.emit(self.gen, self.dc_key, None)
+
+
 class RenderMixin:
     """Mixin que orquesta la generación de proxies de previsualización, cachés multinivel,
     pipeline asíncrono y renderizado interactivo a 60 FPS."""
@@ -109,6 +187,8 @@ class RenderMixin:
             self.buffer_cache.clear()
         if hasattr(self, 'tile_manager'):
             self.tile_manager.clear_cache()
+        self._zoom_draft_prep_key = None
+        self._zoom_draft_prep_gen = getattr(self, "_zoom_draft_prep_gen", 0) + 1
         self._release_wgpu_resident()
         if getattr(self, "image_32bit", None) is None:
             try:
@@ -2212,6 +2292,38 @@ class RenderMixin:
             stats_callback=(self._on_tile_global_stats_ready if stats_job is not None else None),
         )
 
+    def _set_zoom_refining_badge(self, active: bool) -> None:
+        """Actualiza la insignia de refinado 1:1 en el lienzo de forma segura."""
+        canvas = getattr(self, "canvas", None)
+        if canvas is not None and hasattr(canvas, "set_zoom_refining"):
+            canvas.set_zoom_refining(bool(active) and bool(getattr(self, "is_zoomed_100", False)))
+
+    def _zoom_draft_cache_key(self, rect: Tuple[int, int, int, int], dw: int, dh: int) -> tuple:
+        def _ver(attr: str) -> Any:
+            if hasattr(self, "_buf_ver"):
+                return self._buf_ver(attr)
+            return id(getattr(self, attr, None))
+
+        return (
+            rect,
+            (dw, dh),
+            _ver("image_32bit"),
+            _ver("image_starless"),
+            _ver("image_stars"),
+            _ver("current_mask"),
+        )
+
+    def _on_zoom_draft_crop_ready(self, gen: int, dc_key: tuple, crops: Optional[tuple]) -> None:
+        """Recibe el recorte borrador 0.5x calculado fuera del hilo UI y relanza el render interactivo."""
+        if getattr(self, "_zoom_draft_prep_key", None) == dc_key:
+            self._zoom_draft_prep_key = None
+        if crops is None or gen != getattr(self, "_zoom_draft_prep_gen", 0):
+            return
+        if not self.is_zoomed_100 or getattr(self, "_zoom_crop_rect", None) != dc_key[0]:
+            return
+        self._zoom_draft_crop_cache = (dc_key, crops)
+        self._request_zoom_100_draft_scrub()
+
     def _request_zoom_100_draft_scrub(self) -> None:
         """Renderiza el viewport 1:1 activo a escala 0.5x (~11x menos píxeles) durante el arrastre de sliders."""
         if (
@@ -2230,55 +2342,39 @@ class RenderMixin:
         self._deferred_zoom_draft_request = False
         rect = self._zoom_crop_rect
         x1, y1, x2, y2 = rect
-        h_f, w_f = self.image_32bit.shape[:2]
         mw, mh = x2 - x1, y2 - y1
         if mw <= 0 or mh <= 0:
             return
         dw = max(64, mw // 2)
         dh = max(64, mh // 2)
+        self._set_zoom_refining_badge(True)
 
-        dc_key = (
-            rect,
-            (dw, dh),
-            id(self.image_32bit),
-            id(self.image_starless),
-            id(self.image_stars),
-            id(self.current_mask),
-        )
+        dc_key = self._zoom_draft_cache_key(rect, dw, dh)
         cached_dc = getattr(self, '_zoom_draft_crop_cache', None)
         if cached_dc is not None and cached_dc[0] == dc_key:
             base_d, starless_d, stars_d, mask_d = cached_dc[1]
         else:
-            from gui.developer.tile_engine import _crop_aligned_slice
-
-            base_sub = _crop_aligned_slice(self.image_32bit, rect, (h_f, w_f))
-            base_d = np.ascontiguousarray(cv2.resize(base_sub, (dw, dh), interpolation=cv2.INTER_AREA), dtype=np.float32)
-
-            sl_sub = _crop_aligned_slice(self.image_starless, rect, (h_f, w_f))
-            starless_d = (
-                np.ascontiguousarray(cv2.resize(sl_sub, (dw, dh), interpolation=cv2.INTER_AREA), dtype=np.float32)
-                if sl_sub is not None
-                else None
+            if getattr(self, "_zoom_draft_prep_key", None) == dc_key:
+                self._deferred_zoom_draft_request = True
+                return
+            gen = getattr(self, "_zoom_draft_prep_gen", 0) + 1
+            self._zoom_draft_prep_gen = gen
+            self._zoom_draft_prep_key = dc_key
+            worker = _ZoomDraftCropWorker(
+                gen,
+                dc_key,
+                self.image_32bit,
+                self.image_starless,
+                self.image_stars,
+                self.current_mask,
+                rect,
+                dw,
+                dh,
             )
-
-            st_sub = _crop_aligned_slice(self.image_stars, rect, (h_f, w_f))
-            stars_d = (
-                np.ascontiguousarray(cv2.resize(st_sub, (dw, dh), interpolation=cv2.INTER_AREA), dtype=np.float32)
-                if st_sub is not None
-                else None
-            )
-
-            mask_d = None
-            if self.current_mask is not None:
-                m_src = self.current_mask[..., 0] if self.current_mask.ndim == 3 else self.current_mask
-                m_sub = _crop_aligned_slice(m_src, rect, (h_f, w_f))
-                if m_sub is not None:
-                    if float(m_sub.max()) > 1.05:
-                        m_sub = m_sub * (1.0 / 255.0)
-                    m_rs = cv2.resize(m_sub, (dw, dh), interpolation=cv2.INTER_AREA)
-                    mask_d = np.ascontiguousarray(m_rs, dtype=np.float32)
-
-            self._zoom_draft_crop_cache = (dc_key, (base_d, starless_d, stars_d, mask_d))
+            worker.signals.ready.connect(self._on_zoom_draft_crop_ready)
+            pool = getattr(self.async_pipeline, "thread_pool", None) or QThreadPool.globalInstance()
+            pool.start(worker)
+            return
 
         if starless_d is not None and stars_d is not None:
             if self.view_layer_mode == 2:
@@ -2351,6 +2447,7 @@ class RenderMixin:
         vw = max(100, self.canvas.width())
         vh = max(100, self.canvas.height())
         self.tile_manager.request_viewport(ctx, cx, cy, vw, vh, emit_incomplete=emit_incomplete)
+        self._set_zoom_refining_badge(self.tile_manager.has_pending_visible)
 
     def _on_tile_mosaic_ready(
         self,
@@ -2401,6 +2498,7 @@ class RenderMixin:
                 self._deferred_zoom_tile_request = False
                 self._request_zoom_100_tiles(emit_incomplete=False, force=True)
                 return
+            self._set_zoom_refining_badge(False)
             if (
                 not self._is_undoing_or_redoing
                 and not getattr(self, '_is_applying_preset', False)
@@ -2408,6 +2506,8 @@ class RenderMixin:
                 and hasattr(self, '_undo_debounce_timer')
             ):
                 self._undo_debounce_timer.start(500)
+        else:
+            self._set_zoom_refining_badge(True)
 
     def on_canvas_pan_started(self):
         """Inicia el desplazamiento panorámico en Zoom 1:1 deteniendo refinados pendientes."""
@@ -2486,7 +2586,9 @@ class RenderMixin:
             if getattr(self, 'async_pipeline', None) is not None:
                 self.async_pipeline.cancel_pending()
             self._deferred_zoom_tile_request = False
+            self._zoom_draft_prep_key = None
             self.is_zoomed_100 = False
+            self._set_zoom_refining_badge(False)
             self._zoom_crop_rect = None
             self.canvas.is_zoomed = False
             if hasattr(self.canvas, '_zoom_factor'):

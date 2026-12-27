@@ -5,6 +5,7 @@ Impulsado por Rust con Rayon y PNG nativo de 16 bits (astroloom_rs).
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -12,6 +13,13 @@ import numpy as np
 import astroloom_rs
 
 HAS_RUST_PROJECT_IO = True
+
+
+def _array_content_key(arr: np.ndarray) -> Tuple[Tuple[int, ...], bytes]:
+    """Devuelve una firma determinista (shape, blake2b-128) para deduplicar máscaras/rasters en .devloom."""
+    arr_c = np.ascontiguousarray(arr, dtype=np.float32)
+    digest = hashlib.blake2b(memoryview(arr_c).cast("B"), digest_size=16).digest()
+    return arr_c.shape, digest
 
 
 def save_devloom_project(
@@ -48,9 +56,11 @@ def save_devloom_project(
 
     _notify(5, "Iniciando contenedor de proyecto...")
 
-    # 1. Preparar metadatos y máscaras de capas
+    # 1. Preparar metadatos y máscaras de capas (con deduplicación por contenido)
     serialized_layers = []
     layer_images_to_encode = []
+    seen_brush_files: Dict[Tuple[Tuple[int, ...], bytes], str] = {}
+    seen_raster_files: Dict[Tuple[Tuple[int, ...], bytes], str] = {}
     for idx, layer in enumerate(mask_layers):
         if hasattr(layer, "to_dict"):
             layer_dict = layer.to_dict()
@@ -66,13 +76,21 @@ def save_devloom_project(
         layer_dict.pop("brush_mask_b64", None)
 
         if brush_arr is not None and isinstance(brush_arr, np.ndarray):
-            brush_file = f"masks/brush_{idx}.png"
-            layer_images_to_encode.append((brush_file, brush_arr))
+            b_key = _array_content_key(brush_arr)
+            brush_file = seen_brush_files.get(b_key)
+            if brush_file is None:
+                brush_file = f"masks/brush_{idx}.png"
+                seen_brush_files[b_key] = brush_file
+                layer_images_to_encode.append((brush_file, brush_arr))
             layer_dict["mask_file"] = brush_file
 
         if raster_arr is not None and isinstance(raster_arr, np.ndarray):
-            raster_file = f"rasters/raster_{idx}.png"
-            layer_images_to_encode.append((raster_file, raster_arr))
+            r_key = _array_content_key(raster_arr)
+            raster_file = seen_raster_files.get(r_key)
+            if raster_file is None:
+                raster_file = f"rasters/raster_{idx}.png"
+                seen_raster_files[r_key] = raster_file
+                layer_images_to_encode.append((raster_file, raster_arr))
             layer_dict["raster_file"] = raster_file
 
         serialized_layers.append(layer_dict)
@@ -107,10 +125,10 @@ def save_devloom_project(
     if ai_denoise_data:
         sl_ai = ai_denoise_data.get("starless_ai")
         gnd_ai = ai_denoise_data.get("ground_ai")
-        if sl_ai is not None and isinstance(sl_ai, np.ndarray):
+        if sl_ai is not None and isinstance(sl_ai, np.ndarray) and np.isfinite(sl_ai).all():
             ai_denoise_images.append(("ai_denoise/starless_ai.png", sl_ai))
             ai_denoise_meta["starless_ai_enabled"] = bool(ai_denoise_data.get("starless_ai_enabled", False))
-        if gnd_ai is not None and isinstance(gnd_ai, np.ndarray):
+        if gnd_ai is not None and isinstance(gnd_ai, np.ndarray) and np.isfinite(gnd_ai).all():
             ai_denoise_images.append(("ai_denoise/ground_ai.png", gnd_ai))
             ai_denoise_meta["ground_ai_enabled"] = bool(ai_denoise_data.get("ground_ai_enabled", False))
 

@@ -7,6 +7,7 @@ import os
 import sys
 import time
 import numpy as np
+import pytest
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
@@ -247,7 +248,10 @@ def test_tile_milestone_cache_and_lut16_mosaic():
     tab._is_scrubbing_layer_slider = True
     tab._do_update_stretch_preview(synchronous=False)
     t0 = time.perf_counter()
-    while tab.async_pipeline._active_worker is not None and (time.perf_counter() - t0) < 5.0:
+    while (
+        getattr(tab, "_zoom_draft_prep_key", None) is not None
+        or tab.async_pipeline._active_worker is not None
+    ) and (time.perf_counter() - t0) < 5.0:
         app.processEvents()
         time.sleep(0.01)
     assert tab._zoom_draft_crop_cache is not None
@@ -256,6 +260,7 @@ def test_tile_milestone_cache_and_lut16_mosaic():
     tab.on_canvas_zoom_toggled(False, 0.5, 0.5)
 
 
+@pytest.mark.perf
 def test_concentric_background_prefetch_and_cancel():
     from gui.developer.tile_engine import AsyncTileManager
 
