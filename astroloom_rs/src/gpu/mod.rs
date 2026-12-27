@@ -477,6 +477,9 @@ pub struct WgpuSessionRs {
 #[pyclass(get_all)]
 #[derive(Clone)]
 pub struct WgpuChainConfig {
+    pub pcc_kr: f32,
+    pub pcc_kb: f32,
+    pub pcc_bg: Option<[f32; 3]>,
     pub temp_val: f32,
     pub tint_val: f32,
     pub scnr_amount: f32,
@@ -532,6 +535,9 @@ pub struct WgpuChainConfig {
 impl Default for WgpuChainConfig {
     fn default() -> Self {
         Self {
+            pcc_kr: 1.0,
+            pcc_kb: 1.0,
+            pcc_bg: None,
             temp_val: 0.0,
             tint_val: 0.0,
             scnr_amount: 0.0,
@@ -601,6 +607,9 @@ impl WgpuChainConfig {
         for (k_any, v) in d.iter() {
             let key: String = k_any.extract()?;
             match key.as_str() {
+                "pcc_kr" => self.pcc_kr = v.extract()?,
+                "pcc_kb" => self.pcc_kb = v.extract()?,
+                "pcc_bg" => self.pcc_bg = v.extract()?,
                 "temp_val" => self.temp_val = v.extract()?,
                 "tint_val" => self.tint_val = v.extract()?,
                 "scnr_amount" => self.scnr_amount = v.extract()?,
@@ -666,6 +675,9 @@ impl WgpuChainConfig {
 
     fn as_resident_params(&self) -> ResidentChainParams<'_> {
         ResidentChainParams {
+            pcc_kr: self.pcc_kr,
+            pcc_kb: self.pcc_kb,
+            pcc_bg: self.pcc_bg,
             temp_val: self.temp_val,
             tint_val: self.tint_val,
             scnr_amount: self.scnr_amount,

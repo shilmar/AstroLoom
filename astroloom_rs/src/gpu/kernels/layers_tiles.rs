@@ -241,12 +241,20 @@ impl ComputeEngine {
                     BindGroupEntry { binding: 5, resource: pong_buf.buffer().as_entire_binding() },
                 ],
             });
+            let spec_key = super::wgsl_spec::compose_variant_key(
+                has_mask != 0,
+                (layer.luma_flags & 1) != 0,
+                has_top != 0,
+                params.lut_len >= 2,
+                has_bif != 0,
+            );
+            let pipe = self.compose_spec.get_or_schedule(spec_key);
             {
                 let mut pass = batch.encoder_mut().begin_compute_pass(&ComputePassDescriptor {
                     label: Some("compose_layer_pass"),
                     timestamp_writes: None,
                 });
-                pass.set_pipeline(&self.compose_layer_pipe);
+                pass.set_pipeline(&pipe);
                 pass.set_bind_group(0, &bg, &[]);
                 pass.dispatch_workgroups(Self::wg_dim(w), Self::wg_dim(h), 1);
             }
@@ -298,6 +306,13 @@ impl ComputeEngine {
             let mut keep_alive: Vec<PooledBuffer> = Vec::new();
             let mut batch = BatchSubmitter::new(self, "tile_gpu", 8);
 
+            let need_pcc = (p.pcc_kr - 1.0).abs() > 1e-4 || (p.pcc_kb - 1.0).abs() > 1e-4;
+            let tile_pcc_bg = if need_pcc {
+                p.pcc_bg.unwrap_or_else(|| crate::photometry::compute_pcc_bg_rgb(padded_rgb))
+            } else {
+                [0.0, 0.0, 0.0]
+            };
+
             let mut tile_ckpts = Vec::new();
             self.encode_chain_stages(
                 &mut batch,
@@ -314,6 +329,7 @@ impl ComputeEngine {
                 q_sky.as_ref().map(|b| b.buffer()),
                 q_edge.as_ref().map(|b| b.buffer()),
                 global_ond_pedestal,
+                tile_pcc_bg,
                 &mut keep_alive,
                 &mut tile_ckpts,
             )?;

@@ -1295,8 +1295,6 @@ def is_state_wgpu_eligible(
         return False
     if getattr(state, "dualband_mode", "none") != "none" or getattr(state, "unclip_stars_val", 0) != 0:
         return False
-    if abs(getattr(state, "pcc_kr", 1.0) - 1.0) > 1e-4 or abs(getattr(state, "pcc_kb", 1.0) - 1.0) > 1e-4:
-        return False
     if (
         getattr(state, "lp_val", 0) != 0
         or getattr(state, "gnd_dn_val", 0) != 0
@@ -1344,6 +1342,7 @@ def build_wgpu_chain_config(
     fit_scale: float = 1.0,
     ref_min_dim: Optional[int] = None,
     preview_max_dim: Optional[int] = None,
+    pcc_bg: Optional[Tuple[float, float, float]] = None,
 ):
     """Construye un único `astroloom_rs.WgpuChainConfig` desde `DeveloperState` para Fit, Chunked y Tiles."""
     use_ghs = getattr(state, "stretch_mode", "mtf") == "ghs"
@@ -1402,6 +1401,9 @@ def build_wgpu_chain_config(
     scope_idx = int(getattr(state, "sharp_scope_idx", 0))
 
     return astroloom_rs.WgpuChainConfig(
+        pcc_kr=float(getattr(state, "pcc_kr", 1.0)),
+        pcc_kb=float(getattr(state, "pcc_kb", 1.0)),
+        pcc_bg=(tuple(float(x) for x in pcc_bg) if pcc_bg is not None else None),
         temp_val=float(state.temp_val / 1000.0),
         tint_val=float(state.tint_val / 1000.0),
         scnr_amount=float(getattr(state, "scnr_green_val", 0) / 100.0),

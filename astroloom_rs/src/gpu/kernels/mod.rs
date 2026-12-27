@@ -6,6 +6,7 @@ mod params;
 mod stages_core;
 mod stages_fx;
 mod transfer;
+mod wgsl_spec;
 
 pub use params::*;
 
@@ -64,6 +65,7 @@ pub struct ResidentImage {
     pub c: usize,
     pub buffer: Arc<PooledBuffer>,
     pub mask_buffer: Option<Arc<PooledBuffer>>,
+    pub pcc_bg: [f32; 3],
 }
 
 pub(super) struct LayerVramCache {
@@ -214,7 +216,7 @@ pub struct ComputeEngine {
     pub(super) fx_guided_recon_pipe: ComputePipeline,
 
     pub(super) compose_bgl: BindGroupLayout,
-    pub(super) compose_layer_pipe: ComputePipeline,
+    compose_spec: wgsl_spec::SpecializedComposeCache,
 
     pub(super) resident_images: Mutex<HashMap<u64, ResidentImage>>,
     pub(super) next_image_id: Mutex<u64>,

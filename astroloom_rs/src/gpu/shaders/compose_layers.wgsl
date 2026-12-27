@@ -159,9 +159,12 @@ fn compose_layer_fused(@builtin(global_invocation_id) gid: vec3<u32>) {
 
     let cv = vec3<f32>(canvas[i], canvas[i + 1u], canvas[i + 2u]);
     var mv: f32 = 1.0;
+// #if HAS_MASK
     if (lp.has_mask != 0u) {
         mv = mask_2d[p];
     }
+// #endif
+// #if HAS_LUMA
     if ((lp.luma_flags & 1u) != 0u) {
         let luma = 0.2126 * cv.x + 0.7152 * cv.y + 0.0722 * cv.z;
         let f = max(lp.luma_feather, 1e-4);
@@ -173,6 +176,7 @@ fn compose_layer_fused(@builtin(global_invocation_id) gid: vec3<u32>) {
         }
         mv = mv * lm;
     }
+// #endif
     let base_w = clamp(mv * lp.opacity, 0.0, 1.0);
     if (base_w <= 1e-6) {
         dst_rgb[i] = cv.x;
@@ -182,9 +186,11 @@ fn compose_layer_fused(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
 
     var fv = cv;
+// #if HAS_TOP
     if (lp.has_top != 0u) {
         fv = vec3<f32>(top_rgb[i], top_rgb[i + 1u], top_rgb[i + 2u]);
     }
+// #endif
 
     // 1. Saturation & Vibrance
     if (abs(lp.saturation - 1.0) > 1e-3 || abs(lp.vibrance) > 1e-3) {
@@ -207,6 +213,7 @@ fn compose_layer_fused(@builtin(global_invocation_id) gid: vec3<u32>) {
     fv = clamp(fv, vec3<f32>(0.0), vec3<f32>(1.0));
 
     // 5. Curve / Contrast LUT f32
+// #if HAS_LUT
     if (lp.lut_len >= 2u) {
         fv = vec3<f32>(
             eval_lut_linear(fv.x, lp.lut_len),
@@ -214,9 +221,11 @@ fn compose_layer_fused(@builtin(global_invocation_id) gid: vec3<u32>) {
             eval_lut_linear(fv.z, lp.lut_len),
         );
     }
+// #endif
 
     // 6. Blend If
     var eff_w = base_w;
+// #if HAS_BIF
     if (lp.has_bif != 0u) {
         let vu = eval_ch(cv, lp.bif_ch);
         let vt = eval_ch(fv, lp.bif_ch);
@@ -224,6 +233,7 @@ fn compose_layer_fused(@builtin(global_invocation_id) gid: vec3<u32>) {
         let wt = range_ramp(vt, lp.t_sh_lo, lp.t_sh_f, lp.t_hi_hi, lp.t_hi_f);
         eff_w = base_w * wu * wt;
     }
+// #endif
     if (eff_w <= 1e-6) {
         dst_rgb[i] = cv.x;
         dst_rgb[i + 1u] = cv.y;

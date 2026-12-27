@@ -17,8 +17,12 @@ struct ProxyParams {
     contrast_pivot: f32,
     mtf_mid: f32,
     mtf_bp: f32,
-    _pad0: f32,
-    _pad1: f32,
+    pcc_kr: f32,
+    pcc_kb: f32,
+    pcc_bg_r: f32,
+    pcc_bg_g: f32,
+    pcc_bg_b: f32,
+    pcc_bg_t: f32,
 };
 
 @group(0) @binding(0) var<uniform> params: ProxyParams;
@@ -85,9 +89,19 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let p = gid.y * params.w + gid.x;
     let i = p * 3u;
 
-    var r = clamp(src_rgb[i], 0.0, 1.0);
-    var g = clamp(src_rgb[i + 1u], 0.0, 1.0);
-    var b = clamp(src_rgb[i + 2u], 0.0, 1.0);
+    var r = src_rgb[i];
+    var g = src_rgb[i + 1u];
+    var b = src_rgb[i + 2u];
+
+    if (abs(params.pcc_kr - 1.0) > 1e-4 || abs(params.pcc_kb - 1.0) > 1e-4) {
+        r = (r - params.pcc_bg_r) * params.pcc_kr + params.pcc_bg_t;
+        g = (g - params.pcc_bg_g) + params.pcc_bg_t;
+        b = (b - params.pcc_bg_b) * params.pcc_kb + params.pcc_bg_t;
+    }
+
+    r = clamp(r, 0.0, 1.0);
+    g = clamp(g, 0.0, 1.0);
+    b = clamp(b, 0.0, 1.0);
 
     if (abs(params.temp_val) > 1e-5 || abs(params.tint_val) > 1e-5) {
         r = clamp(r * params.r_gain, 0.0, 1.0);

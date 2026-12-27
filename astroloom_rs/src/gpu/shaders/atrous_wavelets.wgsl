@@ -7,6 +7,10 @@ struct AtrousParams {
     bg_scale: f32,
     pedestal: f32,
     apply_bg: u32,
+    row_offset: u32,
+    row_end: u32,
+    _pad0: u32,
+    _pad1: u32,
 };
 
 @group(0) @binding(0) var<uniform> params: AtrousParams;
@@ -37,10 +41,11 @@ fn reflect_idx(pos: i32, len_u: u32) -> u32 {
 
 @compute @workgroup_size(16, 16, 1)
 fn extract_luma(@builtin(global_invocation_id) gid: vec3<u32>) {
-    if (gid.x >= params.w || gid.y >= params.h) {
+    let gy = params.row_offset + gid.y;
+    if (gid.x >= params.w || gy >= params.row_end) {
         return;
     }
-    let p = gid.y * params.w + gid.x;
+    let p = gy * params.w + gid.x;
     let i = p * 3u;
     let l = clamp(0.2126 * buf_a[i] + 0.7152 * buf_a[i + 1u] + 0.0722 * buf_a[i + 2u], 0.0, 1.0);
     out_a[p] = l;
@@ -49,10 +54,11 @@ fn extract_luma(@builtin(global_invocation_id) gid: vec3<u32>) {
 
 @compute @workgroup_size(16, 16, 1)
 fn atrous_horiz(@builtin(global_invocation_id) gid: vec3<u32>) {
-    if (gid.x >= params.w || gid.y >= params.h) {
+    let gy = params.row_offset + gid.y;
+    if (gid.x >= params.w || gy >= params.row_end) {
         return;
     }
-    let row = gid.y * params.w;
+    let row = gy * params.w;
     let xi = i32(gid.x);
     let s = params.step_s;
     let s2 = s * 2;
@@ -66,15 +72,16 @@ fn atrous_horiz(@builtin(global_invocation_id) gid: vec3<u32>) {
 
 @compute @workgroup_size(16, 16, 1)
 fn atrous_vert_accum(@builtin(global_invocation_id) gid: vec3<u32>) {
-    if (gid.x >= params.w || gid.y >= params.h) {
+    let gy = params.row_offset + gid.y;
+    if (gid.x >= params.w || gy >= params.row_end) {
         return;
     }
-    let yi = i32(gid.y);
+    let yi = i32(gy);
     let s = params.step_s;
     let s2 = s * 2;
     let r0 = reflect_idx(yi - s2, params.h) * params.w;
     let r1 = reflect_idx(yi - s, params.h) * params.w;
-    let r2 = gid.y * params.w;
+    let r2 = gy * params.w;
     let r3 = reflect_idx(yi + s, params.h) * params.w;
     let r4 = reflect_idx(yi + s2, params.h) * params.w;
     let x = gid.x;
@@ -92,10 +99,11 @@ fn atrous_vert_accum(@builtin(global_invocation_id) gid: vec3<u32>) {
 
 @compute @workgroup_size(16, 16, 1)
 fn atrous_bg_reduce(@builtin(global_invocation_id) gid: vec3<u32>) {
-    if (gid.x >= params.w || gid.y >= params.h) {
+    let gy = params.row_offset + gid.y;
+    if (gid.x >= params.w || gy >= params.row_end) {
         return;
     }
-    let p = gid.y * params.w + gid.x;
+    let p = gy * params.w + gid.x;
     var ped = params.pedestal;
     if (params.apply_bg == 2u) {
         ped = sky_mask[4097u];
@@ -105,10 +113,11 @@ fn atrous_bg_reduce(@builtin(global_invocation_id) gid: vec3<u32>) {
 
 @compute @workgroup_size(16, 16, 1)
 fn atrous_reconstruct(@builtin(global_invocation_id) gid: vec3<u32>) {
-    if (gid.x >= params.w || gid.y >= params.h) {
+    let gy = params.row_offset + gid.y;
+    if (gid.x >= params.w || gy >= params.row_end) {
         return;
     }
-    let p = gid.y * params.w + gid.x;
+    let p = gy * params.w + gid.x;
     let i = p * 3u;
     var d = out_b[p];
     if (params.has_mask == 1u) {

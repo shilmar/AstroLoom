@@ -246,6 +246,7 @@ impl ComputeEngine {
         global_q_sky: Option<&Buffer>,
         global_q_edge: Option<&Buffer>,
         global_ond_pedestal: Option<f32>,
+        pcc_bg: [f32; 3],
         keep_alive: &mut Vec<PooledBuffer>,
         pending_ckpts: &mut Vec<(u8, u64, Arc<PooledBuffer>)>,
     ) -> Result<(), String> {
@@ -270,7 +271,7 @@ impl ComputeEngine {
             }
         };
 
-        // Stage 0: Linear / Proxy WB + SCNR + Unpurple + Saturation + Vibrance
+        // Stage 0: Linear / Proxy PCC + WB + SCNR + Unpurple + Saturation + Vibrance
         if start_stage == 0 {
             self.encode_proxy_fused(
                 batch.encoder_mut(),
@@ -279,6 +280,9 @@ impl ComputeEngine {
                 cur_buf.buffer(),
                 h,
                 w,
+                p.pcc_kr,
+                p.pcc_kb,
+                p.pcc_bg.unwrap_or(pcc_bg),
                 p.temp_val,
                 p.tint_val,
                 p.scnr_amount,
@@ -577,6 +581,7 @@ impl ComputeEngine {
             None,
             None,
             None,
+            res.pcc_bg,
             &mut keep_alive,
             &mut pending_ckpts,
         )?;
@@ -687,6 +692,7 @@ impl ComputeEngine {
             None,
             None,
             None,
+            res.pcc_bg,
             &mut keep_alive,
             &mut pending_ckpts,
         )?;
@@ -786,6 +792,13 @@ impl ComputeEngine {
         let pad = compute_chunk_pad_margin(p);
         let rw_rgb = BufferUsages::STORAGE | BufferUsages::COPY_SRC | BufferUsages::COPY_DST;
 
+        let need_pcc = (p.pcc_kr - 1.0).abs() > 1e-4 || (p.pcc_kb - 1.0).abs() > 1e-4;
+        let global_pcc_bg = if need_pcc {
+            p.pcc_bg.unwrap_or_else(|| crate::photometry::compute_pcc_bg_rgb(src_rgb))
+        } else {
+            [0.0, 0.0, 0.0]
+        };
+
         // 1. Global statistics pass on <=1600px proxy so chunk borders share identical quantiles
         let need_q_sky = p.contrast_starless.abs() > 1e-4;
         let need_q_edge = (p.sharp_amount > 1e-4 || p.sharp_mask_preview) && p.sharp_masking > 1e-4;
@@ -812,6 +825,9 @@ impl ComputeEngine {
 
             // Run Stage 0 + stretch to measure global sky median if needed
             let mut p_proxy = ResidentChainParams {
+                pcc_kr: p.pcc_kr,
+                pcc_kb: p.pcc_kb,
+                pcc_bg: Some(global_pcc_bg),
                 temp_val: p.temp_val,
                 tint_val: p.tint_val,
                 scnr_amount: p.scnr_amount,
@@ -880,6 +896,7 @@ impl ComputeEngine {
                 None,
                 None,
                 None,
+                global_pcc_bg,
                 &mut global_keep,
                 &mut unused_ckpts,
             )?;
@@ -977,6 +994,7 @@ impl ComputeEngine {
                     global_q_sky.as_ref().map(|b| b.buffer()),
                     None,
                     None,
+                    global_pcc_bg,
                     &mut global_keep,
                     &mut unused_ckpts,
                 )?;
@@ -1131,6 +1149,7 @@ impl ComputeEngine {
                     global_q_sky.as_ref().map(|b| b.buffer()),
                     global_q_edge.as_ref().map(|b| b.buffer()),
                     global_ond_pedestal,
+                    global_pcc_bg,
                     &mut keep_alive,
                     &mut chunk_ckpts,
                 )?;

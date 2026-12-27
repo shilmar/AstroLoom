@@ -71,6 +71,14 @@ fn mix_f32_slice(mut h: u64, s: Option<&[f32]>) -> u64 {
 pub fn compute_prefix_sigs(image_id: u64, p: &ResidentChainParams<'_>) -> (u64, u64, u64) {
     let mut s0 = 0xcbf29ce484222325u64;
     s0 = fnv_mix(s0, image_id);
+    s0 = mix_f32(s0, p.pcc_kr);
+    s0 = mix_f32(s0, p.pcc_kb);
+    if let Some(bg) = p.pcc_bg {
+        s0 = fnv_mix(s0, 1);
+        s0 = mix_f32(s0, bg[0]);
+        s0 = mix_f32(s0, bg[1]);
+        s0 = mix_f32(s0, bg[2]);
+    }
     s0 = mix_f32(s0, p.temp_val);
     s0 = mix_f32(s0, p.tint_val);
     s0 = mix_f32(s0, p.scnr_amount);

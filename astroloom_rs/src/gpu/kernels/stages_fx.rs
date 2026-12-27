@@ -159,6 +159,55 @@ impl ComputeEngine {
         );
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn dispatch_fx_banded(
+        &self,
+        encoder: &mut CommandEncoder,
+        pipe: &ComputePipeline,
+        params: &FxParams,
+        buf_a: &Buffer,
+        buf_b: &Buffer,
+        buf_c: &Buffer,
+        q_u32: &Buffer,
+        dst_a: &Buffer,
+        dst_b: &Buffer,
+        dst_c: &Buffer,
+        w: usize,
+        h: usize,
+        op: &'static str,
+        label: &str,
+        keep_alive: &mut Vec<PooledBuffer>,
+    ) {
+        let band_rows = self.paced_band_rows(op, w, h, w.max(1) as f64);
+        let wg_x = Self::wg_dim(w);
+        let mut y0 = 0usize;
+        while y0 < h {
+            let y1 = (y0 + band_rows).min(h);
+            let pb = FxParams {
+                row_offset: y0 as u32,
+                row_end: y1 as u32,
+                ..*params
+            };
+            self.dispatch_fx_wg(
+                encoder,
+                pipe,
+                &pb,
+                buf_a,
+                buf_b,
+                buf_c,
+                q_u32,
+                dst_a,
+                dst_b,
+                dst_c,
+                wg_x,
+                Self::wg_dim(y1 - y0),
+                label,
+                keep_alive,
+            );
+            y0 = y1;
+        }
+    }
+
     pub(super) fn fx_params_base(w: usize, h: usize) -> FxParams {
         FxParams {
             w: w as u32,
@@ -177,6 +226,10 @@ impl ComputeEngine {
             tint_g: 1.0,
             tint_b: 1.0,
             strength: 1.0,
+            row_offset: 0,
+            row_end: h as u32,
+            _pad0: 0,
+            _pad1: 0,
         }
     }
 
@@ -570,7 +623,7 @@ impl ComputeEngine {
         let mut p = Self::fx_params_base(w, h);
         p.radius = r;
         p.sigma = sig;
-        self.dispatch_fx(
+        self.dispatch_fx_banded(
             encoder,
             &self.fx_gauss1_h_pipe,
             &p,
@@ -583,10 +636,11 @@ impl ComputeEngine {
             &self.dummy_rw,
             w,
             h,
+            "fx_gauss",
             "gauss1_h",
             keep_alive,
         );
-        self.dispatch_fx(
+        self.dispatch_fx_banded(
             encoder,
             &self.fx_gauss1_v_pipe,
             &p,
@@ -599,6 +653,7 @@ impl ComputeEngine {
             &self.dummy_rw,
             w,
             h,
+            "fx_gauss",
             "gauss1_v",
             keep_alive,
         );
@@ -644,7 +699,7 @@ impl ComputeEngine {
         let mut p = Self::fx_params_base(w, h);
         p.radius = r;
         p.sigma = sig;
-        self.dispatch_fx(
+        self.dispatch_fx_banded(
             encoder,
             &self.fx_gauss_rgb_h_pipe,
             &p,
@@ -657,10 +712,11 @@ impl ComputeEngine {
             &self.dummy_rw,
             w,
             h,
+            "fx_gauss",
             "gaussrgb_h",
             keep_alive,
         );
-        self.dispatch_fx(
+        self.dispatch_fx_banded(
             encoder,
             &self.fx_gauss_rgb_v_pipe,
             &p,
@@ -673,6 +729,7 @@ impl ComputeEngine {
             &self.dummy_rw,
             w,
             h,
+            "fx_gauss",
             "gaussrgb_v",
             keep_alive,
         );
@@ -743,7 +800,7 @@ impl ComputeEngine {
         let mut p_er = Self::fx_params_base(mw, mh);
         p_er.radius = rad;
         p_er.flags = 0;
-        self.dispatch_fx(
+        self.dispatch_fx_banded(
             encoder,
             &self.fx_morph1_pipe,
             &p_er,
@@ -756,6 +813,7 @@ impl ComputeEngine {
             &self.dummy_rw,
             mw,
             mh,
+            "fx_morph",
             "morph_erode",
             keep_alive,
         );
@@ -769,7 +827,7 @@ impl ComputeEngine {
         let mut p_dl = Self::fx_params_base(mw, mh);
         p_dl.radius = rad;
         p_dl.flags = 1;
-        self.dispatch_fx(
+        self.dispatch_fx_banded(
             encoder,
             &self.fx_morph1_pipe,
             &p_dl,
@@ -782,6 +840,7 @@ impl ComputeEngine {
             &self.dummy_rw,
             mw,
             mh,
+            "fx_morph",
             "morph_dilate",
             keep_alive,
         );

@@ -79,6 +79,47 @@ impl GpuPacer {
         }
     }
 
+    /// Returns a 16-row-aligned band height for splitting a single heavy shader dispatch
+    /// so modest iGPUs stay under `budget_s` (returns `h` on small/fast frames with zero overhead).
+    pub(super) fn recommended_band_rows(
+        &self,
+        op: &'static str,
+        w: usize,
+        h: usize,
+        work_per_row: f64,
+        budget_s: f64,
+    ) -> usize {
+        if h <= 16 || w == 0 {
+            return h.max(1);
+        }
+        if let Ok(raw) = std::env::var("ASTROLOOM_WGPU_MAX_BAND_ROWS") {
+            if let Ok(v) = raw.trim().parse::<usize>() {
+                if v > 0 && v < h {
+                    return v.div_ceil(16) * 16;
+                }
+            }
+        }
+        // Only pace single-pass row bands on large images (>= 4 MP) once a slow adapter rate is observed.
+        if (w * h) < 4_000_000 {
+            return h;
+        }
+        let rate = self
+            .rates
+            .get(op)
+            .map(|r| r.rate_s_per_unit)
+            .unwrap_or(self.slowest_rate);
+        if rate <= 0.0 || !work_per_row.is_finite() || work_per_row <= 0.0 {
+            return h;
+        }
+        let est_full_s = rate * work_per_row * (h as f64);
+        if est_full_s <= budget_s {
+            return h;
+        }
+        let raw_rows = (budget_s / (rate * work_per_row).max(1e-18)).floor().max(16.0) as usize;
+        let aligned = (raw_rows / 16).max(1) * 16;
+        aligned.min(h)
+    }
+
     #[cfg(test)]
     pub(super) fn rate_of(&self, op: &'static str) -> Option<f64> {
         self.rates.get(op).map(|r| r.rate_s_per_unit)

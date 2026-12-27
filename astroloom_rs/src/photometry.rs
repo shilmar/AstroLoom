@@ -44,6 +44,37 @@ fn percentile_f32_sampled(channel: &[f32], p: f32) -> f32 {
     sample[idx]
 }
 
+/// Computes the 10th percentile per channel on interleaved RGB `f32` matching `apply_pcc_gains_rs` bit-for-bit.
+pub(crate) fn compute_pcc_bg_rgb(rgb: &[f32]) -> [f32; 3] {
+    let n_pix = rgb.len() / 3;
+    if n_pix == 0 {
+        return [0.0, 0.0, 0.0];
+    }
+    let step = (n_pix / 50_000).max(1);
+    let cap = n_pix.div_ceil(step);
+    let mut r_s = Vec::with_capacity(cap);
+    let mut g_s = Vec::with_capacity(cap);
+    let mut b_s = Vec::with_capacity(cap);
+    let mut i = 0usize;
+    while i < n_pix {
+        let base = i * 3;
+        r_s.push(rgb[base]);
+        g_s.push(rgb[base + 1]);
+        b_s.push(rgb[base + 2]);
+        i += step;
+    }
+    let nth = |mut v: Vec<f32>| -> f32 {
+        let m = v.len();
+        if m == 0 {
+            return 0.0;
+        }
+        let idx = (((m - 1) as f32 * 0.10).round() as usize).min(m - 1);
+        v.select_nth_unstable_by(idx, |a, b| a.total_cmp(b));
+        v[idx]
+    };
+    [nth(r_s), nth(g_s), nth(b_s)]
+}
+
 #[inline(always)]
 fn median_f64(mut data: Vec<f64>) -> f64 {
     let n = data.len();

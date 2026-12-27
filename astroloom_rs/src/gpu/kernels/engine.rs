@@ -455,19 +455,24 @@ impl ComputeEngine {
                 storage_entry(5, false),
             ],
         });
-        let compose_pl = ctx.device.create_pipeline_layout(&PipelineLayoutDescriptor {
+        let compose_pl = Arc::new(ctx.device.create_pipeline_layout(&PipelineLayoutDescriptor {
             label: Some("compose_pl"),
             bind_group_layouts: &[&compose_bgl],
             push_constant_ranges: &[],
-        });
-        let compose_layer_pipe = ctx.device.create_compute_pipeline(&ComputePipelineDescriptor {
+        }));
+        let compose_layer_pipe = Arc::new(ctx.device.create_compute_pipeline(&ComputePipelineDescriptor {
             label: Some("compose_layer_fused"),
             layout: Some(&compose_pl),
             module: &compose_shader,
             entry_point: Some("compose_layer_fused"),
             compilation_options: Default::default(),
             cache: None,
-        });
+        }));
+        let compose_spec = super::wgsl_spec::SpecializedComposeCache::new(
+            Arc::clone(&ctx.device),
+            compose_pl,
+            compose_layer_pipe,
+        );
 
         Ok(Self {
             ctx,
@@ -544,7 +549,7 @@ impl ComputeEngine {
             fx_accum1_pipe,
             fx_guided_recon_pipe,
             compose_bgl,
-            compose_layer_pipe,
+            compose_spec,
             resident_images: Mutex::new(HashMap::new()),
             next_image_id: Mutex::new(1),
             prefix_cache: Mutex::new(PrefixCache::new((vram_budget_bytes / 4).max(128 * 1024 * 1024))),
@@ -727,6 +732,7 @@ impl ComputeEngine {
         *id_guard += 1;
         drop(id_guard);
 
+        let pcc_bg = crate::photometry::compute_pcc_bg_rgb(data);
         self.resident_images.lock().unwrap().insert(
             id,
             ResidentImage {
@@ -735,9 +741,17 @@ impl ComputeEngine {
                 c,
                 buffer: buf,
                 mask_buffer: mask_buf,
+                pcc_bg,
             },
         );
         Ok(id)
+    }
+
+    pub(super) fn paced_band_rows(&self, op: &'static str, w: usize, h: usize, work_per_row: f64) -> usize {
+        self.pacer
+            .lock()
+            .unwrap()
+            .recommended_band_rows(op, w, h, work_per_row, super::pace::SUBMIT_BUDGET_S)
     }
 
     pub fn release_resident_image(&self, id: u64) -> bool {

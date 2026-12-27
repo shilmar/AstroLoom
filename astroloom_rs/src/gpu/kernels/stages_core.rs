@@ -85,22 +85,20 @@ impl ComputeEngine {
             need_init_copy = true;
         }
 
-        let params = RlParams {
+        let base_params = RlParams {
             w: w as u32,
             h: h as u32,
             ksize: ksize as u32,
             rad: (ksize / 2) as i32,
             noise_threshold_sq,
             has_deringing: u32::from(has_deringing),
-            _pad1: 0.0,
-            _pad2: 0.0,
+            row_offset: 0,
+            row_end: h as u32,
         };
-        let u_buf = self.make_uniform(&params, "rl_params");
 
         let wg_x = Self::wg_dim(w);
-        let wg_y = Self::wg_dim(h);
 
-        // Adapt submission chunk size to measured adapter rate to stay under Windows 2s TDR.
+        // Adapt submission chunk size (and optional per-row bands) to measured adapter rate to stay under Windows 2s TDR.
         // Scope each chunk independently so scope_lock is never held across Python::with_gil callbacks.
         let iv = callback_interval.max(1);
         let hard_chunk_max = if step_callback.is_some() { iv.min(8) } else { 12 };
@@ -121,10 +119,69 @@ impl ComputeEngine {
                 let next_cb = ((it / iv) + 1) * iv;
                 chunk_end = chunk_end.min(next_cb).min(iterations);
             }
+            let band_rows = self.paced_band_rows("rl_deconv", w, h, w.max(1) as f64);
+            let use_bands = band_rows < h;
+            if use_bands {
+                // One iteration at a time when sub-frame row banding is active.
+                chunk_end = (it + 1).min(iterations);
+            }
             let chunk_iters = chunk_end - it;
 
             let t0 = std::time::Instant::now();
             self.with_error_scopes(|| {
+                let run_pass = |encoder: &mut CommandEncoder,
+                                pipe: &ComputePipeline,
+                                b_in: &Buffer,
+                                b_work: &Buffer,
+                                b_psf: &Buffer,
+                                b_out: &Buffer,
+                                b_sm: &Buffer,
+                                b_df: &Buffer,
+                                label: &str| {
+                    let mut y0 = 0usize;
+                    while y0 < h {
+                        let y1 = (y0 + band_rows).min(h);
+                        let p_band = RlParams {
+                            row_offset: y0 as u32,
+                            row_end: y1 as u32,
+                            ..base_params
+                        };
+                        let u_band = self.make_uniform(&p_band, label);
+                        let bg = self.ctx.device.create_bind_group(&BindGroupDescriptor {
+                            label: Some(label),
+                            layout: &self.rl_bgl,
+                            entries: &[
+                                BindGroupEntry { binding: 0, resource: u_band.buffer().as_entire_binding() },
+                                BindGroupEntry { binding: 1, resource: b_in.as_entire_binding() },
+                                BindGroupEntry { binding: 2, resource: b_work.as_entire_binding() },
+                                BindGroupEntry { binding: 3, resource: b_psf.as_entire_binding() },
+                                BindGroupEntry { binding: 4, resource: b_out.as_entire_binding() },
+                                BindGroupEntry { binding: 5, resource: b_sm.as_entire_binding() },
+                                BindGroupEntry { binding: 6, resource: b_df.as_entire_binding() },
+                            ],
+                        });
+                        {
+                            let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
+                                label: Some(label),
+                                timestamp_writes: None,
+                            });
+                            pass.set_pipeline(pipe);
+                            pass.set_bind_group(0, &bg, &[]);
+                            pass.dispatch_workgroups(wg_x, Self::wg_dim(y1 - y0), 1);
+                        }
+                        if use_bands {
+                            let next = self.ctx.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                                label: Some("rl_deconv_band"),
+                            });
+                            let done = std::mem::replace(encoder, next);
+                            self.ctx.queue.submit(Some(done.finish()));
+                            let _ = self.ctx.device.poll(wgpu::PollType::Poll);
+                        }
+                        drop(u_band);
+                        y0 = y1;
+                    }
+                };
+
                 let mut encoder = self.ctx.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                     label: Some("rl_deconv_chunk"),
                 });
@@ -133,121 +190,15 @@ impl ComputeEngine {
                 }
                 for _ in 0..chunk_iters {
                     if let Some((ref kx_b, ref ky_b, ref kxf_b, ref kyf_b, ref tmp_b)) = sep_bufs {
-                        let bg_h1 = self.ctx.device.create_bind_group(&BindGroupDescriptor {
-                            label: Some("rl_bg_h1"),
-                            layout: &self.rl_bgl,
-                            entries: &[
-                                BindGroupEntry { binding: 0, resource: u_buf.buffer().as_entire_binding() },
-                                BindGroupEntry { binding: 1, resource: est_a.buffer().as_entire_binding() },
-                                BindGroupEntry { binding: 2, resource: work_buf.buffer().as_entire_binding() },
-                                BindGroupEntry { binding: 3, resource: kx_b.buffer().as_entire_binding() },
-                                BindGroupEntry { binding: 4, resource: tmp_b.buffer().as_entire_binding() },
-                                BindGroupEntry { binding: 5, resource: self.dummy_ro_a.as_entire_binding() },
-                                BindGroupEntry { binding: 6, resource: self.dummy_ro_b.as_entire_binding() },
-                            ],
-                        });
-                        let bg_v1 = self.ctx.device.create_bind_group(&BindGroupDescriptor {
-                            label: Some("rl_bg_v1"),
-                            layout: &self.rl_bgl,
-                            entries: &[
-                                BindGroupEntry { binding: 0, resource: u_buf.buffer().as_entire_binding() },
-                                BindGroupEntry { binding: 1, resource: tmp_b.buffer().as_entire_binding() },
-                                BindGroupEntry { binding: 2, resource: work_buf.buffer().as_entire_binding() },
-                                BindGroupEntry { binding: 3, resource: ky_b.buffer().as_entire_binding() },
-                                BindGroupEntry { binding: 4, resource: ratio_buf.buffer().as_entire_binding() },
-                                BindGroupEntry { binding: 5, resource: self.dummy_ro_a.as_entire_binding() },
-                                BindGroupEntry { binding: 6, resource: self.dummy_ro_b.as_entire_binding() },
-                            ],
-                        });
-                        let bg_h2 = self.ctx.device.create_bind_group(&BindGroupDescriptor {
-                            label: Some("rl_bg_h2"),
-                            layout: &self.rl_bgl,
-                            entries: &[
-                                BindGroupEntry { binding: 0, resource: u_buf.buffer().as_entire_binding() },
-                                BindGroupEntry { binding: 1, resource: ratio_buf.buffer().as_entire_binding() },
-                                BindGroupEntry { binding: 2, resource: est_a.buffer().as_entire_binding() },
-                                BindGroupEntry { binding: 3, resource: kxf_b.buffer().as_entire_binding() },
-                                BindGroupEntry { binding: 4, resource: tmp_b.buffer().as_entire_binding() },
-                                BindGroupEntry { binding: 5, resource: self.dummy_ro_a.as_entire_binding() },
-                                BindGroupEntry { binding: 6, resource: self.dummy_ro_b.as_entire_binding() },
-                            ],
-                        });
-                        let bg_v2 = self.ctx.device.create_bind_group(&BindGroupDescriptor {
-                            label: Some("rl_bg_v2"),
-                            layout: &self.rl_bgl,
-                            entries: &[
-                                BindGroupEntry { binding: 0, resource: u_buf.buffer().as_entire_binding() },
-                                BindGroupEntry { binding: 1, resource: tmp_b.buffer().as_entire_binding() },
-                                BindGroupEntry { binding: 2, resource: est_a.buffer().as_entire_binding() },
-                                BindGroupEntry { binding: 3, resource: kyf_b.buffer().as_entire_binding() },
-                                BindGroupEntry { binding: 4, resource: est_b.buffer().as_entire_binding() },
-                                BindGroupEntry { binding: 5, resource: sm_res.as_entire_binding() },
-                                BindGroupEntry { binding: 6, resource: df_res.as_entire_binding() },
-                            ],
-                        });
-                        {
-                            let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
-                                label: Some("rl_sep_iter"),
-                                timestamp_writes: None,
-                            });
-                            pass.set_pipeline(&self.rl_sep_h_pipe);
-                            pass.set_bind_group(0, &bg_h1, &[]);
-                            pass.dispatch_workgroups(wg_x, wg_y, 1);
-
-                            pass.set_pipeline(&self.rl_sep_v_ratio_pipe);
-                            pass.set_bind_group(0, &bg_v1, &[]);
-                            pass.dispatch_workgroups(wg_x, wg_y, 1);
-
-                            pass.set_pipeline(&self.rl_sep_h_pipe);
-                            pass.set_bind_group(0, &bg_h2, &[]);
-                            pass.dispatch_workgroups(wg_x, wg_y, 1);
-
-                            pass.set_pipeline(&self.rl_sep_v_update_pipe);
-                            pass.set_bind_group(0, &bg_v2, &[]);
-                            pass.dispatch_workgroups(wg_x, wg_y, 1);
-                        }
+                        run_pass(&mut encoder, &self.rl_sep_h_pipe, est_a.buffer(), work_buf.buffer(), kx_b.buffer(), tmp_b.buffer(), &self.dummy_ro_a, &self.dummy_ro_b, "rl_sep_h1");
+                        run_pass(&mut encoder, &self.rl_sep_v_ratio_pipe, tmp_b.buffer(), work_buf.buffer(), ky_b.buffer(), ratio_buf.buffer(), &self.dummy_ro_a, &self.dummy_ro_b, "rl_sep_v1");
+                        run_pass(&mut encoder, &self.rl_sep_h_pipe, ratio_buf.buffer(), est_a.buffer(), kxf_b.buffer(), tmp_b.buffer(), &self.dummy_ro_a, &self.dummy_ro_b, "rl_sep_h2");
+                        run_pass(&mut encoder, &self.rl_sep_v_update_pipe, tmp_b.buffer(), est_a.buffer(), kyf_b.buffer(), est_b.buffer(), sm_res, df_res, "rl_sep_v2");
                     } else {
                         let pf = psf_buf.as_ref().unwrap();
                         let pff = psf_flip_buf.as_ref().unwrap();
-                        let bg_fwd = self.ctx.device.create_bind_group(&BindGroupDescriptor {
-                            label: Some("rl_bg_fwd"),
-                            layout: &self.rl_bgl,
-                            entries: &[
-                                BindGroupEntry { binding: 0, resource: u_buf.buffer().as_entire_binding() },
-                                BindGroupEntry { binding: 1, resource: est_a.buffer().as_entire_binding() },
-                                BindGroupEntry { binding: 2, resource: work_buf.buffer().as_entire_binding() },
-                                BindGroupEntry { binding: 3, resource: pf.buffer().as_entire_binding() },
-                                BindGroupEntry { binding: 4, resource: ratio_buf.buffer().as_entire_binding() },
-                                BindGroupEntry { binding: 5, resource: self.dummy_ro_a.as_entire_binding() },
-                                BindGroupEntry { binding: 6, resource: self.dummy_ro_b.as_entire_binding() },
-                            ],
-                        });
-                        let bg_bwd = self.ctx.device.create_bind_group(&BindGroupDescriptor {
-                            label: Some("rl_bg_bwd"),
-                            layout: &self.rl_bgl,
-                            entries: &[
-                                BindGroupEntry { binding: 0, resource: u_buf.buffer().as_entire_binding() },
-                                BindGroupEntry { binding: 1, resource: ratio_buf.buffer().as_entire_binding() },
-                                BindGroupEntry { binding: 2, resource: est_a.buffer().as_entire_binding() },
-                                BindGroupEntry { binding: 3, resource: pff.buffer().as_entire_binding() },
-                                BindGroupEntry { binding: 4, resource: est_b.buffer().as_entire_binding() },
-                                BindGroupEntry { binding: 5, resource: sm_res.as_entire_binding() },
-                                BindGroupEntry { binding: 6, resource: df_res.as_entire_binding() },
-                            ],
-                        });
-                        {
-                            let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
-                                label: Some("rl_iter"),
-                                timestamp_writes: None,
-                            });
-                            pass.set_pipeline(&self.rl_fwd_pipe);
-                            pass.set_bind_group(0, &bg_fwd, &[]);
-                            pass.dispatch_workgroups(wg_x, wg_y, 1);
-
-                            pass.set_pipeline(&self.rl_bwd_pipe);
-                            pass.set_bind_group(0, &bg_bwd, &[]);
-                            pass.dispatch_workgroups(wg_x, wg_y, 1);
-                        }
+                        run_pass(&mut encoder, &self.rl_fwd_pipe, est_a.buffer(), work_buf.buffer(), pf.buffer(), ratio_buf.buffer(), &self.dummy_ro_a, &self.dummy_ro_b, "rl_fwd");
+                        run_pass(&mut encoder, &self.rl_bwd_pipe, ratio_buf.buffer(), est_a.buffer(), pff.buffer(), est_b.buffer(), sm_res, df_res, "rl_bwd");
                     }
                     std::mem::swap(&mut est_a, &mut est_b);
                 }
@@ -289,6 +240,9 @@ impl ComputeEngine {
         dst_buf: &Buffer,
         h: usize,
         w: usize,
+        pcc_kr: f32,
+        pcc_kb: f32,
+        pcc_bg: [f32; 3],
         temp_val: f32,
         tint_val: f32,
         scnr_amount: f32,
@@ -302,6 +256,7 @@ impl ComputeEngine {
         mtf_bp: f32,
         keep_alive: &mut Vec<PooledBuffer>,
     ) {
+        let bg_t = (pcc_bg[0] + pcc_bg[1] + pcc_bg[2]) / 3.0;
         let params = ProxyParams {
             w: w as u32,
             h: h as u32,
@@ -321,8 +276,12 @@ impl ComputeEngine {
             contrast_pivot,
             mtf_mid: mtf_mid.unwrap_or(0.5),
             mtf_bp,
-            _pad0: 0.0,
-            _pad1: 0.0,
+            pcc_kr,
+            pcc_kb,
+            pcc_bg_r: pcc_bg[0],
+            pcc_bg_g: pcc_bg[1],
+            pcc_bg_b: pcc_bg[2],
+            pcc_bg_t: bg_t,
         };
         let u_buf = self.make_uniform(&params, "proxy_params");
         let bg = self.ctx.device.create_bind_group(&BindGroupDescriptor {
@@ -430,7 +389,52 @@ impl ComputeEngine {
         let delta = self.alloc_storage(plane_bytes, rw_usage, "atrous_delta");
 
         let wg_x = Self::wg_dim(w);
-        let wg_y = Self::wg_dim(h);
+        let band_rows = self.paced_band_rows("atrous", w, h, w.max(1) as f64);
+
+        let dispatch_atrous_banded = |encoder: &mut CommandEncoder,
+                                      pipe: &ComputePipeline,
+                                      base_p: AtrousParams,
+                                      b1: &Buffer,
+                                      b2: &Buffer,
+                                      b3: &Buffer,
+                                      o1: &Buffer,
+                                      o2: &Buffer,
+                                      label: &str,
+                                      keep_alive: &mut Vec<PooledBuffer>| {
+            let mut y0 = 0usize;
+            while y0 < h {
+                let y1 = (y0 + band_rows).min(h);
+                let pb = AtrousParams {
+                    row_offset: y0 as u32,
+                    row_end: y1 as u32,
+                    ..base_p
+                };
+                let ub = self.make_uniform(&pb, label);
+                let bg = self.ctx.device.create_bind_group(&BindGroupDescriptor {
+                    label: Some(label),
+                    layout: &self.atrous_bgl,
+                    entries: &[
+                        BindGroupEntry { binding: 0, resource: ub.buffer().as_entire_binding() },
+                        BindGroupEntry { binding: 1, resource: b1.as_entire_binding() },
+                        BindGroupEntry { binding: 2, resource: b2.as_entire_binding() },
+                        BindGroupEntry { binding: 3, resource: b3.as_entire_binding() },
+                        BindGroupEntry { binding: 4, resource: o1.as_entire_binding() },
+                        BindGroupEntry { binding: 5, resource: o2.as_entire_binding() },
+                    ],
+                });
+                {
+                    let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
+                        label: Some(label),
+                        timestamp_writes: None,
+                    });
+                    pass.set_pipeline(pipe);
+                    pass.set_bind_group(0, &bg, &[]);
+                    pass.dispatch_workgroups(wg_x, Self::wg_dim(y1 - y0), 1);
+                }
+                keep_alive.push(ub);
+                y0 = y1;
+            }
+        };
 
         let p0 = AtrousParams {
             w: w as u32,
@@ -441,31 +445,24 @@ impl ComputeEngine {
             bg_scale: 0.0,
             pedestal: 0.0,
             apply_bg: 0,
+            row_offset: 0,
+            row_end: h as u32,
+            _pad0: 0,
+            _pad1: 0,
         };
-        let u0 = self.make_uniform(&p0, "atrous_u0");
-        let bg0 = self.ctx.device.create_bind_group(&BindGroupDescriptor {
-            label: Some("atrous_bg0"),
-            layout: &self.atrous_bgl,
-            entries: &[
-                BindGroupEntry { binding: 0, resource: u0.buffer().as_entire_binding() },
-                BindGroupEntry { binding: 1, resource: src_buf.as_entire_binding() },
-                BindGroupEntry { binding: 2, resource: self.dummy_ro_a.as_entire_binding() },
-                BindGroupEntry { binding: 3, resource: self.dummy_ro_b.as_entire_binding() },
-                BindGroupEntry { binding: 4, resource: lum.buffer().as_entire_binding() },
-                BindGroupEntry { binding: 5, resource: delta.buffer().as_entire_binding() },
-            ],
-        });
-        {
-            let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
-                label: Some("atrous_extract"),
-                timestamp_writes: None,
-            });
-            pass.set_pipeline(&self.atrous_extract_pipe);
-            pass.set_bind_group(0, &bg0, &[]);
-            pass.dispatch_workgroups(wg_x, wg_y, 1);
-        }
+        dispatch_atrous_banded(
+            encoder,
+            &self.atrous_extract_pipe,
+            p0,
+            src_buf,
+            &self.dummy_ro_a,
+            &self.dummy_ro_b,
+            lum.buffer(),
+            delta.buffer(),
+            "atrous_extract",
+            keep_alive,
+        );
         encoder.copy_buffer_to_buffer(lum.buffer(), 0, cur.buffer(), 0, plane_bytes);
-        keep_alive.push(u0);
 
         let pesos = [
             0.0f32,
@@ -487,48 +484,35 @@ impl ComputeEngine {
                 bg_scale: 0.0,
                 pedestal: 0.0,
                 apply_bg: 0,
+                row_offset: 0,
+                row_end: h as u32,
+                _pad0: 0,
+                _pad1: 0,
             };
-            let u_lvl = self.make_uniform(&p_lvl, "atrous_ulvl");
-
-            let bg_h = self.ctx.device.create_bind_group(&BindGroupDescriptor {
-                label: Some("atrous_bg_h"),
-                layout: &self.atrous_bgl,
-                entries: &[
-                    BindGroupEntry { binding: 0, resource: u_lvl.buffer().as_entire_binding() },
-                    BindGroupEntry { binding: 1, resource: cur.buffer().as_entire_binding() },
-                    BindGroupEntry { binding: 2, resource: self.dummy_ro_a.as_entire_binding() },
-                    BindGroupEntry { binding: 3, resource: self.dummy_ro_b.as_entire_binding() },
-                    BindGroupEntry { binding: 4, resource: tmp.buffer().as_entire_binding() },
-                    BindGroupEntry { binding: 5, resource: self.dummy_rw.as_entire_binding() },
-                ],
-            });
-            let bg_v = self.ctx.device.create_bind_group(&BindGroupDescriptor {
-                label: Some("atrous_bg_v"),
-                layout: &self.atrous_bgl,
-                entries: &[
-                    BindGroupEntry { binding: 0, resource: u_lvl.buffer().as_entire_binding() },
-                    BindGroupEntry { binding: 1, resource: tmp.buffer().as_entire_binding() },
-                    BindGroupEntry { binding: 2, resource: cur.buffer().as_entire_binding() },
-                    BindGroupEntry { binding: 3, resource: self.dummy_ro_b.as_entire_binding() },
-                    BindGroupEntry { binding: 4, resource: next.buffer().as_entire_binding() },
-                    BindGroupEntry { binding: 5, resource: delta.buffer().as_entire_binding() },
-                ],
-            });
-
-            {
-                let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
-                    label: Some("atrous_scale"),
-                    timestamp_writes: None,
-                });
-                pass.set_pipeline(&self.atrous_h_pipe);
-                pass.set_bind_group(0, &bg_h, &[]);
-                pass.dispatch_workgroups(wg_x, wg_y, 1);
-
-                pass.set_pipeline(&self.atrous_v_pipe);
-                pass.set_bind_group(0, &bg_v, &[]);
-                pass.dispatch_workgroups(wg_x, wg_y, 1);
-            }
-            keep_alive.push(u_lvl);
+            dispatch_atrous_banded(
+                encoder,
+                &self.atrous_h_pipe,
+                p_lvl,
+                cur.buffer(),
+                &self.dummy_ro_a,
+                &self.dummy_ro_b,
+                tmp.buffer(),
+                &self.dummy_rw,
+                "atrous_h",
+                keep_alive,
+            );
+            dispatch_atrous_banded(
+                encoder,
+                &self.atrous_v_pipe,
+                p_lvl,
+                tmp.buffer(),
+                cur.buffer(),
+                &self.dummy_ro_b,
+                next.buffer(),
+                delta.buffer(),
+                "atrous_v",
+                keep_alive,
+            );
             std::mem::swap(&mut cur, &mut next);
         }
 
@@ -611,6 +595,10 @@ impl ComputeEngine {
                 bg_scale: reduccion_fondo * 0.5,
                 pedestal,
                 apply_bg: apply_bg_mode,
+                row_offset: 0,
+                row_end: h as u32,
+                _pad0: 0,
+                _pad1: 0,
             };
             let u_bg = self.make_uniform(&p_bg, "atrous_ubg");
             let bg_red = self.ctx.device.create_bind_group(&BindGroupDescriptor {
@@ -654,6 +642,10 @@ impl ComputeEngine {
             bg_scale: 0.0,
             pedestal: 0.0,
             apply_bg: 0,
+            row_offset: 0,
+            row_end: h as u32,
+            _pad0: 0,
+            _pad1: 0,
         };
         let u_rec = self.make_uniform(&p_rec, "atrous_urec");
         let bg_rec = self.ctx.device.create_bind_group(&BindGroupDescriptor {

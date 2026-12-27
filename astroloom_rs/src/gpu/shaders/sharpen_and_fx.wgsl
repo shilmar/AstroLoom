@@ -15,6 +15,10 @@ struct FxParams {
     tint_g: f32,
     tint_b: f32,
     strength: f32,
+    row_offset: u32,
+    row_end: u32,
+    _pad0: u32,
+    _pad1: u32,
 };
 
 @group(0) @binding(0) var<uniform> fx: FxParams;
@@ -113,13 +117,14 @@ fn extract_luma_2126(@builtin(global_invocation_id) gid: vec3<u32>) {
 
 @compute @workgroup_size(16, 16, 1)
 fn gauss_1ch_h(@builtin(global_invocation_id) gid: vec3<u32>) {
-    if (gid.x >= fx.w || gid.y >= fx.h) {
+    let gy = fx.row_offset + gid.y;
+    if (gid.x >= fx.w || gy >= fx.row_end) {
         return;
     }
     let r = fx.radius;
     let sig = max(0.05, fx.sigma);
     let inv2s2 = 0.5 / (sig * sig);
-    let row = gid.y * fx.w;
+    let row = gy * fx.w;
     let xi = i32(gid.x);
     var acc: f32 = 0.0;
     var wsum: f32 = 0.0;
@@ -135,13 +140,14 @@ fn gauss_1ch_h(@builtin(global_invocation_id) gid: vec3<u32>) {
 
 @compute @workgroup_size(16, 16, 1)
 fn gauss_1ch_v(@builtin(global_invocation_id) gid: vec3<u32>) {
-    if (gid.x >= fx.w || gid.y >= fx.h) {
+    let gy_out = fx.row_offset + gid.y;
+    if (gid.x >= fx.w || gy_out >= fx.row_end) {
         return;
     }
     let r = fx.radius;
     let sig = max(0.05, fx.sigma);
     let inv2s2 = 0.5 / (sig * sig);
-    let yi = i32(gid.y);
+    let yi = i32(gy_out);
     var acc: f32 = 0.0;
     var wsum: f32 = 0.0;
     for (var dy: i32 = -r; dy <= r; dy = dy + 1) {
@@ -151,18 +157,19 @@ fn gauss_1ch_v(@builtin(global_invocation_id) gid: vec3<u32>) {
         acc = acc + buf_a[gy * fx.w + gid.x] * wt;
         wsum = wsum + wt;
     }
-    dst_a[gid.y * fx.w + gid.x] = acc / wsum;
+    dst_a[gy_out * fx.w + gid.x] = acc / wsum;
 }
 
 @compute @workgroup_size(16, 16, 1)
 fn gauss_rgb_h(@builtin(global_invocation_id) gid: vec3<u32>) {
-    if (gid.x >= fx.w || gid.y >= fx.h) {
+    let gy = fx.row_offset + gid.y;
+    if (gid.x >= fx.w || gy >= fx.row_end) {
         return;
     }
     let r = fx.radius;
     let sig = max(0.05, fx.sigma);
     let inv2s2 = 0.5 / (sig * sig);
-    let row = gid.y * fx.w;
+    let row = gy * fx.w;
     let xi = i32(gid.x);
     var acc = vec3<f32>(0.0);
     var wsum: f32 = 0.0;
@@ -182,13 +189,14 @@ fn gauss_rgb_h(@builtin(global_invocation_id) gid: vec3<u32>) {
 
 @compute @workgroup_size(16, 16, 1)
 fn gauss_rgb_v(@builtin(global_invocation_id) gid: vec3<u32>) {
-    if (gid.x >= fx.w || gid.y >= fx.h) {
+    let gy_out = fx.row_offset + gid.y;
+    if (gid.x >= fx.w || gy_out >= fx.row_end) {
         return;
     }
     let r = fx.radius;
     let sig = max(0.05, fx.sigma);
     let inv2s2 = 0.5 / (sig * sig);
-    let yi = i32(gid.y);
+    let yi = i32(gy_out);
     var acc = vec3<f32>(0.0);
     var wsum: f32 = 0.0;
     for (var dy: i32 = -r; dy <= r; dy = dy + 1) {
@@ -199,7 +207,7 @@ fn gauss_rgb_v(@builtin(global_invocation_id) gid: vec3<u32>) {
         wsum = wsum + wt;
     }
     let res = acc / wsum;
-    let oi = (gid.y * fx.w + gid.x) * 3u;
+    let oi = (gy_out * fx.w + gid.x) * 3u;
     dst_a[oi] = res.x;
     dst_a[oi + 1u] = res.y;
     dst_a[oi + 2u] = res.z;
@@ -283,13 +291,14 @@ fn usm_apply(@builtin(global_invocation_id) gid: vec3<u32>) {
 
 @compute @workgroup_size(16, 16, 1)
 fn morph_ellipse_1ch(@builtin(global_invocation_id) gid: vec3<u32>) {
-    if (gid.x >= fx.w || gid.y >= fx.h) {
+    let gy_out = fx.row_offset + gid.y;
+    if (gid.x >= fx.w || gy_out >= fx.row_end) {
         return;
     }
     let r = fx.radius;
     let is_dilate = (fx.flags & 1u) != 0u;
     let xi = i32(gid.x);
-    let yi = i32(gid.y);
+    let yi = i32(gy_out);
     let r2 = f32(max(1, r) * max(1, r));
     var best: f32 = select(1e9, -1e9, is_dilate);
     for (var dy: i32 = -r; dy <= r; dy = dy + 1) {
@@ -308,7 +317,7 @@ fn morph_ellipse_1ch(@builtin(global_invocation_id) gid: vec3<u32>) {
             }
         }
     }
-    dst_a[gid.y * fx.w + gid.x] = best;
+    dst_a[gy_out * fx.w + gid.x] = best;
 }
 
 @compute @workgroup_size(16, 16, 1)

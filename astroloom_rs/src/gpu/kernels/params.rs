@@ -21,8 +21,12 @@ pub struct ProxyParams {
     pub contrast_pivot: f32,
     pub mtf_mid: f32,
     pub mtf_bp: f32,
-    pub _pad0: f32,
-    pub _pad1: f32,
+    pub pcc_kr: f32,
+    pub pcc_kb: f32,
+    pub pcc_bg_r: f32,
+    pub pcc_bg_g: f32,
+    pub pcc_bg_b: f32,
+    pub pcc_bg_t: f32,
 }
 
 #[repr(C)]
@@ -36,6 +40,10 @@ pub struct AtrousParams {
     pub bg_scale: f32,
     pub pedestal: f32,
     pub apply_bg: u32,
+    pub row_offset: u32,
+    pub row_end: u32,
+    pub _pad0: u32,
+    pub _pad1: u32,
 }
 
 #[repr(C)]
@@ -90,8 +98,8 @@ pub struct RlParams {
     pub rad: i32,
     pub noise_threshold_sq: f32,
     pub has_deringing: u32,
-    pub _pad1: f32,
-    pub _pad2: f32,
+    pub row_offset: u32,
+    pub row_end: u32,
 }
 
 #[repr(C)]
@@ -147,6 +155,10 @@ pub struct FxParams {
     pub tint_g: f32,
     pub tint_b: f32,
     pub strength: f32,
+    pub row_offset: u32,
+    pub row_end: u32,
+    pub _pad0: u32,
+    pub _pad1: u32,
 }
 
 #[repr(C)]
@@ -206,6 +218,9 @@ pub struct LayerComposeSpec {
 }
 
 pub struct ResidentChainParams<'a> {
+    pub pcc_kr: f32,
+    pub pcc_kb: f32,
+    pub pcc_bg: Option<[f32; 3]>,
     pub temp_val: f32,
     pub tint_val: f32,
     pub scnr_amount: f32,

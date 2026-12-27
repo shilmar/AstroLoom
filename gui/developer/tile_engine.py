@@ -348,6 +348,20 @@ def compute_global_pipeline_stats(
     # Cap reference min_dim at 1600 to match Preview visual scale and keep blur kernels bounded.
     stats: Dict[str, float] = {"ref_min_dim": float(min(1600, min(h_f, w_f)))}
 
+    if (
+        preview_img is not None
+        and preview_img.ndim == 3
+        and preview_img.shape[2] == 3
+        and (abs(float(getattr(state, "pcc_kr", 1.0)) - 1.0) > 1e-4 or abs(float(getattr(state, "pcc_kb", 1.0)) - 1.0) > 1e-4)
+    ):
+        flat = preview_img.reshape(-1, 3)
+        step = max(1, flat.shape[0] // 50_000)
+        samp = flat[::step]
+        p10 = np.percentile(samp, 10.0, axis=0)
+        stats["pcc_bg_r"] = float(p10[0])
+        stats["pcc_bg_g"] = float(p10[1])
+        stats["pcc_bg_b"] = float(p10[2])
+
     sp = starless_params or {}
     dehaze_v = abs(float(sp.get("dehaze_starless_val", state.dehaze_val / 100.0)))
     if dehaze_v > 1e-4 and preview_img is not None:
@@ -582,8 +596,19 @@ def _try_render_tile_wgpu(
 
         fit_scale = max(1.0, float(max(ctx.full_shape)) / 1600.0) if max(ctx.full_shape) > 0 else 1.0
         ref_min_dim = int(min(1600, min(ctx.full_shape)))
-        cfg = build_wgpu_chain_config(st, ctx.curve_luts, fit_scale=fit_scale, ref_min_dim=ref_min_dim)
         gs = ctx.global_stats or {}
+        pcc_bg_tuple = (
+            (float(gs["pcc_bg_r"]), float(gs["pcc_bg_g"]), float(gs["pcc_bg_b"]))
+            if ("pcc_bg_r" in gs and "pcc_bg_g" in gs and "pcc_bg_b" in gs)
+            else None
+        )
+        cfg = build_wgpu_chain_config(
+            st,
+            ctx.curve_luts,
+            fit_scale=fit_scale,
+            ref_min_dim=ref_min_dim,
+            pcc_bg=pcc_bg_tuple,
+        )
         m2 = prepare_wgpu_sky_mask(mask_3d, target_img, st, scale=1.0)
         img_c = np.ascontiguousarray(target_img, dtype=np.float32)
 
