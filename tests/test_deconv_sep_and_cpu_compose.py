@@ -74,6 +74,7 @@ def _run_legacy_cpu(composite, layers, **kwargs):
         comp._use_rust = orig_rust
 
 
+@pytest.mark.gpu
 def test_cpu_fused_compose_full_starnet_parity():
     rng = np.random.default_rng(123)
     h, w = 520, 520
@@ -135,6 +136,7 @@ def test_cpu_fused_compose_full_starnet_parity():
     assert float(np.max(np.abs(fused_out - leg_out))) < 2e-3
 
 
+@pytest.mark.gpu
 def test_cpu_fused_all_blend_modes_match_gpu():
     rng = np.random.default_rng(55)
     h, w = 512, 512
@@ -154,6 +156,8 @@ def test_cpu_fused_all_blend_modes_match_gpu():
         assert cpu_out.shape == base.shape and np.all(np.isfinite(cpu_out))
 
 
+@pytest.mark.gpu
+@pytest.mark.local_data
 def test_cpu_fused_fps_audit_parity_and_speed():
     proj_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "imagenes", "FPS_audit.devloom")
     if not os.path.exists(proj_path):
@@ -181,6 +185,7 @@ def test_cpu_fused_fps_audit_parity_and_speed():
         assert float(np.max(np.abs(fused_out - gpu_out))) < 1e-4
 
 
+@pytest.mark.gpu
 def test_rl_wgpu_separable_and_nonseparable_parity():
     from core.gpu_backend import is_wgpu_available
     if not is_wgpu_available():

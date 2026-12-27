@@ -124,12 +124,17 @@ jobs:
           chmod +x dist/AstroLoom/AstroLoom
           tar -czvf dist/AstroLoom-linux-x86_64.tar.gz -C dist AstroLoom
 
+      - name: Build Linux AppImage
+        run: |
+          DOWNLOAD_APPIMAGETOOL=1 bash packaging/linux/build_appimage.sh
+
       - name: Upload Linux Artifacts
         uses: actions/upload-artifact@v7
         with:
           name: linux-binaries
           path: |
             dist/AstroLoom-linux-x86_64.tar.gz
+            dist/AstroLoom-x86_64.AppImage
 
   publish-release:
     name: Publish GitHub Release
@@ -150,4 +155,5 @@ jobs:
             release-assets/AstroLoom-Setup-x64.exe
             release-assets/AstroLoom-windows-x64-portable.zip
             release-assets/AstroLoom-linux-x86_64.tar.gz
+            release-assets/AstroLoom-x86_64.AppImage
           generate_release_notes: true

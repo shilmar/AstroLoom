@@ -122,6 +122,7 @@ def test_stacking_subframe_lp_linear_fit_and_sky_gradient():
     np.testing.assert_allclose(f_grad, frame, atol=1e-5)
 
 
+@pytest.mark.local_data
 @pytest.mark.skipif(
     not os.path.isdir(r"D:\fotos\2026\12_12_geminidas"),
     reason="Carpeta local de Gemínidas no disponible",

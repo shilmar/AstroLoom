@@ -68,7 +68,9 @@ class MainWindow(QMainWindow):
 
         # Conectar cambio reactivo de idioma global y traductor UI
         install_global_ui_translator(QApplication.instance())
-        get_i18n().language_changed.connect(lambda _: self._retranslate_ui())
+        self._i18n_cb = lambda _: self._retranslate_ui()
+        get_i18n().language_changed.connect(self._i18n_cb)
+        self.destroyed.connect(lambda _=None, cb=self._i18n_cb: get_i18n().language_changed.disconnect(cb))
         if get_i18n().get_current_language() != "es":
             self._retranslate_ui()
 

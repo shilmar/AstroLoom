@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
     QLineEdit, QComboBox, QCheckBox, QPlainTextEdit, QFileDialog,
     QApplication, QFrame
 )
-from PySide6.QtCore import Qt, QSettings, QTimer
+from PySide6.QtCore import QObject, Qt, QSettings, QTimer, Signal
 from PySide6.QtGui import QTextCursor
 
 from core.i18n import tr
@@ -23,6 +23,11 @@ from gui.theme import (
     BORDER_BASE, BG_CARD, TEXT_PRIMARY, TEXT_SECONDARY, TEXT_MUTED,
     STATUS_SUCCESS, STATUS_WARNING, STATUS_ERROR, STATUS_INFO
 )
+
+
+class _LogSignalBridge(QObject):
+    """Puente Qt para entregar eventos de log_hub al hilo UI vía AutoConnection."""
+    message_logged = Signal(str, str, str)
 
 
 class ActivityLogDialog(QDialog):
@@ -39,10 +44,17 @@ class ActivityLogDialog(QDialog):
         self._init_ui()
         self._restore_geometry()
 
-        # Cargar historial existente y conectar señal reactiva
+        # Cargar historial existente y conectar puente Qt seguro entre hilos
         self._entries = log_hub.get_history()
         self._refresh_view()
-        log_hub.message_logged.connect(self._on_message_logged)
+        self._log_bridge = _LogSignalBridge(self)
+        self._log_bridge.message_logged.connect(self._on_message_logged)
+        self._log_hub_cb = self._log_bridge.message_logged.emit
+        log_hub.message_logged.connect(self._log_hub_cb)
+        self.destroyed.connect(self._disconnect_log_hub)
+
+    def _disconnect_log_hub(self, *_args) -> None:
+        log_hub.message_logged.disconnect(self._log_hub_cb)
 
     def _init_ui(self) -> None:
         layout = QVBoxLayout(self)

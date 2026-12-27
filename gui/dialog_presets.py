@@ -4,6 +4,7 @@ gui/dialog_presets.py - Diálogos interactivos para guardar, importar, exportar 
 los ajustes preestablecidos (Presets) de revelado en AstroLoom Studio Pro 2.0.
 Diseño homogéneo con iconografía vectorial SVG, sin emojis y acabado Slate/Charcoal.
 """
+import os
 import numpy as np
 import cv2
 from typing import Optional, Dict, Any, List

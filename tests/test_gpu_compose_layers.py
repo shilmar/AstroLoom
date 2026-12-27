@@ -26,7 +26,10 @@ from core.mask_layers import (
 )
 
 
-pytestmark = pytest.mark.skipif(not is_wgpu_available(), reason="wgpu GPU backend not available")
+pytestmark = [
+    pytest.mark.gpu,
+    pytest.mark.skipif(not is_wgpu_available(), reason="wgpu GPU backend not available"),
+]
 
 
 def _run_cpu(composite, layers, **kwargs):
@@ -173,6 +176,7 @@ def test_gpu_compose_falls_back_for_ineligible_layers():
     ) is None
 
 
+@pytest.mark.local_data
 def test_gpu_compose_fps_audit_project_parity():
     proj_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "imagenes", "FPS_audit.devloom")
     if not os.path.exists(proj_path):

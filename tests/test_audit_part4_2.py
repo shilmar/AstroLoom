@@ -115,6 +115,7 @@ def test_viewer_io_devloom_reads_zip_manifest_without_decoding_images(monkeypatc
     assert kv[("Revelado", "exposure")] == "0.5"
 
 
+@pytest.mark.local_data
 def test_viewer_io_real_nef_metadata_fast_path(monkeypatch):
     nef = Path("fotos_prueba/_DSC5847.NEF")
     if not nef.exists():

@@ -449,7 +449,9 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
         self._connect_undo_triggers()
 
         # Conectar actualización reactiva de idioma
-        get_i18n().language_changed.connect(lambda _: self.retranslate_ui())
+        self._i18n_cb = lambda _: self.retranslate_ui()
+        get_i18n().language_changed.connect(self._i18n_cb)
+        self.destroyed.connect(lambda _=None, cb=self._i18n_cb: get_i18n().language_changed.disconnect(cb))
         self.retranslate_ui()
         
     @staticmethod

@@ -115,8 +115,8 @@ def check_gui_offscreen() -> None:
     app = QApplication.instance() or QApplication([])
     w = MainWindow()
     assert set(w._loaded_tabs.keys()) == {0, 1}
-    while w._preload_queue:
-        w._preload_next_tab()
+    for idx in range(2, 9):
+        w._ensure_tab_loaded(idx)
     assert set(w._loaded_tabs.keys()) == set(range(9))
 
     dev = w.tab_developer

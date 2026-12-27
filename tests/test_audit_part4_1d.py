@@ -120,6 +120,7 @@ def test_streaming_io_fits_multiblock_header(tmp_path):
     assert "ASI2600MC" in meta["model"]
 
 
+@pytest.mark.local_data
 @pytest.mark.skipif(
     not os.path.isdir(r"D:\fotos\2026\12_12_geminidas"),
     reason="Carpeta local de Gemínidas no disponible",

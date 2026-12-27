@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=AstroLoom
+Comment=Astrophotography stacking, calibration, starless developing, eclipses & panoramas
+Exec=AstroLoom %F
+Icon=astroloom
+Terminal=false
+Categories=Science;Astronomy;Graphics;Photography;
+StartupWMClass=AstroLoom
+MimeType=image/tiff;image/png;image/jpeg;image/x-fits;

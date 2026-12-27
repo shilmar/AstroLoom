@@ -9,7 +9,7 @@ está compilado, y ofrece respaldo completo en Python/NumPy (`TiledMask256Py`) c
 
 from __future__ import annotations
 
-from typing import Iterable, List, Optional, Tuple, Union
+from typing import Any, Iterable, List, Optional, Tuple, Union
 
 import cv2
 import numpy as np

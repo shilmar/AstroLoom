@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="AstroLoom">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#090a0d"/>
+      <stop offset="55%" stop-color="#0e1118"/>
+      <stop offset="100%" stop-color="#0b1220"/>
+    </linearGradient>
+    <radialGradient id="halo" cx="50%" cy="50%" r="46%">
+      <stop offset="0%" stop-color="#2f81f7" stop-opacity="0.35"/>
+      <stop offset="60%" stop-color="#8b5cf6" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#090a0d" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="ring" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#e0f2fe"/>
+      <stop offset="48%" stop-color="#60a5fa"/>
+      <stop offset="100%" stop-color="#8b5cf6"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="52" fill="url(#bg)" stroke="#2f81f7" stroke-opacity="0.45" stroke-width="4"/>
+  <circle cx="128" cy="128" r="100" fill="url(#halo)"/>
+  <circle cx="128" cy="128" r="72" fill="none" stroke="url(#ring)" stroke-width="10" stroke-dasharray="310 55" stroke-linecap="round" transform="rotate(-35 128 128)"/>
+  <circle cx="128" cy="128" r="48" fill="none" stroke="#60a5fa" stroke-opacity="0.45" stroke-width="4" stroke-dasharray="180 60" stroke-linecap="round" transform="rotate(25 128 128)"/>
+  <path d="M128 74 L138 118 L182 128 L138 138 L128 182 L118 138 L74 128 L118 118 Z" fill="url(#ring)"/>
+  <circle cx="128" cy="128" r="9" fill="#ffffff"/>
+</svg>

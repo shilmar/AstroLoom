@@ -3,6 +3,7 @@ import sys
 import json
 import shutil
 import logging
+import tempfile
 import threading
 
 logger = logging.getLogger("AstroLoom.ConfigManager")
@@ -72,7 +73,38 @@ DEFAULT_CONFIG = {
     "check_updates_on_startup": True,
 }
 
-CONFIG_FILE = os.path.join(APP_ROOT, "config.json")
+def _user_config_dir() -> str:
+    if sys.platform == "win32":
+        base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+        return os.path.join(base, "AstroLoom")
+    if sys.platform == "darwin":
+        return os.path.join(os.path.expanduser("~"), "Library", "Application Support", "AstroLoom")
+    base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
+    return os.path.join(base, "AstroLoom")
+
+
+def _resolve_config_file(app_root: str | None = None) -> str:
+    """Devuelve `APP_ROOT/config.json` si es escribible, o respaldo en carpeta de usuario (p. ej. AppImage)."""
+    override = os.environ.get("ASTROLOOM_CONFIG_FILE", "").strip()
+    if override:
+        return os.path.abspath(override)
+    root = app_root if app_root is not None else APP_ROOT
+    try:
+        if os.path.isdir(root):
+            with tempfile.TemporaryFile(dir=root):
+                pass
+            return os.path.join(root, "config.json")
+    except OSError:
+        pass
+    user_dir = _user_config_dir()
+    try:
+        os.makedirs(user_dir, exist_ok=True)
+    except OSError:
+        pass
+    return os.path.join(user_dir, "config.json")
+
+
+CONFIG_FILE = _resolve_config_file()
 DEFAULT_TEMPLATE_FILE = os.path.join(APP_ROOT, "config.default.json")
 
 

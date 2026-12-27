@@ -80,6 +80,8 @@ def _init_gpu_backends(force: bool = False) -> None:
         if not disable_wgpu:
             try:
                 import astroloom_rs
+                from core.log_hub import start_rust_log_bridge
+                start_rust_log_bridge()
                 if hasattr(astroloom_rs, "init_wgpu_rs"):
                     budget_mb = int(os.environ.get("ASTROLOOM_WGPU_BUDGET_MB", "1536"))
                     backend_pref = os.environ.get("ASTROLOOM_WGPU_BACKEND") or None

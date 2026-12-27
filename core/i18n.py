@@ -4,15 +4,15 @@ core/i18n.py - Motor centralizado de internacionalización (i18n) para AstroLoom
 
 Gestiona la carga de diccionarios de idiomas en formato JSON desde la carpeta locales/,
 soporta fallback automático al idioma base (español), interpolación de variables
-y emite señales de PySide6 al alternar entre idiomas en tiempo de ejecución.
+y notifica cambios de idioma mediante callbacks en Python puro (sin depender de Qt).
 """
 
 import os
 import re
 import sys
 import json
-from typing import Dict, Any, List, Tuple, Optional
-from PySide6.QtCore import QObject, Signal
+import threading
+from typing import Callable, Dict, Any, List, Tuple, Optional
 
 
 from core.config_manager import get_app_root
@@ -35,15 +35,59 @@ LOCALES_DIR = _resolve_locales_dir()
 DEFAULT_LANGUAGE = "es"
 
 
-class I18nManager(QObject):
+class _CallbackSignal:
+    """Señal ligera en Python puro (sin PySide6) compatible con .connect/.disconnect/.emit."""
+
+    def __init__(self) -> None:
+        self._lock = threading.RLock()
+        self._listeners: List[Callable[..., Any]] = []
+
+    def connect(self, callback: Callable[..., Any]) -> None:
+        with self._lock:
+            if callback not in self._listeners:
+                self._listeners.append(callback)
+
+    def disconnect(self, callback: Optional[Callable[..., Any]] = None) -> None:
+        with self._lock:
+            if callback is None:
+                self._listeners.clear()
+            else:
+                try:
+                    self._listeners.remove(callback)
+                except ValueError:
+                    pass
+
+    def emit(self, *args: Any) -> None:
+        with self._lock:
+            listeners = list(self._listeners)
+        dead: List[Callable[..., Any]] = []
+        for cb in listeners:
+            try:
+                cb(*args)
+            except RuntimeError as exc:
+                msg = str(exc).lower()
+                if "deleted" in msg:
+                    dead.append(cb)
+            except Exception:
+                pass
+        if dead:
+            with self._lock:
+                for cb in dead:
+                    try:
+                        self._listeners.remove(cb)
+                    except ValueError:
+                        pass
+
+
+class I18nManager:
     """
     Gestor singleton de internacionalización.
     Carga y provee cadenas traducidas según el idioma activo.
     """
-    language_changed = Signal(str)  # Emite el nuevo código de idioma ('es', 'en', etc.)
 
-    def __init__(self, default_lang: str = DEFAULT_LANGUAGE, parent: Optional[QObject] = None):
-        super().__init__(parent)
+    def __init__(self, default_lang: str = DEFAULT_LANGUAGE, parent: Optional[Any] = None):
+        self._parent = parent
+        self.language_changed = _CallbackSignal()  # Emite el nuevo código de idioma ('es', 'en', etc.)
         self._locales_dir = LOCALES_DIR
         self._current_lang = default_lang
         self._translations: Dict[str, Any] = {}

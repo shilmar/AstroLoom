@@ -24,7 +24,16 @@ if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] in ("export", "-
     from core.headless_cli import run_cli
     sys.exit(run_cli(sys.argv[1:]))
 
-from core.log_hub import get_environment_summary, get_logs_dir, is_debug_enabled, log_hub, set_debug_enabled
+from core.log_hub import (
+    get_environment_summary,
+    get_logs_dir,
+    is_debug_enabled,
+    log_hub,
+    set_debug_enabled,
+    start_rust_log_bridge,
+)
+
+start_rust_log_bridge()
 
 try:
     from core.config_manager import load_config

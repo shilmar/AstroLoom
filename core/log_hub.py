@@ -5,6 +5,7 @@ core/log_hub.py - Hub centralizado de eventos y registro de actividad para Astro
 Canaliza mensajes de estado, eventos de telemetría, avisos y errores desde
 todos los módulos y procesos hacia la interfaz gráfica de forma segura para hilos.
 """
+import atexit
 import logging
 from logging.handlers import RotatingFileHandler
 import os
@@ -14,8 +15,7 @@ import tempfile
 import threading
 from collections import deque
 from datetime import datetime
-from typing import Deque, List, Optional, Tuple
-from PySide6.QtCore import QObject, Signal
+from typing import Any, Callable, Deque, List, Optional, Tuple
 
 _MAX_LOG_SIZE = 5 * 1024 * 1024  # 5 MB por archivo
 _BACKUP_COUNT = 3
@@ -101,16 +101,58 @@ def get_environment_summary() -> str:
     )
 
 
-class _LogHub(QObject):
+class _CallbackSignal:
+    """Señal ligera en Python puro (sin PySide6) compatible con .connect/.disconnect/.emit."""
+
+    def __init__(self) -> None:
+        self._lock = threading.RLock()
+        self._listeners: List[Callable[..., Any]] = []
+
+    def connect(self, callback: Callable[..., Any]) -> None:
+        with self._lock:
+            if callback not in self._listeners:
+                self._listeners.append(callback)
+
+    def disconnect(self, callback: Optional[Callable[..., Any]] = None) -> None:
+        with self._lock:
+            if callback is None:
+                self._listeners.clear()
+            else:
+                try:
+                    self._listeners.remove(callback)
+                except ValueError:
+                    pass
+
+    def emit(self, *args: Any) -> None:
+        with self._lock:
+            listeners = list(self._listeners)
+        dead: List[Callable[..., Any]] = []
+        for cb in listeners:
+            try:
+                cb(*args)
+            except RuntimeError as exc:
+                if "deleted" in str(exc).lower():
+                    dead.append(cb)
+            except Exception:
+                pass
+        if dead:
+            with self._lock:
+                for cb in dead:
+                    try:
+                        self._listeners.remove(cb)
+                    except ValueError:
+                        pass
+
+
+class _LogHub:
     """
-    Despachador central de eventos de registro.
-    Emite una señal Qt segura para subprocesos (QueuedConnection cruzando hilos)
-    y persiste el flujo de eventos en disco con rotación automática.
+    Despachador central de eventos de registro (independiente de Qt).
+    Notifica a suscriptores thread-safe y persiste el flujo de eventos en disco
+    con rotación automática.
     """
-    message_logged = Signal(str, str, str)  # (timestamp_str, module, message)
 
     def __init__(self, maxlen: int = 3000):
-        super().__init__()
+        self.message_logged = _CallbackSignal()  # (timestamp_str, module, message)
         self._history: Deque[Tuple[str, str, str]] = deque(maxlen=maxlen)
         self._lock = threading.Lock()
         self._file_handler: Optional[RotatingFileHandler] = None
@@ -184,3 +226,98 @@ _handler.setFormatter(logging.Formatter("%(message)s"))
 _logger = logging.getLogger("AstroLoom")
 _logger.setLevel(logging.DEBUG if _debug_enabled else logging.INFO)
 _logger.addHandler(_handler)
+
+
+_RUST_BRIDGE_LOCK = threading.Lock()
+_RUST_BRIDGE_THREAD: Optional[threading.Thread] = None
+_RUST_BRIDGE_STOP = threading.Event()
+_RUST_ATEXIT_REGISTERED = False
+
+
+def _dispatch_rust_entries(entries: List[Tuple[str, str, str]]) -> int:
+    """Enruta entradas `(level, target, message)` de `astroloom_rs` hacia `AstroLoom.*` -> `astroloom.log`."""
+    count = 0
+    for level, target, message in entries:
+        lvl = (level or "INFO").upper()
+        tgt = (target or "Rust").strip()
+        if tgt.startswith("AstroLoom."):
+            logger_name = tgt
+        else:
+            logger_name = f"AstroLoom.{tgt}"
+        rust_logger = logging.getLogger(logger_name)
+        text = str(message)
+        if lvl == "ERROR":
+            if "[ERROR]" not in text.upper():
+                text = f"[ERROR] {text}"
+            rust_logger.error(text)
+        elif lvl in ("WARNING", "WARN"):
+            if "[WARN" not in text.upper() and "[AVISO" not in text.upper():
+                text = f"[WARN] {text}"
+            rust_logger.warning(text)
+        elif lvl == "DEBUG":
+            rust_logger.debug(text)
+        else:
+            rust_logger.info(text)
+        count += 1
+    return count
+
+
+def flush_rust_logs() -> int:
+    """Drena de forma síncrona y no bloqueante las trazas pendientes de `astroloom_rs`."""
+    try:
+        import astroloom_rs
+        drain = getattr(astroloom_rs, "drain_rust_logs_rs", None)
+        if drain is None:
+            return 0
+        entries = drain()
+        return _dispatch_rust_entries(entries) if entries else 0
+    except Exception:
+        return 0
+
+
+def start_rust_log_bridge(poll_timeout_ms: int = 250) -> bool:
+    """Inicia un hilo demonio ligero que reenvía trazas de `astroloom_rs` a `astroloom.log`."""
+    global _RUST_BRIDGE_THREAD, _RUST_ATEXIT_REGISTERED
+    with _RUST_BRIDGE_LOCK:
+        if _RUST_BRIDGE_THREAD is not None and _RUST_BRIDGE_THREAD.is_alive():
+            return True
+        try:
+            import astroloom_rs
+            wait_fn = getattr(astroloom_rs, "wait_rust_logs_rs", None)
+            if wait_fn is None:
+                return False
+        except Exception:
+            return False
+
+        _RUST_BRIDGE_STOP.clear()
+
+        def _worker() -> None:
+            while not _RUST_BRIDGE_STOP.is_set():
+                try:
+                    entries = wait_fn(poll_timeout_ms)
+                    if entries:
+                        _dispatch_rust_entries(entries)
+                except Exception:
+                    # Evita bucles apretados si el intérprete está en fase de cierre
+                    if _RUST_BRIDGE_STOP.wait(0.25):
+                        break
+
+        t = threading.Thread(target=_worker, name="AstroLoom-RustLogBridge", daemon=True)
+        t.start()
+        _RUST_BRIDGE_THREAD = t
+        if not _RUST_ATEXIT_REGISTERED:
+            atexit.register(flush_rust_logs)
+            _RUST_ATEXIT_REGISTERED = True
+        return True
+
+
+def stop_rust_log_bridge(timeout: float = 1.0) -> None:
+    """Detiene el hilo puente de trazas Rust y vacía las pendientes (útil en tests/cierre)."""
+    global _RUST_BRIDGE_THREAD
+    with _RUST_BRIDGE_LOCK:
+        _RUST_BRIDGE_STOP.set()
+        t = _RUST_BRIDGE_THREAD
+        _RUST_BRIDGE_THREAD = None
+    if t is not None and t.is_alive():
+        t.join(timeout=timeout)
+    flush_rust_logs()

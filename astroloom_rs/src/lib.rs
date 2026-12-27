@@ -18,6 +18,7 @@ pub mod project_codec;
 pub mod psd_writer;
 pub mod rank;
 pub mod renderer;
+pub mod rust_log;
 pub mod scratch;
 pub mod spatial_filters;
 pub mod stacking;
@@ -226,6 +227,11 @@ fn astroloom_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(nonlocal::pick_donor_source_rs, m)?)?;
     m.add_function(wrap_pyfunction!(rank::rank_filter_fenwick_2d_rs, m)?)?;
     m.add_function(wrap_pyfunction!(rank::rank_filter_fenwick_rgb_rs, m)?)?;
+
+    // 21. Reenvío de trazas nativas a core/log_hub.py (astroloom.log)
+    m.add_function(wrap_pyfunction!(rust_log::drain_rust_logs_rs, m)?)?;
+    m.add_function(wrap_pyfunction!(rust_log::wait_rust_logs_rs, m)?)?;
+    m.add_function(wrap_pyfunction!(rust_log::emit_rust_log_rs, m)?)?;
 
     Ok(())
 }
