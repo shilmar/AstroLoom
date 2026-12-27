@@ -117,7 +117,7 @@ class StackingWorker(BaseCancelableWorker):
             storage_strategy = self.config.get("storage_strategy", "auto")
 
             has_reflection = (enable_reflection and refl_mask is not None and mode == "fixed_tripod")
-            need_stack_ground = (mode == "fixed_tripod" and ground_mode == "dual" and (sky_mask is not None or has_reflection))
+            need_stack_ground = (mode == "fixed_tripod" and ground_mode == "dual" and sky_mask is not None)
 
             if len(lights) < 2:
                 self.error_occurred.emit("Se necesitan al menos 2 tomas de luz para apilar.")
@@ -334,13 +334,8 @@ class StackingWorker(BaseCancelableWorker):
             if p_mask and sky_mask is not None:
                 sky_mask.astype(np.float32).tofile(p_mask)
 
-            # Calibrar referencia in-place sobre ref_raw
-            ref_sky = calibrate_light(
-                ref_raw,
-                master_dark=master_dark,
-                master_flat=master_flat,
-                master_bias=master_bias
-            )
+            # ref_raw ya viene calibrada por load_image_as_float32 (CFA en RAW o calibrate_light en no-RAW)
+            ref_sky = ref_raw
             if lens_config is not None:
                 from core.lens_profiles import apply_lens_correction_to_frame
                 ref_sky = apply_lens_correction_to_frame(ref_sky, lens_config)
@@ -514,7 +509,7 @@ class StackingWorker(BaseCancelableWorker):
                     ref_kps_pts, ref_desc, norm_type,
                     w, h, lp_method, lp_strength, ref_stats,
                     use_ram_buffer, lens_config, p_safe_sky, ref_bg_anchor,
-                    refl_ctx, calib_pedestals,
+                    refl_ctx, calib_pedestals, need_stack_ground,
                 )
                 tasks.append(task_args)
 
@@ -587,7 +582,7 @@ class StackingWorker(BaseCancelableWorker):
                 if res["success"]:
                     sky_frames_collection.append(res["sky_data"])
                     integrated_light_paths.append(lights[res["idx"] - 1])
-                    if res["gnd_data"] is not None:
+                    if need_stack_ground and res["gnd_data"] is not None:
                         ground_frames_collection.append(res["gnd_data"])
                     if res.get("refl_data") is not None and refl_ctx is not None:
                         refl_frames_collection.append(res["refl_data"])
@@ -616,7 +611,7 @@ class StackingWorker(BaseCancelableWorker):
                 self.cancelled.emit()
                 return
 
-            has_ground = (mode == "fixed_tripod" and (sky_mask is not None or has_reflection))
+            has_ground = (mode == "fixed_tripod" and sky_mask is not None)
             sky_target_pct = 75 if has_ground else 95
 
             self.status_changed.emit(
@@ -724,7 +719,7 @@ class StackingWorker(BaseCancelableWorker):
             # ============================================================
             ground_layer = None
 
-            if has_ground and (sky_mask is not None or has_reflection):
+            if has_ground:
                 if self._is_cancelled:
                     del sky_stacked
                     self.cancelled.emit()
@@ -817,21 +812,28 @@ class StackingWorker(BaseCancelableWorker):
                 self.cancelled.emit()
                 return
 
-            if has_ground and (sky_mask is not None or (refl_stacked is not None and refl_mask is not None)) and ground_layer is not None:
+            can_compose_gnd = has_ground and sky_mask is not None and ground_layer is not None
+            can_compose_refl = refl_stacked is not None and refl_mask is not None
+            if can_compose_gnd or can_compose_refl:
                 t0_comp = time.perf_counter()
                 use_ag = self.config.get("anti_ghosting", True)
                 ag_rad = self.config.get("anti_ghosting_radius", 25)
                 ag_sens = self.config.get("anti_ghosting_sensitivity", 0.5)
 
                 msg_ag = f"con Min-Horizon Anti-Ghosting (R={ag_rad}px)" if use_ag else "estándar"
-                regions_tag = "3 regiones (Cielo + Suelo + Reflejo)" if refl_stacked is not None else "Cielo + Suelo"
+                if can_compose_gnd and can_compose_refl:
+                    regions_tag = "3 regiones (Cielo + Suelo + Reflejo)"
+                elif can_compose_refl:
+                    regions_tag = "Cielo + Reflejo"
+                else:
+                    regions_tag = "Cielo + Suelo"
                 self.status_changed.emit(f"[Fase 4/4] Componiendo {regions_tag} de 32 bits ({msg_ag})...")
                 self.progress_changed.emit(96)
 
                 final_composite = compose_three_region_with_anti_ghosting(
                     sky_stacked=sky_stacked,
                     ground_layer=ground_layer,
-                    sky_mask=sky_mask,
+                    sky_mask=sky_mask if can_compose_gnd else None,
                     refl_stacked=refl_stacked,
                     refl_mask=refl_mask,
                     enable_anti_ghosting=use_ag,
@@ -839,7 +841,9 @@ class StackingWorker(BaseCancelableWorker):
                     tree_sensitivity=ag_sens,
                 )
 
-                del ground_layer, sky_stacked
+                if ground_layer is not None:
+                    del ground_layer
+                del sky_stacked
                 if refl_stacked is not None:
                     del refl_stacked
                 dt_comp = time.perf_counter() - t0_comp

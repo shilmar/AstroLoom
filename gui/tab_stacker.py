@@ -118,7 +118,7 @@ class StackerTab(
         from gui.base_worker import stop_qthreads_on
 
         stop_qthreads_on(self, ("worker", "culling_worker", "ai_worker", "download_worker"))
-        for attr in ("table_lights", "table_darks", "table_flats", "table_bias", "table_ground"):
+        for attr in ("table_widget_lights", "table_widget_darks", "table_widget_flats", "table_widget_bias", "table_widget_ground"):
             tbl = getattr(self, attr, None)
             if tbl is not None and hasattr(tbl, "cancel_scan"):
                 tbl.cancel_scan()

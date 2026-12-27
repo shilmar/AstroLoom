@@ -320,12 +320,15 @@ def run_rolling_substack(
     if progress_callback:
         progress_callback(2, "Preparando maestros de calibración...")
 
+    if bias_files:
+        master_bias = create_master_bias(bias_files)
     if dark_files:
         master_dark = create_master_dark(dark_files)
     if flat_files:
-        master_flat = create_master_flat(flat_files, master_dark=master_dark)
-    if bias_files and master_dark is None:
-        master_bias = create_master_bias(bias_files)
+        master_flat = create_master_flat(flat_files, master_dark=master_dark, master_bias=master_bias)
+    if master_dark is not None:
+        # master_dark no tiene bias restado; evitar recalcular su mediana por toma
+        master_bias = None
 
     lens_cfg = dict(lens_config) if isinstance(lens_config, dict) else None
     if lens_cfg is not None and master_flat is not None and lens_cfg.get("apply_vignette", False):

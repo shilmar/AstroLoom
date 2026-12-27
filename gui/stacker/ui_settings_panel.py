@@ -271,9 +271,11 @@ class StackerSettingsUiMixin:
         row_ag_params.addWidget(self.combo_ag_sens, stretch=1)
         ag_layout.addLayout(row_ag_params)
 
-        self.chk_anti_ghosting.toggled.connect(
-            lambda checked: self.spin_ag_radius.setEnabled(checked) and self.combo_ag_sens.setEnabled(checked)
-        )
+        def _toggle_ag(checked: bool) -> None:
+            self.spin_ag_radius.setEnabled(checked)
+            self.combo_ag_sens.setEnabled(checked)
+
+        self.chk_anti_ghosting.toggled.connect(_toggle_ag)
         set_layout.addWidget(self.box_anti_ghosting)
 
         # Factor Kappa (Imagen Fija)

@@ -312,6 +312,7 @@ class StackerMaskProjectMixin:
         self.ai_worker = AIHorizonWorker(
             image_rgb=img_for_ai,
             feather_radius=feather,
+            force_algorithmic=force_algorithmic,
             parent=self
         )
         self.ai_worker.finished_success.connect(self._on_ai_mask_finished)

@@ -315,13 +315,6 @@ class StackerExecutionMixin:
         else:
             mask_already_corrected = False
 
-        lens_cfg = self.lens_widget.build_lens_config() if hasattr(self, "lens_widget") else None
-        mask_already_corrected = False
-        mask_sig = getattr(self, "_pending_ai_lens_sig", None)
-        if lens_cfg is not None and mask_sig is not None:
-            from core.lens_profiles import lens_config_signature
-            mask_already_corrected = (mask_sig == lens_config_signature(lens_cfg))
-
         cfg = {
             "files": active_lights,
             "output_video_path": out_path,

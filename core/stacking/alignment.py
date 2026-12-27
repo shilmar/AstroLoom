@@ -512,6 +512,11 @@ def align_single_light_task(args: tuple) -> dict:
     refl_ctx = args[22] if len(args) > 22 else None
     calib_pedestals = args[23] if len(args) > 23 else None
     dark_pedestal, bias_pedestal = calib_pedestals if calib_pedestals is not None else (None, None)
+    need_stack_ground = (
+        bool(args[24])
+        if len(args) > 24
+        else (mode == "fixed_tripod" and (bool(p_mask) or refl_ctx is not None))
+    )
 
     filename = os.path.basename(path)
     res = {
@@ -606,8 +611,8 @@ def align_single_light_task(args: tuple) -> dict:
             )
         del dst_pts, src_pts, inliers
 
-        # 1. Preservar toma de suelo estática para trípode fijo 100% limpia de sustracciones
-        if mode == "fixed_tripod":
+        # 1. Preservar toma de suelo estática solo si se va a apilar el suelo en trípode fijo
+        if mode == "fixed_tripod" and need_stack_ground:
             if use_ram_buffer:
                 res["gnd_data"] = calibrated_frame.copy()
             else:

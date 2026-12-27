@@ -1,0 +1,365 @@
+"""Tests de regresión para los bugs críticos 1.1–1.4 del apilador (docs/AUDITORIA_APILADOR.md)."""
+from unittest.mock import patch
+
+import cv2
+import numpy as np
+import tifffile
+
+from core.stacking.alignment import align_single_light_task, detect_sky_stars
+from core.stacking.compositing import compose_three_region_with_anti_ghosting
+from core.substacking import run_rolling_substack
+from gui.worker import StackingWorker
+
+
+def _make_starfield(h=256, w=256, bg=0.50, seed=42):
+    rng = np.random.default_rng(seed)
+    img = np.full((h, w, 3), bg, dtype=np.float32)
+    for _ in range(90):
+        x = int(rng.integers(15, w - 15))
+        y = int(rng.integers(15, h - 15))
+        cv2.circle(img, (x, y), 2, (0.95, 0.95, 0.95), -1)
+    return img
+
+
+def test_1_1_no_double_calibration_on_non_raw_reference(tmp_path):
+    """En tomas no-RAW (TIFF 3D RGB), StackingWorker debe calibrar la referencia UNA sola vez."""
+    h, w = 256, 256
+    base = _make_starfield(h, w, bg=0.50, seed=7)
+    dark = np.full((h, w, 3), 0.10, dtype=np.float32)
+    flat = np.full((h, w, 3), 1.0, dtype=np.float32)
+    flat[:, : w // 2, :] = 0.60
+    flat[:, w // 2 :, :] = 1.00
+
+    p0 = str(tmp_path / "l0.tif")
+    p1 = str(tmp_path / "l1.tif")
+    pd = str(tmp_path / "d0.tif")
+    pf = str(tmp_path / "f0.tif")
+    out = str(tmp_path / "out.tif")
+
+    tifffile.imwrite(p0, base, photometric="rgb")
+    tifffile.imwrite(p1, base, photometric="rgb")
+    tifffile.imwrite(pd, dark, photometric="rgb")
+    tifffile.imwrite(pf, flat, photometric="rgb")
+
+    errors = []
+    done = []
+    worker = StackingWorker(
+        {
+            "lights": [p0, p1],
+            "darks": [pd],
+            "flats": [pf],
+            "mode": "star_tracker",
+            "linear_fit": False,
+            "weighted_stacking": False,
+            "lp_method": "standard",
+            "storage_strategy": "ram",
+            "output_path": out,
+        }
+    )
+    worker.error_occurred.connect(errors.append)
+    worker.finished_success.connect(done.append)
+    worker.run()
+
+    assert not errors, errors
+    assert done == [out]
+    stacked = tifffile.imread(out)
+
+    # Flat - dark = [0.50, 0.90], media = 0.70 -> flat_norm = [5/7, 9/7]
+    # Fondo esperado tras calibración única: (0.50 - 0.10) / flat_norm
+    exp_left = (0.50 - 0.10) / (0.50 / 0.70)   # 0.5600
+    exp_right = (0.50 - 0.10) / (0.90 / 0.70)  # 0.3111
+    # Con doble calibración la mitad derecha habría promediado (0.3111 + 0.1642) / 2 = 0.2377
+    med_left = float(np.median(stacked[:, : w // 2, 0]))
+    med_right = float(np.median(stacked[:, w // 2 :, 0]))
+    assert abs(med_left - exp_left) < 0.005
+    assert abs(med_right - exp_right) < 0.005
+
+
+def test_1_2_align_skips_ground_data_when_not_needed(tmp_path):
+    """align_single_light_task no debe guardar gnd_data cuando need_stack_ground=False ni sin máscaras."""
+    h, w = 256, 256
+    ref_img = _make_starfield(h, w, bg=0.10, seed=1)
+    p1 = str(tmp_path / "l1.tif")
+    tifffile.imwrite(p1, ref_img, photometric="rgb")
+
+    kp, desc, norm_type = detect_sky_stars(ref_img)
+    ref_gray = (np.clip(cv2.cvtColor(ref_img, cv2.COLOR_RGB2GRAY), 0, 1) * 255).astype(np.uint8)
+    p_ref_gray = str(tmp_path / "ref_gray.bin")
+    ref_gray.tofile(p_ref_gray)
+
+    base_task = (
+        2, p1, 2, str(tmp_path), "fixed_tripod",
+        None, None, None, None, p_ref_gray,
+        [(k.pt[0], k.pt[1]) for k in kp], desc, norm_type,
+        w, h, "standard", 0.5, {"median": np.array([0.1, 0.1, 0.1], dtype=np.float32)},
+        True, None, None, None, None, None,
+    )
+
+    # Compatibilidad con tupla de 24 elementos sin máscara ni reflejo
+    res_default = align_single_light_task(base_task)
+    assert res_default["success"] is True
+    assert res_default["gnd_data"] is None
+
+    # Bandera explícita False (p. ej. ground_mode="reference"/"external"/"focus_stack") incluso con p_mask
+    p_mask = str(tmp_path / "mask.bin")
+    np.ones((h, w), dtype=np.float32).tofile(p_mask)
+    task_false = list(base_task)
+    task_false[8] = p_mask
+    task_false.append(False)
+    res_false = align_single_light_task(tuple(task_false))
+    assert res_false["success"] is True
+    assert res_false["gnd_data"] is None
+
+    # Bandera explícita True sí guarda gnd_data
+    task_true = list(base_task)
+    task_true[8] = p_mask
+    task_true.append(True)
+    res_true = align_single_light_task(tuple(task_true))
+    assert res_true["success"] is True
+    assert res_true["gnd_data"] is not None
+    assert res_true["gnd_data"].shape == (h, w, 3)
+
+
+def test_1_3_reflection_without_sky_mask_skips_ground_stack_and_composes(tmp_path):
+    """Con enable_reflection=True y sky_mask=None, no se apila suelo y el reflejo se compone sobre el cielo."""
+    h, w = 256, 256
+    base = _make_starfield(h, w, bg=0.15, seed=3)
+    p0 = str(tmp_path / "l0.tif")
+    p1 = str(tmp_path / "l1.tif")
+    out = str(tmp_path / "out.tif")
+    tifffile.imwrite(p0, base, photometric="rgb")
+    tifffile.imwrite(p1, base, photometric="rgb")
+
+    refl_mask = np.zeros((h, w), dtype=np.float32)
+    refl_mask[h // 2 :, :] = 1.0
+
+    # Llamada directa a compose_three_region_with_anti_ghosting admite ground_layer=None con sky_mask=None
+    comp = compose_three_region_with_anti_ghosting(
+        sky_stacked=np.full((32, 32, 3), 0.2, dtype=np.float32),
+        ground_layer=None,
+        sky_mask=None,
+        refl_stacked=np.full((32, 32, 3), 0.8, dtype=np.float32),
+        refl_mask=np.ones((32, 32), dtype=np.float32),
+    )
+    assert float(np.mean(comp[16, 16])) > 0.7
+
+    stack_calls = []
+    from core.stacking import compositing as comp_mod
+    real_stack = comp_mod.stream_stack_auto
+
+    def _spy_stack(*args, **kwargs):
+        stack_calls.append(kwargs.get("stack_method", "kappa_sigma"))
+        return real_stack(*args, **kwargs)
+
+    errors = []
+    done = []
+    with patch("gui.worker.stream_stack_auto", side_effect=_spy_stack):
+        worker = StackingWorker(
+            {
+                "lights": [p0, p1],
+                "mask": None,
+                "reflection_mask": refl_mask,
+                "enable_reflection": True,
+                "mode": "fixed_tripod",
+                "ground_mode": "dual",
+                "storage_strategy": "ram",
+                "output_path": out,
+            }
+        )
+        worker.error_occurred.connect(errors.append)
+        worker.finished_success.connect(done.append)
+        worker.run()
+
+    assert not errors, errors
+    assert done == [out]
+    # Solo cielo + reflejo (NO se invoca un 3.er stream_stack_auto para suelo descartado)
+    assert len(stack_calls) == 2
+
+
+def test_1_4_substacking_creates_bias_before_flat_and_passes_it(tmp_path):
+    """run_rolling_substack debe crear master_bias antes que master_flat y pasarlo a create_master_flat."""
+    h, w = 64, 64
+    p0 = str(tmp_path / "l0.tif")
+    p1 = str(tmp_path / "l1.tif")
+    pb = str(tmp_path / "b0.tif")
+    pf = str(tmp_path / "f0.tif")
+    out_mp4 = str(tmp_path / "out.mp4")
+
+    tifffile.imwrite(p0, np.full((h, w, 3), 0.5, dtype=np.float32), photometric="rgb")
+    tifffile.imwrite(p1, np.full((h, w, 3), 0.5, dtype=np.float32), photometric="rgb")
+    tifffile.imwrite(pb, np.full((h, w, 3), 0.05, dtype=np.float32), photometric="rgb")
+    tifffile.imwrite(pf, np.full((h, w, 3), 0.8, dtype=np.float32), photometric="rgb")
+
+    order = []
+    captured_flat_kwargs = {}
+    bias_sentinel = np.full((h, w, 3), 0.05, dtype=np.float32)
+
+    def _fake_bias(paths):
+        order.append("bias")
+        return bias_sentinel
+
+    def _fake_dark(paths):
+        order.append("dark")
+        return np.full((h, w, 3), 0.1, dtype=np.float32)
+
+    def _fake_flat(paths, master_dark=None, master_bias=None):
+        order.append("flat")
+        captured_flat_kwargs["master_bias"] = master_bias
+        captured_flat_kwargs["master_dark"] = master_dark
+        return np.ones((h, w, 3), dtype=np.float32)
+
+    with (
+        patch("core.substacking.create_master_bias", side_effect=_fake_bias),
+        patch("core.substacking.create_master_dark", side_effect=_fake_dark),
+        patch("core.substacking.create_master_flat", side_effect=_fake_flat),
+    ):
+        run_rolling_substack(
+            files=[p0, p1],
+            output_video_path=out_mp4,
+            window_size=2,
+            bias_files=[pb],
+            flat_files=[pf],
+            video_resolution="original",
+        )
+
+    assert order == ["bias", "flat"]
+    assert captured_flat_kwargs["master_bias"] is bias_sentinel
+
+
+def test_1_5_shutdown_cancels_all_five_table_scans(qapp):
+    """StackerTab.shutdown debe invocar cancel_scan() en las 5 tablas table_widget_*."""
+    from gui.tab_stacker import StackerTab
+    from tests.conftest import close_widget
+
+    tab = StackerTab()
+    try:
+        called = []
+        attrs = (
+            "table_widget_lights",
+            "table_widget_darks",
+            "table_widget_flats",
+            "table_widget_bias",
+            "table_widget_ground",
+        )
+        for attr in attrs:
+            tbl = getattr(tab, attr)
+            original = tbl.cancel_scan
+            tbl.cancel_scan = lambda a=attr, orig=original: (called.append(a), orig())
+
+        tab.shutdown()
+        assert set(called) == set(attrs)
+    finally:
+        close_widget(tab, qapp)
+
+
+def test_1_6_start_substacking_uses_committed_mask_lens_signature(qapp, tmp_path):
+    """start_substacking debe leer _mask_lens_signature y no dejar que _pending_ai_lens_sig lo sobrescriba."""
+    from gui.tab_stacker import StackerTab
+    from core.lens_profiles import lens_config_signature
+    from tests.conftest import close_widget
+
+    tab = StackerTab()
+    try:
+        p0 = str(tmp_path / "l0.tif")
+        p1 = str(tmp_path / "l1.tif")
+        out_mp4 = str(tmp_path / "out.mp4")
+        tifffile.imwrite(p0, np.full((32, 32, 3), 0.2, dtype=np.float32), photometric="rgb")
+        tifffile.imwrite(p1, np.full((32, 32, 3), 0.2, dtype=np.float32), photometric="rgb")
+        tab.table_widget_lights.set_files([p0, p1])
+
+        fake_lens_cfg = {"lens_name": "Test 20mm", "k1": -0.1, "k2": 0.0, "k3": 0.0}
+        sig = lens_config_signature(fake_lens_cfg)
+        captured_cfgs = []
+
+        class _FakeWorker:
+            def __init__(self, cfg):
+                captured_cfgs.append(cfg)
+                self.progress_changed = type("S", (), {"connect": lambda *_: None})()
+                self.status_changed = type("S", (), {"connect": lambda *_: None})()
+                self.frame_rendered = type("S", (), {"connect": lambda *_: None})()
+                self.finished_success = type("S", (), {"connect": lambda *_: None})()
+                self.error_occurred = type("S", (), {"connect": lambda *_: None})()
+                self.cancelled = type("S", (), {"connect": lambda *_: None})()
+
+            def start(self):
+                pass
+
+            def isRunning(self):
+                return False
+
+        with (
+            patch.object(tab.lens_widget, "build_lens_config", return_value=fake_lens_cfg),
+            patch("gui.stacker.execution.QFileDialog.getSaveFileName", return_value=(out_mp4, "")),
+            patch("gui.stacker.execution.SubstackingWorker", _FakeWorker),
+        ):
+            # Caso A: máscara confirmada coincide, pero _pending_ai_lens_sig quedó obsoleta
+            tab._mask_lens_signature = sig
+            tab._pending_ai_lens_sig = "stale-sig"
+            tab.start_substacking()
+            assert captured_cfgs[-1]["mask_already_lens_corrected"] is True
+
+            # Caso B: máscara NO rectificada, pero _pending_ai_lens_sig coincide tras un fallo de IA
+            tab._mask_lens_signature = None
+            tab._pending_ai_lens_sig = sig
+            tab.start_substacking()
+            assert captured_cfgs[-1]["mask_already_lens_corrected"] is False
+    finally:
+        tab.worker = None
+        close_widget(tab, qapp)
+
+
+def test_1_7_run_horizon_worker_forwards_force_algorithmic(qapp):
+    """_run_horizon_worker debe reenviar force_algorithmic a AIHorizonWorker."""
+    from gui.tab_stacker import StackerTab
+    from tests.conftest import close_widget
+
+    tab = StackerTab()
+    try:
+        tab._ref_canvas_raw = np.zeros((32, 32, 3), dtype=np.float32)
+        calls = []
+
+        class _FakeAIWorker:
+            def __init__(self, image_rgb, feather_radius=7, threshold=0.5, force_algorithmic=False, parent=None):
+                calls.append(force_algorithmic)
+                self.finished_success = type("S", (), {"connect": lambda *_: None})()
+                self.error_occurred = type("S", (), {"connect": lambda *_: None})()
+
+            def start(self):
+                pass
+
+            def isRunning(self):
+                return False
+
+        with (
+            patch.object(tab.lens_widget, "build_lens_config", return_value=None),
+            patch("gui.stacker.mask_and_project.AIHorizonWorker", _FakeAIWorker),
+        ):
+            tab._run_horizon_worker(force_algorithmic=True)
+            tab._run_horizon_worker(force_algorithmic=False)
+
+        assert calls == [True, False]
+    finally:
+        tab.ai_worker = None
+        close_widget(tab, qapp)
+
+
+def test_1_8_anti_ghosting_checkbox_toggles_both_controls(qapp):
+    """Desmarcar chk_anti_ghosting debe deshabilitar tanto spin_ag_radius como combo_ag_sens."""
+    from gui.tab_stacker import StackerTab
+    from tests.conftest import close_widget
+
+    tab = StackerTab()
+    try:
+        tab.chk_anti_ghosting.setChecked(True)
+        assert tab.spin_ag_radius.isEnabled() is True
+        assert tab.combo_ag_sens.isEnabled() is True
+
+        tab.chk_anti_ghosting.setChecked(False)
+        assert tab.spin_ag_radius.isEnabled() is False
+        assert tab.combo_ag_sens.isEnabled() is False
+
+        tab.chk_anti_ghosting.setChecked(True)
+        assert tab.spin_ag_radius.isEnabled() is True
+        assert tab.combo_ag_sens.isEnabled() is True
+    finally:
+        close_widget(tab, qapp)

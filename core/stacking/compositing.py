@@ -209,7 +209,7 @@ def compose_sky_ground_with_anti_ghosting(
 
 def compose_three_region_with_anti_ghosting(
     sky_stacked: np.ndarray,
-    ground_layer: np.ndarray,
+    ground_layer: Optional[np.ndarray],
     sky_mask: Optional[np.ndarray],
     refl_stacked: Optional[np.ndarray] = None,
     refl_mask: Optional[np.ndarray] = None,
@@ -221,7 +221,7 @@ def compose_three_region_with_anti_ghosting(
     Composición de hasta 3 regiones (cielo, suelo estático y reflejo en agua) reutilizando
     `compose_sky_ground_with_anti_ghosting` para proteger siluetas y rocas emergentes.
     """
-    if sky_mask is not None:
+    if sky_mask is not None and ground_layer is not None:
         base_comp = compose_sky_ground_with_anti_ghosting(
             sky_stacked=sky_stacked,
             ground_layer=ground_layer,
