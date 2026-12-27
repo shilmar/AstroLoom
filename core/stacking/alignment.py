@@ -589,11 +589,13 @@ def align_single_light_task(args: tuple) -> dict:
             confidence=0.995
         )
 
-        if H_matrix is None:
+        if H_matrix is None or not _is_sane_homography(H_matrix):
             H_aff, inliers = cv2.estimateAffinePartial2D(src_pts, dst_pts, method=cv2.RANSAC)
             if H_aff is None:
                 raise RuntimeError("Fallo RANSAC en homografía.")
             H_matrix = np.vstack([H_aff, [0.0, 0.0, 1.0]])
+            if not _is_sane_homography(H_matrix):
+                raise RuntimeError("Homografía degenerada o fuera de rango físico.")
 
         num_inliers = int(np.sum(inliers)) if inliers is not None else 0
 
@@ -709,41 +711,43 @@ def align_single_light_task(args: tuple) -> dict:
                     del sub_f, sub_s
                 calibrated_processed[safe_sky == 0] = sky_fill
 
-        # Warp optico exacto del frame de cielo procesado (TPS Lanczos4 o Homografia Cubica)
+        # Warp con BORDER_REPLICATE para evitar ringing contra el centinela -1.0,
+        # y acotar a >= -0.45 para que el ringing de Lanczos4/Cubic nunca cruce el umbral -0.5.
         if tps_maps is not None:
             warped = cv2.remap(
                 calibrated_processed, tps_maps[0], tps_maps[1],
                 interpolation=cv2.INTER_LANCZOS4,
-                borderMode=cv2.BORDER_CONSTANT,
-                borderValue=-1.0
+                borderMode=cv2.BORDER_REPLICATE,
             )
         else:
             warped = cv2.warpPerspective(
                 calibrated_processed, H_matrix, (w, h),
                 flags=cv2.INTER_CUBIC,
-                borderMode=cv2.BORDER_CONSTANT,
-                borderValue=-1.0
+                borderMode=cv2.BORDER_REPLICATE,
             )
+        np.maximum(warped, -0.45, out=warped)
         del calibrated_processed, calibrated_frame
 
-        # 4. Excluir el suelo desplazado para que NUNCA contamine el cielo apilado
+        # 4. Excluir píxeles fuera de encuadre y el suelo desplazado con centinela exacto -1.0
+        validity_src = safe_sky if safe_sky is not None else np.ones((h, w), dtype=np.uint8)
+        if tps_maps is not None:
+            warped_mask = cv2.remap(
+                validity_src, tps_maps[0], tps_maps[1],
+                interpolation=cv2.INTER_NEAREST,
+                borderMode=cv2.BORDER_CONSTANT,
+                borderValue=0
+            )
+        else:
+            warped_mask = cv2.warpPerspective(
+                validity_src, H_matrix, (w, h),
+                flags=cv2.INTER_NEAREST,
+                borderMode=cv2.BORDER_CONSTANT,
+                borderValue=0
+            )
+        warped[warped_mask == 0] = -1.0
+        del warped_mask, validity_src
         if safe_sky is not None:
-            if tps_maps is not None:
-                warped_mask = cv2.remap(
-                    safe_sky, tps_maps[0], tps_maps[1],
-                    interpolation=cv2.INTER_NEAREST,
-                    borderMode=cv2.BORDER_CONSTANT,
-                    borderValue=0
-                )
-            else:
-                warped_mask = cv2.warpPerspective(
-                    safe_sky, H_matrix, (w, h),
-                    flags=cv2.INTER_NEAREST,
-                    borderMode=cv2.BORDER_CONSTANT,
-                    borderValue=0
-                )
-            warped[warped_mask == 0] = -1.0
-            del warped_mask, safe_sky
+            del safe_sky
         del sky_mask
 
         if use_ram_buffer:

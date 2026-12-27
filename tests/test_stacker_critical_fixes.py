@@ -363,3 +363,169 @@ def test_1_8_anti_ghosting_checkbox_toggles_both_controls(qapp):
         assert tab.combo_ag_sens.isEnabled() is True
     finally:
         close_widget(tab, qapp)
+
+
+def test_2_1_warped_valid_sky_never_dips_below_sentinel(tmp_path):
+    """Tras nivelación a -0.45 + warp cúbico/Lanczos4, los píxeles válidos no deben cruzar -0.5."""
+    h, w = 256, 256
+    ref_img = _make_starfield(h, w, bg=0.10, seed=11)
+    # Desplazar 0.5 px para forzar interpolación subpíxel con lóbulos negativos
+    M = np.float32([[1, 0, 1.5], [0, 1, 0.5]])
+    mov_img = cv2.warpAffine(ref_img, M, (w, h), borderMode=cv2.BORDER_REFLECT)
+    # Añadir un gradiente fuerte en la toma móvil para que apply_sky_gradient_offset toque -0.45
+    grad = np.linspace(0.0, 0.65, w, dtype=np.float32)[None, :, None]
+    mov_img = np.clip(mov_img + grad, 0.0, 1.0)
+
+    p1 = str(tmp_path / "mov.tif")
+    tifffile.imwrite(p1, mov_img, photometric="rgb")
+    p_mask = str(tmp_path / "mask.bin")
+    p_safe = str(tmp_path / "safe.bin")
+    sky_mask = np.ones((h, w), dtype=np.float32)
+    sky_mask.tofile(p_mask)
+    np.ones((h, w), dtype=np.uint8).tofile(p_safe)
+
+    kp, desc, norm_type = detect_sky_stars(ref_img)
+    ref_gray = (np.clip(cv2.cvtColor(ref_img, cv2.COLOR_RGB2GRAY), 0, 1) * 255).astype(np.uint8)
+    p_ref_gray = str(tmp_path / "ref_gray.bin")
+    ref_gray.tofile(p_ref_gray)
+
+    ref_anchor = np.array([0.05, 0.05, 0.05], dtype=np.float32)
+    task = (
+        2, p1, 2, str(tmp_path), "fixed_tripod",
+        None, None, None, p_mask, p_ref_gray,
+        [(k.pt[0], k.pt[1]) for k in kp], desc, norm_type,
+        w, h, "standard", 0.5, {"median": ref_anchor, "linear_fit": False},
+        True, None, p_safe, ref_anchor, None, None, False,
+    )
+    res = align_single_light_task(task)
+    assert res["success"] is True
+    warped = res["sky_data"]
+    # Los píxeles fuera de encuadre son exactamente -1.0; ningún píxel válido cae en (-1.0, -0.45)
+    interior = warped[10 : h - 10, 10 : w - 10, :]
+    assert float(np.min(interior)) >= -0.45
+    assert not np.any((warped > -1.0) & (warped < -0.45))
+    assert np.any(warped == -1.0)
+
+
+def test_2_2_sky_alignment_rejects_degenerate_homography(tmp_path):
+    """Si findHomography devuelve una homografía degenerada, se recurre a afín parcial y se valida."""
+    h, w = 256, 256
+    ref_img = _make_starfield(h, w, bg=0.10, seed=19)
+    p1 = str(tmp_path / "l1.tif")
+    tifffile.imwrite(p1, ref_img, photometric="rgb")
+    kp, desc, norm_type = detect_sky_stars(ref_img)
+    ref_gray = (np.clip(cv2.cvtColor(ref_img, cv2.COLOR_RGB2GRAY), 0, 1) * 255).astype(np.uint8)
+    p_ref_gray = str(tmp_path / "ref_gray.bin")
+    ref_gray.tofile(p_ref_gray)
+
+    task = (
+        2, p1, 2, str(tmp_path), "star_tracker",
+        None, None, None, None, p_ref_gray,
+        [(k.pt[0], k.pt[1]) for k in kp], desc, norm_type,
+        w, h, "standard", 0.5, {"median": np.array([0.1, 0.1, 0.1], dtype=np.float32)},
+        True, None, None, None, None, None, False,
+    )
+
+    bad_H = np.array([[0.2, 0.0, 0.0], [0.0, 0.2, 0.0], [0.0, 0.0, 1.0]], dtype=np.float64)
+    bad_aff = np.array([[0.2, 0.0, 0.0], [0.0, 0.2, 0.0]], dtype=np.float64)
+    inliers = np.ones((len(kp), 1), dtype=np.uint8)
+
+    # Caso 1: findHomography degenerada + fallback afín sano -> éxito con escala ~1.0
+    with patch("core.stacking.alignment.cv2.findHomography", return_value=(bad_H, inliers)):
+        res_fb = align_single_light_task(task)
+    assert res_fb["success"] is True
+
+    # Caso 2: ambos degenerados -> descarte limpio con error
+    with (
+        patch("core.stacking.alignment.cv2.findHomography", return_value=(bad_H, inliers)),
+        patch("core.stacking.alignment.cv2.estimateAffinePartial2D", return_value=(bad_aff, inliers)),
+    ):
+        res_bad = align_single_light_task(task)
+    assert res_bad["success"] is False
+    assert "degenerada" in res_bad["error"].lower()
+
+
+def test_2_3_local_norm_reference_uses_sky_mask_only(tmp_path):
+    """local_norm no debe contaminar la mediana inicial de la referencia con los píxeles de suelo."""
+    h, w = 256, 256
+    base = _make_starfield(h, w, bg=0.50, seed=23)
+    # Mitad inferior muy oscura (suelo)
+    base[h // 2 :, :, :] = 0.02
+    sky_mask = np.zeros((h, w), dtype=np.float32)
+    sky_mask[: h // 2, :] = 1.0
+
+    p0 = str(tmp_path / "l0.tif")
+    p1 = str(tmp_path / "l1.tif")
+    out = str(tmp_path / "out.tif")
+    tifffile.imwrite(p0, base, photometric="rgb")
+    tifffile.imwrite(p1, base, photometric="rgb")
+
+    errors = []
+    done = []
+    worker = StackingWorker(
+        {
+            "lights": [p0, p1],
+            "mask": sky_mask,
+            "mode": "fixed_tripod",
+            "ground_mode": "reference",
+            "lp_method": "local_norm",
+            "lp_strength": 1.0,
+            "linear_fit": False,
+            "weighted_stacking": False,
+            "storage_strategy": "ram",
+            "output_path": out,
+        }
+    )
+    worker.error_occurred.connect(errors.append)
+    worker.finished_success.connect(done.append)
+    worker.run()
+
+    assert not errors, errors
+    assert done == [out]
+    stacked = tifffile.imread(out)
+    sky_med = float(np.median(stacked[: h // 2 - 20, :, 0]))
+    # Si se hubiera contaminado con el suelo (0.02), habría bajado notablemente hacia ~0.26
+    assert abs(sky_med - 0.50) < 0.03
+
+
+def test_2_4_rgba_and_single_channel_tiff_normalized_to_rgb(tmp_path):
+    """load_image_as_float32 debe normalizar TIFF RGBA y mono-canal 3D a (H, W, 3) contiguo."""
+    from core.stacking.io import load_image_as_float32
+
+    p_rgba = str(tmp_path / "rgba.tif")
+    tifffile.imwrite(p_rgba, np.full((32, 32, 4), 128, dtype=np.uint8))
+    loaded_rgba = load_image_as_float32(p_rgba)
+    assert loaded_rgba.shape == (32, 32, 3)
+    assert loaded_rgba.flags["C_CONTIGUOUS"]
+
+    p_mono3d = str(tmp_path / "mono3d.tif")
+    tifffile.imwrite(p_mono3d, np.full((32, 32, 1), 64, dtype=np.uint8))
+    loaded_mono = load_image_as_float32(p_mono3d)
+    assert loaded_mono.shape == (32, 32, 3)
+    assert np.allclose(loaded_mono[..., 0], loaded_mono[..., 2])
+
+
+def test_2_5_stackloom_persists_mask_lens_signature(qapp, tmp_path):
+    """Guardar y reabrir .stackloom debe preservar _mask_lens_signature."""
+    from gui.tab_stacker import StackerTab
+    from tests.conftest import close_widget
+
+    tab = StackerTab()
+    try:
+        proj_path = str(tmp_path / "session.stackloom")
+        tab.computed_mask = np.ones((32, 32), dtype=np.float32)
+        tab._mask_lens_signature = "lens-sig-abc123"
+        tab._do_save(proj_path)
+
+        tab.reset_session()
+        assert tab._mask_lens_signature is None
+
+        with (
+            patch("gui.stacker.mask_and_project.QFileDialog.getOpenFileName", return_value=(proj_path, "")),
+        ):
+            tab.open_project()
+
+        assert tab.computed_mask is not None
+        assert tab._mask_lens_signature == "lens-sig-abc123"
+    finally:
+        close_widget(tab, qapp)

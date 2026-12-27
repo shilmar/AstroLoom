@@ -662,6 +662,9 @@ class StackerMaskProjectMixin:
 
             if loaded_mask is not None:
                 self.computed_mask = loaded_mask
+                self._mask_lens_signature = params.get("mask_lens_signature")
+            else:
+                self._mask_lens_signature = None
             if loaded_refl_mask is not None:
                 self.reflection_mask = self._sanitize_reflection_mask(loaded_refl_mask)
             if hasattr(self, "chk_enable_reflection"):
@@ -735,6 +738,7 @@ class StackerMaskProjectMixin:
             "geometry_corrected": bool(getattr(self, "_last_stack_geometry_corrected", False)),
             "lens_profile_name": str(getattr(self, "_last_stack_lens_profile_name", "") or ""),
             "lens_state": self.lens_widget.get_state() if hasattr(self, "lens_widget") else None,
+            "mask_lens_signature": getattr(self, "_mask_lens_signature", None),
             "enable_reflection": bool(
                 hasattr(self, "chk_enable_reflection") and self.chk_enable_reflection.isChecked()
             ),

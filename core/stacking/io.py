@@ -282,6 +282,10 @@ def load_image_as_float32(
         del raw_tiff
         if data.ndim == 2:
             data = np.stack([data] * 3, axis=-1)
+        elif data.ndim == 3 and data.shape[2] == 1:
+            data = np.repeat(data, 3, axis=2)
+        elif data.ndim == 3 and data.shape[2] > 3:
+            data = np.ascontiguousarray(data[..., :3])
         if orig_dtype == np.uint8:
             data /= 255.0
             res = np.clip(data, 0.0, 1.0)

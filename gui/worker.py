@@ -340,8 +340,8 @@ class StackingWorker(BaseCancelableWorker):
                 from core.lens_profiles import apply_lens_correction_to_frame
                 ref_sky = apply_lens_correction_to_frame(ref_sky, lens_config)
 
-            # Mediana rápida por submuestreo
-            ref_stats = {"median": np.median(ref_sky[::8, ::8], axis=(0, 1))}
+            # Estadísticas de cielo excluyendo suelo cuando hay sky_mask (evita sesgar local_norm)
+            ref_stats = compute_sky_background_stats(ref_sky, sky_mask)
 
             # Liberar arrays maestros de la memoria principal
             del master_bias, master_dark, master_flat
