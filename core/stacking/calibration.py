@@ -216,9 +216,19 @@ def create_master_flat(
         # Si no hay bias/dark maestro para el flat, sustraer el pedestal de nivel negro del sensor
         try:
             with rawpy.imread(flat_paths[0]) as r_sample:
-                b_level = float(r_sample.black_level_per_channel[0])
-                if b_level > 0.0:
-                    master_flat -= b_level
+                bl_arr = getattr(r_sample, "black_level_per_channel", None)
+                raw_colors = getattr(r_sample, "raw_colors", None)
+                if bl_arr is not None and len(bl_arr) >= 4 and raw_colors is not None:
+                    for r_idx in (0, 1):
+                        for c_idx in (0, 1):
+                            ch_idx = int(raw_colors[r_idx, c_idx])
+                            b_level = float(bl_arr[ch_idx if ch_idx < len(bl_arr) else 0])
+                            if b_level > 0.0:
+                                master_flat[r_idx::2, c_idx::2] -= b_level
+                elif bl_arr is not None and len(bl_arr) > 0:
+                    b_level = float(bl_arr[0])
+                    if b_level > 0.0:
+                        master_flat -= b_level
         except Exception:
             pass
 

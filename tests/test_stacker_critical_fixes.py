@@ -717,3 +717,168 @@ def test_2_10_worker_passes_temp_dir_progress_and_abort_to_masters(tmp_path):
         assert seen2[name]["temp_dir"] is not None
         assert callable(seen2[name]["progress_callback"])
         assert callable(seen2[name]["abort_flag"])
+
+
+def test_2_11_start_stacking_reads_storage_from_config_and_worker_uses_cpu_workers(qapp, tmp_path):
+    """start_stacking debe leer storage_strategy desde config y StackingWorker respetar cpu_workers."""
+    from gui.tab_stacker import StackerTab
+    from tests.conftest import close_widget
+
+    tab = StackerTab()
+    try:
+        p0 = str(tmp_path / "l0.tif")
+        p1 = str(tmp_path / "l1.tif")
+        out = str(tmp_path / "out.tif")
+        tifffile.imwrite(p0, _make_starfield(128, 128, bg=0.1, seed=5), photometric="rgb")
+        tifffile.imwrite(p1, _make_starfield(128, 128, bg=0.1, seed=5), photometric="rgb")
+        tab.table_widget_lights.set_files([p0, p1])
+
+        captured = []
+
+        class _FakeWorker:
+            def __init__(self, cfg):
+                captured.append(cfg)
+                self.progress_changed = type("S", (), {"connect": lambda *_: None})()
+                self.status_changed = type("S", (), {"connect": lambda *_: None})()
+                self.finished_success = type("S", (), {"connect": lambda *_: None})()
+                self.error_occurred = type("S", (), {"connect": lambda *_: None})()
+                self.cancelled = type("S", (), {"connect": lambda *_: None})()
+
+            def start(self):
+                pass
+
+            def isRunning(self):
+                return False
+
+        with (
+            patch("gui.stacker.execution.load_config", return_value={"storage_strategy": "disk", "cpu_workers": 2}),
+            patch("gui.stacker.execution.QFileDialog.getSaveFileName", return_value=(out, "")),
+            patch("gui.stacker.execution.StackingWorker", _FakeWorker),
+        ):
+            tab.start_stacking()
+
+        assert len(captured) == 1
+        assert captured[0]["storage_strategy"] == "disk"
+        assert "use_gpu" not in captured[0]
+        assert captured[0]["cpu_workers"] == 2
+    finally:
+        tab.worker = None
+        close_widget(tab, qapp)
+
+    # Verificar que StackingWorker pasa max_workers=cpu_workers al ThreadPoolExecutor
+    seen_workers = []
+    from concurrent.futures import ThreadPoolExecutor as _RealTPE
+
+    def _spy_tpe(max_workers=None, *args, **kwargs):
+        seen_workers.append(max_workers)
+        return _RealTPE(max_workers=max_workers, *args, **kwargs)
+
+    w = StackingWorker(
+        {
+            "lights": [p0, p1],
+            "mode": "star_tracker",
+            "cpu_workers": 1,
+            "storage_strategy": "ram",
+            "output_path": out,
+        }
+    )
+    with patch("gui.worker.ThreadPoolExecutor", side_effect=_spy_tpe):
+        w.run()
+    assert 1 in seen_workers
+
+
+def test_2_12_evaluate_storage_mode_reserves_outputs_and_chunks():
+    """evaluate_storage_mode debe incluir arrays de salida y franjas de trabajo (prefetch)."""
+    from core.stacking.io import evaluate_storage_mode
+
+    num_frames, h, w, c = 10, 400, 400, 3
+    bytes_per_frame = h * w * c * 4
+    collection_bytes = num_frames * bytes_per_frame
+    # Simular RAM libre donde solo la colección (< 70%) cabría, pero colección+salida+2 chunks (> 70%) no
+    avail_bytes = int(collection_bytes / 0.65)
+    fake_mem = type("Mem", (), {"available": avail_bytes})()
+
+    with patch("core.system_info.get_system_memory", return_value=fake_mem):
+        decision = evaluate_storage_mode("auto", num_frames, h, w, c, has_ground=False)
+
+    assert decision.use_ram is False
+
+
+def test_2_13_create_master_flat_uses_per_channel_black_level():
+    """create_master_flat sin bias/dark debe restar el black_level por canal Bayer."""
+    from core.stacking.calibration import create_master_flat
+
+    cfa = np.zeros((4, 4), dtype=np.float32)
+    cfa[0::2, 0::2] = 1100.0  # bl=100 -> 1000
+    cfa[0::2, 1::2] = 1200.0  # bl=200 -> 1000
+    cfa[1::2, 0::2] = 1300.0  # bl=300 -> 1000
+    cfa[1::2, 1::2] = 1400.0  # bl=400 -> 1000
+
+    class _FakeRaw:
+        black_level_per_channel = [100.0, 200.0, 300.0, 400.0]
+        raw_colors = np.array([[0, 1], [2, 3]], dtype=np.uint8)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+    with (
+        patch("core.stacking.calibration._is_raw_file", return_value=True),
+        patch("core.stacking.calibration._median_stack_chunked", return_value=cfa.copy()),
+        patch("core.stacking.calibration.rawpy.imread", return_value=_FakeRaw()),
+    ):
+        mf = create_master_flat(["fake.nef"])
+
+    assert np.allclose(mf, 1.0, atol=1e-5)
+
+
+def test_2_14_evaluate_session_quality_allows_profile_reevaluation():
+    """Descartes relativos previos pueden recuperarse al cambiar de perfil; los fallos físicos no."""
+    from core.frame_culling import FrameQualityResult, evaluate_session_quality
+
+    base = [
+        FrameQualityResult(
+            filepath=f"ok_{i}.tif", filename=f"ok_{i}.tif", fwhm=2.8, eccentricity=0.25,
+            star_count=100, score=90.0, status="EXCELLENT", status_label="",
+            defect_reason="", is_recommended=True, center_ecc=0.25, corner_ecc=0.30,
+        )
+        for i in range(6)
+    ]
+    borderline = FrameQualityResult(
+        filepath="border.tif", filename="border.tif", fwhm=2.8, eccentricity=0.55,
+        star_count=100, score=70.0, status="ACCEPTABLE", status_label="",
+        defect_reason="", is_recommended=True, center_ecc=0.55, corner_ecc=0.58,
+    )
+    physical_bad = FrameQualityResult(
+        filepath="cloud.tif", filename="cloud.tif", fwhm=3.0, eccentricity=0.30,
+        star_count=2, score=10.0, status="DEFECTIVE", status_label="",
+        defect_reason="Nubes", is_recommended=False, center_ecc=0.30, corner_ecc=0.35,
+    )
+
+    frames = base + [borderline, physical_bad]
+    evaluate_session_quality(frames, profile_mode="strict")
+    assert borderline.status == "DEFECTIVE"
+    assert physical_bad.status == "DEFECTIVE"
+
+    evaluate_session_quality(frames, profile_mode="wide_angle")
+    assert borderline.status in ("EXCELLENT", "ACCEPTABLE")
+    assert borderline.is_recommended is True
+    assert physical_bad.status == "DEFECTIVE"
+    assert physical_bad.is_recommended is False
+
+
+def test_2_15_compose_in_place_does_not_mutate_sky_mask():
+    """compose_sky_ground_with_anti_ghosting(in_place=True) no debe mutar sky_mask."""
+    from core.stacking.compositing import compose_sky_ground_with_anti_ghosting
+
+    sky = np.full((32, 32, 3), 0.3, dtype=np.float32)
+    gnd = np.full((32, 32, 3), 0.7, dtype=np.float32)
+    mask = np.full((32, 32), 0.5, dtype=np.float32)
+    mask[0, 0] = -0.2
+    mask[-1, -1] = 1.3
+    orig = mask.copy()
+
+    compose_sky_ground_with_anti_ghosting(sky, gnd, mask, in_place=True)
+    assert np.array_equal(mask, orig)

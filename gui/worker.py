@@ -543,7 +543,7 @@ class StackingWorker(BaseCancelableWorker):
             completed_count = 0
 
             # ThreadPoolExecutor: multi-hilo nativo en C sin sobrecarga IPC ni caídas de procesos en Windows
-            safe_workers = max(1, min(3, (os.cpu_count() or 4) - 1))
+            safe_workers = max(1, min(cpu_workers, (os.cpu_count() or 4) - 1))
             work_gate = get_global_work_gate()
             frame_weight = estimate_frame_work_bytes(w, h, channels=3, working_multiplier=3.5)
 

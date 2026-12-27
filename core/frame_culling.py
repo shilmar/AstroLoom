@@ -545,10 +545,16 @@ def evaluate_session_quality(
         min_excel_score = 75.0
 
     for r in valid_results:
-        # Principio 5.4: Una toma declarada DEFECTIVE por un fallo físico individual
-        # (ej. sin estrellas, error de lectura, o trepidación crítica unitaria) no puede
-        # ser auto-perdonada por una sesión degradada.
-        if not r.is_recommended and r.status == "DEFECTIVE":
+        # Principio 5.4: solo bloquear fallos físicos individuales (sin estrellas, no finitos o
+        # trepidación unitaria severa); los descartes relativos previos pueden re-evaluarse con otro perfil.
+        has_physical_failure = (
+            r.star_count < 6
+            or r.eccentricity is None
+            or r.center_ecc is None
+            or not (math.isfinite(r.eccentricity) and math.isfinite(r.center_ecc))
+            or r.center_ecc >= 0.75
+        )
+        if not r.is_recommended and r.status == "DEFECTIVE" and has_physical_failure:
             r.score = min(r.score, 25.0)
             continue
 

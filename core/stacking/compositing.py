@@ -161,12 +161,14 @@ def compose_sky_ground_with_anti_ghosting(
     :param enable_anti_ghosting: Si es False, aplica fusión por difuminado gausiano convencional.
     :param boundary_radius: Radio en píxeles de la franja de seguridad en el cielo (ej. 10 a 25 px).
     :param tree_sensitivity: Factor de modulación de silueta vegetal [0.1 a 1.0].
+    :param in_place: Si es True, escribe el resultado sobre `sky_stacked` (nunca muta `sky_mask`).
     """
     h, w = sky_stacked.shape[:2]
     if sky_mask.dtype == np.float32:
-        raw_mask = sky_mask if in_place else np.clip(sky_mask, 0.0, 1.0)
-        if in_place:
-            np.clip(raw_mask, 0.0, 1.0, out=raw_mask)
+        if sky_mask.size and (float(np.min(sky_mask)) < 0.0 or float(np.max(sky_mask)) > 1.0):
+            raw_mask = np.clip(sky_mask, 0.0, 1.0)
+        else:
+            raw_mask = sky_mask
     else:
         raw_mask = np.clip(sky_mask.astype(np.float32), 0.0, 1.0)
     if raw_mask.shape[:2] != (h, w):

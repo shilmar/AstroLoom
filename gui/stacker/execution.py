@@ -7,7 +7,6 @@ from PySide6.QtWidgets import QFileDialog, QMessageBox
 
 
 from gui.worker import StackingWorker, SubstackingWorker
-from core.gpu_backend import is_gpu_enabled
 from core.config_manager import load_config
 from gui.theme import ON_PRIMARY, STYLE_RUN_ACTIVE, STYLE_RUN_CANCELLING, STYLE_RUN_IDLE
 from gui.icons import get_icon
@@ -58,10 +57,7 @@ class StackerExecutionMixin:
 
         cpu_workers = int(app_cfg.get("cpu_workers", max(1, (os.cpu_count() or 4) - 1)))
 
-        try:
-            saved_storage = self.window().tab_settings.combo_storage.currentData()
-        except Exception:
-            saved_storage = "auto"
+        saved_storage = app_cfg.get("storage_strategy", "auto")
             
         ground_modes = ["dual", "reference", "external", "focus_stack"]
         selected_ground_mode = ground_modes[self.combo_ground.currentIndex()]
@@ -131,7 +127,6 @@ class StackerExecutionMixin:
             "anti_ghosting": self.chk_anti_ghosting.isChecked(),
             "anti_ghosting_radius": self.spin_ag_radius.value(),
             "anti_ghosting_sensitivity": self.combo_ag_sens.currentData() or 0.5,
-            "use_gpu": is_gpu_enabled(),
             "storage_strategy": saved_storage,
             "cpu_workers": cpu_workers,
             "icc_profile": app_cfg.get("icc_profile", "srgb"),

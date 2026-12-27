@@ -163,7 +163,13 @@ def load_image_as_float32(
                     if (has_bias_2d and bias_pedestal is not None)
                     else (float(np.median(master_bias)) if has_bias_2d else 0.0)
                 )
-                black_ped = float(raw.black_level_per_channel[0]) if hasattr(raw, 'black_level_per_channel') else float(np.median(raw.raw_image))
+                bl_arr = getattr(raw, 'black_level_per_channel', None)
+                if bl_arr is not None and len(bl_arr) >= 4:
+                    black_ped = float(np.mean(bl_arr[:4]))
+                elif bl_arr is not None and len(bl_arr) > 0:
+                    black_ped = float(bl_arr[0])
+                else:
+                    black_ped = float(np.median(raw.raw_image))
                 # Si el master_dark ya tiene el bias restado (mediana ~ 0), aplicar también master_bias;
                 # si no (mediana ~ black_level), master_dark ya incluye el patrón de bias.
                 dark_already_bias_sub = has_dark_2d and has_bias_2d and abs(dark_ped) < 0.25 * max(1.0, abs(bias_ped))
@@ -190,12 +196,29 @@ def load_image_as_float32(
 
                     # 2. Corrección de Flat en espacio CFA sobre señal óptica
                     if master_flat is not None and master_flat.ndim == 2:
-                        black_pedestal = float(raw.black_level_per_channel[0]) if hasattr(raw, 'black_level_per_channel') else float(np.median(cfa))
-                        signal = cfa - black_pedestal
-                        safe_flat = np.where(master_flat > 1e-4, master_flat, 1.0)
-                        signal /= safe_flat
-                        cfa = signal + black_pedestal
-                        del signal, safe_flat
+                        bl_arr = getattr(raw, 'black_level_per_channel', None)
+                        raw_colors = getattr(raw, 'raw_colors', None)
+                        if bl_arr is not None and len(bl_arr) >= 4 and raw_colors is not None:
+                            signal = cfa.copy()
+                            for r_idx in (0, 1):
+                                for c_idx in (0, 1):
+                                    ch_idx = int(raw_colors[r_idx, c_idx])
+                                    signal[r_idx::2, c_idx::2] -= float(bl_arr[ch_idx if ch_idx < len(bl_arr) else 0])
+                            safe_flat = np.where(master_flat > 1e-4, master_flat, 1.0)
+                            signal /= safe_flat
+                            for r_idx in (0, 1):
+                                for c_idx in (0, 1):
+                                    ch_idx = int(raw_colors[r_idx, c_idx])
+                                    signal[r_idx::2, c_idx::2] += float(bl_arr[ch_idx if ch_idx < len(bl_arr) else 0])
+                            cfa = signal
+                            del signal, safe_flat
+                        else:
+                            black_pedestal = float(bl_arr[0]) if (bl_arr is not None and len(bl_arr) > 0) else float(np.median(cfa))
+                            signal = cfa - black_pedestal
+                            safe_flat = np.where(master_flat > 1e-4, master_flat, 1.0)
+                            signal /= safe_flat
+                            cfa = signal + black_pedestal
+                            del signal, safe_flat
 
                     # Inyectar matriz corregida en el buffer C++ de LibRaw
                     raw.raw_image[:] = np.clip(np.round(cfa), 0, 65535).astype(np.uint16)
@@ -419,7 +442,11 @@ def evaluate_storage_mode(
     """
     bytes_per_frame = h * w * c * 4  # float32 = 4 bytes por elemento
     multiplier = 1 + int(bool(has_ground)) + int(bool(has_reflection))
-    estimated_total_bytes = num_frames * bytes_per_frame * multiplier
+    collection_bytes = num_frames * bytes_per_frame * multiplier
+    # Reservar arrays de salida (cielo/suelo/reflejo) y 2 franjas de prefetch en stream_stack_auto
+    output_bytes = bytes_per_frame * multiplier
+    chunk_bytes = min(h, 200) * w * c * 4 * max(1, num_frames)
+    estimated_total_bytes = collection_bytes + output_bytes + (2 * chunk_bytes)
     est_gb = estimated_total_bytes / (1024 ** 3)
 
     try:
