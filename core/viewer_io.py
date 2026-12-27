@@ -556,7 +556,7 @@ def _render_devloom_final(
     raw_layers = proj.get("mask_layers") or []
     mask_layers = [MaskLayer.from_dict(l) if isinstance(l, dict) else l for l in raw_layers]
     curve_luts = _build_curve_luts(dev_dict.get("curves"))
-    psf_kernel = get_psf_for_state(state) if getattr(state, "deconv_iters", 0) > 0 else None
+    psf_kernel = get_psf_for_state(state) if getattr(state, "deconv_iterations", 0) > 0 else None
 
     if img_starless is not None and img_stars is not None:
         th, tw = target_img.shape[:2]
@@ -566,8 +566,8 @@ def _render_devloom_final(
         if master_sky is not None:
             m2 = cv2.resize(master_sky, (tw, th), interpolation=cv2.INTER_LINEAR) if master_sky.shape[:2] != (th, tw) else master_sky
             m_in = m2[..., np.newaxis]
-        orton_tints = ["warm_gold", "cool_blue", "magenta_nebula", "custom"]
-        orton_modes = ["screen", "soft_light", "lighten"]
+        orton_tints = ["warm_gold", "neutral", "cool_blue", "halpha"]
+        orton_modes = ["soft_light", "screen", "additive"]
         sl_ai = ai_denoise.get("starless_ai") if ai_denoise.get("starless_ai_enabled") else None
         if sl_ai is not None:
             sl_ai = np.ascontiguousarray(sl_ai, dtype=np.float32)

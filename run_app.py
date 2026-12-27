@@ -18,6 +18,12 @@ ROOT_DIR = (
 if ROOT_DIR not in sys.path:
     sys.path.insert(0, ROOT_DIR)
 
+# Modo CLI headless sin inicializar PySide6 / QApplication
+if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] in ("export", "--cli", "-h", "--help"):
+    multiprocessing.freeze_support()
+    from core.headless_cli import run_cli
+    sys.exit(run_cli(sys.argv[1:]))
+
 from core.log_hub import get_environment_summary, get_logs_dir, is_debug_enabled, log_hub, set_debug_enabled
 
 try:

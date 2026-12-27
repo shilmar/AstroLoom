@@ -607,6 +607,18 @@ class SettingsTab(QWidget):
         row_debug.addWidget(self.btn_open_logs)
         perf_layout.addLayout(row_debug)
 
+        # Exportación: sobrescribir solo si cambia el contenido
+        row_exp_ow = QHBoxLayout()
+        self.chk_export_overwrite_if_changed = QCheckBox("Exportación: sobrescribir solo si cambia el archivo (Overwrite if changed)")
+        self.chk_export_overwrite_if_changed.setChecked(bool(self.cfg.get("export_overwrite_if_changed", False)))
+        self.chk_export_overwrite_if_changed.setToolTip(
+            "Compara el archivo exportado con el existente mediante hash blake2b antes de reemplazarlo;\n"
+            "si son idénticos conserva el archivo y su fecha de modificación sin reescribir disco."
+        )
+        row_exp_ow.addWidget(self.chk_export_overwrite_if_changed)
+        row_exp_ow.addStretch()
+        perf_layout.addLayout(row_exp_ow)
+
         self.sec_perf.setContentLayout(perf_layout)
         self.grp_perf = self.sec_perf
         left_layout.addWidget(self.sec_perf)
@@ -791,6 +803,8 @@ class SettingsTab(QWidget):
             self.combo_icc.setCurrentIndex(idx_icc)
         self.chk_gpu_viewport.setChecked(bool(self.cfg.get("use_gpu_viewport", True)))
         self.chk_debug_mode.setChecked(bool(self.cfg.get("debug_mode", False)))
+        if hasattr(self, "chk_export_overwrite_if_changed"):
+            self.chk_export_overwrite_if_changed.setChecked(bool(self.cfg.get("export_overwrite_if_changed", False)))
         if hasattr(self, "txt_download_proxy"):
             self.txt_download_proxy.setText(str(self.cfg.get("download_proxy", "") or ""))
         new_lang = self.cfg.get("language", "es")
@@ -1086,6 +1100,8 @@ class SettingsTab(QWidget):
         set_debug_enabled(debug_on)
 
         self.cfg["use_gpu_viewport"] = bool(self.chk_gpu_viewport.isChecked())
+        if hasattr(self, "chk_export_overwrite_if_changed"):
+            self.cfg["export_overwrite_if_changed"] = bool(self.chk_export_overwrite_if_changed.isChecked())
         if hasattr(self, "txt_download_proxy"):
             self.cfg["download_proxy"] = self.txt_download_proxy.text().strip()
 

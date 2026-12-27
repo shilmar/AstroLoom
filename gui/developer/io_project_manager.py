@@ -356,7 +356,15 @@ def _execute_export_job(job: Dict[str, Any], emit_progress) -> tuple[str, str, L
             save_tiff_with_icc(tmp_p, u16, compression='zlib', photometric='rgb', source_color_space=target_cs)
             desc = "TIFF 16-bit (ICC)"
 
-        os.replace(tmp_p, p)
+        from core.headless_cli import atomic_write_if_changed
+        written = atomic_write_if_changed(
+            tmp_p,
+            p,
+            overwrite_if_changed=bool(job.get("overwrite_if_changed", False)),
+        )
+        if not written:
+            desc = f"{desc} — sin cambios (omitido)"
+            logs.append(f"[EXPORT] Archivo idéntico al existente; se conserva {os.path.basename(p)} sin sobrescribir.")
     except Exception:
         if os.path.exists(tmp_p):
             try:
@@ -1103,6 +1111,7 @@ class ProjectIOMixin:
                 "mode": getattr(self, "star_diff_mode", "screen"),
             },
             "target_cs": target_cs,
+            "overwrite_if_changed": bool(get_config_val("export_overwrite_if_changed", False)),
         }
 
         worker = CallableTaskWorker(lambda emit_prog: _execute_export_job(job, emit_prog), pass_progress=True, parent=self)

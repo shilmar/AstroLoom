@@ -14,6 +14,7 @@
     "icc_profile": "srgb",
     "preview_max_dim": 1500,
     "export_format_default": "TIFF 16-bit (*.tif *.tiff)",
+    "export_overwrite_if_changed": false,
     "language": "es",
     "download_proxy": "",
     "check_updates_on_startup": true

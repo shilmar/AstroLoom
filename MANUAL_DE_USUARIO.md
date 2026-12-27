@@ -722,7 +722,7 @@ Durante un eclipse total de sol o de luna, el rango dinámico de la corona y el 
    * **Realce de Estructuras Oscuras / Cavidades y Canales de Filamentos (Novedad v0.17.1):** Deslizador dedicado para acentuar selectivamente las cavidades coronales oscuras y los canales de filamentos magnéticos donde la densidad del plasma es mínima, sin empastar el fondo ni saturar los bucles brillantes de plasma.
    * **Ecualización de Gradiente Crepuscular Asimétrico (Novedad v0.17.1):** Modela y neutraliza el gradiente asimétrico de cielo en el horizonte crepuscular durante la totalidad solar, permitiendo homogeneizar el fondo astronómico sin deformar la corona lejana.
    * **Ajustes de Precisión (Novedad v0.17.1):** Control independiente de **Radio Lunar Dual** (disco interno y limbo externo), **Balance Térmico Dual** para compensar gradientes térmicos del sensor, y botón de **Bypass A/B Instantáneo** para conmutar con un solo clic entre la vista procesada y la imagen original.
-   * **NRGF Continuo (Normalizing Radial Gradient Filter):** Normalización radial $1/r^2$ con compuerta radial suave (*Radial Gate*).
+   * **NRGF Continuo sin Sesgo de Perfil (`Hermite`/`PCHIP`):** Normalización radial continua sobre anillos de 2 px centrados en su radio medio exacto $\bar{r}_k$, con spline cúbico monótono de Hermite (desesgado en pendiente y curvatura) para $\mu(r)$, dispersión $\sigma(r)$ centrada en el perfil continuo ajustada con PCHIP en $\log \sigma$, y compuerta radial suave (*Radial Gate*) que elimina anillos concéntricos residuales en coronas muy empinadas ($r^{-3}$).
      - *Casilla "Encadenar sectores angulares (chain)":* Restringe los perfiles a sectores angulares compartidos, evitando saltos de brillo en tomas con Luna descentrada o recortada por el encuadre.
    * **MGN Invariante (Morgan & Druckmüller 2014):** Descomposición multiescala en 6 frecuencias espaciales con adaptación dinámica a la escala de datos flotante (`data_scale`), eliminando variaciones de contraste por normalizaciones externas.
      - *Casilla "Ajuste polinómico local orden 2 en bordes (anti-halos MGN)":* Sustituye la media ponderada simple por un ajuste cuadrático local en la banda de borde de la máscara lunar para reducir halos conservando la invarianza de escala.
@@ -1023,8 +1023,17 @@ Durante un eclipse total de Sol, el brillo superficial de la corona decae más d
      * Descomposición por blanqueamiento optimizado de ondículas (*Wavelet-Optimised Whitening*). Utiliza pesos de rango obtenidos a partir de una guía sin componente bilateral para evitar la inversión de signo fotométrico en filamentos tenues y suprimir halos espurios en el limbo lunar.
   5. **NAFE - Noise Adaptive Fuzzy Equalization (Druckmüller 2013):**
      * Ecualización difusa no lineal calculada mediante convoluciones FFT en un vecindario extendido de 129 px (suma de 12 funciones gaussianas). La comparación de intensidades está regulada por una compuerta de ruido gaussiana de $12\sigma$ calibrada sobre el ruido residual de la corona exterior ($>4 \, R_\odot$).
-  6. **NRGF Continuo y Robusto (Morgan, Habbal & Woo 2006):**
-     * Normalización radial del gradiente mediante el cálculo de la mediana y la dispersión robusta ($1.4826 \cdot \text{MAD}$) a lo largo de anillos concéntricos continuos. Implementa encadenamiento angular (`partial_annuli='chain'`) para mantener la coherencia fotométrica cuando el limbo de la Luna o el sensor cortan parcialmente los anillos.
+  6. **NRGF Continuo y Robusto sin Sesgo de Perfil (Morgan, Habbal & Woo 2006 / Hermite-PCHIP):**
+     * Normalización radial del gradiente en anillos de 2 px centrados en su radio medio exacto mediante spline cúbico monótono de Hermite (`PCHIP`) con desesgo de curvatura interna para $\mu(r)$ y dispersión robusta ($1.4826 \cdot \text{MAD}$) sobre los residuos respecto al perfil continuo ajustada con PCHIP en $\log \sigma$. Implementa encadenamiento angular (`partial_annuli='chain'`) para mantener la coherencia fotométrica cuando el limbo de la Luna o el sensor cortan parcialmente los anillos.
+
+#### Exportación por Lotes (CLI Headless) y *Overwrite if changed*
+AstroLoom incluye un modo de línea de comandos sin interfaz gráfica (`core/headless_cli.py`, sin inicializar `PySide6`) útil para re-exportar proyectos `.devloom` o aplicar presets `.json` a lotes completos (timelapses, series multi-noche):
+```bash
+python run_app.py export sesiones/*.devloom -o exportaciones/ --format tiff16 --overwrite-if-changed
+python run_app.py export tomas/*.tif --preset presets/mi_preset.json -o salida/ --format jpg --quality 92 --overwrite-if-changed
+```
+* **`--overwrite-if-changed`:** guarda firmas `blake2b` en `.astroloom_export_cache.json` para omitir por completo el render de archivos sin cambios y compara el hash antes de reemplazar el archivo destino, preservando fechas de modificación intactas.
+* **En la UI:** en **9. Configuración / Ajustes** puedes activar la casilla **«Exportación: sobrescribir solo si cambia el archivo (Overwrite if changed)»** para aplicar esta misma comprobación atómica de hash en las exportaciones del Revelador.
   7. **MGN Multiescala Invariante (Morgan & Druckmüller 2014):**
      * Normalización gaussiana multiescala en 6 bandas de frecuencia espacial, con adaptación automática a la escala del rango dinámico del flujo de entrada flotante.
 
