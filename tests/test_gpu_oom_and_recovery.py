@@ -9,7 +9,8 @@ import pytest
 
 import core.gpu_backend as gpu_be
 from gui.developer.developer_state import DeveloperState
-from gui.developer.render_engine import RenderMixin
+from types import SimpleNamespace
+from gui.developer.render_engine import RenderController
 from gui.main_window import MainWindow
 
 
@@ -128,11 +129,11 @@ def test_render_engine_oom_does_not_disable_gpu_session():
     gpu_be._WGPU_AVAILABLE = True
     gpu_be._USE_GPU = True
 
-    class _DummyRender(RenderMixin):
-        def __init__(self):
-            self.image_32bit = np.full((64, 64, 3), 0.1, dtype=np.float32)
-            self.image_starless = None
-            self.view_layer_mode = 0
+    host = SimpleNamespace(
+        image_32bit=np.full((64, 64, 3), 0.1, dtype=np.float32),
+        image_starless=None,
+        view_layer_mode=0,
+    )
 
     class _OomSession:
         def upload_rgb(self, _img, _mask):
@@ -144,14 +145,14 @@ def test_render_engine_oom_does_not_disable_gpu_session():
         def run_developer_chain(self, _id, config=None):
             raise MemoryError("wgpu OutOfMemory: simulated")
 
-    dummy = _DummyRender()
+    dummy = RenderController(host)
     failures = []
     with (
         patch("core.gpu_backend.get_wgpu_session", return_value=_OomSession()),
         patch("core.gpu_backend.get_wgpu_info", return_value={"max_storage_buffer_binding_size": 128 * 1024 * 1024}),
     ):
         out = dummy._try_wgpu_resident_chain(
-            dummy.image_32bit, None, DeveloperState(), None,
+            host.image_32bit, None, DeveloperState(), None,
             preview_max_dim=None, is_export=True, gpu_failure_out=failures,
         )
 

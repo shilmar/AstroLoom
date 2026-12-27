@@ -97,65 +97,63 @@ def test_viewer_tab_cleans_active_tasks_after_load(qapp, tmp_path):
 
 
 def test_undo_stack_ram_budget_preserves_continuity_and_latest_heavy():
-    from gui.developer.history_presets import HistoryPresetsMixin
+    from types import SimpleNamespace
+    from gui.developer.history_presets import HistoryPresetsController
 
-    class DummyHistory(HistoryPresetsMixin):
-        def __init__(self):
-            self.MAX_UNDO_STEPS = 50
-            self.MAX_UNDO_RAM_BYTES = 10_000  # 10 KB para test rápido
-            self.undo_stack = []
-            self.redo_stack = []
-
-    h = DummyHistory()
+    host = SimpleNamespace(
+        MAX_UNDO_STEPS=50,
+        MAX_UNDO_RAM_BYTES=10_000,  # 10 KB para test rápido
+        undo_stack=[],
+        redo_stack=[],
+    )
+    h = HistoryPresetsController(host)
     # 1. Pasos paramétricos livianos no se recortan por presupuesto RAM
     for i in range(10):
-        h.undo_stack.append({"exposure": float(i)})
+        host.undo_stack.append({"exposure": float(i)})
         h._trim_history_stacks()
-    assert len(h.undo_stack) == 10
+    assert len(host.undo_stack) == 10
 
     # 2. Dos snapshots pesados de 6 KB (total 12 KB > 10 KB): expulsa el más antiguo + previos
-    h.undo_stack.append({"type": "crop", "image_32bit": np.zeros(1500, dtype=np.float32)})  # 6 KB
+    host.undo_stack.append({"type": "crop", "image_32bit": np.zeros(1500, dtype=np.float32)})  # 6 KB
     h._trim_history_stacks()
-    assert len(h.undo_stack) == 11
+    assert len(host.undo_stack) == 11
 
-    h.undo_stack.append({"exposure": 99.0})
-    h.undo_stack.append({"type": "bg_extract", "image_32bit": np.zeros(1500, dtype=np.float32)})  # 6 KB
+    host.undo_stack.append({"exposure": 99.0})
+    host.undo_stack.append({"type": "bg_extract", "image_32bit": np.zeros(1500, dtype=np.float32)})  # 6 KB
     h._trim_history_stacks()
 
     # Debe conservar el paso intermedio + el último snapshot pesado (6 KB <= 10 KB)
-    assert len(h.undo_stack) == 2
-    assert h.undo_stack[0] == {"exposure": 99.0}
-    assert h.undo_stack[1]["type"] == "bg_extract"
+    assert len(host.undo_stack) == 2
+    assert host.undo_stack[0] == {"exposure": 99.0}
+    assert host.undo_stack[1]["type"] == "bg_extract"
 
     # 3. Un único snapshot > presupuesto se conserva para permitir Ctrl+Z del último cambio
-    h.undo_stack.clear()
-    h.undo_stack.append({"type": "crop", "image_32bit": np.zeros(5000, dtype=np.float32)})  # 20 KB > 10 KB
+    host.undo_stack.clear()
+    host.undo_stack.append({"type": "crop", "image_32bit": np.zeros(5000, dtype=np.float32)})  # 20 KB > 10 KB
     h._trim_history_stacks()
-    assert len(h.undo_stack) == 1
+    assert len(host.undo_stack) == 1
 
     # 4. Redo pesado se vacía antes de tocar undo_stack
-    h.undo_stack = [{"type": "crop", "image_32bit": np.zeros(1500, dtype=np.float32)}]  # 6 KB
-    h.redo_stack = [{"type": "bg_extract", "image_32bit": np.zeros(1500, dtype=np.float32)}]  # 6 KB
+    host.undo_stack = [{"type": "crop", "image_32bit": np.zeros(1500, dtype=np.float32)}]  # 6 KB
+    host.redo_stack = [{"type": "bg_extract", "image_32bit": np.zeros(1500, dtype=np.float32)}]  # 6 KB
     h._trim_history_stacks()
-    assert len(h.redo_stack) == 0
-    assert len(h.undo_stack) == 1
+    assert len(host.redo_stack) == 0
+    assert len(host.undo_stack) == 1
 
 
 def test_invalidate_pipeline_caches_clears_starless_pre_img():
-    from gui.developer.render_engine import RenderMixin
+    from types import SimpleNamespace
+    from gui.developer.render_engine import RenderController
 
-    class DummyRender(RenderMixin):
-        def __init__(self):
-            self._cache_starless_pre_key = ("k",)
-            self._cache_starless_pre_img = np.ones((8, 8, 3), dtype=np.float32)
-
-        def _release_wgpu_resident(self):
-            pass
-
-    r = DummyRender()
+    host = SimpleNamespace(
+        _cache_starless_pre_key=("k",),
+        _cache_starless_pre_img=np.ones((8, 8, 3), dtype=np.float32),
+    )
+    r = RenderController(host)
+    r._release_wgpu_resident = lambda: None
     r._invalidate_pipeline_caches()
-    assert r._cache_starless_pre_key is None
-    assert r._cache_starless_pre_img is None
+    assert host._cache_starless_pre_key is None
+    assert host._cache_starless_pre_img is None
 
 
 # ---------------------------------------------------------------------------

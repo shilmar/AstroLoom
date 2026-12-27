@@ -1,158 +1,83 @@
-# core/panorama.py
+# core/panorama/stitcher.py
 """
-core/panorama.py - Módulo de Composición Panorámica y Mosaicos Nocturnos (Nightscape Stitcher).
+Orquestador de composición panorámica y mosaicos nocturnos (Nightscape Stitcher).
 
-Diseñado específicamente para fotografía de paisaje nocturno y astrofotografía:
-1. Extracción de metadatos de paneles (focal, timestamp, ISO, orientación).
-2. Detección y descripción de rasgos mejorada para astrofotografía (CLAHE + estirado asinh/gamma
-   sobre una copia local para capturar tanto estrellas como relieves terrestres en sombras profundas).
-3. Soporte nativo multifila (multi-row) mediante grafo 2D de conectividad y emparejamiento bidireccional.
-4. Estimación robusta de homografías mediante RANSAC con umbrales adaptados a cielos oscuros.
-5. Proyecciones cartográficas: Cilíndrica (Cylindrical), Esférica (Spherical) y Plana (Rectilinear/Plane).
-6. Compensación de viñeteo / ganancia entre paneles y corrección de horizonte.
-7. Fusión multicanal piramidal (Laplacian Multi-Band Blending) y degradado por mapa de distancias.
-8. Algoritmo O(H x W) de Recorte Automático de Rectángulo Máximo Inscrito (Zero-border auto-crop).
-9. Mantenimiento del flujo de trabajo de 16/32-bit float para exportación directa al Revelador.
+Divide el pipeline en fases explícitas:
+1. Carga de vistas previas ligeras para calibración de cámara y máscara de horizonte IA.
+2. Calibración global de poses 3D (Plate Solving / Asterismos Estelares / SIFT BA) o fallback 2D.
+3. Configuración del lienzo y proyección cartográfica con límites de resolución.
+4. Ajuste fotométrico conjunto (viñeteo radial + ganancias RGB).
+5. Partición Voronoi, fusión multibanda/homografía y auto-recorte (delegados a `blending.py`).
 """
 
-import os
 import gc
-import time
 import logging
-import tempfile
+import os
 import shutil
-from typing import Optional, List, Tuple, Dict, Any, Callable
+import tempfile
+import time
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
+import astroloom_rs
 import cv2
 import numpy as np
 import tifffile
 
 logger = logging.getLogger("AstroLoom.Panorámicas")
 
-import astroloom_rs
-
 HAS_RUST = True
 
 from core.stacking import load_image_as_float32
-
-
-from core.panorama.models import (
-    PanoramaPanelMetadata,
-    PanoramaSettings,
-    PanoramaResult,
-    resolve_max_canvas_limits,
-    extract_panel_metadata,
-    find_maximum_inscribed_rectangle,
+from core.panorama.blending import (
+    _spill_panel_layer,
+    apply_auto_crop_inscribed,
+    blend_3d_warped_panels,
+    blend_homography_fallback,
+    compute_voronoi_partition,
 )
 from core.panorama.geometry import (
-    extract_bright_stars,
-    build_star_asterisms,
-    match_star_asterisms,
-    estimate_camera_rotation_from_stars,
+    _apply_view_orientation,
+    _build_overlap_graph,
+    _compute_global_homographies,
     _find_reachable_nodes,
     _level_and_center_rotations,
     _refine_astro_camera_rig,
     _warp_panel_with_distortion,
-    _apply_view_orientation,
     apply_arch_curvature_deformation,
-    _build_overlap_graph,
-    _compute_global_homographies,
+    build_star_asterisms,
+    estimate_camera_rotation_from_stars,
+    extract_bright_stars,
+    match_star_asterisms,
 )
-from core.panorama.session import stack_panel_group
+from core.panorama.models import (
+    PanoramaPanelMetadata,
+    PanoramaResult,
+    PanoramaSettings,
+    extract_panel_metadata,
+    resolve_max_canvas_limits,
+)
 from core.panorama.photometry import (
-    apply_photometric_vignette,
     build_normalized_r2_map,
     solve_joint_photometry,
 )
-
-def _spill_panel_layer(
-    spill_dir: str,
-    idx: int,
-    src_path: str,
-    rgb_f32: np.ndarray,
-    mask_u8: np.ndarray,
-    left: int,
-    top: int,
-) -> Optional[Dict[str, Any]]:
-    """Guarda en disco temporal el recorte proyectado (uint16) y máscara de costura (uint8) de un panel."""
-    try:
-        h_p, w_p = rgb_f32.shape[:2]
-        if h_p <= 0 or w_p <= 0:
-            return None
-        rgb_path = os.path.join(spill_dir, f"panel_{idx:03d}_rgb.npy")
-        mask_path = os.path.join(spill_dir, f"panel_{idx:03d}_mask.npy")
-        rgb_u16 = np.clip(rgb_f32 * 65535.0 + 0.5, 0.0, 65535.0).astype(np.uint16)
-        np.save(rgb_path, rgb_u16)
-        np.save(mask_path, np.ascontiguousarray(mask_u8, dtype=np.uint8))
-        stem = os.path.splitext(os.path.basename(src_path))[0]
-        return {
-            "name": f"Panel {idx + 1:02d} - {stem}",
-            "left": int(left),
-            "top": int(top),
-            "right": int(left + w_p),
-            "bottom": int(top + h_p),
-            "rgb_path": rgb_path,
-            "mask_path": mask_path,
-        }
-    except OSError:
-        return None
+from core.panorama.session import stack_panel_group
 
 
-def stitch_nightscape_panorama(
+def _load_calibration_previews(
     panels_paths: List[str],
-    settings: Optional[PanoramaSettings] = None,
-    progress_callback: Optional[Callable[[int, str], None]] = None,
+    settings: PanoramaSettings,
     abort_flag: Optional[Callable[[], bool]] = None,
-    panels_metadata: Optional[List[PanoramaPanelMetadata]] = None
-) -> PanoramaResult:
-    """
-    Canalización completa de cosido panorámico nocturno (Nightscape Panorama Stitcher).
-    
-    Pasos:
-    1. Ingesta de paneles y extracción de metadatos EXIF.
-    2. Carga de vistas previas ligeras con pre-realce astro (CLAHE) para calibración de cámaras.
-    3. Calibración global de rotación 3D (SO(3)) y longitud focal mediante ajuste de haces (Bundle Adjustment).
-    4. Corrección horizontal de horizonte (Wave Correction) para nivelar la panorámica.
-    5. Fallback automático a grafo 2D de correspondencias afines (SIFT + RANSAC BFS) si la calibración global falla.
-    6. Proyección cartográfica de alta fidelidad: Esférica, Cilíndrica o Plana (PyRotationWarper).
-    7. Fusión en streaming continuo de memoria O(1) con ponderación suave por mapa de distancias potenciado.
-    8. Cálculo de Rectángulo Máximo Inscrito (Auto-recorte).
-    """
-    t0 = time.time()
-    cv2.ocl.setUseOpenCL(False)  # Evitar desbordamiento de memoria GPU en arrays panorámicos
-    if settings is None:
-        settings = PanoramaSettings()
-
-    n = len(panels_paths)
-    if n < 2:
-        raise ValueError("Se requieren al menos 2 imágenes para componer una panorámica.")
-
-    logger.info(f"Iniciando cosido de {n} paneles (proyección={settings.projection}, astro_mode={settings.astro_mode})...")
-
-    # -------------------------------------------------------------
-    # 1. Extracción de metadatos de los paneles
-    # -------------------------------------------------------------
-    if progress_callback:
-        progress_callback(5, "Extrayendo metadatos EXIF de los paneles...")
-
-    metas = panels_metadata if (panels_metadata is not None and len(panels_metadata) == n) else [extract_panel_metadata(p, idx) for idx, p in enumerate(panels_paths)]
-    full_w = metas[0].width
-    full_h = metas[0].height
-
-    # -------------------------------------------------------------
-    # 2. Carga de vistas previas ligeras para calibración de cámara
-    # -------------------------------------------------------------
-    if progress_callback:
-        progress_callback(10, f"Generando vistas previas optimizadas para {n} paneles...")
-
-    imgs_small = []
+) -> Tuple[List[np.ndarray], Optional[List[np.ndarray]]]:
+    """Carga vistas previas reducidas (y copia limpia sin CLAHE cuando se requiere)."""
+    imgs_small: List[np.ndarray] = []
     need_clean_small = (
-        (getattr(settings, 'preview_scale', 1.0) < 1.0)
-        or getattr(settings, 'use_plate_solving', False)
-        or getattr(settings, 'exposure_comp', False)
+        (getattr(settings, "preview_scale", 1.0) < 1.0)
+        or getattr(settings, "use_plate_solving", False)
+        or getattr(settings, "exposure_comp", False)
     )
-    clean_imgs_small = [] if need_clean_small else None
-    for i, path in enumerate(panels_paths):
+    clean_imgs_small: Optional[List[np.ndarray]] = [] if need_clean_small else None
+
+    for path in panels_paths:
         if abort_flag and abort_flag():
             raise InterruptedError("Operación cancelada por el usuario.")
 
@@ -163,7 +88,6 @@ def stitch_nightscape_panorama(
                 from core.config_manager import get_config_val
                 from core.icc_manager import get_rawpy_colorspace
                 raw_cs = get_rawpy_colorspace(get_config_val("icc_profile", "srgb"))
-                # Mismos parámetros fotométricos que load_image_as_float32 para igualar borrador y alta resolución
                 rgb_half = load_raw_half_size(
                     path,
                     output_bps=8,
@@ -171,7 +95,11 @@ def stitch_nightscape_panorama(
                     output_color=raw_cs,
                     adjust_maximum_thr=0.0,
                 )
-                small = cv2.resize(rgb_half, (rgb_half.shape[1] // 2, rgb_half.shape[0] // 2), interpolation=cv2.INTER_AREA)
+                small = cv2.resize(
+                    rgb_half,
+                    (rgb_half.shape[1] // 2, rgb_half.shape[0] // 2),
+                    interpolation=cv2.INTER_AREA,
+                )
                 del rgb_half
             except Exception:
                 img_f = load_image_as_float32(path)
@@ -193,50 +121,61 @@ def stitch_nightscape_panorama(
             small = (np.clip(sm_f, 0.0, 1.0) * 255.0).astype(np.uint8)
             del sm_f
 
-        # Preservar miniatura limpia para borrador rápido sin distorsión CLAHE de detección
         if clean_imgs_small is not None:
             clean_imgs_small.append(small.copy())
 
-        # Pre-realce CLAHE para cielo estrellado y detalles en sombras
         if settings.astro_mode:
             lab = cv2.cvtColor(small, cv2.COLOR_RGB2LAB)
-            l, a, b = cv2.split(lab)
+            l_ch, a_ch, b_ch = cv2.split(lab)
             clahe = cv2.createCLAHE(clipLimit=2.5, tileGridSize=(8, 8))
-            l = clahe.apply(l)
-            small = cv2.cvtColor(cv2.merge([l, a, b]), cv2.COLOR_LAB2RGB)
+            l_ch = clahe.apply(l_ch)
+            small = cv2.cvtColor(cv2.merge([l_ch, a_ch, b_ch]), cv2.COLOR_LAB2RGB)
 
         imgs_small.append(small)
         gc.collect()
 
+    return imgs_small, clean_imgs_small
+
+
+def _detect_sky_masks_small(
+    imgs_small: List[np.ndarray],
+    settings: PanoramaSettings,
+    progress_callback: Optional[Callable[[int, str], None]] = None,
+) -> Optional[List[np.ndarray]]:
+    """Segmenta máscaras de cielo sobre las miniaturas cuando está habilitado."""
+    use_mask_opt = getattr(settings, "use_auto_mask", True)
+    if not (settings.astro_mode or use_mask_opt):
+        return None
+    try:
+        if progress_callback:
+            progress_callback(18, "Segmentando horizonte y bóveda celeste con IA...")
+        from core.ai_horizon import auto_detect_sky_mask
+        return [auto_detect_sky_mask(sm)[0] for sm in imgs_small]
+    except Exception:
+        return None
+
+
+def _estimate_camera_rig(
+    panels_paths: List[str],
+    metas: List[PanoramaPanelMetadata],
+    imgs_small: List[np.ndarray],
+    clean_imgs_small: Optional[List[np.ndarray]],
+    sky_masks_sm: Optional[List[np.ndarray]],
+    full_w: int,
+    full_h: int,
+    scale_to_full: float,
+    settings: PanoramaSettings,
+    progress_callback: Optional[Callable[[int, str], None]] = None,
+    abort_flag: Optional[Callable[[], bool]] = None,
+) -> Dict[str, Any]:
+    """Estima rotaciones 3D globales (Plate Solving -> Asterismos -> SIFT BA) o fallback homográfico 2D."""
+    n = len(panels_paths)
     small_h, small_w = imgs_small[0].shape[:2]
-    scale_to_full = full_w / float(small_w)
-
-    # -------------------------------------------------------------
-    # 2.5 Segmentación de Horizonte IA (Desacoplamiento Cielo / Suelo)
-    # -------------------------------------------------------------
-    sky_masks_sm = None
-    use_mask_opt = getattr(settings, 'use_auto_mask', True)
-    if settings.astro_mode or use_mask_opt:
-        try:
-            if progress_callback:
-                progress_callback(18, "Segmentando horizonte y bóveda celeste con IA...")
-            from core.ai_horizon import auto_detect_sky_mask
-            sky_masks_sm = []
-            for sm in imgs_small:
-                m_sky, _ = auto_detect_sky_mask(sm)
-                sky_masks_sm.append(m_sky)
-        except Exception:
-            sky_masks_sm = None
-
-    # -------------------------------------------------------------
-    # 3. Estimación de Rotación 3D Global (Bundle Adjustment / Asterismos Estelares)
-    # -------------------------------------------------------------
     cameras = None
     rmats_corr = None
+    global_H: Dict[int, np.ndarray] = {}
     connected_indices = list(range(n))
 
-    # Estimación de distancia focal de trabajo y completa
-    # Nota: En sensores 35mm (Full Frame), la cota máxima del sensor siempre corresponde a 36.0 mm
     sensor_max_px = float(max(full_w, full_h))
     if settings.focal_length_override is not None and settings.focal_length_override > 1.0:
         focal_full = float(settings.focal_length_override) * (sensor_max_px / 36.0)
@@ -246,23 +185,23 @@ def stitch_nightscape_panorama(
         focal_full = float(sensor_max_px * 1.0)
     focal_work = focal_full / scale_to_full
 
-    star_edges_affine = {}
-    star_edges_rot = {}
+    star_edges_affine: Dict[Tuple[int, int], Tuple[np.ndarray, int]] = {}
+    star_edges_rot: Dict[Tuple[int, int], Tuple[np.ndarray, int]] = {}
     astro_pair_matches: List[Tuple[int, int, np.ndarray, np.ndarray, np.ndarray]] = []
     lens_k1, lens_k2, lens_dcx_full, lens_dcy_full = 0.0, 0.0, 0.0, 0.0
     plate_sols: List[Optional[Dict[str, Any]]] = []
     pano_anchor_idx: int = n // 2
 
-    # 3.0 Plate Solving Local Offline (Quads 4D + catálogo ALCAT001) + Ajuste Conjunto de Lente y Poses SO(3)
-    if getattr(settings, 'use_plate_solving', False) and clean_imgs_small is not None:
+    # 3.0 Plate Solving Local Offline + Ajuste Conjunto de Lente y Poses SO(3)
+    if getattr(settings, "use_plate_solving", False) and clean_imgs_small is not None:
         try:
             from core.plate_solver import (
                 HAS_RUST_PLATE_SOLVER,
+                build_star_anchors_between_frames,
                 get_best_available_catalog,
                 solve_frame,
-                build_star_anchors_between_frames,
             )
-            req_profile = getattr(settings, 'plate_catalog_profile', 'auto')
+            req_profile = getattr(settings, "plate_catalog_profile", "auto")
             if req_profile == "auto":
                 f_mm = settings.focal_length_override or metas[0].focal_length_mm or 24.0
                 if f_mm <= 26.0:
@@ -275,7 +214,7 @@ def stitch_nightscape_panorama(
             if HAS_RUST_PLATE_SOLVER and cat_path:
                 if progress_callback:
                     progress_callback(21, "Ejecutando plate solving astrométrico sobre el cielo...")
-                plate_sols: List[Optional[Dict[str, Any]]] = []
+                plate_sols = []
                 for i in range(n):
                     if abort_flag and abort_flag():
                         raise InterruptedError("Operación cancelada por el usuario.")
@@ -375,7 +314,7 @@ def stitch_nightscape_panorama(
         except Exception as e_ps:
             logger.warning(f"Plate solving omitido por error, usando fallback clásico: {e_ps}")
 
-    # 3.1 Identificación Estelar por Asterismos (si Plate Solving fue parcial o está desactivado)
+    # 3.1 Identificación Estelar por Asterismos
     if (cameras is None or rmats_corr is None) and settings.star_matching and settings.projection != "plane":
         if progress_callback:
             progress_callback(25, "Identificando estrellas brillantes y asterismos estelares...")
@@ -396,7 +335,7 @@ def stitch_nightscape_panorama(
                 pts_i_m, pts_j_m, n_inl = match_star_asterisms(
                     quads_per_panel[i][0], quads_per_panel[i][1], stars_per_panel[i],
                     quads_per_panel[j][0], quads_per_panel[j][1], stars_per_panel[j],
-                    tolerance=0.038, min_votes=2
+                    tolerance=0.038, min_votes=2,
                 )
 
                 if n_inl >= min_star_inliers:
@@ -435,7 +374,6 @@ def stitch_nightscape_panorama(
                 visited = {best_anchor}
                 while queue:
                     curr = queue.pop(0)
-                    # Ordenar vecinos por mayor número de estrellas coincidentes para minimizar deriva BFS
                     nbrs = [
                         (j, star_edges_rot[(j, curr)][0], star_edges_rot[(j, curr)][1])
                         for j in range(n)
@@ -468,7 +406,7 @@ def stitch_nightscape_panorama(
                 if progress_callback:
                     progress_callback(35, f"Alineación por asterismos estelares completada ({len(star_edges_rot) // 2} solapamientos).")
 
-    # 3.2 Fallback a calibración SIFT + Ajuste de Haces de Rayos (cielos nublados, crepúsculo o sin estrellas)
+    # 3.2 Fallback a calibración SIFT + Ajuste de Haces de Rayos
     if (cameras is None or rmats_corr is None) and settings.projection != "plane":
         if sky_masks_sm is not None:
             try:
@@ -482,7 +420,7 @@ def stitch_nightscape_panorama(
                 matcher_sky = cv2.detail_BestOf2NearestMatcher(False, settings.confidence_thresh)
                 pairwise_sky = matcher_sky.apply2(feats_sky)
                 estimator_sky = cv2.detail_HomographyBasedEstimator()
-                cams_init = []
+                cams_init: List[Any] = []
                 ok_est, cams_init = estimator_sky.apply(feats_sky, pairwise_sky, cams_init)
                 if ok_est and len(cams_init) == n:
                     for c in cams_init:
@@ -506,12 +444,10 @@ def stitch_nightscape_panorama(
                 cameras = None
                 rmats_corr = None
 
-        # Fallback a Stitcher estándar conjunto si la máscara o calibración estelar no converge
         if cameras is None or rmats_corr is None:
             if progress_callback:
                 progress_callback(25, "Estimando geometría 3D con ajuste de haces global...")
-            stitch_mode = cv2.Stitcher_PANORAMA
-            stitcher = cv2.Stitcher_create(stitch_mode)
+            stitcher = cv2.Stitcher_create(cv2.Stitcher_PANORAMA)
             status = stitcher.estimateTransform(imgs_small)
 
             if status == 0 and len(stitcher.cameras()) == n:
@@ -527,18 +463,25 @@ def stitch_nightscape_panorama(
                 if progress_callback:
                     progress_callback(35, "Alineación 3D global completada con ajuste de haces óptimo.")
 
-    # Fallback a grafo 2D de homografías si la calibración 3D no converge o es proyección plana
+    # Fallback a grafo 2D de homografías
     if cameras is None or rmats_corr is None:
         if progress_callback:
             progress_callback(30, "Alineando paneles mediante grafo 2D de correspondencias...")
         features_list = []
         sift = cv2.SIFT_create(nfeatures=5000, contrastThreshold=0.01)
-        for i, sm in enumerate(imgs_small):
+        for sm in imgs_small:
             gray = cv2.cvtColor(sm, cv2.COLOR_RGB2GRAY)
             kps, des = sift.detectAndCompute(gray, None)
             kps_full = [
-                cv2.KeyPoint(kp.pt[0] * scale_to_full, kp.pt[1] * scale_to_full, kp.size * scale_to_full,
-                             kp.angle, kp.response, kp.octave, kp.class_id)
+                cv2.KeyPoint(
+                    kp.pt[0] * scale_to_full,
+                    kp.pt[1] * scale_to_full,
+                    kp.size * scale_to_full,
+                    kp.angle,
+                    kp.response,
+                    kp.octave,
+                    kp.class_id,
+                )
                 for kp in kps
             ]
             features_list.append((kps_full, des))
@@ -547,643 +490,513 @@ def stitch_nightscape_panorama(
             features_list,
             min_inliers=settings.min_inliers,
             ratio_thresh=0.82,
-            star_edges_affine=star_edges_affine
+            star_edges_affine=star_edges_affine,
         )
         if not edges:
             raise ValueError("No se encontraron solapamientos suficientes entre los paneles.")
-        global_H, anchor_idx = _compute_global_homographies(n, edges)
+        global_H, _anchor_idx = _compute_global_homographies(n, edges)
         connected_indices = sorted(list(global_H.keys()))
 
-    # -------------------------------------------------------------
-    # 4. Configuración del Lienzo y Proyección Geométrica
-    # -------------------------------------------------------------
-    if progress_callback:
-        progress_callback(50, "Calculando dimensiones del lienzo panorámico...")
+    return {
+        "cameras": cameras,
+        "rmats_corr": rmats_corr,
+        "focal_full": focal_full,
+        "lens_k1": lens_k1,
+        "lens_k2": lens_k2,
+        "lens_dcx_full": lens_dcx_full,
+        "lens_dcy_full": lens_dcy_full,
+        "plate_sols": plate_sols,
+        "pano_anchor_idx": pano_anchor_idx,
+        "global_H": global_H,
+        "connected_indices": connected_indices,
+    }
 
+
+def _setup_3d_canvas_projection(
+    rmats_corr: List[np.ndarray],
+    n: int,
+    full_w: int,
+    full_h: int,
+    focal_full: float,
+    settings: PanoramaSettings,
+    max_canvas_pixels: int,
+    max_canvas_dim: int,
+) -> Tuple[str, List[np.ndarray], Any, float, float, int, int, int, int, int, int, str]:
+    """Configura orientación virtual, warper 3D y reescalado seguro del lienzo."""
     proj_type = settings.projection
     valid_projs = ("spherical", "cylindrical", "plane", "stereographic", "mercator", "paniniA2B1")
     if proj_type not in valid_projs:
         proj_type = "spherical"
 
-    MAX_CANVAS_PIXELS, MAX_CANVAS_DIM = resolve_max_canvas_limits(getattr(settings, 'max_canvas_mp', 0))
+    rmats_oriented = _apply_view_orientation(
+        rmats_corr,
+        pitch_deg=getattr(settings, "view_pitch_deg", 0.0),
+        roll_deg=getattr(settings, "view_roll_deg", 0.0),
+        yaw_deg=getattr(settings, "view_yaw_deg", 0.0),
+    )
+
+    def _compute_bounds(p_type: str, f_val: float, w_px: int, h_px: int):
+        wpr = cv2.PyRotationWarper(p_type, f_val)
+        c_list, s_list = [], []
+        K_loc = np.array([[f_val, 0, w_px / 2.0], [0, f_val, h_px / 2.0], [0, 0, 1]], dtype=np.float32)
+        for i in range(n):
+            roi = wpr.warpRoi((w_px, h_px), K_loc, rmats_oriented[i].astype(np.float32))
+            c_list.append((roi[0], roi[1]))
+            s_list.append((roi[2], roi[3]))
+        mn_x = min(c[0] for c in c_list)
+        mn_y = min(c[1] for c in c_list)
+        mx_x = max(c[0] + s[0] for c, s in zip(c_list, s_list))
+        mx_y = max(c[1] + s[1] for c, s in zip(c_list, s_list))
+        return wpr, s_list, int(mn_x), int(mn_y), int(mx_x - mn_x), int(mx_y - mn_y)
+
+    warper, sizes, min_x, min_y, canvas_w, canvas_h = _compute_bounds(proj_type, focal_full, full_w, full_h)
+
+    max_panel_dim = max((max(s[0], s[1]) for s in sizes), default=0)
+    if (
+        canvas_w <= 0
+        or canvas_h <= 0
+        or max(canvas_w, canvas_h) > max(full_w, full_h) * 18
+        or max_panel_dim > max(full_w, full_h) * 8
+    ) and proj_type != "spherical":
+        logger.warning(f"Proyección '{proj_type}' excedió límites de lienzo ({canvas_w}x{canvas_h}); usando 'spherical'.")
+        proj_type = "spherical"
+        warper, sizes, min_x, min_y, canvas_w, canvas_h = _compute_bounds(proj_type, focal_full, full_w, full_h)
+
+    base_scale = float(settings.preview_scale) if getattr(settings, "preview_scale", 1.0) < 1.0 else 1.0
+    max_dim = max(canvas_w, canvas_h)
+    need_rescale = (base_scale < 1.0) or (canvas_w * canvas_h > max_canvas_pixels) or (max_dim > max_canvas_dim)
     rescaled_note = ""
 
-    if cameras is not None and rmats_corr is not None:
-        # Aplicar orientación 3D virtual (Pitch / Roll / Yaw) antes de proyectar
-        rmats_corr = _apply_view_orientation(
-            rmats_corr,
-            pitch_deg=getattr(settings, 'view_pitch_deg', 0.0),
-            roll_deg=getattr(settings, 'view_roll_deg', 0.0),
-            yaw_deg=getattr(settings, 'view_yaw_deg', 0.0),
-        )
-
-        warper = cv2.PyRotationWarper(proj_type, focal_full)
-        corners = []
-        sizes = []
-        for i in range(n):
-            K = np.array([
-                [focal_full, 0, full_w / 2.0],
-                [0, focal_full, full_h / 2.0],
-                [0, 0, 1]
-            ], dtype=np.float32)
-            roi = warper.warpRoi((full_w, full_h), K, rmats_corr[i].astype(np.float32))
-            corners.append((roi[0], roi[1]))
-            sizes.append((roi[2], roi[3]))
-
-        min_x = min(c[0] for c in corners)
-        min_y = min(c[1] for c in corners)
-        max_x = max(c[0] + s[0] for c, s in zip(corners, sizes))
-        max_y = max(c[1] + s[1] for c, s in zip(corners, sizes))
-
-        canvas_w = int(max_x - min_x)
-        canvas_h = int(max_y - min_y)
-
-        # Fallback seguro a esférica si stereographic/panini/mercator diverge en FOV extremo (>160°)
-        max_panel_dim = max((max(s[0], s[1]) for s in sizes), default=0)
-        if (
-            canvas_w <= 0
-            or canvas_h <= 0
-            or max(canvas_w, canvas_h) > max(full_w, full_h) * 18
-            or max_panel_dim > max(full_w, full_h) * 8
-        ) and proj_type != "spherical":
-            logger.warning(f"Proyección '{proj_type}' excedió límites de lienzo ({canvas_w}x{canvas_h}); usando 'spherical'.")
-            proj_type = "spherical"
-            warper = cv2.PyRotationWarper(proj_type, focal_full)
-            corners, sizes = [], []
-            for i in range(n):
-                K = np.array([[focal_full, 0, full_w / 2.0], [0, focal_full, full_h / 2.0], [0, 0, 1]], dtype=np.float32)
-                roi = warper.warpRoi((full_w, full_h), K, rmats_corr[i].astype(np.float32))
-                corners.append((roi[0], roi[1]))
-                sizes.append((roi[2], roi[3]))
-            min_x = min(c[0] for c in corners)
-            min_y = min(c[1] for c in corners)
-            max_x = max(c[0] + s[0] for c, s in zip(corners, sizes))
-            max_y = max(c[1] + s[1] for c, s in zip(corners, sizes))
-            canvas_w = int(max_x - min_x)
-            canvas_h = int(max_y - min_y)
-
-        base_scale = float(settings.preview_scale) if getattr(settings, 'preview_scale', 1.0) < 1.0 else 1.0
-        max_dim = max(canvas_w, canvas_h)
-        need_rescale = (base_scale < 1.0) or (canvas_w * canvas_h > MAX_CANVAS_PIXELS) or (max_dim > MAX_CANVAS_DIM)
-
-        if need_rescale:
-            if base_scale < 1.0:
-                scale_canvas = base_scale
-            else:
-                orig_mp = (canvas_w * canvas_h) / 1e6
-                scale_mp = np.sqrt(MAX_CANVAS_PIXELS / (canvas_w * canvas_h)) if canvas_w * canvas_h > MAX_CANVAS_PIXELS else 1.0
-                scale_dim = float(MAX_CANVAS_DIM) / max_dim if max_dim > MAX_CANVAS_DIM else 1.0
-                scale_canvas = min(scale_mp, scale_dim)
-                rescaled_note = f" (reescalada desde {orig_mp:.1f} MP por límite de {MAX_CANVAS_PIXELS // 1_000_000} MP)"
-                logger.info(
-                    f"Lienzo nativo ({canvas_w}x{canvas_h}, {orig_mp:.1f} MP) excede límite "
-                    f"({MAX_CANVAS_PIXELS // 1_000_000} MP / {MAX_CANVAS_DIM} px); escala={scale_canvas:.3f}."
-                )
-
-            focal_full *= scale_canvas
-            warper = cv2.PyRotationWarper(proj_type, focal_full)
-            corners = []
-            sizes = []
-            cur_w = int(full_w * scale_canvas)
-            cur_h = int(full_h * scale_canvas)
-            for i in range(n):
-                K = np.array([
-                    [focal_full, 0, cur_w / 2.0],
-                    [0, focal_full, cur_h / 2.0],
-                    [0, 0, 1]
-                ], dtype=np.float32)
-                roi = warper.warpRoi((cur_w, cur_h), K, rmats_corr[i].astype(np.float32))
-                corners.append((roi[0], roi[1]))
-                sizes.append((roi[2], roi[3]))
-
-            min_x = min(c[0] for c in corners)
-            min_y = min(c[1] for c in corners)
-            max_x = max(c[0] + s[0] for c, s in zip(corners, sizes))
-            max_y = max(c[1] + s[1] for c, s in zip(corners, sizes))
-            canvas_w = int(max_x - min_x)
-            canvas_h = int(max_y - min_y)
+    if need_rescale:
+        if base_scale < 1.0:
+            scale_canvas = base_scale
         else:
-            scale_canvas = 1.0
+            orig_mp = (canvas_w * canvas_h) / 1e6
+            scale_mp = np.sqrt(max_canvas_pixels / (canvas_w * canvas_h)) if canvas_w * canvas_h > max_canvas_pixels else 1.0
+            scale_dim = float(max_canvas_dim) / max_dim if max_dim > max_canvas_dim else 1.0
+            scale_canvas = min(scale_mp, scale_dim)
+            rescaled_note = f" (reescalada desde {orig_mp:.1f} MP por límite de {max_canvas_pixels // 1_000_000} MP)"
+            logger.info(
+                f"Lienzo nativo ({canvas_w}x{canvas_h}, {orig_mp:.1f} MP) excede límite "
+                f"({max_canvas_pixels // 1_000_000} MP / {max_canvas_dim} px); escala={scale_canvas:.3f}."
+            )
 
+        focal_full *= scale_canvas
         cur_w = int(full_w * scale_canvas)
         cur_h = int(full_h * scale_canvas)
+        warper, _sizes, min_x, min_y, canvas_w, canvas_h = _compute_bounds(proj_type, focal_full, cur_w, cur_h)
+    else:
+        scale_canvas = 1.0
+        cur_w = int(full_w * scale_canvas)
+        cur_h = int(full_h * scale_canvas)
+
+    return proj_type, rmats_oriented, warper, focal_full, scale_canvas, cur_w, cur_h, min_x, min_y, canvas_w, canvas_h, rescaled_note
+
+
+def _estimate_joint_photometry_for_panels(
+    n: int,
+    proj_type: str,
+    focal_full: float,
+    cur_w: int,
+    cur_h: int,
+    cur_dcx: float,
+    cur_dcy: float,
+    lens_k1: float,
+    lens_k2: float,
+    rmats_corr: List[np.ndarray],
+    settings: PanoramaSettings,
+    src_for_gain: Optional[List[np.ndarray]],
+) -> Tuple[np.ndarray, float, float, bool, bool]:
+    """Estima ganancias RGB por panel y viñeteado radial compartido sobre miniaturas proyectadas."""
+    panel_gains_rgb = np.ones((n, 3), dtype=np.float32)
+    joint_vig_a = 0.0
+    joint_vig_b = 0.0
+    lens_vig_active = bool(
+        getattr(settings, "lens_config", None) and settings.lens_config.get("apply_vignette")
+    )
+    estimate_joint_vig = bool(
+        settings.exposure_comp and getattr(settings, "vignette_auto", True) and not lens_vig_active
+    )
+    use_joint_vig = False
+
+    if settings.exposure_comp and src_for_gain is not None:
+        try:
+            gc_scale = min(0.25, 320.0 / max(1.0, float(max(cur_w, cur_h))))
+            gc_w, gc_h = max(32, int(cur_w * gc_scale)), max(32, int(cur_h * gc_scale))
+            gc_focal = focal_full * gc_scale
+            gc_dcx = cur_dcx * gc_scale
+            gc_dcy = cur_dcy * gc_scale
+            gc_warper = cv2.PyRotationWarper(proj_type, gc_focal)
+            K_gc = np.array(
+                [[gc_focal, 0, gc_w / 2.0], [0, gc_focal, gc_h / 2.0], [0, 0, 1]],
+                dtype=np.float32,
+            )
+            v_amt_manual = 0.0 if (lens_vig_active or estimate_joint_vig) else float(getattr(settings, "vignette_amount", 0.5))
+            r2_base = build_normalized_r2_map(gc_h, gc_w)
+            solid_mask = np.full((gc_h, gc_w), 255, dtype=np.uint8)
+            gc_corners, gc_imgs, gc_masks, gc_r2 = [], [], [], []
+            for idx_c in range(n):
+                im_sm = cv2.resize(src_for_gain[idx_c], (gc_w, gc_h), interpolation=cv2.INTER_AREA)
+                im_f_gc = np.ascontiguousarray(im_sm.astype(np.float32) * (1.0 / 255.0))
+                if v_amt_manual > 0.01 and HAS_RUST and hasattr(astroloom_rs, "apply_vignette_and_gain_rs"):
+                    astroloom_rs.apply_vignette_and_gain_rs(im_f_gc, v_amt_manual, 1.0)
+                c_gc, w_im_gc = _warp_panel_with_distortion(
+                    gc_warper, im_f_gc, K_gc, rmats_corr[idx_c].astype(np.float32),
+                    lens_k1, lens_k2, gc_dcx, gc_dcy, cv2.INTER_LINEAR,
+                )
+                _, w_m_gc = _warp_panel_with_distortion(
+                    gc_warper, solid_mask, K_gc, rmats_corr[idx_c].astype(np.float32),
+                    lens_k1, lens_k2, gc_dcx, gc_dcy, cv2.INTER_NEAREST,
+                )
+                _, w_r2_gc = _warp_panel_with_distortion(
+                    gc_warper, r2_base, K_gc, rmats_corr[idx_c].astype(np.float32),
+                    lens_k1, lens_k2, gc_dcx, gc_dcy, cv2.INTER_LINEAR,
+                )
+                gc_corners.append(c_gc)
+                gc_imgs.append(w_im_gc)
+                gc_masks.append(w_m_gc)
+                gc_r2.append(w_r2_gc)
+
+            panel_gains_rgb, joint_vig_a, joint_vig_b = solve_joint_photometry(
+                gc_imgs, gc_masks, gc_r2, gc_corners, estimate_vignette=estimate_joint_vig
+            )
+            use_joint_vig = estimate_joint_vig
+            logger.info(
+                "Ajuste fotométrico conjunto: vig=(a=%.3f, b=%.3f, esquina=%.2fx), ganancias RGB=[%.3f..%.3f]",
+                joint_vig_a,
+                joint_vig_b,
+                float(np.exp(joint_vig_a + joint_vig_b)),
+                float(np.min(panel_gains_rgb)),
+                float(np.max(panel_gains_rgb)),
+            )
+            del gc_corners, gc_imgs, gc_masks, gc_r2, r2_base, solid_mask
+        except Exception as e_gc:
+            logger.warning(f"Ajuste fotométrico conjunto omitido: {e_gc}")
+            panel_gains_rgb = np.ones((n, 3), dtype=np.float32)
+            joint_vig_a, joint_vig_b = 0.0, 0.0
+            use_joint_vig = False
+
+    return panel_gains_rgb, joint_vig_a, joint_vig_b, use_joint_vig, lens_vig_active
+
+
+def _render_constellation_overlay(
+    plate_sols: List[Optional[Dict[str, Any]]],
+    rmats_corr: List[np.ndarray],
+    lens_dcx_full: float,
+    lens_dcy_full: float,
+    focal_full: float,
+    scale_canvas: float,
+    warper: Any,
+    K: np.ndarray,
+    min_x: int,
+    min_y: int,
+    canvas_w: int,
+    canvas_h: int,
+    arch_curvature: float,
+    sky_mask_final_pano: Optional[np.ndarray],
+) -> Optional[np.ndarray]:
+    """Proyecta constelaciones y estrellas nombradas sobre el lienzo panorámico."""
+    try:
+        from core.sky_annotations import project_sky_annotations, render_sky_annotations_rgba
+
+        pp_vec = np.array(
+            [
+                lens_dcx_full / max(1.0, focal_full / scale_canvas),
+                lens_dcy_full / max(1.0, focal_full / scale_canvas),
+                1.0,
+            ],
+            dtype=np.float64,
+        )
+        pp_vec /= np.linalg.norm(pp_vec)
+        z_axis = np.array([0.0, 0.0, 1.0], dtype=np.float64)
+        v_pp = np.cross(pp_vec, z_axis)
+        s_pp = float(np.linalg.norm(v_pp))
+        c_pp = float(np.dot(pp_vec, z_axis))
+        if s_pp > 1e-7:
+            k_pp = v_pp / s_pp
+            Km_pp = np.array([[0.0, -k_pp[2], k_pp[1]], [k_pp[2], 0.0, -k_pp[0]], [-k_pp[1], k_pp[0], 0.0]])
+            R_pp = np.eye(3) + s_pp * Km_pp + (1.0 - c_pp) * (Km_pp @ Km_pp)
+        else:
+            R_pp = np.eye(3)
+
+        H_acc = np.zeros((3, 3), dtype=np.float64)
+        for i_s, ps_i in enumerate(plate_sols):
+            if ps_i is None:
+                continue
+            R_i_est = rmats_corr[i_s].astype(np.float64) @ R_pp @ np.asarray(ps_i["rotation_icrf"], dtype=np.float64).T
+            H_acc += R_i_est
+        U_h, _, Vt_h = np.linalg.svd(H_acc)
+        R_icrf_to_world = U_h @ Vt_h
+        if np.linalg.det(R_icrf_to_world) < 0:
+            U_h[:, -1] *= -1
+            R_icrf_to_world = U_h @ Vt_h
+
+        half_cw = canvas_w * 0.5
+        curv_val = float(arch_curvature)
+        cx_k, cy_k = float(K[0, 2]), float(K[1, 2])
+
+        def _pano_proj(u_icrf: np.ndarray) -> Optional[Tuple[float, float]]:
+            ray_w = R_icrf_to_world @ u_icrf
+            up = np.array([0.0, 1.0, 0.0]) if abs(ray_w[1]) < 0.9 else np.array([1.0, 0.0, 0.0])
+            ex = np.cross(up, ray_w)
+            ex /= np.linalg.norm(ex)
+            ey = np.cross(ray_w, ex)
+            R_dir = np.column_stack([ex, ey, ray_w]).astype(np.float32)
+            wx, wy = warper.warpPoint((cx_k, cy_k), K, R_dir)
+            px_c = float(wx) - float(min_x)
+            py_c = float(wy) - float(min_y)
+            if not np.isfinite(px_c) or not np.isfinite(py_c):
+                return None
+            if abs(curv_val) > 1e-4 and half_cw > 1.0:
+                nx = (px_c - half_cw) / half_cw
+                py_c += curv_val * float(canvas_h) * (1.0 - nx * nx)
+            if px_c < -canvas_w * 0.15 or px_c > canvas_w * 1.15 or py_c < -canvas_h * 0.15 or py_c > canvas_h * 1.15:
+                return None
+            return (px_c, py_c)
+
+        polylines, labels = project_sky_annotations(
+            _pano_proj, canvas_w, canvas_h, sky_mask=sky_mask_final_pano, subdivide_steps=10
+        )
+        return render_sky_annotations_rgba(canvas_w, canvas_h, polylines, labels)
+    except Exception as e_ann:
+        logger.warning(f"No se pudo generar capa de anotaciones en panorámica: {e_ann}")
+        return None
+
+
+def stitch_nightscape_panorama(
+    panels_paths: List[str],
+    settings: Optional[PanoramaSettings] = None,
+    progress_callback: Optional[Callable[[int, str], None]] = None,
+    abort_flag: Optional[Callable[[], bool]] = None,
+    panels_metadata: Optional[List[PanoramaPanelMetadata]] = None,
+) -> PanoramaResult:
+    """Canalización completa de cosido panorámico nocturno (Nightscape Panorama Stitcher)."""
+    t0 = time.time()
+    cv2.ocl.setUseOpenCL(False)
+    if settings is None:
+        settings = PanoramaSettings()
+
+    n = len(panels_paths)
+    if n < 2:
+        raise ValueError("Se requieren al menos 2 imágenes para componer una panorámica.")
+
+    logger.info(f"Iniciando cosido de {n} paneles (proyección={settings.projection}, astro_mode={settings.astro_mode})...")
+
+    # 1. Metadatos
+    if progress_callback:
+        progress_callback(5, "Extrayendo metadatos EXIF de los paneles...")
+    metas = (
+        panels_metadata
+        if (panels_metadata is not None and len(panels_metadata) == n)
+        else [extract_panel_metadata(p, idx) for idx, p in enumerate(panels_paths)]
+    )
+    full_w = metas[0].width
+    full_h = metas[0].height
+
+    # 2. Vistas previas de calibración y máscaras de horizonte IA
+    if progress_callback:
+        progress_callback(10, f"Generando vistas previas optimizadas para {n} paneles...")
+    imgs_small, clean_imgs_small = _load_calibration_previews(panels_paths, settings, abort_flag=abort_flag)
+    small_w = imgs_small[0].shape[1]
+    scale_to_full = full_w / float(small_w)
+    sky_masks_sm = _detect_sky_masks_small(imgs_small, settings, progress_callback=progress_callback)
+
+    # 3. Calibración de poses 3D o fallback homográfico 2D
+    rig = _estimate_camera_rig(
+        panels_paths=panels_paths,
+        metas=metas,
+        imgs_small=imgs_small,
+        clean_imgs_small=clean_imgs_small,
+        sky_masks_sm=sky_masks_sm,
+        full_w=full_w,
+        full_h=full_h,
+        scale_to_full=scale_to_full,
+        settings=settings,
+        progress_callback=progress_callback,
+        abort_flag=abort_flag,
+    )
+    cameras = rig["cameras"]
+    rmats_corr = rig["rmats_corr"]
+    focal_full = rig["focal_full"]
+    lens_k1 = rig["lens_k1"]
+    lens_k2 = rig["lens_k2"]
+    lens_dcx_full = rig["lens_dcx_full"]
+    lens_dcy_full = rig["lens_dcy_full"]
+    plate_sols = rig["plate_sols"]
+    pano_anchor_idx = rig["pano_anchor_idx"]
+    global_H = rig["global_H"]
+    connected_indices = rig["connected_indices"]
+
+    # 4. Lienzo, fotometría y fusión
+    if progress_callback:
+        progress_callback(50, "Calculando dimensiones del lienzo panorámico...")
+    max_canvas_pixels, max_canvas_dim = resolve_max_canvas_limits(getattr(settings, "max_canvas_mp", 0))
+    sky_mask_final_pano: Optional[np.ndarray] = None
+    warper = None
+    K = None
+    min_x, min_y = 0, 0
+    scale_canvas = 1.0
+
+    if cameras is not None and rmats_corr is not None:
+        (
+            proj_type,
+            rmats_corr,
+            warper,
+            focal_full,
+            scale_canvas,
+            cur_w,
+            cur_h,
+            min_x,
+            min_y,
+            canvas_w,
+            canvas_h,
+            rescaled_note,
+        ) = _setup_3d_canvas_projection(
+            rmats_corr, n, full_w, full_h, focal_full, settings, max_canvas_pixels, max_canvas_dim
+        )
         cur_dcx = lens_dcx_full * scale_canvas
         cur_dcy = lens_dcy_full * scale_canvas
-        K = np.array([
-            [focal_full, 0, cur_w / 2.0],
-            [0, focal_full, cur_h / 2.0],
-            [0, 0, 1]
-        ], dtype=np.float32)
+        K = np.array([[focal_full, 0, cur_w / 2.0], [0, focal_full, cur_h / 2.0], [0, 0, 1]], dtype=np.float32)
 
-        # -------------------------------------------------------------
-        # 5. Ajuste Fotométrico Conjunto y Viñeteado Radial Compartido
-        # -------------------------------------------------------------
-        # Estima ganancias independientes por panel y canal RGB junto al modelo radial
-        # log V(r) = a*r² + b*r⁴ sobre los solapamientos en float32 con rechazo robusto IRLS.
-        panel_gains_rgb = np.ones((n, 3), dtype=np.float32)
-        joint_vig_a = 0.0
-        joint_vig_b = 0.0
-        lens_vig_active = bool(
-            getattr(settings, "lens_config", None) and settings.lens_config.get("apply_vignette")
+        src_for_gain = clean_imgs_small if (clean_imgs_small is not None and len(clean_imgs_small) == n) else imgs_small
+        panel_gains_rgb, joint_vig_a, joint_vig_b, use_joint_vig, lens_vig_active = (
+            _estimate_joint_photometry_for_panels(
+                n, proj_type, focal_full, cur_w, cur_h, cur_dcx, cur_dcy,
+                lens_k1, lens_k2, rmats_corr, settings, src_for_gain,
+            )
         )
-        estimate_joint_vig = bool(
-            settings.exposure_comp and getattr(settings, "vignette_auto", True) and not lens_vig_active
-        )
-        use_joint_vig = False
-        src_for_gain = clean_imgs_small if (clean_imgs_small is not None and len(clean_imgs_small) == n) else (imgs_small if 'imgs_small' in locals() else None)
-        if settings.exposure_comp and src_for_gain is not None:
-            try:
-                gc_scale = min(0.25, 320.0 / max(1.0, float(max(cur_w, cur_h))))
-                gc_w, gc_h = max(32, int(cur_w * gc_scale)), max(32, int(cur_h * gc_scale))
-                gc_focal = focal_full * gc_scale
-                gc_dcx = cur_dcx * gc_scale
-                gc_dcy = cur_dcy * gc_scale
-                gc_warper = cv2.PyRotationWarper(proj_type, gc_focal)
-                K_gc = np.array([
-                    [gc_focal, 0, gc_w / 2.0],
-                    [0, gc_focal, gc_h / 2.0],
-                    [0, 0, 1]
-                ], dtype=np.float32)
-                v_amt_manual = 0.0 if (lens_vig_active or estimate_joint_vig) else float(getattr(settings, 'vignette_amount', 0.5))
-                r2_base = build_normalized_r2_map(gc_h, gc_w)
-                solid_mask = np.full((gc_h, gc_w), 255, dtype=np.uint8)
-                gc_corners, gc_imgs, gc_masks, gc_r2 = [], [], [], []
-                for idx_c in range(n):
-                    im_sm = cv2.resize(src_for_gain[idx_c], (gc_w, gc_h), interpolation=cv2.INTER_AREA)
-                    im_f_gc = np.ascontiguousarray(im_sm.astype(np.float32) * (1.0 / 255.0))
-                    if v_amt_manual > 0.01 and HAS_RUST and hasattr(astroloom_rs, "apply_vignette_and_gain_rs"):
-                        astroloom_rs.apply_vignette_and_gain_rs(im_f_gc, v_amt_manual, 1.0)
-                    c_gc, w_im_gc = _warp_panel_with_distortion(
-                        gc_warper, im_f_gc, K_gc, rmats_corr[idx_c].astype(np.float32),
-                        lens_k1, lens_k2, gc_dcx, gc_dcy, cv2.INTER_LINEAR
-                    )
-                    _, w_m_gc = _warp_panel_with_distortion(
-                        gc_warper, solid_mask, K_gc, rmats_corr[idx_c].astype(np.float32),
-                        lens_k1, lens_k2, gc_dcx, gc_dcy, cv2.INTER_NEAREST
-                    )
-                    _, w_r2_gc = _warp_panel_with_distortion(
-                        gc_warper, r2_base, K_gc, rmats_corr[idx_c].astype(np.float32),
-                        lens_k1, lens_k2, gc_dcx, gc_dcy, cv2.INTER_LINEAR
-                    )
-                    gc_corners.append(c_gc)
-                    gc_imgs.append(w_im_gc)
-                    gc_masks.append(w_m_gc)
-                    gc_r2.append(w_r2_gc)
-
-                panel_gains_rgb, joint_vig_a, joint_vig_b = solve_joint_photometry(
-                    gc_imgs, gc_masks, gc_r2, gc_corners, estimate_vignette=estimate_joint_vig
-                )
-                use_joint_vig = estimate_joint_vig
-                logger.info(
-                    "Ajuste fotométrico conjunto: vig=(a=%.3f, b=%.3f, esquina=%.2fx), ganancias RGB=[%.3f..%.3f]",
-                    joint_vig_a,
-                    joint_vig_b,
-                    float(np.exp(joint_vig_a + joint_vig_b)),
-                    float(np.min(panel_gains_rgb)),
-                    float(np.max(panel_gains_rgb)),
-                )
-                del gc_corners, gc_imgs, gc_masks, gc_r2, r2_base, solid_mask
-            except Exception as e_gc:
-                logger.warning(f"Ajuste fotométrico conjunto omitido: {e_gc}")
-                panel_gains_rgb = np.ones((n, 3), dtype=np.float32)
-                joint_vig_a, joint_vig_b = 0.0, 0.0
-                use_joint_vig = False
-
-        if 'imgs_small' in locals():
-            del imgs_small
-            gc.collect()
+        del imgs_small
+        gc.collect()
 
         if progress_callback:
-            progress_callback(60, f"Calculando partición óptima de costuras ({canvas_w}x{canvas_h}, {canvas_w*canvas_h/1e6:.1f} MP)...")
-        logger.info(f"Lienzo proyectado: {canvas_w}x{canvas_h} px ({canvas_w*canvas_h/1e6:.1f} MP, escala={scale_canvas:.3f}).")
+            progress_callback(60, f"Calculando partición óptima de costuras ({canvas_w}x{canvas_h}, {canvas_w * canvas_h / 1e6:.1f} MP)...")
+        logger.info(f"Lienzo proyectado: {canvas_w}x{canvas_h} px ({canvas_w * canvas_h / 1e6:.1f} MP, escala={scale_canvas:.3f}).")
 
-        # -------------------------------------------------------------
-        # 6. Partición Voronoi y Fusión Multibanda Calibrada
-        # -------------------------------------------------------------
-        v_scale = 0.25 if max(canvas_w, canvas_h) > 2000 else 1.0
-        if v_scale < 1.0:
-            vw = max(16, int(round(canvas_w * v_scale)))
-            vh = max(16, int(round(canvas_h * v_scale)))
-            v_focal = focal_full * v_scale
-            v_warper = cv2.PyRotationWarper(proj_type, v_focal)
-            v_cur_w = max(8, int(round(cur_w * v_scale)))
-            v_cur_h = max(8, int(round(cur_h * v_scale)))
-            v_dcx = cur_dcx * v_scale
-            v_dcy = cur_dcy * v_scale
-            K_v = np.array([
-                [v_focal, 0, v_cur_w / 2.0],
-                [0, v_focal, v_cur_h / 2.0],
-                [0, 0, 1]
-            ], dtype=np.float32)
-            v_min_x = int(round(min_x * v_scale))
-            v_min_y = int(round(min_y * v_scale))
-        else:
-            vw, vh = canvas_w, canvas_h
-            v_warper = warper
-            v_cur_w, v_cur_h = cur_w, cur_h
-            v_dcx, v_dcy = cur_dcx, cur_dcy
-            K_v = np.array([
-                [focal_full, 0, cur_w / 2.0],
-                [0, focal_full, cur_h / 2.0],
-                [0, 0, 1]
-            ], dtype=np.float32)
-            v_min_x, v_min_y = min_x, min_y
-
-        best_dist_sm = np.zeros((vh, vw), dtype=np.float32)
-        best_idx_sm = np.full((vh, vw), -1, dtype=np.int16)
-        panel_mask_sm = np.zeros((v_cur_h, v_cur_w), dtype=np.uint8)
-        if v_cur_h > 4 and v_cur_w > 4:
-            panel_mask_sm[2:-2, 2:-2] = 255
-        else:
-            panel_mask_sm[:, :] = 255
-
-        for i in range(n):
-            if abort_flag and abort_flag():
-                raise InterruptedError("Operación cancelada por el usuario.")
-            c_m, w_mask = _warp_panel_with_distortion(
-                v_warper, panel_mask_sm, K_v, rmats_corr[i].astype(np.float32),
-                lens_k1, lens_k2, v_dcx, v_dcy, cv2.INTER_NEAREST
-            )
-            dist = cv2.distanceTransform(w_mask, cv2.DIST_L2, 3)
-            gx = c_m[0] - v_min_x
-            gy = c_m[1] - v_min_y
-            h_w, w_w = dist.shape
-            x1, x2 = max(0, gx), min(vw, gx + w_w)
-            y1, y2 = max(0, gy), min(vh, gy + h_w)
-            if x2 > x1 and y2 > y1:
-                ix1, ix2 = x1 - gx, x2 - gx
-                iy1, iy2 = y1 - gy, y2 - gy
-                sub_d = dist[iy1:iy2, ix1:ix2]
-                sub_best = best_dist_sm[y1:y2, x1:x2]
-                better = sub_d > sub_best
-                sub_best[better] = sub_d[better]
-                best_idx_sm[y1:y2, x1:x2][better] = i
-            del c_m, w_mask, dist
-
-        del best_dist_sm, panel_mask_sm
-        best_idx_sm = np.ascontiguousarray(best_idx_sm, dtype=np.int16)
-
-        # Fusión Multibanda con Desacoplamiento Cielo / Suelo (Anti-Ghosting de horizonte)
-        num_bands = max(1, min(6, settings.blend_bands if settings.blend_bands > 0 else 5))
-        blender_sky = astroloom_rs.MultiBandBlenderRs(num_bands)
-        blender_sky.prepare(int(canvas_w), int(canvas_h))
-        panel_spill_dir: Optional[str] = tempfile.mkdtemp(prefix="astroloom_spill_pano_")
-        panel_layers: List[Dict[str, Any]] = []
-
-        has_ground = (sky_masks_sm is not None)
-        if has_ground:
-            ground_canvas = np.zeros((canvas_h, canvas_w, 3), dtype=np.float32)
-            sky_mask_canvas = np.zeros((canvas_h, canvas_w), dtype=np.float32)
-
-        try:
-            for i in range(n):
-                if abort_flag and abort_flag():
-                    raise InterruptedError("Operación cancelada por el usuario.")
-
-                if progress_callback:
-                    prog = int(65 + 25 * (i / n))
-                    progress_callback(prog, f"Proyectando y fusionando panel {i + 1}/{n}: {os.path.basename(panels_paths[i])}...")
-
-                if getattr(settings, 'preview_scale', 1.0) < 1.0 and clean_imgs_small is not None and i < len(clean_imgs_small):
-                    img_f = (clean_imgs_small[i].astype(np.float32) / 255.0)
-                    if img_f.shape[:2] != (cur_h, cur_w):
-                        img_f = cv2.resize(img_f, (cur_w, cur_h), interpolation=cv2.INTER_AREA)
-                else:
-                    img_f = load_image_as_float32(panels_paths[i])
-                    if getattr(settings, "lens_config", None):
-                        from core.lens_profiles import apply_lens_correction_to_frame
-                        img_f = apply_lens_correction_to_frame(img_f, settings.lens_config)
-                    if scale_canvas != 1.0:
-                        img_f = cv2.resize(img_f, (cur_w, cur_h), interpolation=cv2.INTER_AREA)
-
-                ih, iw = img_f.shape[:2]
-
-                # Compensación fotométrica (ganancias RGB + viñeteo radial conjunto o manual)
-                img_f = np.ascontiguousarray(img_f, dtype=np.float32)
-                p_gain_rgb = panel_gains_rgb[i] if i < len(panel_gains_rgb) else (1.0, 1.0, 1.0)
-                if use_joint_vig:
-                    apply_photometric_vignette(img_f, joint_vig_a, joint_vig_b, p_gain_rgb)
-                else:
-                    v_amt = 0.0 if lens_vig_active else (
-                        getattr(settings, 'vignette_amount', 0.5) if settings.exposure_comp else 0.0
-                    )
-                    if v_amt > 0.01:
-                        astroloom_rs.apply_vignette_and_gain_rs(img_f, float(v_amt), 1.0)
-                    apply_photometric_vignette(img_f, 0.0, 0.0, p_gain_rgb)
-
-                corner, w_img = _warp_panel_with_distortion(
-                    warper, img_f, K, rmats_corr[i].astype(np.float32),
-                    lens_k1, lens_k2, cur_dcx, cur_dcy, cv2.INTER_LINEAR
-                )
-                del img_f
-
-                gx = corner[0] - min_x
-                gy = corner[1] - min_y
-                h_w, w_w = w_img.shape[:2]
-
-                w_mask_sky = None
-                if has_ground:
-                    m_sky_full = cv2.resize(sky_masks_sm[i], (cur_w, cur_h), interpolation=cv2.INTER_LINEAR)
-                    _, w_mask_sky = _warp_panel_with_distortion(
-                        warper, m_sky_full, K, rmats_corr[i].astype(np.float32),
-                        lens_k1, lens_k2, cur_dcx, cur_dcy, cv2.INTER_LINEAR
-                    )
-                    del m_sky_full
-
-                w_img_c = np.ascontiguousarray(w_img, dtype=np.float32)
-                w_mask_c = np.ascontiguousarray(w_mask_sky, dtype=np.float32) if w_mask_sky is not None else None
-                seam_dilated = astroloom_rs.scatter_voronoi_panel_rs(
-                    best_idx_sm,
-                    w_img_c,
-                    int(i),
-                    int(gx),
-                    int(gy),
-                    int(canvas_w),
-                    int(canvas_h),
-                    w_mask_c,
-                    ground_canvas if has_ground else None,
-                    sky_mask_canvas if has_ground else None,
-                )
-                del w_mask_c
-
-                seam_feed = np.ascontiguousarray(seam_dilated, dtype=np.uint8)
-                if panel_spill_dir is not None:
-                    entry = _spill_panel_layer(
-                        panel_spill_dir, i, panels_paths[i], w_img_c, seam_feed, int(gx), int(gy)
-                    )
-                    if entry is not None:
-                        panel_layers.append(entry)
-                blender_sky.feed(w_img_c, seam_feed, int(gx), int(gy))
-                del w_img_c, seam_feed, seam_dilated, w_mask_sky, w_img
-                gc.collect()
-        except Exception:
-            if panel_spill_dir and os.path.isdir(panel_spill_dir):
-                shutil.rmtree(panel_spill_dir, ignore_errors=True)
-            raise
-
-        stitched_sky = blender_sky.blend()
-        del blender_sky
-
-        total_mask_sm = (best_idx_sm >= 0).astype(np.uint8) * 255
-        total_mask = (
-            cv2.resize(total_mask_sm, (canvas_w, canvas_h), interpolation=cv2.INTER_NEAREST)
-            if v_scale < 1.0 else total_mask_sm
+        best_idx_sm, v_scale = compute_voronoi_partition(
+            n, proj_type, focal_full, warper, rmats_corr,
+            cur_w, cur_h, cur_dcx, cur_dcy, lens_k1, lens_k2,
+            min_x, min_y, canvas_w, canvas_h, abort_flag=abort_flag,
         )
-        del best_idx_sm, total_mask_sm
-
-        sky_mask_final_pano: Optional[np.ndarray] = None
-        if has_ground and np.mean(sky_mask_canvas) <= 0.98:
-            if progress_callback:
-                progress_callback(92, "Componiendo cielo y suelo con protección de horizonte y follaje...")
-            from core.stacking import compose_sky_ground_with_anti_ghosting
-            blended_img = compose_sky_ground_with_anti_ghosting(stitched_sky, ground_canvas, sky_mask_canvas, in_place=True)
-            if getattr(settings, 'annotate_constellations', False):
-                sky_mask_final_pano = sky_mask_canvas
-            else:
-                del sky_mask_canvas
-            del ground_canvas, stitched_sky
-        else:
-            blended_img = stitched_sky
-            if has_ground:
-                del ground_canvas, sky_mask_canvas
-
-        blended_img[total_mask == 0] = 0.0
-        gc.collect()
-
+        blended_img, total_mask, sky_mask_final_pano, panel_layers, panel_spill_dir = blend_3d_warped_panels(
+            panels_paths=panels_paths,
+            settings=settings,
+            warper=warper,
+            K=K,
+            rmats_corr=rmats_corr,
+            best_idx_sm=best_idx_sm,
+            v_scale=v_scale,
+            scale_canvas=scale_canvas,
+            cur_w=cur_w,
+            cur_h=cur_h,
+            cur_dcx=cur_dcx,
+            cur_dcy=cur_dcy,
+            lens_k1=lens_k1,
+            lens_k2=lens_k2,
+            min_x=min_x,
+            min_y=min_y,
+            canvas_w=canvas_w,
+            canvas_h=canvas_h,
+            panel_gains_rgb=panel_gains_rgb,
+            joint_vig_a=joint_vig_a,
+            joint_vig_b=joint_vig_b,
+            use_joint_vig=use_joint_vig,
+            lens_vig_active=lens_vig_active,
+            clean_imgs_small=clean_imgs_small,
+            sky_masks_sm=sky_masks_sm,
+            progress_callback=progress_callback,
+            abort_flag=abort_flag,
+            load_image_fn=load_image_as_float32,
+        )
+        del best_idx_sm
     else:
-        if 'imgs_small' in locals():
-            del imgs_small
-            gc.collect()
-        # Fallback Homography Projection
-        all_corners_x = []
-        all_corners_y = []
-        for idx in connected_indices:
-            H = global_H[idx]
-            corners = np.array([
-                [0, 0, 1],
-                [full_w, 0, 1],
-                [full_w, full_h, 1],
-                [0, full_h, 1]
-            ], dtype=np.float64).T
-            transformed = H @ corners
-            transformed /= transformed[2, :]
-            all_corners_x.extend(transformed[0, :])
-            all_corners_y.extend(transformed[1, :])
-
-        min_x = np.floor(np.min(all_corners_x))
-        max_x = np.ceil(np.max(all_corners_x))
-        min_y = np.floor(np.min(all_corners_y))
-        max_y = np.ceil(np.max(all_corners_y))
-
-        canvas_w = int(max_x - min_x)
-        canvas_h = int(max_y - min_y)
-
-        base_scale = float(settings.preview_scale) if getattr(settings, 'preview_scale', 1.0) < 1.0 else 1.0
-        scale_factor = base_scale
-        cur_w_est = canvas_w * scale_factor
-        cur_h_est = canvas_h * scale_factor
-        if base_scale >= 1.0 and (cur_w_est * cur_h_est > MAX_CANVAS_PIXELS or max(cur_w_est, cur_h_est) > MAX_CANVAS_DIM):
-            orig_mp = (canvas_w * canvas_h) / 1e6
-            s_mp = np.sqrt(MAX_CANVAS_PIXELS / (cur_w_est * cur_h_est)) if cur_w_est * cur_h_est > MAX_CANVAS_PIXELS else 1.0
-            s_dim = float(MAX_CANVAS_DIM) / max(cur_w_est, cur_h_est) if max(cur_w_est, cur_h_est) > MAX_CANVAS_DIM else 1.0
-            scale_factor *= min(s_mp, s_dim)
-            rescaled_note = f" (reescalada desde {orig_mp:.1f} MP por límite de {MAX_CANVAS_PIXELS // 1_000_000} MP)"
-
-        canvas_w = int(canvas_w * scale_factor)
-        canvas_h = int(canvas_h * scale_factor)
-
-        T = np.array([
-            [scale_factor, 0, -min_x * scale_factor],
-            [0, scale_factor, -min_y * scale_factor],
-            [0, 0, 1]
-        ], dtype=np.float64)
-
-        accum = np.zeros((canvas_h, canvas_w, 3), dtype=np.float32)
-        weight_sum = np.zeros((canvas_h, canvas_w, 1), dtype=np.float32)
-        total_mask = np.zeros((canvas_h, canvas_w), dtype=np.uint8)
-        panel_spill_dir = tempfile.mkdtemp(prefix="astroloom_spill_pano_")
-        panel_layers = []
-
-        num_conn = len(connected_indices)
-        try:
-            for i, idx in enumerate(connected_indices):
-                if abort_flag and abort_flag():
-                    raise InterruptedError("Operación cancelada por el usuario.")
-                if progress_callback:
-                    prog = int(60 + 30 * (i / num_conn))
-                    progress_callback(prog, f"Proyectando y fusionando panel {i + 1}/{num_conn}...")
-
-                if getattr(settings, 'preview_scale', 1.0) < 1.0 and clean_imgs_small is not None and idx < len(clean_imgs_small):
-                    img_f = (clean_imgs_small[idx].astype(np.float32) / 255.0)
-                    h, w = img_f.shape[:2]
-                    mask_src = np.ones((h, w), dtype=np.uint8) * 255
-                    S = np.diag([scale_to_full, scale_to_full, 1.0])
-                    H_final = T @ global_H[idx] @ S
-                else:
-                    img_f = load_image_as_float32(panels_paths[idx])
-                    h, w = img_f.shape[:2]
-                    mask_src = np.ones((h, w), dtype=np.uint8) * 255
-                    H_final = T @ global_H[idx]
-
-                warped_img = cv2.warpPerspective(img_f, H_final, (canvas_w, canvas_h), flags=cv2.INTER_LINEAR)
-                warped_mask = cv2.warpPerspective(mask_src, H_final, (canvas_w, canvas_h), flags=cv2.INTER_NEAREST)
-                del img_f, mask_src
-
-                bx, by, bw, bh = cv2.boundingRect((warped_mask > 127).astype(np.uint8))
-                if bw > 0 and bh > 0 and panel_spill_dir is not None:
-                    entry = _spill_panel_layer(
-                        panel_spill_dir,
-                        i,
-                        panels_paths[idx],
-                        warped_img[by:by + bh, bx:bx + bw],
-                        warped_mask[by:by + bh, bx:bx + bw],
-                        bx,
-                        by,
-                    )
-                    if entry is not None:
-                        panel_layers.append(entry)
-
-                dist = cv2.distanceTransform((warped_mask > 127).astype(np.uint8), cv2.DIST_L2, 5)
-                max_d = np.max(dist)
-                if max_d > 0:
-                    dist /= max_d
-                dist = np.power(dist, 1.8)
-                w_map = dist[..., np.newaxis].astype(np.float32)
-
-                accum += warped_img * w_map
-                weight_sum += w_map
-                total_mask = cv2.bitwise_or(total_mask, warped_mask)
-
-                del warped_img, warped_mask, dist, w_map
-                gc.collect()
-        except Exception:
-            if panel_spill_dir and os.path.isdir(panel_spill_dir):
-                shutil.rmtree(panel_spill_dir, ignore_errors=True)
-            raise
-
-        valid_norm = weight_sum > 1e-5
-        accum[valid_norm.squeeze()] /= weight_sum[valid_norm.squeeze()]
-        blended_img = np.clip(accum, 0.0, 1.0)
-        del weight_sum
+        del imgs_small
         gc.collect()
+        (
+            blended_img,
+            total_mask,
+            panel_layers,
+            panel_spill_dir,
+            canvas_w,
+            canvas_h,
+            rescaled_note,
+        ) = blend_homography_fallback(
+            panels_paths=panels_paths,
+            connected_indices=connected_indices,
+            global_H=global_H,
+            full_w=full_w,
+            full_h=full_h,
+            scale_to_full=scale_to_full,
+            settings=settings,
+            max_canvas_pixels=max_canvas_pixels,
+            max_canvas_dim=max_canvas_dim,
+            clean_imgs_small=clean_imgs_small,
+            progress_callback=progress_callback,
+            abort_flag=abort_flag,
+            load_image_fn=load_image_as_float32,
+        )
 
-    # 5.5 Deformación de Arco / Curvatura de Horizonte (Bow deformation)
+    # 5. Deformación de arco / curvatura de horizonte
     if abs(settings.arch_curvature) > 1e-4:
         if progress_callback:
             progress_callback(94, "Aplicando deformación de arco y curvatura de horizonte...")
         blended_img = apply_arch_curvature_deformation(blended_img, settings.arch_curvature)
         if total_mask is not None:
             total_mask = apply_arch_curvature_deformation(total_mask, settings.arch_curvature)
-        if 'sky_mask_final_pano' in locals() and sky_mask_final_pano is not None:
+        if sky_mask_final_pano is not None:
             sky_mask_final_pano = (
-                apply_arch_curvature_deformation((np.clip(sky_mask_final_pano, 0.0, 1.0) * 255.0).astype(np.uint8), settings.arch_curvature).astype(np.float32) / 255.0
+                apply_arch_curvature_deformation(
+                    (np.clip(sky_mask_final_pano, 0.0, 1.0) * 255.0).astype(np.uint8),
+                    settings.arch_curvature,
+                ).astype(np.float32)
+                / 255.0
             )
 
-    # 5.6 Capa opcional de Constelaciones y Estrellas Nombradas sobre la proyección panorámica
+    # 6. Anotaciones opcionales de constelaciones
     annotation_rgba = None
     if (
-        getattr(settings, 'annotate_constellations', False)
+        getattr(settings, "annotate_constellations", False)
         and cameras is not None
         and rmats_corr is not None
+        and warper is not None
+        and K is not None
         and plate_sols
         and pano_anchor_idx < len(plate_sols)
         and plate_sols[pano_anchor_idx] is not None
     ):
-        try:
-            from core.sky_annotations import project_sky_annotations, render_sky_annotations_rgba
+        annotation_rgba = _render_constellation_overlay(
+            plate_sols=plate_sols,
+            rmats_corr=rmats_corr,
+            lens_dcx_full=lens_dcx_full,
+            lens_dcy_full=lens_dcy_full,
+            focal_full=focal_full,
+            scale_canvas=scale_canvas,
+            warper=warper,
+            K=K,
+            min_x=min_x,
+            min_y=min_y,
+            canvas_w=canvas_w,
+            canvas_h=canvas_h,
+            arch_curvature=float(settings.arch_curvature),
+            sky_mask_final_pano=sky_mask_final_pano,
+        )
 
-            # Promediar R_icrf_to_world sobre los paneles resueltos compensando descentrado (dcx, dcy)
-            pp_vec = np.array([lens_dcx_full / max(1.0, focal_full / scale_canvas), lens_dcy_full / max(1.0, focal_full / scale_canvas), 1.0], dtype=np.float64)
-            pp_vec /= np.linalg.norm(pp_vec)
-            z_axis = np.array([0.0, 0.0, 1.0], dtype=np.float64)
-            v_pp = np.cross(pp_vec, z_axis)
-            s_pp = float(np.linalg.norm(v_pp))
-            c_pp = float(np.dot(pp_vec, z_axis))
-            if s_pp > 1e-7:
-                k_pp = v_pp / s_pp
-                Km_pp = np.array([[0.0, -k_pp[2], k_pp[1]], [k_pp[2], 0.0, -k_pp[0]], [-k_pp[1], k_pp[0], 0.0]])
-                R_pp = np.eye(3) + s_pp * Km_pp + (1.0 - c_pp) * (Km_pp @ Km_pp)
-            else:
-                R_pp = np.eye(3)
-
-            H_acc = np.zeros((3, 3), dtype=np.float64)
-            for i_s, ps_i in enumerate(plate_sols):
-                if ps_i is None:
-                    continue
-                R_i_est = rmats_corr[i_s].astype(np.float64) @ R_pp @ np.asarray(ps_i["rotation_icrf"], dtype=np.float64).T
-                H_acc += R_i_est
-            U_h, _, Vt_h = np.linalg.svd(H_acc)
-            R_icrf_to_world = U_h @ Vt_h
-            if np.linalg.det(R_icrf_to_world) < 0:
-                U_h[:, -1] *= -1
-                R_icrf_to_world = U_h @ Vt_h
-
-            half_cw = canvas_w * 0.5
-            curv_val = float(settings.arch_curvature)
-            cx_k, cy_k = float(K[0, 2]), float(K[1, 2])
-
-            def _pano_proj(u_icrf: np.ndarray) -> Optional[Tuple[float, float]]:
-                ray_w = R_icrf_to_world @ u_icrf
-                up = np.array([0.0, 1.0, 0.0]) if abs(ray_w[1]) < 0.9 else np.array([1.0, 0.0, 0.0])
-                ex = np.cross(up, ray_w)
-                ex /= np.linalg.norm(ex)
-                ey = np.cross(ray_w, ex)
-                R_dir = np.column_stack([ex, ey, ray_w]).astype(np.float32)
-                wx, wy = warper.warpPoint((cx_k, cy_k), K, R_dir)
-                px_c = float(wx) - float(min_x)
-                py_c = float(wy) - float(min_y)
-                if not np.isfinite(px_c) or not np.isfinite(py_c):
-                    return None
-                if abs(curv_val) > 1e-4 and half_cw > 1.0:
-                    nx = (px_c - half_cw) / half_cw
-                    py_c += curv_val * float(canvas_h) * (1.0 - nx * nx)
-                if px_c < -canvas_w * 0.15 or px_c > canvas_w * 1.15 or py_c < -canvas_h * 0.15 or py_c > canvas_h * 1.15:
-                    return None
-                return (px_c, py_c)
-
-            mask_for_annot = sky_mask_final_pano if 'sky_mask_final_pano' in locals() else None
-            polylines, labels = project_sky_annotations(
-                _pano_proj, canvas_w, canvas_h, sky_mask=mask_for_annot, subdivide_steps=10
-            )
-            annotation_rgba = render_sky_annotations_rgba(canvas_w, canvas_h, polylines, labels)
-        except Exception as e_ann:
-            logger.warning(f"No se pudo generar capa de anotaciones en panorámica: {e_ann}")
-            annotation_rgba = None
-
-    if 'sky_mask_final_pano' in locals() and sky_mask_final_pano is not None:
+    if sky_mask_final_pano is not None:
         del sky_mask_final_pano
 
-    # -------------------------------------------------------------
-    # 6. Recorte Automático de Rectángulo Máximo Inscrito
-    # -------------------------------------------------------------
+    # 7. Auto-recorte por rectángulo máximo inscrito
     cropped_img = None
     crop_rect = None
-
     if settings.auto_crop:
         if progress_callback:
             progress_callback(95, "Calculando rectángulo máximo inscrito (auto-recorte)...")
-
-        # Erosión morfológica de seguridad para eliminar muescas de proyección esférica y peldaños
-        ksize = max(15, int(min(canvas_w, canvas_h) * 0.004))
-        if ksize % 2 == 0:
-            ksize += 1
-        kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (ksize, ksize))
-        eroded_mask = cv2.erode(total_mask, kernel)
-
-        # Fallback a total_mask si la máscara erosionada resultara excesivamente reducida
-        mask_for_crop = eroded_mask if np.count_nonzero(eroded_mask) > 1000 else total_mask
-
-        rx, ry, rw, rh = find_maximum_inscribed_rectangle(mask_for_crop)
-        crop_rect = (rx, ry, rw, rh)
-        cropped_img = blended_img[ry:ry+rh, rx:rx+rw].copy()
+        cropped_img, crop_rect = apply_auto_crop_inscribed(blended_img, total_mask)
 
     total_time = time.time() - t0
     logger.info(f"Cosido completado: {len(connected_indices)}/{n} paneles integrados en {total_time:.1f}s.")
-
     if progress_callback:
         progress_callback(100, f"Panorámica completada en {total_time:.1f}s.")
 
-    msg_prefix = "[Borrador Rápido] " if getattr(settings, 'preview_scale', 1.0) < 1.0 else ""
+    msg_prefix = "[Borrador Rápido] " if getattr(settings, "preview_scale", 1.0) < 1.0 else ""
     return PanoramaResult(
         image=blended_img,
         cropped_image=cropped_img,
@@ -1202,17 +1015,13 @@ def stitch_nightscape_panorama(
     )
 
 
-
 def stack_and_stitch_nightscape_panorama(
     grouped_panels: List[List[str]],
     settings: Optional[PanoramaSettings] = None,
     progress_callback: Optional[Callable[[int, str], None]] = None,
-    abort_flag: Optional[Callable[[], bool]] = None
+    abort_flag: Optional[Callable[[], bool]] = None,
 ) -> PanoramaResult:
-    """
-    Canalización combinada: apila primero cada grupo de tomas por tesela y luego
-    cose las imágenes maestras resultantes en la panorámica final.
-    """
+    """Apila primero cada grupo de tomas por tesela y luego cose las maestras en la panorámica final."""
     if settings is None:
         settings = PanoramaSettings()
 
@@ -1228,7 +1037,7 @@ def stack_and_stitch_nightscape_panorama(
     master_metas = []
 
     try:
-        is_draft = getattr(settings, 'preview_scale', 1.0) < 1.0
+        is_draft = getattr(settings, "preview_scale", 1.0) < 1.0
         if is_draft:
             if progress_callback:
                 progress_callback(10, f"[Borrador] Seleccionando tomas base para {total_groups} teselas...")
@@ -1246,18 +1055,17 @@ def stack_and_stitch_nightscape_panorama(
                     progress_callback(prog, f"[Fase 1/2] Apilando tesela {idx + 1}/{total_groups} ({len(group)} tomas)...")
 
                 orig_meta = extract_panel_metadata(group[0], idx)
-
                 burst_mask = settings.use_auto_mask if settings.burst_use_mask is None else settings.burst_use_mask
                 stacked_img = stack_panel_group(
                     group,
                     mount_mode=settings.mount_mode,
                     use_mask=burst_mask,
-                    abort_flag=abort_flag
+                    abort_flag=abort_flag,
                 )
 
                 master_filename = f"master_panel_{idx:03d}.tif"
                 master_filepath = os.path.join(temp_dir, master_filename)
-                tifffile.imwrite(master_filepath, stacked_img.astype(np.float32), photometric='rgb')
+                tifffile.imwrite(master_filepath, stacked_img.astype(np.float32), photometric="rgb")
                 del stacked_img
                 gc.collect()
 
@@ -1271,19 +1079,15 @@ def stack_and_stitch_nightscape_panorama(
                 p_global = int(45 + 0.55 * p)
                 progress_callback(p_global, f"[Fase 2/2] {msg}")
 
-        result = stitch_nightscape_panorama(
+        return stitch_nightscape_panorama(
             panels_paths=master_paths,
             settings=settings,
             progress_callback=remapped_progress,
             abort_flag=abort_flag,
-            panels_metadata=master_metas
+            panels_metadata=master_metas,
         )
-        return result
-
     finally:
         try:
             shutil.rmtree(temp_dir, ignore_errors=True)
         except Exception:
             pass
-
-

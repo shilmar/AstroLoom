@@ -10,7 +10,7 @@ import pytest
 
 import core.interaction_clock as ic
 from core.buffer_cache import PipelineBufferCache
-from gui.developer.render_engine import RenderMixin
+from gui.developer.render_engine import RenderController
 from gui.developer.tile_engine import AsyncTileManager, TileCache
 from gui.widgets.mask_layers_widget import MaskLayersWidget
 
@@ -99,22 +99,19 @@ def test_tile_prefetch_ring_yields_during_recent_interaction():
 def test_invalidate_pipeline_caches_releases_vram_before_drop_async():
     order = []
 
-    class _DummyRender(RenderMixin):
-        def __init__(self):
-            self.image_32bit = np.zeros((8, 8, 3), dtype=np.float32)
-            self._cache_ms_linear_img = np.ones((16, 16, 3), dtype=np.float32)
-            self._last_rendered_preview = np.ones((16, 16, 3), dtype=np.float32)
-
-        def _release_wgpu_resident(self):
-            order.append("release_vram")
-
-    dummy = _DummyRender()
+    host = SimpleNamespace(
+        image_32bit=np.zeros((8, 8, 3), dtype=np.float32),
+        _cache_ms_linear_img=np.ones((16, 16, 3), dtype=np.float32),
+        _last_rendered_preview=np.ones((16, 16, 3), dtype=np.float32),
+    )
+    dummy = RenderController(host)
+    dummy._release_wgpu_resident = lambda: order.append("release_vram")
     with patch("gui.developer.render_engine.drop_async", side_effect=lambda _obj: order.append("drop_async")):
         dummy._invalidate_pipeline_caches()
 
     assert order == ["release_vram", "drop_async"]
-    assert dummy._cache_ms_linear_img is None
-    assert dummy._last_rendered_preview is None
+    assert host._cache_ms_linear_img is None
+    assert host._last_rendered_preview is None
 
 
 def test_thumb_rebuild_timeout_yields_during_recent_interaction():

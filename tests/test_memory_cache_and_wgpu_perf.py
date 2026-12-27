@@ -693,7 +693,8 @@ class TestWgpuComputeAndVramPool:
         from core.denoise import apply_astro_denoise
         from gui.developer.developer_state import DeveloperState
         from gui.developer.pipeline import apply_developer_pipeline
-        from gui.developer.render_engine import RenderMixin
+        from types import SimpleNamespace
+        from gui.developer.render_engine import RenderController
 
         if not gpu_be.is_wgpu_available():
             pytest.skip("wgpu no disponible")
@@ -707,10 +708,9 @@ class TestWgpuComputeAndVramPool:
         assert np.max(np.abs(out_gpu - out_cpu)) < 3e-3
         assert float(np.mean(np.abs(out_gpu - out_cpu))) < 1e-4
 
-        # Verify RenderMixin._try_wgpu_resident_chain matches CPU pipeline on export path
-        dummy = RenderMixin()
-        dummy.image_starless = None
-        dummy.view_layer_mode = 0
+        # Verify RenderController._try_wgpu_resident_chain matches CPU pipeline on export path
+        host = SimpleNamespace(image_starless=None, view_layer_mode=0)
+        dummy = RenderController(host)
         state = DeveloperState(
             temp_val=120, tint_val=-40, sat_sky_val=120, vibrance_val=20,
             bp_val=0.01, mtf_val=0.20, ond_est_val=30, sharp_scope_idx=1,
@@ -719,10 +719,10 @@ class TestWgpuComputeAndVramPool:
         assert gpu_res is not None
         cpu_res = apply_developer_pipeline(img, state, precomputed_mask=mask, is_preview=False)
         assert np.max(np.abs(gpu_res - cpu_res)) < 5e-3
-        if getattr(dummy, "_wgpu_resident_id", None) is not None:
+        if getattr(host, "_wgpu_resident_id", None) is not None:
             sess = gpu_be.get_wgpu_session()
             if sess is not None:
-                sess.release_image(dummy._wgpu_resident_id)
+                sess.release_image(host._wgpu_resident_id)
                 sess.clear_pool()
 
 

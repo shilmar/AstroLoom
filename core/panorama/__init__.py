@@ -38,6 +38,13 @@ from core.panorama.photometry import (
     build_normalized_r2_map,
     solve_joint_photometry,
 )
+from core.panorama.blending import (
+    _spill_panel_layer,
+    apply_auto_crop_inscribed,
+    blend_3d_warped_panels,
+    blend_homography_fallback,
+    compute_voronoi_partition,
+)
 from core.panorama.stitcher import (
     stack_and_stitch_nightscape_panorama,
     stitch_nightscape_panorama,

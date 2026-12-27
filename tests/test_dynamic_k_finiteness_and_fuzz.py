@@ -15,14 +15,14 @@ from core.io_utils import sanitize_finite_f32
 from core.mask_layers import ALL_BLEND_MODES, MASK_TYPE_GROUND, MASK_TYPE_SKY, MaskLayer, apply_all_mask_layers
 from core.mask_layers.composer import compose_layers_gpu_if_eligible
 from gui.developer.developer_state import DeveloperState
-from gui.developer.history_presets import HistoryPresetsMixin
+from gui.developer.history_presets import HistoryPresetsController
 from gui.developer.pipeline import (
     apply_developer_pipeline,
     compute_dynamic_downsample_k,
     downsample_by_k,
 )
 from gui.developer.pipeline_stages import build_wgpu_chain_config
-from gui.developer.render_engine import RenderMixin
+from gui.developer.render_engine import RenderController
 
 
 @contextlib.contextmanager
@@ -92,31 +92,31 @@ def test_compute_dynamic_downsample_k_exact_bounds():
 
 
 def test_dynamic_draft_uses_full_image_for_4k_viewport_and_caches():
-    class _DummyRender(RenderMixin):
-        def __init__(self):
-            self.image_32bit = np.zeros((3000, 4500, 3), dtype=np.float32)
-            self.preview_proxy = np.zeros((1000, 1500, 3), dtype=np.float32)
-            self.current_mask = np.ones((3000, 4500), dtype=np.float32)
-            self.proxy_mask = np.ones((1000, 1500), dtype=np.float32)
-            self.image_starless = None
-            self.canvas = SimpleNamespace(width=lambda: 1200, height=lambda: 800, devicePixelRatioF=lambda: 2.0)
+    host = SimpleNamespace(
+        image_32bit=np.zeros((3000, 4500, 3), dtype=np.float32),
+        preview_proxy=np.zeros((1000, 1500, 3), dtype=np.float32),
+        current_mask=np.ones((3000, 4500), dtype=np.float32),
+        proxy_mask=np.ones((1000, 1500), dtype=np.float32),
+        image_starless=None,
+        canvas=SimpleNamespace(width=lambda: 1200, height=lambda: 800, devicePixelRatioF=lambda: 2.0),
+    )
 
-    dummy = _DummyRender()
+    dummy = RenderController(host)
     # Physical viewport is 2400x1600 > proxy 1500x1000 -> uses full 4500x3000 with k=1.
     b, m, sl, st, reduced = dummy._get_dynamic_draft_inputs()
-    assert b is dummy.image_32bit
-    assert m is dummy.current_mask
+    assert b is host.image_32bit
+    assert m is host.current_mask
     assert sl is None and st is None and reduced is True
 
     # Shrink viewport to 800x600 physical -> uses proxy 1500x1000 with k=1 (no copy!).
-    dummy.canvas = SimpleNamespace(width=lambda: 800, height=lambda: 600, devicePixelRatioF=lambda: 1.0)
+    host.canvas = SimpleNamespace(width=lambda: 800, height=lambda: 600, devicePixelRatioF=lambda: 1.0)
     b2, m2, _, _, reduced2 = dummy._get_dynamic_draft_inputs()
-    assert b2 is dummy.preview_proxy
-    assert m2 is dummy.proxy_mask
+    assert b2 is host.preview_proxy
+    assert m2 is host.proxy_mask
     assert reduced2 is False
 
     # Very small panel 300x200 -> proxy downsampled by k=5 and cached across calls.
-    dummy.canvas = SimpleNamespace(width=lambda: 300, height=lambda: 200, devicePixelRatioF=lambda: 1.0)
+    host.canvas = SimpleNamespace(width=lambda: 300, height=lambda: 200, devicePixelRatioF=lambda: 1.0)
     b3, _, _, _, reduced3 = dummy._get_dynamic_draft_inputs()
     b4, _, _, _, reduced4 = dummy._get_dynamic_draft_inputs()
     assert reduced3 is True and reduced4 is True
@@ -127,33 +127,28 @@ def test_dynamic_draft_uses_full_image_for_4k_viewport_and_caches():
 def test_slider_release_skips_duplicate_full_render_but_refines_reduced():
     calls = []
 
-    class _DummyHist(HistoryPresetsMixin):
-        def __init__(self):
-            self.is_zoomed_100 = False
-            self._last_preview_was_reduced = False
-            self._last_full_landed_seq = 5
-            self._preview_state_seq = 5
-
-        def update_stretch_preview(self, immediate=False, synchronous=None):
-            calls.append((immediate, synchronous))
-
-        def _commit_action(self):
-            pass
-
-    d = _DummyHist()
+    host = SimpleNamespace(
+        is_zoomed_100=False,
+        _last_preview_was_reduced=False,
+        _last_full_landed_seq=5,
+        _preview_state_seq=5,
+        update_stretch_preview=lambda immediate=False, synchronous=None: calls.append((immediate, synchronous)),
+    )
+    d = HistoryPresetsController(host)
+    d._commit_action = lambda *a, **kw: None
     # Full frame for current seq already landed -> no duplicate render.
     d._on_slider_interaction_finished()
     assert calls == []
 
     # If the frame shown during drag was reduced -> MUST enqueue full pass.
-    d._last_preview_was_reduced = True
+    host._last_preview_was_reduced = True
     d._on_slider_interaction_finished()
     assert calls == [(True, False)]
 
     # If state moved past last full frame -> MUST enqueue full pass.
     calls.clear()
-    d._last_preview_was_reduced = False
-    d._preview_state_seq = 6
+    host._last_preview_was_reduced = False
+    host._preview_state_seq = 6
     d._on_slider_interaction_finished()
     assert calls == [(True, False)]
 

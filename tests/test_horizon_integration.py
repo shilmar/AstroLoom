@@ -301,10 +301,10 @@ def test_gnd_feather_ui_and_pipeline_wiring(qapp):
         tab._cache_starless_ai = img.copy()
         tab.starless_ai_denoise_enabled = True
         orig_avail = ad.is_nafnet_available
-        orig_run = tab._run_nafnet_inference
+        orig_run = tab.ai_ctrl._run_nafnet_inference
         try:
             ad.is_nafnet_available = lambda: True
-            tab._run_nafnet_inference = lambda: recalc_calls.append("ran")
+            tab.ai_ctrl._run_nafnet_inference = lambda: recalc_calls.append("ran")
             # Clic normal conmuta cache sin recalcular
             tab.on_run_ai_denoise_requested()
             assert tab.starless_ai_denoise_enabled is False
@@ -314,7 +314,7 @@ def test_gnd_feather_ui_and_pipeline_wiring(qapp):
             assert len(recalc_calls) == 1
         finally:
             ad.is_nafnet_available = orig_avail
-            tab._run_nafnet_inference = orig_run
+            tab.ai_ctrl._run_nafnet_inference = orig_run
     finally:
         close_widget(tab, qapp)
 

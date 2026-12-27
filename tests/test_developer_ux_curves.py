@@ -13,9 +13,9 @@ from PySide6.QtCore import QEvent, QPoint, QPointF, QStringListModel, Qt
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtWidgets import QApplication, QStyle, QStyleOptionSlider
 
-from gui.developer.canvas_tools.layer_tools import LayerCanvasToolsMixin
-from gui.developer.history_presets import HistoryPresetsMixin
-from gui.developer.render_engine import RenderMixin
+from gui.developer.canvas_tools.layer_tools import LayerCanvasToolsController
+from gui.developer.history_presets import HistoryPresetsController
+from gui.developer.render_engine import RenderController
 from gui.widgets.curve_widget import (
     MODE_LUMA_SAT,
     MODE_RGB,
@@ -136,23 +136,21 @@ def test_fine_slider_double_click_resets_once(qapp):
 
 
 def test_undo_debounce_defers_while_slider_held():
-    class _Dummy(HistoryPresetsMixin):
-        def __init__(self):
-            self._is_slider_pressed = True
-            self._undo_debounce_timer = MagicMock()
-            self.commits = 0
+    host = SimpleNamespace(
+        _is_slider_pressed=True,
+        _undo_debounce_timer=MagicMock(),
+    )
+    commits = []
+    ctrl = HistoryPresetsController(host)
+    ctrl._commit_action = lambda action_label=None: commits.append(action_label)
 
-        def _commit_action(self, action_label=None):
-            self.commits += 1
+    ctrl._on_undo_debounce_timeout()
+    assert len(commits) == 0
+    host._undo_debounce_timer.start.assert_called_once()
 
-    d = _Dummy()
-    d._on_undo_debounce_timeout()
-    assert d.commits == 0
-    d._undo_debounce_timer.start.assert_called_once()
-
-    d._is_slider_pressed = False
-    d._on_undo_debounce_timeout()
-    assert d.commits == 1
+    host._is_slider_pressed = False
+    ctrl._on_undo_debounce_timeout()
+    assert len(commits) == 1
 
 
 def test_layer_list_view_hover_signal_dedup_and_reset(qapp):
@@ -200,25 +198,22 @@ def test_hover_mask_overlay_snapshots_and_restores():
             self.show_mask_overlay = vis
             self.calls.append(("set_visible", vis))
 
-    class _Host(LayerCanvasToolsMixin):
-        def __init__(self):
-            self.canvas = _CanvasStub()
-            self.current_mask = None
-
-        def _set_mask_overlay_ui_state(self, active):
-            pass
-
-    host = _Host()
+    host = SimpleNamespace(
+        canvas=_CanvasStub(),
+        current_mask=None,
+        _set_mask_overlay_ui_state=lambda active: None,
+    )
+    ctrl = LayerCanvasToolsController(host)
     prev_mask = host.canvas.last_mask_array
     hover_m = np.full((4, 4), 0.9, dtype=np.float32)
 
-    host._on_layer_hover_mask_requested((hover_m, "ruby"))
+    ctrl._on_layer_hover_mask_requested((hover_m, "ruby"))
     assert host.canvas.last_mask_array is hover_m
     assert host.canvas._mask_overlay_mode == "ruby"
     assert host.canvas.show_mask_overlay is True
 
     # Al salir del hover, restaura exactamente el estado anterior.
-    host._on_layer_hover_mask_requested(None)
+    ctrl._on_layer_hover_mask_requested(None)
     assert host.canvas.last_mask_array is prev_mask
     assert host.canvas._mask_overlay_mode == "bicolor"
     assert host.canvas.show_mask_overlay is True
@@ -266,24 +261,24 @@ def test_refresh_histograms_uses_pre_curve_input_and_caches(qapp):
     stretch_in = np.full((32, 32, 3), 0.25, dtype=np.float32)
     stretched_out = np.full((32, 32, 3), 0.90, dtype=np.float32)
 
-    class _Host(RenderMixin):
-        def __init__(self):
-            self.is_zoomed_100 = False
-            self._last_rendered_preview = stretched_out
-            self._cache_ms_stretch_img = stretch_in
-            self._cache_ms_stretch_key = ("k1",)
-            self._cache_ms_stretch_sig = ("s1",)
-            self.combo_curve_scope = SimpleNamespace(currentIndex=lambda: 0)
-            self.proxy_mask = None
-            self.live_histogram = MagicMock()
-            self.live_histogram.isVisible.return_value = True
-            self.live_histogram._has_shadow_clip = False
-            self.live_histogram._has_highlight_clip = True
-            self.curve_widget = MagicMock()
-            self.curve_widget.isVisible.return_value = True
+    h = SimpleNamespace(
+        is_zoomed_100=False,
+        _last_rendered_preview=stretched_out,
+        _cache_ms_stretch_img=stretch_in,
+        _cache_ms_stretch_key=("k1",),
+        _cache_ms_stretch_sig=("s1",),
+        combo_curve_scope=SimpleNamespace(currentIndex=lambda: 0),
+        proxy_mask=None,
+        live_histogram=MagicMock(),
+        curve_widget=MagicMock(),
+    )
+    h.live_histogram.isVisible.return_value = True
+    h.live_histogram._has_shadow_clip = False
+    h.live_histogram._has_highlight_clip = True
+    h.curve_widget.isVisible.return_value = True
 
-    h = _Host()
-    h._refresh_histograms_now()
+    ctrl = RenderController(h)
+    ctrl._refresh_histograms_now()
     # Histograma en vivo usa la salida; CurveWidget usa la entrada pre-curva.
     h.live_histogram.update_from_image.assert_called_once()
     lh_args, lh_kwargs = h.live_histogram.update_from_image.call_args
@@ -297,5 +292,5 @@ def test_refresh_histograms_uses_pre_curve_input_and_caches(qapp):
     assert call_kwargs["update_clipping"] is False
 
     # Segunda llamada con misma firma de entrada no recalcula el histograma de curvas.
-    h._refresh_histograms_now()
+    ctrl._refresh_histograms_now()
     assert h.curve_widget.set_histogram_from_image.call_count == 1

@@ -10,7 +10,7 @@ import pytest
 
 from gui.developer.developer_state import DeveloperState
 from gui.developer.pipeline import apply_developer_pipeline, format_stage_log
-from gui.developer.render_engine import RenderMixin
+from gui.developer.render_engine import RenderController
 
 
 def test_format_stage_log_separates_cpu_gpu_queued_fallback_and_between():
@@ -64,23 +64,19 @@ def test_apply_developer_pipeline_logs_one_line_with_correct_level(caplog):
 
 
 def test_export_gpu_failure_emits_single_combined_line(caplog):
-    class _DummyRender(RenderMixin):
-        def __init__(self):
-            self.image_32bit = np.full((64, 64, 3), 0.1, dtype=np.float32)
-            self.image_starless = None
-            self.image_stars = None
-            self.current_mask = None
-            self.preview_proxy = None
-            self.is_zoomed_100 = False
-            self.view_layer_mode = 0
-            self.mask_layers_widget = SimpleNamespace(layers=[], has_image_layers=lambda: False)
-            self.curve_widget = SimpleNamespace(get_state=lambda: {}, is_identity=lambda _: True, get_lut=lambda _: None)
-
-        def _capture_state(self, include_mask_layers=False):
-            return DeveloperState().to_dict()
-
-        def _buf_ver(self, _name):
-            return None
+    host = SimpleNamespace(
+        image_32bit=np.full((64, 64, 3), 0.1, dtype=np.float32),
+        image_starless=None,
+        image_stars=None,
+        current_mask=None,
+        preview_proxy=None,
+        is_zoomed_100=False,
+        view_layer_mode=0,
+        mask_layers_widget=SimpleNamespace(layers=[], has_image_layers=lambda: False),
+        curve_widget=SimpleNamespace(get_state=lambda: {}, is_identity=lambda _: True, get_lut=lambda _: None),
+        _capture_state=lambda include_mask_layers=False: DeveloperState().to_dict(),
+        _buf_ver=lambda _name: None,
+    )
 
     class _FailingSession:
         def upload_rgb(self, _img, _mask):
@@ -92,14 +88,14 @@ def test_export_gpu_failure_emits_single_combined_line(caplog):
         def run_developer_chain(self, _id, config=None):
             raise RuntimeError("simulated device lost")
 
-    dummy = _DummyRender()
+    dummy = RenderController(host)
     with (
         patch("core.gpu_backend.get_wgpu_session", return_value=_FailingSession()),
         patch("core.gpu_backend.get_wgpu_info", return_value={"max_storage_buffer_binding_size": 128 * 1024 * 1024}),
         patch("core.gpu_backend.disable_wgpu_runtime") as mock_disable,
         caplog.at_level(logging.INFO, logger="AstroLoom.Pipeline"),
     ):
-        out = dummy._apply_pipeline_on_image(dummy.image_32bit, is_preview=False, asynchronous=False)
+        out = dummy._apply_pipeline_on_image(host.image_32bit, is_preview=False, asynchronous=False)
 
     assert out is not None and out.shape == (64, 64, 3)
     mock_disable.assert_called_once()
@@ -113,11 +109,11 @@ def test_export_gpu_failure_emits_single_combined_line(caplog):
 
 
 def test_gpu_success_logs_queued_readback_and_respects_is_export(caplog):
-    class _DummyRender(RenderMixin):
-        def __init__(self):
-            self.image_32bit = np.full((64, 64, 3), 0.1, dtype=np.float32)
-            self.image_starless = None
-            self.view_layer_mode = 0
+    host = SimpleNamespace(
+        image_32bit=np.full((64, 64, 3), 0.1, dtype=np.float32),
+        image_starless=None,
+        view_layer_mode=0,
+    )
 
     class _OkSession:
         def upload_rgb(self, _img, _mask):
@@ -139,7 +135,7 @@ def test_gpu_success_logs_queued_readback_and_respects_is_export(caplog):
                 "total_ms": 6.0,
             }
 
-    dummy = _DummyRender()
+    dummy = RenderController(host)
     state = DeveloperState()
     with (
         patch("core.gpu_backend.get_wgpu_session", return_value=_OkSession()),
@@ -147,11 +143,11 @@ def test_gpu_success_logs_queued_readback_and_respects_is_export(caplog):
         caplog.at_level(logging.INFO, logger="AstroLoom.Pipeline"),
     ):
         # Preview with preview_max_dim=None (proxy path) must stay at DEBUG, not INFO.
-        out_prev = dummy._try_wgpu_resident_chain(dummy.image_32bit, None, state, None, preview_max_dim=None, is_export=False)
+        out_prev = dummy._try_wgpu_resident_chain(host.image_32bit, None, state, None, preview_max_dim=None, is_export=False)
         assert out_prev is not None
         assert not [r for r in caplog.records if r.name == "AstroLoom.Pipeline"]
 
-        out_exp = dummy._try_wgpu_resident_chain(dummy.image_32bit, None, state, None, preview_max_dim=None, is_export=True)
+        out_exp = dummy._try_wgpu_resident_chain(host.image_32bit, None, state, None, preview_max_dim=None, is_export=True)
         assert out_exp is not None
 
     records = [r for r in caplog.records if r.name == "AstroLoom.Pipeline"]

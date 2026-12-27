@@ -10,7 +10,7 @@ from core.mask_layers import (
 )
 from gui.developer.developer_state import DeveloperState
 from gui.developer.io_project_manager import (
-    ProjectIOMixin,
+    ProjectIOController,
     _prepare_export_sky_mask,
     compute_stamp_visible_image,
 )
@@ -114,7 +114,7 @@ def test_stamp_visible_is_pixel_identical_without_double_post_layer_fx():
 
 
 def test_stamp_visible_without_image_shows_notice():
-    class _Dummy(ProjectIOMixin):
+    class _DummyHost:
         image_32bit = None
 
         def __init__(self):
@@ -123,7 +123,8 @@ def test_stamp_visible_without_image_shows_notice():
         def show_canvas_notice(self, text: str) -> None:
             self.notices.append(text)
 
-    d = _Dummy()
-    d.stamp_visible_layer()
-    assert d.notices
-    assert getattr(d, "_stamp_worker", None) is None
+    host = _DummyHost()
+    ctrl = ProjectIOController(host)
+    ctrl.stamp_visible_layer()
+    assert host.notices
+    assert getattr(host, "_stamp_worker", None) is None

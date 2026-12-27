@@ -95,7 +95,7 @@ def test_subtask_1a_view_layer_stars_skips_starless_processing(qapp):
     tab._generate_preview_proxy()
     tab.view_layer_mode = 2
 
-    with patch.object(tab, "_process_starless_base", side_effect=AssertionError("No debe ejecutarse")):
+    with patch.object(tab.render_ctrl, "_process_starless_base", side_effect=AssertionError("No debe ejecutarse")):
         base, _ = tab._compose_active_base(for_export=False)
         assert np.allclose(base, tab.proxy_stars)
 

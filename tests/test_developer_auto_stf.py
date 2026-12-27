@@ -2,8 +2,8 @@
 from types import SimpleNamespace
 import numpy as np
 
-from gui.developer.canvas_tools.toolbar import CanvasToolbarMixin
-from gui.developer.render_engine import RenderMixin
+from gui.developer.canvas_tools.toolbar import CanvasToolbarController
+from gui.developer.render_engine import RenderController
 
 
 class _FakeSignal:
@@ -50,7 +50,7 @@ class _FakeCanvas:
         self.last_lut_call = (img_u16, lut_after, before_u16, lut_before)
 
 
-class _DummyDev(CanvasToolbarMixin, RenderMixin):
+class _DummyDev:
     def __init__(self, image=None):
         self.image_32bit = image
         self.image_starless = None
@@ -72,6 +72,10 @@ class _DummyDev(CanvasToolbarMixin, RenderMixin):
         self.logs = []
         self.preview_calls = 0
         self.before_refresh_calls = 0
+        self.toolbar = CanvasToolbarController(self)
+        self.toolbar.show_canvas_notice = self.show_canvas_notice
+        self.toolbar._generate_before_reference = self._generate_before_reference
+        self.render_ctrl = RenderController(self)
 
     def show_canvas_notice(self, text: str) -> None:
         self.notices.append(text)
@@ -84,6 +88,18 @@ class _DummyDev(CanvasToolbarMixin, RenderMixin):
 
     def _generate_before_reference(self) -> None:
         self.before_refresh_calls += 1
+
+    def on_auto_stf_toggled(self, checked: bool) -> None:
+        return self.toolbar.on_auto_stf_toggled(checked)
+
+    def _apply_auto_stf_display(self) -> bool:
+        return self.toolbar._apply_auto_stf_display()
+
+    def _reset_auto_stf_ui(self) -> None:
+        return self.toolbar._reset_auto_stf_ui()
+
+    def _do_update_stretch_preview(self, synchronous=None):
+        return self.render_ctrl._do_update_stretch_preview(synchronous=synchronous)
 
 
 def _make_linear_img() -> np.ndarray:

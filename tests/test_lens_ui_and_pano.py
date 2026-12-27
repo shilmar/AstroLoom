@@ -157,10 +157,10 @@ def test_third_party_lens_brands_separated_from_camera_make(tmp_path: Path):
 
 def test_developer_lens_correction_undo_redo_restores_pixels_and_lock():
     from unittest.mock import MagicMock
-    from gui.developer.history_presets import HistoryPresetsMixin
+    from gui.developer.history_presets import HistoryPresetsController
     from gui.tab_developer import DeveloperTab
 
-    class _DummyDev(HistoryPresetsMixin):
+    class _DummyDev:
         MAX_UNDO_STEPS = 25
 
         def __init__(self):
@@ -192,6 +192,19 @@ def test_developer_lens_correction_undo_redo_restores_pixels_and_lock():
             self._update_mask_status_ui = MagicMock()
             self._update_undo_redo_buttons = MagicMock()
             self.log_message = MagicMock()
+            self.history_ctrl = HistoryPresetsController(self)
+
+        def _trim_history_stacks(self):
+            return self.history_ctrl._trim_history_stacks()
+
+        def _mark_dirty(self):
+            return self.history_ctrl._mark_dirty()
+
+        def undo(self):
+            return self.history_ctrl.undo()
+
+        def redo(self):
+            return self.history_ctrl.redo()
 
     dev = _DummyDev()
     orig_copy = dev.image_32bit.copy()

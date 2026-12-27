@@ -706,7 +706,7 @@ def test_milky_way_adaptive_scope_and_stack_insertion():
         MASK_TYPE_IMAGE_STARLESS,
         MASK_TYPE_GRADIENT_LINEAR,
     )
-    from gui.developer.history_presets import HistoryPresetsMixin
+    from gui.developer.history_presets import HistoryPresetsController
 
     builtins = {p.id: p for p in get_builtin_presets()}
     mw = builtins["builtin_milky_way_adaptive"]
@@ -717,10 +717,10 @@ def test_milky_way_adaptive_scope_and_stack_insertion():
     starless = MaskLayer(name="Fondo Nebular", mask_type=MASK_TYPE_IMAGE_STARLESS, is_system_layer=True)
     new_l = MaskLayer(name="Banda MW", mask_type=MASK_TYPE_GRADIENT_LINEAR)
 
-    with_ground = HistoryPresetsMixin._insert_prepared_layers_in_stack([stars, ground, starless], [new_l])
+    with_ground = HistoryPresetsController._insert_prepared_layers_in_stack([stars, ground, starless], [new_l])
     assert [l.name for l in with_ground] == ["Estrellas", "Paisaje (Suelo)", "Banda MW", "Fondo Nebular"]
 
-    without_ground = HistoryPresetsMixin._insert_prepared_layers_in_stack([stars, starless], [new_l])
+    without_ground = HistoryPresetsController._insert_prepared_layers_in_stack([stars, starless], [new_l])
     assert [l.name for l in without_ground] == ["Estrellas", "Banda MW", "Fondo Nebular"]
 
     from PySide6.QtCore import QRect

@@ -175,7 +175,7 @@ def test_zoom_refining_badge_draws_and_resets(qapp):
 def test_prepare_zoom_draft_crops_and_async_worker_non_blocking(qapp):
     import time
     from PySide6.QtCore import QObject, QThreadPool
-    from gui.developer.render_engine import RenderMixin, _prepare_zoom_draft_crops
+    from gui.developer.render_engine import RenderController, _prepare_zoom_draft_crops
 
     h, w = 200, 240
     img = np.linspace(0.0, 1.0, h * w * 3, dtype=np.float32).reshape(h, w, 3)
@@ -189,7 +189,7 @@ def test_prepare_zoom_draft_crops_and_async_worker_non_blocking(qapp):
     assert sl_d.shape == (60, 80, 3) and st_d.shape == (60, 80, 3)
     assert m_d.shape == (60, 80) and float(m_d.max()) <= 1.01
 
-    class _DummyTab(QObject, RenderMixin):
+    class _DummyTab(QObject):
         def __init__(self):
             super().__init__()
             self.is_zoomed_100 = True
@@ -203,13 +203,12 @@ def test_prepare_zoom_draft_crops_and_async_worker_non_blocking(qapp):
             self.dispatched_shapes: list[tuple] = []
             self.canvas = SimpleNamespace(set_zoom_refining=lambda v: self.badge_history.append(bool(v)))
             self.async_pipeline = SimpleNamespace(_active_worker=None, thread_pool=QThreadPool())
-
-        def _apply_pipeline_on_image(self, target_img, **_kw):
-            self.dispatched_shapes.append(target_img.shape)
+            self.render_ctrl = RenderController(self)
+            self.render_ctrl._apply_pipeline_on_image = lambda target_img, **_kw: self.dispatched_shapes.append(target_img.shape)
 
     tab = _DummyTab()
     # 1.ª llamada (cache miss): no ejecuta el pipeline aún, solo programa el worker off-thread y enciende insignia
-    tab._request_zoom_100_draft_scrub()
+    tab.render_ctrl._request_zoom_100_draft_scrub()
     assert tab.dispatched_shapes == []
     assert tab.badge_history[-1] is True
 
@@ -223,7 +222,7 @@ def test_prepare_zoom_draft_crops_and_async_worker_non_blocking(qapp):
     assert tab._zoom_draft_crop_cache is not None
 
     # 2.ª llamada (cache hit): despacha de inmediato sin worker extra
-    tab._request_zoom_100_draft_scrub()
+    tab.render_ctrl._request_zoom_100_draft_scrub()
     assert len(tab.dispatched_shapes) == 2
     tab.async_pipeline.thread_pool.waitForDone(1000)
 
@@ -272,7 +271,7 @@ def test_devloom_deduplicates_identical_masks_and_rasters(tmp_path):
 
 
 def test_history_byte_estimator_deduplicates_shared_arrays():
-    from gui.developer.history_presets import HistoryPresetsMixin
+    from gui.developer.history_presets import HistoryPresetsController
 
     shared = np.zeros((100, 100, 3), dtype=np.float32)  # 120_000 B
     layer_like_a = SimpleNamespace(image_data=shared)
@@ -281,8 +280,8 @@ def test_history_byte_estimator_deduplicates_shared_arrays():
     entry2 = {"mask_layers": [layer_like_b]}
 
     seen: set[int] = set()
-    b1 = HistoryPresetsMixin._estimate_history_entry_bytes(entry1, seen)
-    b2 = HistoryPresetsMixin._estimate_history_entry_bytes(entry2, seen)
+    b1 = HistoryPresetsController._estimate_history_entry_bytes(entry1, seen)
+    b2 = HistoryPresetsController._estimate_history_entry_bytes(entry2, seen)
     assert b1 == shared.nbytes
     assert b2 == 0
 
@@ -319,46 +318,44 @@ def test_spill_array_store_roundtrip_and_orphan_gc(tmp_path):
 
 def test_undo_stack_spills_old_heavy_snapshots_instead_of_dropping(tmp_path):
     from core.buffer_cache import SpillArrayStore, SpillToken
-    from gui.developer.history_presets import HistoryPresetsMixin
+    from gui.developer.history_presets import HistoryPresetsController
 
-    class _DummyHistory(HistoryPresetsMixin):
-        MAX_UNDO_STEPS = 20
-        MAX_UNDO_RAM_BYTES = 180_000  # Cabe ~1 snapshot de 120 KB en RAM
-        UNDO_MIN_SPILL_BYTES = 16_000
-
-        def __init__(self):
-            self.undo_stack = []
-            self.redo_stack = []
-            self._undo_spill_store = SpillArrayStore(spill_dir=str(tmp_path))
-
-    h = _DummyHistory()
+    host = SimpleNamespace(
+        MAX_UNDO_STEPS=20,
+        MAX_UNDO_RAM_BYTES=180_000,  # Cabe ~1 snapshot de 120 KB en RAM
+        UNDO_MIN_SPILL_BYTES=16_000,
+        undo_stack=[],
+        redo_stack=[],
+        _undo_spill_store=SpillArrayStore(spill_dir=str(tmp_path)),
+    )
+    h = HistoryPresetsController(host)
     snap1 = np.full((100, 100, 3), 0.1, dtype=np.float32)  # 120_000 B
     snap2 = np.full((100, 100, 3), 0.2, dtype=np.float32)  # 120_000 B
     snap3 = np.full((100, 100, 3), 0.3, dtype=np.float32)  # 120_000 B
 
-    h.undo_stack.append({"type": "crop", "image_32bit": snap1})
-    h.undo_stack.append({"type": "crop", "image_32bit": snap2})
-    h.undo_stack.append({"type": "crop", "image_32bit": snap3})
+    host.undo_stack.append({"type": "crop", "image_32bit": snap1})
+    host.undo_stack.append({"type": "crop", "image_32bit": snap2})
+    host.undo_stack.append({"type": "crop", "image_32bit": snap3})
 
     h._trim_history_stacks()
 
     # Se conservan TODOS los 3 pasos: los 2 antiguos volcados a LZ4 y el más reciente en RAM
-    assert len(h.undo_stack) == 3
-    assert isinstance(h.undo_stack[0]["image_32bit"], SpillToken)
-    assert isinstance(h.undo_stack[1]["image_32bit"], SpillToken)
-    assert isinstance(h.undo_stack[2]["image_32bit"], np.ndarray)
+    assert len(host.undo_stack) == 3
+    assert isinstance(host.undo_stack[0]["image_32bit"], SpillToken)
+    assert isinstance(host.undo_stack[1]["image_32bit"], SpillToken)
+    assert isinstance(host.undo_stack[2]["image_32bit"], np.ndarray)
 
     # Hidratar restaura los datos bit-exactos y borra los ficheros de disco
-    assert h._hydrate_history_entry(h.undo_stack[0]) is True
-    assert np.array_equal(h.undo_stack[0]["image_32bit"], snap1)
-    assert h._hydrate_history_entry(h.undo_stack[1]) is True
-    assert np.array_equal(h.undo_stack[1]["image_32bit"], snap2)
-    assert len(h._undo_spill_store) == 0
+    assert h._hydrate_history_entry(host.undo_stack[0]) is True
+    assert np.array_equal(host.undo_stack[0]["image_32bit"], snap1)
+    assert h._hydrate_history_entry(host.undo_stack[1]) is True
+    assert np.array_equal(host.undo_stack[1]["image_32bit"], snap2)
+    assert len(host._undo_spill_store) == 0
 
     # Verificar trim_history_ram (para el coordinador de memoria)
     freed = h.trim_history_ram(200_000)
     assert freed >= 200_000
-    assert len(h._undo_spill_store) >= 2
+    assert len(host._undo_spill_store) >= 2
     h._close_undo_spill_store()
 
 

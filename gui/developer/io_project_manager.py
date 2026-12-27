@@ -376,8 +376,11 @@ def _execute_export_job(job: Dict[str, Any], emit_progress) -> tuple[str, str, L
     return desc, icc_desc_str, logs
 
 
-class ProjectIOMixin:
+class ProjectIOController:
     """Mixin para gestión de I/O de imágenes, exportación multicapa y proyectos .devloom."""
+
+    def __init__(self, tab):
+        self.tab = tab
 
     def load_image_direct(
         self,
@@ -389,103 +392,103 @@ class ProjectIOMixin:
         preloaded_raw: Optional[tuple] = None,
         mark_as_new_project: bool = False,
     ):
-        if getattr(self, "_is_saving_project", False):
+        if getattr(self.tab, "_is_saving_project", False):
             return
         # 1. Cancelar workers previos si seguían ejecutándose
-        if getattr(self, 'ground_ai_denoise_worker', None) and self.ground_ai_denoise_worker.isRunning():
-            self.ground_ai_denoise_worker.cancel()
-        self.ground_ai_denoise_worker = None
+        if getattr(self.tab, 'ground_ai_denoise_worker', None) and self.tab.ground_ai_denoise_worker.isRunning():
+            self.tab.ground_ai_denoise_worker.cancel()
+        self.tab.ground_ai_denoise_worker = None
 
-        if getattr(self, 'ai_denoise_worker', None) and self.ai_denoise_worker.isRunning():
-            self.ai_denoise_worker.cancel()
-        self.ai_denoise_worker = None
+        if getattr(self.tab, 'ai_denoise_worker', None) and self.tab.ai_denoise_worker.isRunning():
+            self.tab.ai_denoise_worker.cancel()
+        self.tab.ai_denoise_worker = None
 
         # 2. Limpieza completa de datos de imagen y cachés de IA previos
-        self._invalidate_pipeline_caches()
-        self.active_filepath = filepath
+        self.tab._invalidate_pipeline_caches()
+        self.tab.active_filepath = filepath
         if mask is not None:
             m_norm = mask[..., 0].astype(np.float32) if mask.ndim == 3 else mask.astype(np.float32)
             if m_norm.max() > 1.05:
                 m_norm /= 255.0
-            self.current_mask = np.ascontiguousarray(np.clip(m_norm, 0.0, 1.0), dtype=np.float32)
+            self.tab.current_mask = np.ascontiguousarray(np.clip(m_norm, 0.0, 1.0), dtype=np.float32)
         else:
-            self.current_mask = None
-        self.image_starless = None
-        self.raw_linear_starless = None
-        self.starless_is_stretched = False
-        self.image_stars = None
-        self.proxy_starless = None
-        self.proxy_stars = None
-        self.proxy_mask = None
-        self.preview_proxy = None
-        self.draft_proxy = None
-        self.draft_starless = None
-        self.draft_stars = None
-        self.draft_mask = None
+            self.tab.current_mask = None
+        self.tab.image_starless = None
+        self.tab.raw_linear_starless = None
+        self.tab.starless_is_stretched = False
+        self.tab.image_stars = None
+        self.tab.proxy_starless = None
+        self.tab.proxy_stars = None
+        self.tab.proxy_mask = None
+        self.tab.preview_proxy = None
+        self.tab.draft_proxy = None
+        self.tab.draft_starless = None
+        self.tab.draft_stars = None
+        self.tab.draft_mask = None
 
-        self.current_project_path = None
-        self._has_embedded_base = False
-        self.pipeline_version = 2
-        if hasattr(self, "mask_layers_widget"):
-            self.mask_layers_widget.set_pipeline_version(2)
-        self._cache_ground_ai = None
-        self._cache_starless_ai = None
-        self.gnd_ai_denoise_enabled = False
-        self.starless_ai_denoise_enabled = False
-        self.gnd_denoise_val = 0.0
+        self.tab.current_project_path = None
+        self.tab._has_embedded_base = False
+        self.tab.pipeline_version = 2
+        if hasattr(self.tab, "mask_layers_widget"):
+            self.tab.mask_layers_widget.set_pipeline_version(2)
+        self.tab._cache_ground_ai = None
+        self.tab._cache_starless_ai = None
+        self.tab.gnd_ai_denoise_enabled = False
+        self.tab.starless_ai_denoise_enabled = False
+        self.tab.gnd_denoise_val = 0.0
 
-        self.is_zoomed_100 = False
-        self.zoom_rel_coords = (0.5, 0.5)
-        self._zoom_crop_rect = None
-        self.has_custom_snapshot = False
-        self.snapshot_before_pixmap = None
-        self.initial_bp = 0.0
-        self.initial_mtf = 0.15
-        self.initial_stretch_mode = "mtf"
-        if hasattr(self, '_reset_auto_stf_ui'):
-            self._reset_auto_stf_ui()
+        self.tab.is_zoomed_100 = False
+        self.tab.zoom_rel_coords = (0.5, 0.5)
+        self.tab._zoom_crop_rect = None
+        self.tab.has_custom_snapshot = False
+        self.tab.snapshot_before_pixmap = None
+        self.tab.initial_bp = 0.0
+        self.tab.initial_mtf = 0.15
+        self.tab.initial_stretch_mode = "mtf"
+        if hasattr(self.tab, '_reset_auto_stf_ui'):
+            self.tab._reset_auto_stf_ui()
 
-        if hasattr(self, 'canvas') and self.canvas is not None:
-            self.canvas.is_zoomed = False
-            self.canvas.set_external_crop(None, None)
-            self.canvas.reset_crop_rect()
-            if self.canvas.crop_mode:
-                self.canvas.set_crop_mode(False)
-            self.canvas.set_layer_brush_enabled(False)
-            self.canvas.set_active_layer_mask(None)
-            self.canvas.clear_all_masking()
-            if hasattr(self.canvas, 'set_before_pixmap'):
-                self.canvas.set_before_pixmap(None)
-            if hasattr(self.canvas, 'set_split_view_enabled'):
-                self.canvas.set_split_view_enabled(False)
+        if hasattr(self.tab, 'canvas') and self.tab.canvas is not None:
+            self.tab.canvas.is_zoomed = False
+            self.tab.canvas.set_external_crop(None, None)
+            self.tab.canvas.reset_crop_rect()
+            if self.tab.canvas.crop_mode:
+                self.tab.canvas.set_crop_mode(False)
+            self.tab.canvas.set_layer_brush_enabled(False)
+            self.tab.canvas.set_active_layer_mask(None)
+            self.tab.canvas.clear_all_masking()
+            if hasattr(self.tab.canvas, 'set_before_pixmap'):
+                self.tab.canvas.set_before_pixmap(None)
+            if hasattr(self.tab.canvas, 'set_split_view_enabled'):
+                self.tab.canvas.set_split_view_enabled(False)
 
-        if hasattr(self, 'btn_split_view') and self.btn_split_view is not None:
-            self.btn_split_view.blockSignals(True)
-            self.btn_split_view.setChecked(False)
-            self.btn_split_view.blockSignals(False)
-        if hasattr(self, '_update_split_orientation_ui'):
-            self._update_split_orientation_ui()
+        if hasattr(self.tab, 'btn_split_view') and self.tab.btn_split_view is not None:
+            self.tab.btn_split_view.blockSignals(True)
+            self.tab.btn_split_view.setChecked(False)
+            self.tab.btn_split_view.blockSignals(False)
+        if hasattr(self.tab, '_update_split_orientation_ui'):
+            self.tab._update_split_orientation_ui()
 
-        self.reset_all_parameters()
-        self._set_starnet_tools_enabled(False)
-        self.combo_layer.setEnabled(False)
-        self.slider_stars.setEnabled(False)
+        self.tab.reset_all_parameters()
+        self.tab._set_starnet_tools_enabled(False)
+        self.tab.combo_layer.setEnabled(False)
+        self.tab.slider_stars.setEnabled(False)
         
-        self.log_message(f"Cargando imagen: {os.path.basename(filepath)}...")
-        self.slider_contrast_starless.setEnabled(False)
-        self.slider_contrast_starless.setValue(0)
-        self.contrast_starless_val = 0.0
-        self.lbl_contrast_starless.setText("0.00")        
-        if hasattr(self, 'curve_widget'):
-            self.curve_widget.reset_all_curves()
-        self.slider_ond_est.setEnabled(False)
-        self.slider_ond_bg.setEnabled(False)
+        self.tab.log_message(f"Cargando imagen: {os.path.basename(filepath)}...")
+        self.tab.slider_contrast_starless.setEnabled(False)
+        self.tab.slider_contrast_starless.setValue(0)
+        self.tab.contrast_starless_val = 0.0
+        self.tab.lbl_contrast_starless.setText("0.00")        
+        if hasattr(self.tab, 'curve_widget'):
+            self.tab.curve_widget.reset_all_curves()
+        self.tab.slider_ond_est.setEnabled(False)
+        self.tab.slider_ond_bg.setEnabled(False)
         
         try:
             if preloaded_raw is not None:
                 raw_clip, cs_loaded = preloaded_raw
-                self.current_color_space = cs_loaded
-                self.image_32bit = raw_clip
+                self.tab.current_color_space = cs_loaded
+                self.tab.image_32bit = raw_clip
             else:
                 from core.config_manager import get_config_val
                 from core.icc_manager import (
@@ -496,76 +499,76 @@ class ProjectIOMixin:
                 configured_cs = normalize_colorspace_name(get_config_val("icc_profile", "srgb"))
                 embedded_icc = extract_icc_profile(filepath) if filepath.lower().endswith(('.tif', '.tiff')) else None
                 if embedded_icc:
-                    self.current_color_space = identify_colorspace_from_icc(embedded_icc)
+                    self.tab.current_color_space = identify_colorspace_from_icc(embedded_icc)
                 else:
-                    self.current_color_space = configured_cs
+                    self.tab.current_color_space = configured_cs
 
-                raw_img = load_image_as_float32(filepath, color_space=self.current_color_space)
+                raw_img = load_image_as_float32(filepath, color_space=self.tab.current_color_space)
 
                 # Saneamiento preventivo de NaNs e infinitos
                 if np.isnan(raw_img).any() or np.isinf(raw_img).any():
-                    self.log_message("[AVISO] La imagen contenía píxeles indefinidos (NaN/Inf). Han sido saneados automáticamente.")
+                    self.tab.log_message("[AVISO] La imagen contenía píxeles indefinidos (NaN/Inf). Han sido saneados automáticamente.")
                     raw_img = np.nan_to_num(raw_img, nan=0.0, posinf=1.0, neginf=0.0)
 
-                self.image_32bit = np.clip(raw_img, 0.0, 1.0).astype(np.float32)
-            self.canvas.set_native_image_size((self.image_32bit.shape[1], self.image_32bit.shape[0]))
+                self.tab.image_32bit = np.clip(raw_img, 0.0, 1.0).astype(np.float32)
+            self.tab.canvas.set_native_image_size((self.tab.image_32bit.shape[1], self.tab.image_32bit.shape[0]))
 
-            is_loading = getattr(self, '_is_loading_project', False)
+            is_loading = getattr(self.tab, '_is_loading_project', False)
             if not is_loading:
-                self._generate_preview_proxy()
+                self.tab._generate_preview_proxy()
                 if auto_stretch:
-                    self.apply_auto_mtf()
+                    self.tab.ai_ctrl.apply_auto_mtf()
                 else:
-                    self.sync_controls(0.0, 0.50)
-                    self.update_stretch_preview(immediate=True)
-                self.initial_bp = self.panel_stretch.bp_val if hasattr(self, 'panel_stretch') else 0.0
-                self.initial_mtf = self.panel_stretch.mtf_val if hasattr(self, 'panel_stretch') else 0.15
-                self.has_custom_snapshot = False
-                self.snapshot_before_pixmap = None
-                self._generate_before_reference()
-            self._update_canvas_info_label()
+                    self.tab.ai_ctrl.sync_controls(0.0, 0.50)
+                    self.tab.update_stretch_preview(immediate=True)
+                self.tab.initial_bp = self.tab.panel_stretch.bp_val if hasattr(self.tab, 'panel_stretch') else 0.0
+                self.tab.initial_mtf = self.tab.panel_stretch.mtf_val if hasattr(self.tab, 'panel_stretch') else 0.15
+                self.tab.has_custom_snapshot = False
+                self.tab.snapshot_before_pixmap = None
+                self.tab._generate_before_reference()
+            self.tab._update_canvas_info_label()
 
             if not is_loading:
-                self._geometry_corrected = bool(geometry_corrected)
-                self._lens_profile_name = str(lens_profile_name or "")
-                if hasattr(self, "lens_widget"):
-                    self.lens_widget.set_already_corrected(
-                        self._geometry_corrected, self._lens_profile_name
+                self.tab._geometry_corrected = bool(geometry_corrected)
+                self.tab._lens_profile_name = str(lens_profile_name or "")
+                if hasattr(self.tab, "lens_widget"):
+                    self.tab.lens_widget.set_already_corrected(
+                        self.tab._geometry_corrected, self.tab._lens_profile_name
                     )
-                    if not self._geometry_corrected:
-                        self.lens_widget.detect_from_image(filepath)
+                    if not self.tab._geometry_corrected:
+                        self.tab.lens_widget.detect_from_image(filepath)
 
-            if self.current_mask is not None:
-                self.canvas.set_refined_mask(self.current_mask)
+            if self.tab.current_mask is not None:
+                self.tab.canvas.set_refined_mask(self.tab.current_mask)
             else:
-                self.canvas.set_refined_mask(None)
-            self._update_mask_status_ui()
+                self.tab.canvas.set_refined_mask(None)
+            self.tab._update_mask_status_ui()
 
             # Asegurar que se crea la capa Fondo (Imagen Base) en el Gestor de Capas
-            if not is_loading and hasattr(self, 'mask_layers_widget'):
-                self.mask_layers_widget.ensure_base_layer()
+            if not is_loading and hasattr(self.tab, 'mask_layers_widget'):
+                self.tab.mask_layers_widget.ensure_base_layer()
 
             # Inicializar historial de Deshacer / Rehacer limpio para la nueva imagen
-            if hasattr(self, '_undo_debounce_timer'):
-                self._undo_debounce_timer.stop()
-            self.undo_stack.clear()
-            self.redo_stack.clear()
-            if hasattr(self, "_clear_undo_spills"):
-                self._clear_undo_spills()
-            self._last_committed_state = self._capture_state()
-            self._update_undo_redo_buttons()
+            if hasattr(self.tab, '_undo_debounce_timer'):
+                self.tab._undo_debounce_timer.stop()
+            self.tab.undo_stack.clear()
+            self.tab.redo_stack.clear()
+            if hasattr(self.tab, "_clear_undo_spills"):
+                self.tab._clear_undo_spills()
+            self.tab._last_committed_state = self.tab._capture_state()
+            self.tab._update_undo_redo_buttons()
 
             if not is_loading:
-                self.current_project_path = None
-                self._is_dirty = bool(mark_as_new_project)
-                self._update_project_ui_status()
-            if hasattr(self, "_refresh_metadata_inspector_if_open"):
-                self._refresh_metadata_inspector_if_open()
+                self.tab.current_project_path = None
+                self.tab._is_dirty = bool(mark_as_new_project)
+                self.tab._update_project_ui_status()
+            if hasattr(self.tab, "_refresh_metadata_inspector_if_open"):
+                self.tab._refresh_metadata_inspector_if_open()
 
-            self.log_message(f"Imagen en memoria ({self.image_32bit.shape[1]}x{self.image_32bit.shape[0]} px). Vista acelerada activa.")
+            self.tab.log_message(f"Imagen en memoria ({self.tab.image_32bit.shape[1]}x{self.tab.image_32bit.shape[0]} px). Vista acelerada activa.")
         except Exception as e:
-            self.log_message(f"[ERROR] No se pudo cargar: {e}")
-            QMessageBox.critical(self, "Error", f"Fallo al abrir archivo:\n{e}")
+            self.tab.log_message(f"[ERROR] No se pudo cargar: {e}")
+            QMessageBox.critical(self.tab, "Error", f"Fallo al abrir archivo:\n{e}")
 
     def load_coronal_stack(
         self,
@@ -589,7 +592,7 @@ class ProjectIOMixin:
             mark_as_new_project=mark_as_new_project,
         )
 
-        if hasattr(self, 'mask_layers_widget') and raster_layers:
+        if hasattr(self.tab, 'mask_layers_widget') and raster_layers:
             # Las capas raster_layers vienen ordenadas de base a cima:
             # [NRGF, SWAP, Larson, Steerable, NAFE, WOW, MGN]
             # Al insertarlas secuencialmente en position=0, la última (MGN) quedará en el TOP absoluto
@@ -606,16 +609,16 @@ class ProjectIOMixin:
                         radial_feather=float(layer_dict.get("radial_feather", 0.50)),
                         inverted=bool(layer_dict.get("inverted", True)),
                     )
-                    self.mask_layers_widget.layers.insert(0, rad_layer)
-                    self.mask_layers_widget._rebuild_list_items(select_layer_id=rad_layer.id)
-                    self.mask_layers_widget.layers_changed.emit()
+                    self.tab.mask_layers_widget.layers.insert(0, rad_layer)
+                    self.tab.mask_layers_widget._rebuild_list_items(select_layer_id=rad_layer.id)
+                    self.tab.mask_layers_widget.layers_changed.emit()
                     continue
 
                 img_data = layer_dict.get("image_data")
                 blend_mode = layer_dict.get("blend_mode", "normal")
                 opacity = float(layer_dict.get("opacity", 1.0))
                 if img_data is not None:
-                    layer = self.mask_layers_widget.add_raster_layer(
+                    layer = self.tab.mask_layers_widget.add_raster_layer(
                         name=name,
                         image_data=img_data,
                         blend_mode=blend_mode,
@@ -625,16 +628,16 @@ class ProjectIOMixin:
                     if layer_dict.get("brush_mask") is not None:
                         layer.set_brush_mask(layer_dict["brush_mask"])
 
-            self.update_stretch_preview(immediate=True)
-            self._last_committed_state = self._capture_state()
-            self._update_undo_redo_buttons()
-            self.log_message(f"Multicapa coronal transferida con éxito ({len(raster_layers)} capas ráster activas).")
+            self.tab.update_stretch_preview(immediate=True)
+            self.tab._last_committed_state = self.tab._capture_state()
+            self.tab._update_undo_redo_buttons()
+            self.tab.log_message(f"Multicapa coronal transferida con éxito ({len(raster_layers)} capas ráster activas).")
 
     def _on_generate_sky_annotations(self) -> None:
         """Ejecuta plate solving sobre la imagen base del Revelador y crea una capa con constelaciones y estrellas."""
-        if self.image_32bit is None:
-            if hasattr(self, "show_canvas_notice"):
-                self.show_canvas_notice("Carga primero una imagen antes de anotar constelaciones.")
+        if self.tab.image_32bit is None:
+            if hasattr(self.tab, "show_canvas_notice"):
+                self.tab.show_canvas_notice("Carga primero una imagen antes de anotar constelaciones.")
             return
 
         from PySide6.QtCore import QThread, Signal
@@ -642,7 +645,7 @@ class ProjectIOMixin:
 
         if get_best_available_catalog("lite") is None:
             reply = QMessageBox.question(
-                self,
+                self.tab,
                 "Catálogo Astrométrico Requerido",
                 "No hay ningún catálogo astrométrico instalado en models/catalogs/.\n"
                 "¿Quieres descargar el catálogo 'Lite (Hipparcos)' (~6 MB) desde GitHub Releases ahora?",
@@ -653,7 +656,7 @@ class ProjectIOMixin:
                 return
             from PySide6.QtWidgets import QProgressDialog
 
-            dlg = QProgressDialog("Descargando catálogo 'lite' desde GitHub Releases...", "Cancelar", 0, 100, self)
+            dlg = QProgressDialog("Descargando catálogo 'lite' desde GitHub Releases...", "Cancelar", 0, 100, self.tab)
             dlg.setWindowTitle("Catálogo Astrométrico")
             dlg.setMinimumDuration(0)
             dlg.setValue(0)
@@ -675,26 +678,26 @@ class ProjectIOMixin:
                     except Exception as exc:
                         self.err.emit(str(exc))
 
-            dl_worker = _DevCatDlWorker(self)
+            dl_worker = _DevCatDlWorker(self.tab)
             dlg.canceled.connect(lambda: cancelled.__setitem__("flag", True))
             dl_worker.prog.connect(lambda pct, dl, tot: (dlg.setValue(pct), dlg.setLabelText(f"Descargando 'lite': {dl:.1f} / {tot:.1f} MB ({pct}%)")))
-            dl_worker.done.connect(lambda p: (dlg.close(), self.log_message(f"Catálogo 'lite' instalado: {p}"), self._on_generate_sky_annotations()))
-            dl_worker.err.connect(lambda e: (dlg.close(), QMessageBox.warning(self, "Descarga de Catálogo", e)))
-            self._dev_cat_dl_worker = dl_worker
+            dl_worker.done.connect(lambda p: (dlg.close(), self.tab.log_message(f"Catálogo 'lite' instalado: {p}"), self._on_generate_sky_annotations()))
+            dl_worker.err.connect(lambda e: (dlg.close(), QMessageBox.warning(self.tab, "Descarga de Catálogo", e)))
+            self.tab._dev_cat_dl_worker = dl_worker
             dl_worker.start()
             return
 
-        btn = getattr(self.mask_layers_widget, "btn_add_sky_annotations", None)
+        btn = getattr(self.tab.mask_layers_widget, "btn_add_sky_annotations", None)
         if btn is not None:
             btn.setEnabled(False)
-        self.log_message("Resolviendo campo estelar (Plate Solving) para anotar constelaciones...")
+        self.tab.log_message("Resolviendo campo estelar (Plate Solving) para anotar constelaciones...")
 
-        img_ref = self.image_32bit
-        mask_ref = self.current_mask
-        fp_ref = getattr(self, "active_filepath", None) or getattr(self, "current_filepath", None)
-        show_con = getattr(getattr(self.mask_layers_widget, "chk_annot_constellations", None), "isChecked", lambda: True)()
-        show_stars = getattr(getattr(self.mask_layers_widget, "chk_annot_stars", None), "isChecked", lambda: True)()
-        show_dso = getattr(getattr(self.mask_layers_widget, "chk_annot_dso", None), "isChecked", lambda: True)()
+        img_ref = self.tab.image_32bit
+        mask_ref = self.tab.current_mask
+        fp_ref = getattr(self.tab, "active_filepath", None) or getattr(self.tab, "current_filepath", None)
+        show_con = getattr(getattr(self.tab.mask_layers_widget, "chk_annot_constellations", None), "isChecked", lambda: True)()
+        show_stars = getattr(getattr(self.tab.mask_layers_widget, "chk_annot_stars", None), "isChecked", lambda: True)()
+        show_dso = getattr(getattr(self.tab.mask_layers_widget, "chk_annot_dso", None), "isChecked", lambda: True)()
 
         class _SkyAnnotWorker(QThread):
             done = Signal(object)
@@ -723,9 +726,9 @@ class ProjectIOMixin:
         def _on_done(res):
             _cleanup()
             if res is None:
-                self.log_message("No se pudo resolver el campo estelar con los catálogos disponibles.")
+                self.tab.log_message("No se pudo resolver el campo estelar con los catálogos disponibles.")
                 QMessageBox.information(
-                    self, "Plate Solving sin coincidencias",
+                    self.tab, "Plate Solving sin coincidencias",
                     "No se encontraron suficientes estrellas de catálogo en la imagen "
                     "(o la imagen usa proyección panorámica curva)."
                 )
@@ -739,7 +742,7 @@ class ProjectIOMixin:
                 if reliable
                 else "Constelaciones y Estrellas (Baja confianza)"
             )
-            layer = self.mask_layers_widget.add_raster_layer(
+            layer = self.tab.mask_layers_widget.add_raster_layer(
                 name=layer_name,
                 image_data=rgb_f32,
                 blend_mode="normal",
@@ -747,21 +750,21 @@ class ProjectIOMixin:
                 position=0,
             )
             layer.set_brush_mask(alpha_f32)
-            self.update_stretch_preview(immediate=True)
-            self._commit_action()
+            self.tab.update_stretch_preview(immediate=True)
+            self.tab._commit_action()
             if reliable:
-                self.log_message(
+                self.tab.log_message(
                     f"Capa 'Constelaciones y Estrellas' añadida "
                     f"(RA={sol['ra_deg']:.1f}°, Dec={sol['dec_deg']:.1f}°, {n_inliers} estrellas, RMS={rms_px:.2f} px)."
                 )
             else:
-                self.log_message(
+                self.tab.log_message(
                     f"⚠ Solución astrométrica poco fiable "
                     f"(RA={sol['ra_deg']:.1f}°, Dec={sol['dec_deg']:.1f}°, {n_inliers} estrellas, RMS={rms_px:.2f} px). "
                     f"Verifica visualmente que las estrellas coincidan."
                 )
                 QMessageBox.warning(
-                    self,
+                    self.tab,
                     "Plate Solving poco fiable",
                     f"Se encontraron pocas coincidencias ({n_inliers} estrellas, RMS {rms_px:.2f} px) "
                     "y la posición de las constelaciones podría ser incorrecta.\n\n"
@@ -771,19 +774,19 @@ class ProjectIOMixin:
 
         def _on_failed(err_msg: str):
             _cleanup()
-            self.log_message(f"Error al generar capa de constelaciones: {err_msg}")
-            QMessageBox.critical(self, "Error en Anotación Estelar", err_msg)
+            self.tab.log_message(f"Error al generar capa de constelaciones: {err_msg}")
+            QMessageBox.critical(self.tab, "Error en Anotación Estelar", err_msg)
 
-        self._sky_annot_worker = _SkyAnnotWorker(self)
-        self._sky_annot_worker.done.connect(_on_done)
-        self._sky_annot_worker.failed.connect(_on_failed)
-        self._sky_annot_worker.start()
+        self.tab._sky_annot_worker = _SkyAnnotWorker(self.tab)
+        self.tab._sky_annot_worker.done.connect(_on_done)
+        self.tab._sky_annot_worker.failed.connect(_on_failed)
+        self.tab._sky_annot_worker.start()
 
     def _on_import_raster_layer(self) -> None:
         """Abre un diálogo de archivo para cargar una imagen externa como nueva capa ráster (H-Alfa, Suelo, etc.)."""
-        if self.image_32bit is None:
-            if hasattr(self, "show_canvas_notice"):
-                self.show_canvas_notice("Abre primero una imagen base antes de añadir capas ráster.")
+        if self.tab.image_32bit is None:
+            if hasattr(self.tab, "show_canvas_notice"):
+                self.tab.show_canvas_notice("Abre primero una imagen base antes de añadir capas ráster.")
             return
 
         filtros = (
@@ -795,16 +798,16 @@ class ProjectIOMixin:
         cfg = load_config()
         default_dir = cfg.get("stacked_dir", os.getcwd())
         filepath, _ = QFileDialog.getOpenFileName(
-            self, "Cargar Capa de Imagen Ráster (H-Alfa, Suelo Hora Azul, Cometa...)", default_dir, filtros
+            self.tab, "Cargar Capa de Imagen Ráster (H-Alfa, Suelo Hora Azul, Cometa...)", default_dir, filtros
         )
         if not filepath:
             return
 
         try:
-            self.log_message(f"Cargando capa ráster: {os.path.basename(filepath)}...")
-            raw_img = load_image_as_float32(filepath, color_space=self.current_color_space)
+            self.tab.log_message(f"Cargando capa ráster: {os.path.basename(filepath)}...")
+            raw_img = load_image_as_float32(filepath, color_space=self.tab.current_color_space)
             if raw_img is None:
-                QMessageBox.warning(self, "Error de Carga", f"No se pudo cargar la imagen:\n{filepath}")
+                QMessageBox.warning(self.tab, "Error de Carga", f"No se pudo cargar la imagen:\n{filepath}")
                 return
 
             if np.isnan(raw_img).any() or np.isinf(raw_img).any():
@@ -816,18 +819,18 @@ class ProjectIOMixin:
                 raw_img = np.repeat(raw_img[..., np.newaxis], 3, axis=-1)
 
             # Redimensionado adaptativo si difiere del tamaño de la imagen base
-            target_h, target_w = self.image_32bit.shape[:2]
+            target_h, target_w = self.tab.image_32bit.shape[:2]
             if raw_img.shape[:2] != (target_h, target_w):
                 h_r, w_r = raw_img.shape[:2]
                 ar_raw = float(w_r) / float(h_r)
                 ar_target = float(target_w) / float(target_h)
                 if abs(ar_raw - ar_target) < 0.02:
-                    self.log_message(
+                    self.tab.log_message(
                         f"Ajustando dimensiones de la capa ráster ({w_r}x{h_r} -> {target_w}x{target_h})..."
                     )
                     raw_img = cv2.resize(raw_img, (target_w, target_h), interpolation=cv2.INTER_AREA)
                 else:
-                    self.log_message(
+                    self.tab.log_message(
                         f"Encajando capa ráster preservando aspect ratio ({w_r}x{h_r} en lienzo {target_w}x{target_h})..."
                     )
                     scale = min(float(target_w) / float(w_r), float(target_h) / float(h_r))
@@ -843,7 +846,7 @@ class ProjectIOMixin:
                     raw_img = canvas_layer
 
             layer_name = os.path.splitext(os.path.basename(filepath))[0]
-            layer = self.mask_layers_widget.add_raster_layer(
+            layer = self.tab.mask_layers_widget.add_raster_layer(
                 name=layer_name,
                 image_data=np.clip(raw_img, 0.0, 1.0).astype(np.float32),
                 blend_mode="normal",
@@ -851,100 +854,100 @@ class ProjectIOMixin:
                 position=0
             )
 
-            self.update_stretch_preview(immediate=True)
-            self._commit_action()
-            self.log_message(f"Capa ráster '{layer.name}' añadida con éxito.")
+            self.tab.update_stretch_preview(immediate=True)
+            self.tab._commit_action()
+            self.tab.log_message(f"Capa ráster '{layer.name}' añadida con éxito.")
         except Exception as e:
             import traceback
             traceback.print_exc()
-            QMessageBox.critical(self, "Error al Cargar Capa Ráster", f"Error inesperado al importar la imagen:\n{str(e)}")
+            QMessageBox.critical(self.tab, "Error al Cargar Capa Ráster", f"Error inesperado al importar la imagen:\n{str(e)}")
 
     def stamp_visible_layer(self) -> None:
         """Fusiona la pila visible a resolución nativa en una nueva capa ráster arriba (Ctrl+Alt+Shift+E)."""
-        if self.image_32bit is None:
-            if hasattr(self, "show_canvas_notice"):
-                self.show_canvas_notice("Abre primero una imagen antes de estampar la vista visible.")
+        if self.tab.image_32bit is None:
+            if hasattr(self.tab, "show_canvas_notice"):
+                self.tab.show_canvas_notice("Abre primero una imagen antes de estampar la vista visible.")
             return
-        if getattr(self, "_stamp_worker", None) is not None:
+        if getattr(self.tab, "_stamp_worker", None) is not None:
             return
 
-        h_full, w_full = self.image_32bit.shape[:2]
+        h_full, w_full = self.tab.image_32bit.shape[:2]
         est_mb = (h_full * w_full * 3 * 4) / (1024.0 * 1024.0)
         if est_mb > 500.0:
-            self.log_message(
+            self.tab.log_message(
                 f"[CAPAS] Estampando capa visible full-res (~{est_mb:.0f} MB en RAM). "
                 "Elimínala si notas presión de memoria."
             )
 
         curve_luts = {}
-        if hasattr(self, "curve_widget"):
+        if hasattr(self.tab, "curve_widget"):
             for key_c in ("rgb", "hue_sat", "luma_sat"):
-                if not self.curve_widget.is_identity(key_c):
-                    curve_luts[key_c] = self.curve_widget.get_lut(key_c)
+                if not self.tab.curve_widget.is_identity(key_c):
+                    curve_luts[key_c] = self.tab.curve_widget.get_lut(key_c)
 
         raw_layers = (
-            self.mask_layers_widget.layers
-            if (hasattr(self, "mask_layers_widget") and self.mask_layers_widget.layers)
+            self.tab.mask_layers_widget.layers
+            if (hasattr(self.tab, "mask_layers_widget") and self.tab.mask_layers_widget.layers)
             else None
         )
         mask_layers = [l.shallow_snapshot() for l in raw_layers] if raw_layers else None
-        has_img_layers = hasattr(self, "mask_layers_widget") and self.mask_layers_widget.has_image_layers()
+        has_img_layers = hasattr(self.tab, "mask_layers_widget") and self.tab.mask_layers_widget.has_image_layers()
 
         job = {
-            "image_32bit": self.image_32bit,
-            "image_starless": self.image_starless,
-            "image_stars": self.image_stars,
-            "current_mask": self.current_mask,
-            "view_layer_mode": int(self.view_layer_mode),
-            "star_intensity": float(self.star_intensity),
-            "starless_params": self._starless_filter_params(),
-            "cached_starless_ai": getattr(self, "_cache_starless_ai", None),
-            "starless_ai_enabled": bool(getattr(self, "starless_ai_denoise_enabled", False)),
-            "cached_ground_ai": self._cache_ground_ai if getattr(self, "gnd_ai_denoise_enabled", False) else None,
-            "state": DeveloperState.from_dict(self._capture_state(include_mask_layers=False)),
+            "image_32bit": self.tab.image_32bit,
+            "image_starless": self.tab.image_starless,
+            "image_stars": self.tab.image_stars,
+            "current_mask": self.tab.current_mask,
+            "view_layer_mode": int(self.tab.view_layer_mode),
+            "star_intensity": float(self.tab.star_intensity),
+            "starless_params": self.tab._starless_filter_params(),
+            "cached_starless_ai": getattr(self.tab, "_cache_starless_ai", None),
+            "starless_ai_enabled": bool(getattr(self.tab, "starless_ai_denoise_enabled", False)),
+            "cached_ground_ai": self.tab._cache_ground_ai if getattr(self.tab, "gnd_ai_denoise_enabled", False) else None,
+            "state": DeveloperState.from_dict(self.tab._capture_state(include_mask_layers=False)),
             "curve_luts": curve_luts,
-            "psf_kernel": self._get_current_deconv_psf() if hasattr(self, "_get_current_deconv_psf") else None,
+            "psf_kernel": self.tab.ai_ctrl._get_current_deconv_psf() if hasattr(self.tab, "_get_current_deconv_psf") else None,
             "mask_layers": mask_layers,
             "has_image_layers": has_img_layers,
         }
 
-        if hasattr(self, "_set_ai_processing_state"):
-            self._set_ai_processing_state(True, "Estampando capa visible...")
+        if hasattr(self.tab, "_set_ai_processing_state"):
+            self.tab.ai_ctrl._set_ai_processing_state(True, "Estampando capa visible...")
         else:
-            self.set_canvas_progress(25, "Estampando capa visible...")
+            self.tab.set_canvas_progress(25, "Estampando capa visible...")
 
-        worker = CallableTaskWorker(lambda: compute_stamp_visible_image(job), parent=self)
-        self._stamp_worker = worker
+        worker = CallableTaskWorker(lambda: compute_stamp_visible_image(job), parent=self.tab)
+        self.tab._stamp_worker = worker
 
         def _cleanup():
-            self._stamp_worker = None
-            if hasattr(self, "_set_ai_processing_state"):
-                self._set_ai_processing_state(False)
+            self.tab._stamp_worker = None
+            if hasattr(self.tab, "_set_ai_processing_state"):
+                self.tab.ai_ctrl._set_ai_processing_state(False)
 
         def _on_done(stamped: np.ndarray):
             _cleanup()
             existing_count = sum(
-                1 for l in getattr(self.mask_layers_widget, "layers", [])
+                1 for l in getattr(self.tab.mask_layers_widget, "layers", [])
                 if str(getattr(l, "name", "")).startswith("Sello visible")
             )
             layer_name = f"Sello visible {existing_count + 1}" if existing_count > 0 else "Sello visible"
-            self.mask_layers_widget.add_raster_layer(
+            self.tab.mask_layers_widget.add_raster_layer(
                 name=layer_name,
                 image_data=stamped,
                 blend_mode="normal",
                 opacity=1.0,
                 position=0,
             )
-            self.update_stretch_preview(immediate=True)
-            self._commit_action()
-            self.log_message(
+            self.tab.update_stretch_preview(immediate=True)
+            self.tab._commit_action()
+            self.tab.log_message(
                 f"[CAPAS] Capa '{layer_name}' ({stamped.shape[1]}×{stamped.shape[0]} px, ~{est_mb:.0f} MB) añadida arriba."
             )
 
         def _on_err(err_msg: str):
             _cleanup()
-            self.log_message(f"[ERROR] No se pudo estampar la vista visible: {err_msg}")
-            QMessageBox.warning(self, "Error al Estampar Capas", f"No se pudo crear la capa estampada:\n{err_msg}")
+            self.tab.log_message(f"[ERROR] No se pudo estampar la vista visible: {err_msg}")
+            QMessageBox.warning(self.tab, "Error al Estampar Capas", f"No se pudo crear la capa estampada:\n{err_msg}")
 
         worker.finished_success.connect(_on_done)
         worker.error_occurred.connect(_on_err)
@@ -952,21 +955,21 @@ class ProjectIOMixin:
 
     def _on_master_mask_updated_from_raster(self, new_mask: np.ndarray) -> None:
         """Actualiza la máscara maestra de horizonte de la escena a partir de la detección realizada en una capa ráster."""
-        if new_mask is None or self.image_32bit is None:
+        if new_mask is None or self.tab.image_32bit is None:
             return
-        h, w = self.image_32bit.shape[:2]
+        h, w = self.tab.image_32bit.shape[:2]
         if new_mask.shape[:2] != (h, w):
             new_mask = cv2.resize(new_mask, (w, h), interpolation=cv2.INTER_LINEAR)
-        self.current_mask = np.ascontiguousarray(np.clip(new_mask, 0.0, 1.0), dtype=np.float32)
-        self._mask_source_name = "Hora Azul (Capa Ráster)"
-        self._generate_preview_proxy()
-        self.update_stretch_preview()
-        self.canvas.set_refined_mask(self.current_mask, mode="bicolor")
-        self._update_mask_status_ui()
-        self.log_message("[MÁSCARA] Horizonte maestro de la escena sincronizado desde Capa Ráster (Hora Azul).")
+        self.tab.current_mask = np.ascontiguousarray(np.clip(new_mask, 0.0, 1.0), dtype=np.float32)
+        self.tab._mask_source_name = "Hora Azul (Capa Ráster)"
+        self.tab._generate_preview_proxy()
+        self.tab.update_stretch_preview()
+        self.tab.canvas.set_refined_mask(self.tab.current_mask, mode="bicolor")
+        self.tab._update_mask_status_ui()
+        self.tab.log_message("[MÁSCARA] Horizonte maestro de la escena sincronizado desde Capa Ráster (Hora Azul).")
 
     def open_image_file(self):
-        if not self._check_unsaved_changes():
+        if not self.tab._check_unsaved_changes():
             return
         filtros = (
             "Imágenes Astronómicas y RAW (*.tif *.tiff *.fits *.fit *.xisf *.nef *.cr2 *.cr3 *.arw *.dng);;"
@@ -979,7 +982,7 @@ class ProjectIOMixin:
         default_dir = cfg.get("stacked_dir", os.getcwd())
 
         p, _ = QFileDialog.getOpenFileName(
-            self, "Abrir Imagen de Astronomía o RAW", default_dir, filtros
+            self.tab, "Abrir Imagen de Astronomía o RAW", default_dir, filtros
         )
         if p:
             self.load_image_direct(p)
@@ -989,16 +992,16 @@ class ProjectIOMixin:
         if paths:
             first_path = paths[0]
             if first_path.lower().endswith((".devloom", ".loom")):
-                if not self._check_unsaved_changes():
+                if not self.tab._check_unsaved_changes():
                     return
                 self.load_project(first_path)
             else:
-                if not self._check_unsaved_changes():
+                if not self.tab._check_unsaved_changes():
                     return
                 self.load_image_direct(first_path)
 
     def export_image(self, force_format: Optional[str] = None):
-        if self.image_32bit is None or getattr(self, "_is_saving_project", False):
+        if self.tab.image_32bit is None or getattr(self.tab, "_is_saving_project", False):
             return
 
         filtros = (
@@ -1030,7 +1033,7 @@ class ProjectIOMixin:
         default_path = os.path.join(default_dir, default_filename)
 
         p, selected_filter = QFileDialog.getSaveFileName(
-            self, 
+            self.tab, 
             "Exportar PSD Multicapa" if force_format == "psd" else "Exportar Revelado", 
             default_path, 
             filtros, 
@@ -1054,26 +1057,26 @@ class ProjectIOMixin:
                 ext = ".tif"
             p += ext
 
-        if getattr(self, "_export_worker", None) is not None and self._export_worker.isRunning():
+        if getattr(self.tab, "_export_worker", None) is not None and self.tab._export_worker.isRunning():
             return
 
-        h_full, w_full = self.image_32bit.shape[:2]
-        self.set_canvas_progress(5, "Iniciando exportación...")
-        self.log_message(f"Exportando imagen completa ({w_full}x{h_full} px)...")
-        if hasattr(self, "_set_ai_processing_state"):
-            self._set_ai_processing_state(True)
+        h_full, w_full = self.tab.image_32bit.shape[:2]
+        self.tab.set_canvas_progress(5, "Iniciando exportación...")
+        self.tab.log_message(f"Exportando imagen completa ({w_full}x{h_full} px)...")
+        if hasattr(self.tab, "_set_ai_processing_state"):
+            self.tab.ai_ctrl._set_ai_processing_state(True)
         else:
-            self.setCursor(Qt.WaitCursor)
+            self.tab.setCursor(Qt.WaitCursor)
 
         curve_luts = {}
-        if hasattr(self, "curve_widget"):
+        if hasattr(self.tab, "curve_widget"):
             for key_c in ("rgb", "hue_sat", "luma_sat"):
-                if not self.curve_widget.is_identity(key_c):
-                    curve_luts[key_c] = self.curve_widget.get_lut(key_c)
+                if not self.tab.curve_widget.is_identity(key_c):
+                    curve_luts[key_c] = self.tab.curve_widget.get_lut(key_c)
 
         raw_layers = (
-            self.mask_layers_widget.layers
-            if (hasattr(self, "mask_layers_widget") and self.mask_layers_widget.layers)
+            self.tab.mask_layers_widget.layers
+            if (hasattr(self.tab, "mask_layers_widget") and self.tab.mask_layers_widget.layers)
             else None
         )
         mask_layers = [l.shallow_snapshot() for l in raw_layers] if raw_layers else None
@@ -1081,74 +1084,74 @@ class ProjectIOMixin:
             (l.shallow_snapshot() for l in (raw_layers or []) if getattr(l, "mask_type", "") == MASK_TYPE_IMAGE_STARS),
             None,
         )
-        has_img_layers = hasattr(self, "mask_layers_widget") and self.mask_layers_widget.has_image_layers()
-        target_cs = getattr(self, "current_color_space", normalize_colorspace_name(get_config_val("icc_profile", "srgb")))
+        has_img_layers = hasattr(self.tab, "mask_layers_widget") and self.tab.mask_layers_widget.has_image_layers()
+        target_cs = getattr(self.tab, "current_color_space", normalize_colorspace_name(get_config_val("icc_profile", "srgb")))
 
         job = {
             "path": p,
             "ext": ext,
             "selected_filter": selected_filter,
-            "image_32bit": self.image_32bit,
-            "image_starless": self.image_starless,
-            "image_stars": self.image_stars,
-            "current_mask": self.current_mask,
-            "view_layer_mode": int(self.view_layer_mode),
-            "star_intensity": float(self.star_intensity),
-            "starless_params": self._starless_filter_params(),
-            "cached_starless_ai": getattr(self, "_cache_starless_ai", None),
-            "starless_ai_enabled": bool(getattr(self, "starless_ai_denoise_enabled", False)),
-            "cached_ground_ai": self._cache_ground_ai if getattr(self, "gnd_ai_denoise_enabled", False) else None,
-            "state": DeveloperState.from_dict(self._capture_state(include_mask_layers=False)),
+            "image_32bit": self.tab.image_32bit,
+            "image_starless": self.tab.image_starless,
+            "image_stars": self.tab.image_stars,
+            "current_mask": self.tab.current_mask,
+            "view_layer_mode": int(self.tab.view_layer_mode),
+            "star_intensity": float(self.tab.star_intensity),
+            "starless_params": self.tab._starless_filter_params(),
+            "cached_starless_ai": getattr(self.tab, "_cache_starless_ai", None),
+            "starless_ai_enabled": bool(getattr(self.tab, "starless_ai_denoise_enabled", False)),
+            "cached_ground_ai": self.tab._cache_ground_ai if getattr(self.tab, "gnd_ai_denoise_enabled", False) else None,
+            "state": DeveloperState.from_dict(self.tab._capture_state(include_mask_layers=False)),
             "curve_luts": curve_luts,
-            "psf_kernel": self._get_current_deconv_psf() if hasattr(self, "_get_current_deconv_psf") else None,
+            "psf_kernel": self.tab.ai_ctrl._get_current_deconv_psf() if hasattr(self.tab, "_get_current_deconv_psf") else None,
             "mask_layers": mask_layers,
             "stars_layer": stars_layer,
             "has_image_layers": has_img_layers,
-            "st_params": self.panel_stretch.get_state() if hasattr(self, "panel_stretch") and self.panel_stretch is not None else {},
+            "st_params": self.tab.panel_stretch.get_state() if hasattr(self.tab, "panel_stretch") and self.tab.panel_stretch is not None else {},
             "star_diff_params": {
-                "strength": float(getattr(self, "star_diff_strength", 0.0)),
-                "radius": float(getattr(self, "star_diff_radius", 20.0)),
-                "threshold": float(getattr(self, "star_diff_threshold", 0.45)),
-                "color_boost": float(getattr(self, "star_diff_color_boost", 0.5)),
-                "mode": getattr(self, "star_diff_mode", "screen"),
+                "strength": float(getattr(self.tab, "star_diff_strength", 0.0)),
+                "radius": float(getattr(self.tab, "star_diff_radius", 20.0)),
+                "threshold": float(getattr(self.tab, "star_diff_threshold", 0.45)),
+                "color_boost": float(getattr(self.tab, "star_diff_color_boost", 0.5)),
+                "mode": getattr(self.tab, "star_diff_mode", "screen"),
             },
             "target_cs": target_cs,
             "overwrite_if_changed": bool(get_config_val("export_overwrite_if_changed", False)),
         }
 
-        worker = CallableTaskWorker(lambda emit_prog: _execute_export_job(job, emit_prog), pass_progress=True, parent=self)
-        self._export_worker = worker
-        worker.progress_changed.connect(self.set_canvas_progress)
+        worker = CallableTaskWorker(lambda emit_prog: _execute_export_job(job, emit_prog), pass_progress=True, parent=self.tab)
+        self.tab._export_worker = worker
+        worker.progress_changed.connect(self.tab.set_canvas_progress)
 
         def _on_done(result):
-            self._export_worker = None
-            if hasattr(self, "_set_ai_processing_state"):
-                self._set_ai_processing_state(False)
+            self.tab._export_worker = None
+            if hasattr(self.tab, "_set_ai_processing_state"):
+                self.tab.ai_ctrl._set_ai_processing_state(False)
             else:
-                self.unsetCursor()
+                self.tab.unsetCursor()
             desc, icc_desc_str, logs = result
             for msg in logs:
-                self.log_message(msg)
+                self.tab.log_message(msg)
             if (ext == '.psd') or ("PSD" in selected_filter and ext not in ['.tif', '.tiff', '.jpg', '.jpeg']):
-                self.log_message(f"Imagen PSD guardada en: {os.path.basename(p)} ({desc})")
-                self.set_canvas_progress(100, f"PSD guardado: {os.path.basename(p)}")
-                if hasattr(self, "show_toast"):
-                    self.show_toast(f"PSD guardado: {os.path.basename(p)}", slot="export", level="success")
+                self.tab.log_message(f"Imagen PSD guardada en: {os.path.basename(p)} ({desc})")
+                self.tab.set_canvas_progress(100, f"PSD guardado: {os.path.basename(p)}")
+                if hasattr(self.tab, "show_toast"):
+                    self.tab.show_toast(f"PSD guardado: {os.path.basename(p)}", slot="export", level="success")
             else:
-                self.log_message(f"Imagen guardada en: {os.path.basename(p)} ({desc} [{icc_desc_str}])")
-                self.set_canvas_progress(100, f"Imagen guardada: {os.path.basename(p)}")
-                if hasattr(self, "show_toast"):
-                    self.show_toast(f"Exportación lista: {os.path.basename(p)}", slot="export", level="success")
+                self.tab.log_message(f"Imagen guardada en: {os.path.basename(p)} ({desc} [{icc_desc_str}])")
+                self.tab.set_canvas_progress(100, f"Imagen guardada: {os.path.basename(p)}")
+                if hasattr(self.tab, "show_toast"):
+                    self.tab.show_toast(f"Exportación lista: {os.path.basename(p)}", slot="export", level="success")
 
         def _on_err(err_msg: str):
-            self._export_worker = None
-            if hasattr(self, "_set_ai_processing_state"):
-                self._set_ai_processing_state(False)
+            self.tab._export_worker = None
+            if hasattr(self.tab, "_set_ai_processing_state"):
+                self.tab.ai_ctrl._set_ai_processing_state(False)
             else:
-                self.unsetCursor()
-            self.hide_canvas_progress()
-            self.log_message(f"[ERROR EXPORT] Fallo al escribir el archivo: {err_msg}")
-            QMessageBox.critical(self, "Error de Exportación", f"Fallo al escribir el archivo:\n{err_msg}")
+                self.tab.unsetCursor()
+            self.tab.hide_canvas_progress()
+            self.tab.log_message(f"[ERROR EXPORT] Fallo al escribir el archivo: {err_msg}")
+            QMessageBox.critical(self.tab, "Error de Exportación", f"Fallo al escribir el archivo:\n{err_msg}")
 
         worker.finished_success.connect(_on_done)
         worker.error_occurred.connect(_on_err)
@@ -1157,56 +1160,56 @@ class ProjectIOMixin:
 
     def export_web_image(self) -> None:
         """Abre inmediatamente el diálogo modal de exportación web mientras la composición se genera en segundo plano."""
-        if self.image_32bit is None:
-            if hasattr(self, "show_canvas_notice"):
-                self.show_canvas_notice("No hay ninguna imagen cargada para exportar.")
+        if self.tab.image_32bit is None:
+            if hasattr(self.tab, "show_canvas_notice"):
+                self.tab.show_canvas_notice("No hay ninguna imagen cargada para exportar.")
             return
 
-        h_full, w_full = self.image_32bit.shape[:2]
-        self.log_message(f"Abriendo exportación Web y componiendo imagen en segundo plano ({w_full}x{h_full} px)...")
+        h_full, w_full = self.tab.image_32bit.shape[:2]
+        self.tab.log_message(f"Abriendo exportación Web y componiendo imagen en segundo plano ({w_full}x{h_full} px)...")
 
         # Captura inmutable en hilo UI: el QThread de exportación no debe leer widgets ni estado mutable
-        img_32bit_snap = self.image_32bit
-        sl_img_snap = self.image_starless
-        st_img_snap = self.image_stars
-        cur_mask_snap = self.current_mask.copy() if self.current_mask is not None else None
-        view_mode_snap = int(getattr(self, 'view_layer_mode', 0))
-        star_intensity_snap = float(getattr(self, 'star_intensity', 1.0))
-        has_img_layers_snap = hasattr(self, 'mask_layers_widget') and self.mask_layers_widget.has_image_layers()
+        img_32bit_snap = self.tab.image_32bit
+        sl_img_snap = self.tab.image_starless
+        st_img_snap = self.tab.image_stars
+        cur_mask_snap = self.tab.current_mask.copy() if self.tab.current_mask is not None else None
+        view_mode_snap = int(getattr(self.tab, 'view_layer_mode', 0))
+        star_intensity_snap = float(getattr(self.tab, 'star_intensity', 1.0))
+        has_img_layers_snap = hasattr(self.tab, 'mask_layers_widget') and self.tab.mask_layers_widget.has_image_layers()
         starless_params_snap = (
-            self._starless_filter_params()
+            self.tab._starless_filter_params()
             if (sl_img_snap is not None and st_img_snap is not None)
             else None
         )
-        cached_sl_ai_snap = getattr(self, '_cache_starless_ai', None)
-        sl_ai_enabled_snap = bool(getattr(self, 'starless_ai_denoise_enabled', False))
-        cached_gnd_ai_snap = self._cache_ground_ai if getattr(self, 'gnd_ai_denoise_enabled', False) else None
-        state_snap = DeveloperState.from_dict(self._capture_state(include_mask_layers=False))
+        cached_sl_ai_snap = getattr(self.tab, '_cache_starless_ai', None)
+        sl_ai_enabled_snap = bool(getattr(self.tab, 'starless_ai_denoise_enabled', False))
+        cached_gnd_ai_snap = self.tab._cache_ground_ai if getattr(self.tab, 'gnd_ai_denoise_enabled', False) else None
+        state_snap = DeveloperState.from_dict(self.tab._capture_state(include_mask_layers=False))
 
         curve_luts_snap: Dict[str, np.ndarray] = {}
-        if hasattr(self, 'curve_widget'):
+        if hasattr(self.tab, 'curve_widget'):
             for cname in ("rgb", "hue_sat", "luma_sat"):
-                if not self.curve_widget.is_identity(cname):
-                    curve_luts_snap[cname] = np.array(self.curve_widget.get_lut(cname), copy=True)
+                if not self.tab.curve_widget.is_identity(cname):
+                    curve_luts_snap[cname] = np.array(self.tab.curve_widget.get_lut(cname), copy=True)
 
-        psf_kernel_snap = self._get_current_deconv_psf() if hasattr(self, '_get_current_deconv_psf') else None
+        psf_kernel_snap = self.tab.ai_ctrl._get_current_deconv_psf() if hasattr(self.tab, '_get_current_deconv_psf') else None
         raw_layers = (
-            self.mask_layers_widget.layers
-            if (hasattr(self, 'mask_layers_widget') and self.mask_layers_widget.layers)
+            self.tab.mask_layers_widget.layers
+            if (hasattr(self.tab, 'mask_layers_widget') and self.tab.mask_layers_widget.layers)
             else None
         )
         mask_layers_snap = [l.shallow_snapshot() for l in raw_layers] if raw_layers else None
 
-        init_stretch_mode = str(getattr(self, "initial_stretch_mode", "mtf"))
-        init_bp = float(getattr(self, "initial_bp", 0.0))
-        init_mtf = float(getattr(self, "initial_mtf", 0.1))
-        init_ghs_sp = float(getattr(self, "initial_ghs_sp", 0.02))
-        init_ghs_d = float(getattr(self, "initial_ghs_d", 5.0))
-        init_ghs_b = float(getattr(self, "initial_ghs_b", 2.0))
-        init_ghs_hp = float(getattr(self, "initial_ghs_hp", 0.0))
-        init_ghs_lp = float(getattr(self, "initial_ghs_lp", 0.0))
-        init_ghs_bp = float(getattr(self, "initial_ghs_bp", 0.0))
-        init_ghs_cm = str(getattr(self, "initial_ghs_color_mode", "luma"))
+        init_stretch_mode = str(getattr(self.tab, "initial_stretch_mode", "mtf"))
+        init_bp = float(getattr(self.tab, "initial_bp", 0.0))
+        init_mtf = float(getattr(self.tab, "initial_mtf", 0.1))
+        init_ghs_sp = float(getattr(self.tab, "initial_ghs_sp", 0.02))
+        init_ghs_d = float(getattr(self.tab, "initial_ghs_d", 5.0))
+        init_ghs_b = float(getattr(self.tab, "initial_ghs_b", 2.0))
+        init_ghs_hp = float(getattr(self.tab, "initial_ghs_hp", 0.0))
+        init_ghs_lp = float(getattr(self.tab, "initial_ghs_lp", 0.0))
+        init_ghs_bp = float(getattr(self.tab, "initial_ghs_bp", 0.0))
+        init_ghs_cm = str(getattr(self.tab, "initial_ghs_color_mode", "luma"))
 
         def _render_full_composite(layers_override: Optional[List[Any]] = None) -> Optional[np.ndarray]:
             _, full_mask = _prepare_export_sky_mask(cur_mask_snap, (h_full, w_full))
@@ -1302,9 +1305,9 @@ class ProjectIOMixin:
         }
 
         from gui.dialog_web_export import WebExportDialog, extract_exif_bytes
-        exif_bytes = extract_exif_bytes(self.active_filepath) if getattr(self, 'active_filepath', None) else None
-        base_name = os.path.splitext(os.path.basename(self.active_filepath))[0] if getattr(self, 'active_filepath', None) else "revelado_astroloom"
-        src_cs = getattr(self, 'current_color_space', 'srgb')
+        exif_bytes = extract_exif_bytes(self.tab.active_filepath) if getattr(self.tab, 'active_filepath', None) else None
+        base_name = os.path.splitext(os.path.basename(self.tab.active_filepath))[0] if getattr(self.tab, 'active_filepath', None) else "revelado_astroloom"
+        src_cs = getattr(self.tab, 'current_color_space', 'srgb')
 
         dlg = WebExportDialog(
             image_buffer=None,
@@ -1314,37 +1317,37 @@ class ProjectIOMixin:
             exif_bytes=exif_bytes,
             source_colorspace=src_cs,
             compare_variants=compare_variants,
-            parent=self,
+            parent=self.tab,
         )
         dlg.exec()
             
     def save_project(self) -> bool:
         """Guarda el proyecto en el archivo actual (.devloom) o solicita ruta si es nuevo (Ctrl+S)."""
-        if self.image_32bit is None:
-            self.log_message("[AVISO] No hay ninguna imagen cargada para guardar como proyecto.")
+        if self.tab.image_32bit is None:
+            self.tab.log_message("[AVISO] No hay ninguna imagen cargada para guardar como proyecto.")
             return False
 
-        if self.current_project_path:
-            return self._do_save_project(self.current_project_path)
+        if self.tab.current_project_path:
+            return self._do_save_project(self.tab.current_project_path)
         else:
             return self.save_project_as_dialog()
 
     def save_project_as_dialog(self) -> bool:
         """Abre el diálogo para guardar el proyecto con un nuevo nombre (Ctrl+Shift+S)."""
-        if self.image_32bit is None:
-            self.log_message("[AVISO] No hay ninguna imagen cargada para guardar como proyecto.")
+        if self.tab.image_32bit is None:
+            self.tab.log_message("[AVISO] No hay ninguna imagen cargada para guardar como proyecto.")
             return False
 
         cfg = load_config()
         default_dir = cfg.get("developer_projects_dir") or cfg.get("stacked_dir", os.getcwd())
         default_name = "mi_revelado.devloom"
-        if self.active_filepath:
-            base_stem = os.path.splitext(os.path.basename(self.active_filepath))[0]
+        if self.tab.active_filepath:
+            base_stem = os.path.splitext(os.path.basename(self.tab.active_filepath))[0]
             default_name = f"{base_stem}.devloom"
 
         init_path = os.path.join(default_dir, default_name)
         filepath, _ = QFileDialog.getSaveFileName(
-            self,
+            self.tab,
             "Guardar Proyecto de Revelado",
             init_path,
             "Proyecto AstroLoom (*.devloom *.loom);;Todos los archivos (*.*)"
@@ -1359,49 +1362,49 @@ class ProjectIOMixin:
 
     def _do_save_project(self, filepath: str) -> bool:
         """Ejecuta la serialización y compresión del proyecto .devloom en segundo plano sin bloquear la UI."""
-        if getattr(self, "_is_saving_project", False):
-            self.log_message("[AVISO] Ya hay un guardado de proyecto en curso.")
+        if getattr(self.tab, "_is_saving_project", False):
+            self.tab.log_message("[AVISO] Ya hay un guardado de proyecto en curso.")
             return False
 
-        self._is_saving_project = True
+        self.tab._is_saving_project = True
         save_ok = False
         try:
-            if hasattr(self, "_set_ai_processing_state"):
-                self._set_ai_processing_state(True)
+            if hasattr(self.tab, "_set_ai_processing_state"):
+                self.tab.ai_ctrl._set_ai_processing_state(True)
             else:
-                self.setCursor(Qt.WaitCursor)
-            self.log_message(f"--- Guardando proyecto: {os.path.basename(filepath)} ---")
-            self.set_canvas_progress(5, "Iniciando guardado de proyecto...")
+                self.tab.setCursor(Qt.WaitCursor)
+            self.tab.log_message(f"--- Guardando proyecto: {os.path.basename(filepath)} ---")
+            self.tab.set_canvas_progress(5, "Iniciando guardado de proyecto...")
 
             # Instantánea segura en hilo UI antes de entrar en el worker
-            state_dict = self._capture_state(include_mask_layers=False)
-            raw_layers = self.mask_layers_widget.layers if hasattr(self, 'mask_layers_widget') else []
+            state_dict = self.tab._capture_state(include_mask_layers=False)
+            raw_layers = self.tab.mask_layers_widget.layers if hasattr(self.tab, 'mask_layers_widget') else []
             layers = [l.shallow_snapshot() if hasattr(l, "shallow_snapshot") else l for l in raw_layers]
-            master_mask = self.current_mask
-            active_filepath = self.active_filepath
-            img_32 = self.image_32bit
+            master_mask = self.tab.current_mask
+            active_filepath = self.tab.active_filepath
+            img_32 = self.tab.image_32bit
 
             starnet_data = None
-            if getattr(self, 'image_starless', None) is not None or getattr(self, 'image_stars', None) is not None:
+            if getattr(self.tab, 'image_starless', None) is not None or getattr(self.tab, 'image_stars', None) is not None:
                 starnet_data = {
-                    "image_starless": getattr(self, 'image_starless', None),
-                    "image_stars": getattr(self, 'image_stars', None),
-                    "raw_linear_starless": getattr(self, 'raw_linear_starless', None),
+                    "image_starless": getattr(self.tab, 'image_starless', None),
+                    "image_stars": getattr(self.tab, 'image_stars', None),
+                    "raw_linear_starless": getattr(self.tab, 'raw_linear_starless', None),
                 }
 
             ai_denoise_data = None
-            sl_ai_cache = getattr(self, '_cache_starless_ai', None)
-            gnd_ai_cache = getattr(self, '_cache_ground_ai', None)
+            sl_ai_cache = getattr(self.tab, '_cache_starless_ai', None)
+            gnd_ai_cache = getattr(self.tab, '_cache_ground_ai', None)
             if sl_ai_cache is not None or gnd_ai_cache is not None:
                 ai_denoise_data = {
                     "starless_ai": sl_ai_cache,
                     "ground_ai": gnd_ai_cache,
-                    "starless_ai_enabled": bool(getattr(self, 'starless_ai_denoise_enabled', False)),
-                    "ground_ai_enabled": bool(getattr(self, 'gnd_ai_denoise_enabled', False)),
+                    "starless_ai_enabled": bool(getattr(self.tab, 'starless_ai_denoise_enabled', False)),
+                    "ground_ai_enabled": bool(getattr(self.tab, 'gnd_ai_denoise_enabled', False)),
                 }
 
-            proj_pipeline_version = int(getattr(self, "pipeline_version", 2))
-            has_embedded_base = bool(getattr(self, "_has_embedded_base", False))
+            proj_pipeline_version = int(getattr(self.tab, "pipeline_version", 2))
+            has_embedded_base = bool(getattr(self.tab, "_has_embedded_base", False))
 
             def _save_job(emit_progress) -> bool:
                 cropped_base = (
@@ -1425,56 +1428,56 @@ class ProjectIOMixin:
                 ))
 
             def _on_prog(pct: int, msg: str):
-                self.set_canvas_progress(pct, msg)
-                self.log_message(f"[PROYECTO] {msg}")
+                self.tab.set_canvas_progress(pct, msg)
+                self.tab.log_message(f"[PROYECTO] {msg}")
 
             ok = bool(run_callable_task_modal(
-                self,
+                self.tab,
                 _save_job,
                 pass_progress=True,
                 on_progress=_on_prog,
-                worker_holder=(self, "_save_worker"),
+                worker_holder=(self.tab, "_save_worker"),
             ))
 
             if ok:
-                self.current_project_path = os.path.abspath(filepath)
-                self._is_dirty = False
-                self._update_project_ui_status()
-                self.log_message(f"✓ Proyecto guardado correctamente: {os.path.basename(filepath)}")
-                self.set_canvas_progress(100, "Proyecto guardado")
-                if hasattr(self, "show_toast"):
-                    self.show_toast(f"Proyecto guardado: {os.path.basename(filepath)}", slot="project", level="success")
+                self.tab.current_project_path = os.path.abspath(filepath)
+                self.tab._is_dirty = False
+                self.tab._update_project_ui_status()
+                self.tab.log_message(f"✓ Proyecto guardado correctamente: {os.path.basename(filepath)}")
+                self.tab.set_canvas_progress(100, "Proyecto guardado")
+                if hasattr(self.tab, "show_toast"):
+                    self.tab.show_toast(f"Proyecto guardado: {os.path.basename(filepath)}", slot="project", level="success")
                 save_ok = True
                 return True
             else:
-                self.log_message("[ERROR] No se pudo guardar el archivo de proyecto.")
+                self.tab.log_message("[ERROR] No se pudo guardar el archivo de proyecto.")
                 return False
         except Exception as e:
-            self.log_message(f"[ERROR] Excepción al guardar proyecto: {e}")
-            QMessageBox.critical(self, "Error al guardar", f"Fallo al guardar el proyecto:\n{e}")
+            self.tab.log_message(f"[ERROR] Excepción al guardar proyecto: {e}")
+            QMessageBox.critical(self.tab, "Error al guardar", f"Fallo al guardar el proyecto:\n{e}")
             return False
         finally:
-            self._is_saving_project = False
-            self._save_worker = None
+            self.tab._is_saving_project = False
+            self.tab._save_worker = None
             if not save_ok:
-                self.hide_canvas_progress()
-            if hasattr(self, "_set_ai_processing_state"):
-                self._set_ai_processing_state(False)
+                self.tab.hide_canvas_progress()
+            if hasattr(self.tab, "_set_ai_processing_state"):
+                self.tab.ai_ctrl._set_ai_processing_state(False)
             else:
-                self.unsetCursor()
+                self.tab.unsetCursor()
 
     def open_project_dialog(self):
         """Abre un diálogo para seleccionar y cargar un proyecto .devloom (Ctrl+O)."""
-        if getattr(self, "_is_saving_project", False):
+        if getattr(self.tab, "_is_saving_project", False):
             return
-        if not self._check_unsaved_changes():
+        if not self.tab._check_unsaved_changes():
             return
 
         cfg = load_config()
         default_dir = cfg.get("developer_projects_dir") or cfg.get("stacked_dir", os.getcwd())
 
         filepath, _ = QFileDialog.getOpenFileName(
-            self,
+            self.tab,
             "Abrir Proyecto de Revelado",
             default_dir,
             "Proyecto AstroLoom (*.devloom *.loom);;Todos los archivos (*.*)"
@@ -1484,17 +1487,17 @@ class ProjectIOMixin:
 
     def load_project(self, filepath: str) -> bool:
         """Carga una sesión completa de desarrollo desde un archivo .devloom en hilo secundario con progreso."""
-        if getattr(self, "_is_saving_project", False) or getattr(self, "_is_loading_project", False):
+        if getattr(self.tab, "_is_saving_project", False) or getattr(self.tab, "_is_loading_project", False):
             return False
         from core.project_io import load_devloom_project, resolve_source_image_path
-        self._is_loading_project = True
+        self.tab._is_loading_project = True
         progress = None
         cancel_flag = [False]
         try:
-            self.setCursor(Qt.WaitCursor)
-            self.log_message(f"--- Abriendo proyecto: {os.path.basename(filepath)} ---")
+            self.tab.setCursor(Qt.WaitCursor)
+            self.tab.log_message(f"--- Abriendo proyecto: {os.path.basename(filepath)} ---")
 
-            progress = QProgressDialog("Abriendo proyecto...", "Cancelar", 0, 100, self)
+            progress = QProgressDialog("Abriendo proyecto...", "Cancelar", 0, 100, self.tab)
             progress.setWindowTitle("Cargar Proyecto AstroLoom")
             progress.setWindowModality(Qt.WindowModal)
             progress.setMinimumDuration(0)
@@ -1504,7 +1507,7 @@ class ProjectIOMixin:
 
             def _on_cancel():
                 cancel_flag[0] = True
-                w = getattr(self, "_load_worker", None)
+                w = getattr(self.tab, "_load_worker", None)
                 if w is not None:
                     w.cancel()
 
@@ -1515,7 +1518,7 @@ class ProjectIOMixin:
                 if progress and not cancel_flag[0] and not progress.wasCanceled():
                     progress.setValue(pct)
                     progress.setLabelText(msg)
-                self.log_message(f"[PROYECTO] {msg}")
+                self.tab.log_message(f"[PROYECTO] {msg}")
 
             def _load_devloom_job(worker, emit_prog):
                 data = load_devloom_project(filepath, progress_callback=emit_prog)
@@ -1524,12 +1527,12 @@ class ProjectIOMixin:
                 return data
 
             proj_data = run_callable_task_modal(
-                self,
+                self.tab,
                 _load_devloom_job,
                 pass_progress=True,
                 pass_worker=True,
                 on_progress=on_progress,
-                worker_holder=(self, "_load_worker"),
+                worker_holder=(self.tab, "_load_worker"),
             )
             if cancel_flag[0] or (progress is not None and progress.wasCanceled()):
                 raise InterruptedError("Carga de proyecto cancelada.")
@@ -1544,9 +1547,9 @@ class ProjectIOMixin:
             if not resolved_img_path and cropped_base is None:
                 if progress:
                     progress.hide()
-                self.unsetCursor()
+                self.tab.unsetCursor()
                 reply = QMessageBox.question(
-                    self,
+                    self.tab,
                     "Imagen base no encontrada",
                     f"No se pudo encontrar la imagen base vinculada al proyecto:\n\n"
                     f"  ▶ Archivo: \"{img_filename}\"\n\n"
@@ -1560,7 +1563,7 @@ class ProjectIOMixin:
                         "Archivos TIFF (*.tif *.tiff);;Archivos FITS (*.fits *.fit);;Archivos XISF (*.xisf);;Todos los archivos (*.*)"
                     )
                     found_path, _ = QFileDialog.getOpenFileName(
-                        self,
+                        self.tab,
                         f"Localizar imagen base: {img_filename}",
                         os.path.dirname(filepath),
                         filtros
@@ -1568,14 +1571,14 @@ class ProjectIOMixin:
                     if found_path:
                         resolved_img_path = found_path
                     else:
-                        self.log_message("[AVISO] Carga de proyecto cancelada: no se seleccionó ninguna imagen.")
+                        self.tab.log_message("[AVISO] Carga de proyecto cancelada: no se seleccionó ninguna imagen.")
                         return False
                 else:
-                    self.log_message(f"[AVISO] Carga de proyecto cancelada: imagen '{img_filename}' no disponible.")
+                    self.tab.log_message(f"[AVISO] Carga de proyecto cancelada: imagen '{img_filename}' no disponible.")
                     return False
                 if progress:
                     progress.show()
-                self.setCursor(Qt.WaitCursor)
+                self.tab.setCursor(Qt.WaitCursor)
 
             # 2. Cargar imagen base (incrustada si existe, si no desde disco en segundo plano)
             if cropped_base is not None:
@@ -1624,16 +1627,16 @@ class ProjectIOMixin:
                     return raw_clip, cs_loaded, had_nan
 
                 raw_clip, cs_loaded, had_nan = run_callable_task_modal(
-                    self,
+                    self.tab,
                     _load_base_job,
                     pass_worker=True,
-                    worker_holder=(self, "_load_worker"),
+                    worker_holder=(self.tab, "_load_worker"),
                 )
                 if cancel_flag[0] or (progress is not None and progress.wasCanceled()):
                     raise InterruptedError("Carga de proyecto cancelada.")
                 base_display_path = resolved_img_path
             if had_nan:
-                self.log_message("[AVISO] La imagen contenía píxeles indefinidos (NaN/Inf). Han sido saneados automáticamente.")
+                self.tab.log_message("[AVISO] La imagen contenía píxeles indefinidos (NaN/Inf). Han sido saneados automáticamente.")
 
             master_mask = proj_data.get("master_sky_mask")
             self.load_image_direct(
@@ -1644,8 +1647,8 @@ class ProjectIOMixin:
 
             # Conservar marca de base incrustada si existía en el contenedor
             if cropped_base is not None:
-                self._is_cropped = True
-                self._has_embedded_base = True
+                self.tab._is_cropped = True
+                self.tab._has_embedded_base = True
 
             # 3. Restaurar capas StarNet si estaban empaquetadas
             starnet_dict = proj_data.get("starnet", {})
@@ -1655,121 +1658,121 @@ class ProjectIOMixin:
 
             if sl_img is not None and st_img is not None:
                 on_progress(65, "Restaurando capas desacopladas de StarNet...")
-                self.image_starless = np.ascontiguousarray(sl_img, dtype=np.float32)
-                self.image_stars = np.ascontiguousarray(st_img, dtype=np.float32)
-                self.raw_linear_starless = np.ascontiguousarray(raw_sl_img, dtype=np.float32) if raw_sl_img is not None else None
-                self.starless_is_stretched = proj_data.get("starless_is_stretched", False)
+                self.tab.image_starless = np.ascontiguousarray(sl_img, dtype=np.float32)
+                self.tab.image_stars = np.ascontiguousarray(st_img, dtype=np.float32)
+                self.tab.raw_linear_starless = np.ascontiguousarray(raw_sl_img, dtype=np.float32) if raw_sl_img is not None else None
+                self.tab.starless_is_stretched = proj_data.get("starless_is_stretched", False)
 
                 # Si las capas StarNet difieren dimensionalmente de la imagen base cargada
                 # (por ejemplo, si se recortó la imagen en sesión antes de guardar el proyecto),
                 # reconstruimos la base lineal 32-bit exacta a partir de las capas desacopladas.
-                if self.image_32bit is None or self.image_32bit.shape[:2] != self.image_starless.shape[:2]:
-                    raw_base = self.raw_linear_starless if self.raw_linear_starless is not None else self.image_starless
-                    base_reconstructed = raw_base + self.image_stars
-                    self.image_32bit = np.clip(base_reconstructed, 0.0, 1.0).astype(np.float32)
-                    self.canvas.set_native_image_size((self.image_32bit.shape[1], self.image_32bit.shape[0]))
-                    self._is_cropped = True
+                if self.tab.image_32bit is None or self.tab.image_32bit.shape[:2] != self.tab.image_starless.shape[:2]:
+                    raw_base = self.tab.raw_linear_starless if self.tab.raw_linear_starless is not None else self.tab.image_starless
+                    base_reconstructed = raw_base + self.tab.image_stars
+                    self.tab.image_32bit = np.clip(base_reconstructed, 0.0, 1.0).astype(np.float32)
+                    self.tab.canvas.set_native_image_size((self.tab.image_32bit.shape[1], self.tab.image_32bit.shape[0]))
+                    self.tab._is_cropped = True
 
-                self._set_starnet_tools_enabled(True)
-                self.combo_layer.setEnabled(True)
-                self.slider_stars.setEnabled(True)
-                self._cache_starless_ai = None
+                self.tab._set_starnet_tools_enabled(True)
+                self.tab.combo_layer.setEnabled(True)
+                self.tab.slider_stars.setEnabled(True)
+                self.tab._cache_starless_ai = None
 
             # Sincronizar máscara maestra a las dimensiones de la imagen base activa
-            if master_mask is not None and self.image_32bit is not None:
-                if master_mask.shape[:2] != self.image_32bit.shape[:2]:
-                    self.current_mask = cv2.resize(master_mask, (self.image_32bit.shape[1], self.image_32bit.shape[0]), interpolation=cv2.INTER_LINEAR)
+            if master_mask is not None and self.tab.image_32bit is not None:
+                if master_mask.shape[:2] != self.tab.image_32bit.shape[:2]:
+                    self.tab.current_mask = cv2.resize(master_mask, (self.tab.image_32bit.shape[1], self.tab.image_32bit.shape[0]), interpolation=cv2.INTER_LINEAR)
                 else:
-                    self.current_mask = master_mask.copy()
-                self.canvas.set_refined_mask(self.current_mask)
-                self._update_mask_status_ui()
+                    self.tab.current_mask = master_mask.copy()
+                self.tab.canvas.set_refined_mask(self.tab.current_mask)
+                self.tab._update_mask_status_ui()
 
-            self._generate_preview_proxy()
+            self.tab._generate_preview_proxy()
 
             # 4. Restaurar capas de ajuste y máscaras locales
             on_progress(80, "Restaurando pila de capas y máscaras...")
             loaded_pv = int(proj_data.get("pipeline_version", 1))
-            self.pipeline_version = loaded_pv
+            self.tab.pipeline_version = loaded_pv
             raw_layers = proj_data.get("mask_layers", [])
             dev_state = proj_data.get("developer_state", {})
             dev_state["mask_layers"] = raw_layers
             dev_state["pipeline_version"] = loaded_pv
-            if hasattr(self, "mask_layers_widget"):
-                self.mask_layers_widget.set_pipeline_version(loaded_pv)
+            if hasattr(self.tab, "mask_layers_widget"):
+                self.tab.mask_layers_widget.set_pipeline_version(loaded_pv)
 
             # 5. Restaurar estado de controles y paneles
             on_progress(90, "Restaurando parámetros de revelado y curvas...")
             if dev_state:
-                self._restore_state(dev_state, render_preview=False)
+                self.tab._restore_state(dev_state, render_preview=False)
 
-            self._geometry_corrected = bool(proj_data.get("geometry_corrected", False))
-            self._lens_profile_name = str(proj_data.get("lens_profile_name", ""))
-            if hasattr(self, "lens_widget"):
-                self.lens_widget.set_already_corrected(self._geometry_corrected, self._lens_profile_name)
+            self.tab._geometry_corrected = bool(proj_data.get("geometry_corrected", False))
+            self.tab._lens_profile_name = str(proj_data.get("lens_profile_name", ""))
+            if hasattr(self.tab, "lens_widget"):
+                self.tab.lens_widget.set_already_corrected(self.tab._geometry_corrected, self.tab._lens_profile_name)
 
             # 5b. Restaurar cachés de reducción de ruido IA (NAFNet) y estado visual de botones
             ai_denoise_dict = proj_data.get("ai_denoise") or {}
             sl_ai = ai_denoise_dict.get("starless_ai")
             gnd_ai = ai_denoise_dict.get("ground_ai")
-            self._cache_starless_ai = np.ascontiguousarray(sl_ai, dtype=np.float32) if sl_ai is not None else None
-            self.starless_ai_denoise_enabled = bool(ai_denoise_dict.get("starless_ai_enabled", False)) and (self._cache_starless_ai is not None)
-            self._cache_ground_ai = np.ascontiguousarray(gnd_ai, dtype=np.float32) if gnd_ai is not None else None
-            self.gnd_ai_denoise_enabled = bool(ai_denoise_dict.get("ground_ai_enabled", False)) and (self._cache_ground_ai is not None)
-            if hasattr(self, 'panel_starnet'):
-                self.panel_starnet.set_ai_denoise_active(self.starless_ai_denoise_enabled)
-            if hasattr(self, 'mask_layers_widget'):
-                self.mask_layers_widget.set_ai_denoise_active(self.starless_ai_denoise_enabled)
-                self.mask_layers_widget.set_ground_ai_denoise_active(self.gnd_ai_denoise_enabled)
+            self.tab._cache_starless_ai = np.ascontiguousarray(sl_ai, dtype=np.float32) if sl_ai is not None else None
+            self.tab.starless_ai_denoise_enabled = bool(ai_denoise_dict.get("starless_ai_enabled", False)) and (self.tab._cache_starless_ai is not None)
+            self.tab._cache_ground_ai = np.ascontiguousarray(gnd_ai, dtype=np.float32) if gnd_ai is not None else None
+            self.tab.gnd_ai_denoise_enabled = bool(ai_denoise_dict.get("ground_ai_enabled", False)) and (self.tab._cache_ground_ai is not None)
+            if hasattr(self.tab, 'panel_starnet'):
+                self.tab.panel_starnet.set_ai_denoise_active(self.tab.starless_ai_denoise_enabled)
+            if hasattr(self.tab, 'mask_layers_widget'):
+                self.tab.mask_layers_widget.set_ai_denoise_active(self.tab.starless_ai_denoise_enabled)
+                self.tab.mask_layers_widget.set_ground_ai_denoise_active(self.tab.gnd_ai_denoise_enabled)
 
             # 6. Resetear historial de Deshacer/Rehacer al estado recién cargado
-            self.undo_stack.clear()
-            self.redo_stack.clear()
-            if hasattr(self, "_clear_undo_spills"):
-                self._clear_undo_spills()
-            self._last_committed_state = self._capture_state()
-            self._update_undo_redo_buttons()
+            self.tab.undo_stack.clear()
+            self.tab.redo_stack.clear()
+            if hasattr(self.tab, "_clear_undo_spills"):
+                self.tab._clear_undo_spills()
+            self.tab._last_committed_state = self.tab._capture_state()
+            self.tab._update_undo_redo_buttons()
 
             # 7. Actualizar estado de proyecto
-            self.current_project_path = os.path.abspath(filepath)
-            self._is_dirty = False
-            self._update_project_ui_status()
-            if hasattr(self, "_refresh_metadata_inspector_if_open"):
-                self._refresh_metadata_inspector_if_open()
+            self.tab.current_project_path = os.path.abspath(filepath)
+            self.tab._is_dirty = False
+            self.tab._update_project_ui_status()
+            if hasattr(self.tab, "_refresh_metadata_inspector_if_open"):
+                self.tab._refresh_metadata_inspector_if_open()
 
             # 8. Forzar renderizado y refresco inmediato
             on_progress(98, "Renderizando vista previa...")
-            self._is_loading_project = False
-            self._invalidate_pipeline_caches()
-            self.update_stretch_preview(immediate=True)
-            self.initial_bp = self.panel_stretch.bp_val if hasattr(self, 'panel_stretch') else 0.0
-            self.initial_mtf = self.panel_stretch.mtf_val if hasattr(self, 'panel_stretch') else 0.15
-            self.initial_stretch_mode = getattr(self, "stretch_mode", "mtf")
-            self.initial_ghs_sp = self.spin_ghs_sp.value() if hasattr(self, 'spin_ghs_sp') else 0.02
-            self.initial_ghs_d = self.spin_ghs_d.value() if hasattr(self, 'spin_ghs_d') else 5.0
-            self.initial_ghs_b = self.spin_ghs_b.value() if hasattr(self, 'spin_ghs_b') else 2.0
-            self.initial_ghs_hp = self.spin_ghs_hp.value() if hasattr(self, 'spin_ghs_hp') else 0.0
-            self.initial_ghs_lp = self.spin_ghs_lp.value() if hasattr(self, 'spin_ghs_lp') else 0.0
-            self.initial_ghs_bp = self.spin_ghs_bp.value() if hasattr(self, 'spin_ghs_bp') else 0.0
-            self.initial_ghs_color_mode = getattr(self, "ghs_color_mode", "luma")
-            self._generate_before_reference()
-            if hasattr(self, 'mask_layers_widget'):
-                self.mask_layers_widget.invalidate_layer_thumbnail(None, rebuild_now=True)
+            self.tab._is_loading_project = False
+            self.tab._invalidate_pipeline_caches()
+            self.tab.update_stretch_preview(immediate=True)
+            self.tab.initial_bp = self.tab.panel_stretch.bp_val if hasattr(self.tab, 'panel_stretch') else 0.0
+            self.tab.initial_mtf = self.tab.panel_stretch.mtf_val if hasattr(self.tab, 'panel_stretch') else 0.15
+            self.tab.initial_stretch_mode = getattr(self.tab, "stretch_mode", "mtf")
+            self.tab.initial_ghs_sp = self.tab.spin_ghs_sp.value() if hasattr(self.tab, 'spin_ghs_sp') else 0.02
+            self.tab.initial_ghs_d = self.tab.spin_ghs_d.value() if hasattr(self.tab, 'spin_ghs_d') else 5.0
+            self.tab.initial_ghs_b = self.tab.spin_ghs_b.value() if hasattr(self.tab, 'spin_ghs_b') else 2.0
+            self.tab.initial_ghs_hp = self.tab.spin_ghs_hp.value() if hasattr(self.tab, 'spin_ghs_hp') else 0.0
+            self.tab.initial_ghs_lp = self.tab.spin_ghs_lp.value() if hasattr(self.tab, 'spin_ghs_lp') else 0.0
+            self.tab.initial_ghs_bp = self.tab.spin_ghs_bp.value() if hasattr(self.tab, 'spin_ghs_bp') else 0.0
+            self.tab.initial_ghs_color_mode = getattr(self.tab, "ghs_color_mode", "luma")
+            self.tab._generate_before_reference()
+            if hasattr(self.tab, 'mask_layers_widget'):
+                self.tab.mask_layers_widget.invalidate_layer_thumbnail(None, rebuild_now=True)
 
             on_progress(100, f"Proyecto cargado: {os.path.basename(filepath)}")
-            self.log_message(f"✓ Proyecto cargado con éxito: {os.path.basename(filepath)}")
+            self.tab.log_message(f"✓ Proyecto cargado con éxito: {os.path.basename(filepath)}")
             return True
 
         except InterruptedError:
-            self.log_message("[AVISO] Carga de proyecto cancelada por el usuario.")
+            self.tab.log_message("[AVISO] Carga de proyecto cancelada por el usuario.")
             return False
         except Exception as e:
-            self.log_message(f"[ERROR] Error al cargar proyecto: {e}")
-            QMessageBox.critical(self, "Error al cargar proyecto", f"No se pudo cargar el archivo:\n{e}")
+            self.tab.log_message(f"[ERROR] Error al cargar proyecto: {e}")
+            QMessageBox.critical(self.tab, "Error al cargar proyecto", f"No se pudo cargar el archivo:\n{e}")
             return False
         finally:
-            self._is_loading_project = False
-            self._load_worker = None
+            self.tab._is_loading_project = False
+            self.tab._load_worker = None
             if progress:
                 progress.close()
                 progress.deleteLater()
-            self.unsetCursor()
+            self.tab.unsetCursor()

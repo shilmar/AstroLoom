@@ -84,11 +84,14 @@ class TestPhase1Optimizations:
 
     def test_layer_image_provider_thumbnail_downsampling(self):
         """Verifica que _get_layer_image_for_histogram escala previo a ajustes."""
-        from gui.tab_developer import DeveloperTab
+        from types import SimpleNamespace
+        from gui.developer.canvas_tools.layer_tools import LayerCanvasToolsController
 
-        tab = DeveloperTab.__new__(DeveloperTab)
-        tab.image_32bit = np.zeros((100, 100, 3), dtype=np.float32)
-        tab.preview_proxy = np.zeros((50, 50, 3), dtype=np.float32)
+        tab = SimpleNamespace(
+            image_32bit=np.zeros((100, 100, 3), dtype=np.float32),
+            preview_proxy=np.zeros((50, 50, 3), dtype=np.float32),
+        )
+        ctrl = LayerCanvasToolsController(tab)
 
         raw_24mp_sim = np.full((2000, 3000, 3), 0.3, dtype=np.float32)
         layer = MaskLayer(
@@ -100,13 +103,13 @@ class TestPhase1Optimizations:
         )
 
         # 1. Llamada para miniatura (target_size especificado)
-        img_thumb, m_thumb, is_stars = tab._get_layer_image_for_histogram(layer, target_size=(48, 48))
+        img_thumb, m_thumb, is_stars = ctrl._get_layer_image_for_histogram(layer, target_size=(48, 48))
         assert img_thumb is not None
         assert img_thumb.shape == (48, 48, 3)
         assert is_stars is False
 
         # 2. Llamada para histograma (sin target_size, debe usar proxy o <= 1024)
-        img_hist, _, _ = tab._get_layer_image_for_histogram(layer, target_size=None)
+        img_hist, _, _ = ctrl._get_layer_image_for_histogram(layer, target_size=None)
         assert img_hist is not None
         # Como preview_proxy es (50, 50), debe adoptar esa resolución
         assert img_hist.shape == (50, 50, 3)

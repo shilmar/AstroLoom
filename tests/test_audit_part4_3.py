@@ -106,15 +106,16 @@ def test_icc_v4_mluc_and_no_imagecms_dependency():
     import ast
     import core.icc_manager as icc_mod
 
-    for rel in ("core/icc_manager.py", "core/meteors.py"):
-        tree = ast.parse(Path(rel).read_text(encoding="utf-8"))
+    targets = [Path("core/icc_manager.py"), *sorted(Path("core/meteors").glob("*.py"))]
+    for p in targets:
+        tree = ast.parse(p.read_text(encoding="utf-8"))
         imported = {
             alias.name
             for node in ast.walk(tree)
             if isinstance(node, (ast.Import, ast.ImportFrom))
             for alias in node.names
         }
-        if rel == "core/icc_manager.py":
+        if p == Path("core/icc_manager.py"):
             assert "ImageCms" not in imported
         else:
             assert "Image" not in imported and "ExifTags" not in imported

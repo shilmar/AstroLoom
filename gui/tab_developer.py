@@ -127,12 +127,36 @@ from core.display_transfer import (
 )
 
 
-from gui.developer.history_presets import HistoryPresetsMixin
-from gui.developer.io_project_manager import ProjectIOMixin
-from gui.developer.canvas_tools import CanvasToolsMixin
-from gui.developer.layer_sync_bridge import LayerSyncMixin
-from gui.developer.ai_workers_controller import AIWorkersMixin
-from gui.developer.render_engine import RenderMixin
+from gui.developer.history_presets import HistoryPresetsController
+from gui.developer.io_project_manager import ProjectIOController
+from gui.developer.canvas_tools import (
+    CanvasToolbarController,
+    CanvasToolsController,
+    CropToolController,
+    LayerCanvasToolsController,
+    MaskToolsController,
+    PipetteShortcutsController,
+)
+from gui.developer.layer_sync_bridge import LayerSyncController
+from gui.developer.ai_workers_controller import AIWorkersController
+from gui.developer.render_engine import RenderController
+
+
+class _ControllerMethod:
+    """Delegación explícita de un método de fachada hacia un controlador compuesto."""
+
+    def __init__(self, ctrl_path: str, method_name: str, ctrl_cls=None):
+        self.ctrl_parts = tuple(ctrl_path.split("."))
+        self.method_name = method_name
+        self.ctrl_cls = ctrl_cls
+
+    def __get__(self, instance, owner=None):
+        if instance is None:
+            return getattr(self.ctrl_cls, self.method_name) if self.ctrl_cls is not None else self
+        target = instance
+        for part in self.ctrl_parts:
+            target = getattr(target, part)
+        return getattr(target, self.method_name)
 
 
 
@@ -157,7 +181,186 @@ class _VersionedArrayField:
             instance.__dict__[self.ver_key] = 0
 
 
-class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasToolsMixin, LayerSyncMixin, AIWorkersMixin, QWidget):
+class DeveloperTab(QWidget):
+    # Fachada explícita hacia los 6 controladores compuestos (5.1d — sin herencia múltiple)
+    for _ctrl_path, _ctrl_cls, _methods in (
+        (
+            "layer_sync",
+            LayerSyncController,
+            (
+                "on_stars_slider_changed", "_on_mask_widget_stars_intensity",
+                "_on_mask_widget_stars_diff_strength", "_on_mask_widget_stars_diff_radius",
+                "_on_mask_widget_stars_diff_threshold", "_on_mask_widget_stars_diff_color",
+                "_on_mask_widget_stars_diff_mode", "reset_stars_intensity",
+                "on_layer_mode_changed", "_on_mask_layer_starnet_opacity",
+                "_on_mask_layer_starnet_visibility", "_on_auto_detect_dust",
+                "_on_visualize_dust_toggled", "_on_dust_spot_mode_toggled",
+                "_on_inpaint_brush_toggled", "_on_inpaint_brush_radius_changed",
+                "_on_canvas_inpaint_strokes_changed", "_on_refresh_dust_donor",
+                "_on_clear_dust_spots", "_on_dust_parameter_changed",
+                "_on_canvas_dust_spots_changed", "_on_mask_widget_sl_texture_clarity",
+                "_on_mask_widget_sl_dehaze", "_on_mask_widget_sl_ond_est",
+                "_on_mask_widget_sl_ond_bg", "_on_mask_widget_sl_contrast",
+                "_on_mask_widget_sl_denoise", "_on_mask_widget_sl_denoise_color",
+                "_on_mask_widget_sl_denoise_mask", "_on_toggle_orton_expand",
+                "_on_mask_widget_sl_orton_strength", "_on_mask_widget_sl_orton_radius",
+                "_on_mask_widget_sl_orton_threshold", "_on_mask_widget_sl_orton_tint",
+                "_on_mask_widget_sl_orton_mode", "_on_mask_widget_gnd_ev",
+                "_on_mask_widget_gnd_sh", "_on_mask_widget_gnd_bp", "reset_gnd_tone",
+            ),
+        ),
+        (
+            "ai_ctrl",
+            AIWorkersController,
+            (
+                "run_starnet", "on_starnet_success", "on_starnet_error", "on_auto_stretch_starless_requested",
+                "on_run_ai_denoise_requested", "on_run_ground_ai_denoise_requested", "_run_nafnet_inference",
+                "on_gnd_denoise_changed", "start_astro_reveal", "apply_auto_mtf", "apply_auto_ghs",
+                "apply_pcc_calibration", "auto_detect_lp_center", "on_auto_abe_clicked",
+                "on_extract_background_clicked", "on_bg_extraction_success", "auto_generate_bg_samples",
+                "clear_bg_samples", "_on_toggle_bg_sample_tool", "_on_canvas_bg_samples_changed",
+                "on_auto_detect_psf_clicked", "_get_current_deconv_psf", "_on_deconv_parameter_changed",
+                "_on_color_wb_parameter_changed", "_on_lp_parameter_changed", "sync_controls",
+                "_abort_active_ai_workers", "_ensure_ai_model_ready", "_start_model_download",
+                "_on_model_download_finished", "_on_model_download_error", "_reset_ai_model_buttons",
+                "_on_ai_denoise_success", "_on_ai_denoise_error", "_on_ground_ai_denoise_success",
+            ),
+        ),
+        (
+            "project_io",
+            ProjectIOController,
+            (
+                "open_image_file", "load_image_direct", "load_coronal_stack", "export_image",
+                "export_web_image", "open_project_dialog", "load_project", "save_project",
+                "save_project_as_dialog", "_do_save_project", "_on_canvas_files_dropped",
+                "_on_import_raster_layer", "_on_master_mask_updated_from_raster",
+                "_on_generate_sky_annotations", "stamp_visible_layer",
+            ),
+        ),
+        (
+            "canvas_tools.toolbar",
+            CanvasToolbarController,
+            (
+                "_apply_auto_stf_display", "_create_canvas_footer_bar", "_create_canvas_toolbar",
+                "_generate_before_reference", "_on_live_histogram_clipping_changed",
+                "_on_toggle_left_wide", "_on_toggle_right_wide", "_reset_auto_stf_ui",
+                "_update_canvas_info_label", "_update_split_orientation_ui",
+                "hide_canvas_progress", "on_auto_stf_toggled", "on_clipping_changed_sync",
+                "on_set_before_clicked", "on_split_view_toggled", "on_toggle_split_orientation",
+                "on_toolbar_clipping_toggled", "on_toolbar_focus_peaking_toggled",
+                "on_toolbar_zoom_toggled", "set_canvas_progress", "show_canvas_notice",
+                "toggle_both_panels", "toggle_left_panel", "toggle_right_panel",
+            ),
+        ),
+        (
+            "canvas_tools.crop",
+            CropToolController,
+            (
+                "_apply_crop", "_cancel_crop", "_create_crop_toolbar", "_on_auto_level_horizon",
+                "_on_canvas_level_line_toggled", "_on_crop_angle_changed", "_on_crop_flip_ratio",
+                "_on_crop_guides_changed", "_on_crop_ratio_changed", "_on_crop_rect_changed",
+                "_on_level_line_angle_picked", "_on_toggle_crop", "_on_toggle_crop_shortcut",
+                "_reset_crop",
+            ),
+        ),
+        (
+            "canvas_tools.mask_tools",
+            MaskToolsController,
+            (
+                "_apply_loaded_mask", "_clear_scribbles", "_compute_mask_from_scribbles",
+                "_create_mask_toolbar", "_delete_mask", "_detect_mask_ai_from_toolbar",
+                "_jump_to_mask_layers", "_load_mask_from_file", "_load_mask_from_toolbar",
+                "_on_brush_mode_changed", "_on_brush_size_changed", "_on_shortcut_invert_mask",
+                "_on_slider_brush_changed", "_on_toggle_mask_shortcut", "_on_toggle_mask_tool",
+                "_on_top_mask_overlay_toggled", "_open_mask_tool_from_section",
+                "_record_mask_action", "_run_horizon_developer", "_set_mask_overlay_ui_state",
+                "_start_model_download_developer", "_update_mask_status_ui",
+            ),
+        ),
+        (
+            "canvas_tools.layer_tools",
+            LayerCanvasToolsController,
+            (
+                "_get_layer_image_for_histogram", "_on_canvas_gradient_changed",
+                "_on_canvas_gradient_drag_finished", "_on_canvas_gradient_drag_started",
+                "_on_canvas_layer_offset_dragged", "_on_canvas_layer_scale_wheel",
+                "_on_layer_brush_params_changed", "_on_layer_brush_stroke_finished",
+                "_on_layer_brush_toggled", "_on_layer_gradient_toggled",
+                "_on_layer_hover_mask_requested", "_on_layer_mask_preview_requested",
+                "_on_layer_move_tool_toggled",
+            ),
+        ),
+        (
+            "canvas_tools.pipettes",
+            PipetteShortcutsController,
+            (
+                "_on_canvas_eyedropper_toggled", "_on_eyedropper_color_sampled",
+                "_on_layer_color_sample_requested", "_on_toggle_clipping_shortcut",
+                "_on_toggle_ghs_pipette", "_on_toggle_lp_center_pipette",
+                "_on_toggle_lp_color_pipette", "_on_toggle_magnifier_shortcut",
+                "_on_toggle_pipette_shortcut", "_on_toggle_split_orientation_shortcut",
+                "_on_toggle_split_shortcut", "_on_toggle_wb_pipette",
+                "_on_zoom_100_shortcut", "_on_zoom_fit_shortcut",
+            ),
+        ),
+        (
+            "history_ctrl",
+            HistoryPresetsController,
+            (
+                "_apply_history_step", "_capture_state", "_check_unsaved_changes",
+                "_clear_undo_spills", "_close_undo_spill_store", "_collect_spill_ids",
+                "_commit_action", "_connect_undo_triggers", "_describe_mask_layers_diff",
+                "_describe_state_diff", "_estimate_history_entry_bytes", "_format_param_value",
+                "_gc_orphan_undo_spills", "_get_history_entry_label", "_get_undo_spill_store",
+                "_hydrate_history_entry", "_insert_prepared_layers_in_stack", "_iter_param_panels",
+                "_mark_dirty", "_on_control_committed", "_on_deconv_slider_pressed",
+                "_on_heavy_slider_pressed", "_on_layer_slider_pressed", "_on_lut_slider_pressed",
+                "_on_preset_dialog_cancel", "_on_preset_dialog_preview",
+                "_on_slider_interaction_finished", "_on_undo_debounce_timeout",
+                "_refresh_history_panel", "_restore_state", "_set_starnet_tools_enabled",
+                "_spill_history_entry", "_state_different", "_sync_state_from_panels",
+                "_trim_history_stacks", "_update_project_ui_status", "_update_undo_redo_buttons",
+                "apply_preset", "clear_session", "jump_to_history", "open_preset_manager_dialog",
+                "open_save_preset_dialog", "redo", "reset_all_parameters", "reset_deconv",
+                "reset_ghs", "reset_gradients", "reset_saturation", "reset_sharpening",
+                "reset_starless_adjustments", "reset_wb", "trim_history_ram", "undo",
+            ),
+        ),
+        (
+            "render_ctrl",
+            RenderController,
+            (
+                "_apply_pipeline_on_image", "_build_async_starless_mix", "_build_starless_cache_keys",
+                "_build_tile_context", "_collect_active_curve_luts", "_compose_active_base",
+                "_compute_before_image", "_do_update_stretch_preview", "_freeze_for_key",
+                "_generate_preview_proxy", "_get_dynamic_draft_inputs", "_get_lut_source_u16",
+                "_get_physical_viewport_hw", "_invalidate_pipeline_caches",
+                "_is_lut_preview_applicable", "_is_starless_neutral", "_mix_starless_with_stars",
+                "_on_async_pipeline_failed", "_on_async_preview_ready", "_on_refine_preview_timeout",
+                "_on_tile_global_stats_ready", "_on_tile_mosaic_ready", "_on_zoom_draft_crop_ready",
+                "_process_starless_base", "_put_preview_buffer_cache", "_refine_pan_crop",
+                "_refresh_histograms_now", "_release_wgpu_resident",
+                "_request_zoom_100_draft_scrub", "_request_zoom_100_tiles", "_select_base_inputs",
+                "_set_zoom_refining_badge", "_starless_filter_params", "_store_preview_milestones",
+                "_try_wgpu_resident_chain", "_zoom_draft_cache_key", "on_canvas_pan_finished",
+                "on_canvas_pan_moved", "on_canvas_pan_started", "on_canvas_zoom_toggled",
+                "update_stretch_preview",
+            ),
+        ),
+    ):
+        for _m in _methods:
+            locals()[_m] = _ControllerMethod(_ctrl_path, _m, _ctrl_cls)
+    del _ctrl_path, _ctrl_cls, _methods, _m
+
+    def eventFilter(self, watched, event):
+        if self.canvas_tools.toolbar.handle_event_filter(watched, event):
+            return True
+        return super().eventFilter(watched, event)
+
+    def keyPressEvent(self, event) -> None:
+        if not self.canvas_tools.toolbar.handle_key_press_event(event):
+            super().keyPressEvent(event)
+
     image_32bit = _VersionedArrayField("image_32bit")
     preview_proxy = _VersionedArrayField("preview_proxy")
     image_starless = _VersionedArrayField("image_starless")
@@ -231,6 +434,12 @@ class DeveloperTab(RenderMixin, HistoryPresetsMixin, ProjectIOMixin, CanvasTools
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.layer_sync = LayerSyncController(self)
+        self.ai_ctrl = AIWorkersController(self)
+        self.project_io = ProjectIOController(self)
+        self.canvas_tools = CanvasToolsController(self)
+        self.history_ctrl = HistoryPresetsController(self)
+        self.render_ctrl = RenderController(self)
         self.image_32bit = None       # Imagen nativa base (float32)
         self.image_starless = None    # Capa sin estrellas (float32)
         self.raw_linear_starless = None # Copia lineal previa al Auto-Stretch
