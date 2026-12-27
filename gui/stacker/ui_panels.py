@@ -200,7 +200,6 @@ class StackerUiBuilderMixin(StackerSettingsUiMixin):
         self.table_widget_lights.file_removed.connect(self._on_light_file_removed)
         self.table_widget_lights.file_selected.connect(lambda *_: self._refresh_metadata_inspector_if_open())
         self.table_widget_lights.files_dropped.connect(lambda paths: self.add_files_to_tab("Lights", paths))
-        self.list_lights = self.table_widget_lights.table
         self.tabs_files.addTab(self.table_widget_lights, get_icon("star", size=14, color=TEXT_SECONDARY), "Lights")
 
         self.table_widget_darks = SeriesFilesTableWidget(mode="darks", allow_delete=True)
@@ -208,7 +207,6 @@ class StackerUiBuilderMixin(StackerSettingsUiMixin):
         self.table_widget_darks.file_selected.connect(lambda *_: self._refresh_metadata_inspector_if_open())
         self.table_widget_darks.files_dropped.connect(lambda paths: self.add_files_to_tab("Darks", paths))
         self.table_widget_darks.file_removed.connect(lambda p: self.log_message(f"Eliminado Dark: {os.path.basename(p)}"))
-        self.list_darks = self.table_widget_darks.table
         self.tabs_files.addTab(self.table_widget_darks, get_icon("moon", size=14, color=TEXT_SECONDARY), "Darks")
 
         self.table_widget_flats = SeriesFilesTableWidget(mode="flats", allow_delete=True)
@@ -216,7 +214,6 @@ class StackerUiBuilderMixin(StackerSettingsUiMixin):
         self.table_widget_flats.file_selected.connect(lambda *_: self._refresh_metadata_inspector_if_open())
         self.table_widget_flats.files_dropped.connect(lambda paths: self.add_files_to_tab("Flats", paths))
         self.table_widget_flats.file_removed.connect(lambda p: self.log_message(f"Eliminado Flat: {os.path.basename(p)}"))
-        self.list_flats = self.table_widget_flats.table
         self.tabs_files.addTab(self.table_widget_flats, get_icon("sun", size=14, color=TEXT_SECONDARY), "Flats")
 
         self.table_widget_bias = SeriesFilesTableWidget(mode="bias", allow_delete=True)
@@ -224,7 +221,6 @@ class StackerUiBuilderMixin(StackerSettingsUiMixin):
         self.table_widget_bias.file_selected.connect(lambda *_: self._refresh_metadata_inspector_if_open())
         self.table_widget_bias.files_dropped.connect(lambda paths: self.add_files_to_tab("Bias", paths))
         self.table_widget_bias.file_removed.connect(lambda p: self.log_message(f"Eliminado Bias: {os.path.basename(p)}"))
-        self.list_bias = self.table_widget_bias.table
         self.tabs_files.addTab(self.table_widget_bias, get_icon("zap", size=14, color=TEXT_SECONDARY), "Bias")
 
         self.table_widget_ground = SeriesFilesTableWidget(mode="ground", allow_delete=True)
@@ -233,7 +229,6 @@ class StackerUiBuilderMixin(StackerSettingsUiMixin):
         self.table_widget_ground.file_double_clicked.connect(self._on_ground_file_double_clicked)
         self.table_widget_ground.files_dropped.connect(lambda paths: self.add_files_to_tab("Suelo", paths))
         self.table_widget_ground.file_removed.connect(lambda p: self.log_message(f"Eliminado Suelo: {os.path.basename(p)}"))
-        self.list_ground = self.table_widget_ground.table
         self.tabs_files.addTab(self.table_widget_ground, get_icon("mountain", size=14, color=TEXT_SECONDARY), "Suelo")
         
         files_layout.addWidget(self.tabs_files)

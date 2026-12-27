@@ -976,11 +976,6 @@ impl<'a> TiffReader<'a> {
     }
 }
 
-#[allow(dead_code)]
-fn parse_tiff_metadata(buf: &[u8], is_raw_ext: bool) -> Option<RawFileMetadata> {
-    parse_tiff_metadata_with_file(buf, None, is_raw_ext)
-}
-
 fn parse_tiff_metadata_with_file(
     buf: &[u8],
     file: Option<&mut File>,
@@ -1325,7 +1320,7 @@ fn parse_tiff_metadata_with_file(
     })
 }
 
-#[allow(dead_code)]
+#[cfg(test)]
 fn parse_fits_metadata(buf: &[u8]) -> Option<RawFileMetadata> {
     parse_fits_metadata_with_file(buf, None)
 }

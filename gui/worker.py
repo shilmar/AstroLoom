@@ -124,7 +124,6 @@ class StackingWorker(BaseCancelableWorker):
             # ------------------------------------------------------------
             # VALIDACIÓN PREVENTIVA DE GEOMETRÍA Y ORIENTACIÓN
             # ------------------------------------------------------------
-            ref_path = lights[0]
             ref_path = self.config.get("reference_frame")
             if not ref_path or ref_path not in lights:
                 ref_path = lights[0]
@@ -288,7 +287,6 @@ class StackingWorker(BaseCancelableWorker):
             )
             self.status_changed.emit(f"[Fase 2/4] Estrategia de almacenamiento: {storage_msg}")
 
-            icc_profile = self.config.get("icc_profile", "srgb")
             ref_icc = extract_icc_profile(ref_path)
             if ref_icc is not None:
                 icc_bytes_to_embed = ref_icc

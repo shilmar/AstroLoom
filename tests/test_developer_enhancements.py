@@ -198,8 +198,7 @@ def test_stacker_blink_dialog_launch(qapp, tmp_path):
 
     tab = StackerTab()
     try:
-        tab.lights_list = [p1, p2]
-        tab._refresh_list_view("Lights")
+        tab.add_files_to_tab("Lights", [p1, p2])
 
         def _fake_exec(dlg):
             dlg.selection_applied.emit({p2})

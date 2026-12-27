@@ -240,9 +240,8 @@ def extract_star_metrics(
     corner_eccs = []
     all_fwhms = []
     all_eccs = []
-    star_profiles = []
     patch_radius = 6
-    opt_diag = None
+    opt_diag = empty_diag
 
     # Aceleración nativa en Rust: cálculo de momentos estelares y diagnóstico 3x3 multihilo
     if len(sample_stars) > 0:
@@ -259,7 +258,6 @@ def extract_star_metrics(
             r_norm = math.hypot(cx - cx_center, cy - cy_center) / r_max
             all_fwhms.append(fwhm)
             all_eccs.append(ecc)
-            star_profiles.append((cx, cy, fwhm, ecc))
             if r_norm < 0.60:
                 center_fwhms.append(fwhm)
                 center_eccs.append(ecc)
@@ -285,8 +283,6 @@ def extract_star_metrics(
         effective_ecc = (0.70 * median_center_ecc) + (0.30 * median_corner_ecc)
 
     if return_optical_grid:
-        if opt_diag is None:
-            opt_diag = compute_3x3_optical_diagnosis(star_profiles, h, w)
         return median_fwhm, effective_ecc, total_stars, bg_sigma, median_center_ecc, median_corner_ecc, opt_diag
 
     return median_fwhm, effective_ecc, total_stars, bg_sigma, median_center_ecc, median_corner_ecc

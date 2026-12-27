@@ -347,10 +347,7 @@ class StackerSettingsUiMixin:
             unit="%",
             label_width=slider_lbl_w
         )
-        self.slider_stack_lp.valueChanged.connect(self._on_stack_lp_changed)
         layout_stack_lp.addWidget(self.slider_stack_lp)
-        self.lbl_lp_str = QLabel("50%")
-        self.lbl_lp_str.setVisible(False)
 
         left_layout.addWidget(self.grp_stack_lp)
 
@@ -515,8 +512,6 @@ class StackerSettingsUiMixin:
         )
         self.slider_brush.valueChanged.connect(self.update_brush_slider)
         mask_layout.addWidget(self.slider_brush)
-        self.lbl_brush = QLabel("40 px")
-        self.lbl_brush.setVisible(False)
 
         # Controles de Refinamiento
         row_params = QHBoxLayout()

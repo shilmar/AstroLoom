@@ -8,7 +8,7 @@ import astroloom_rs
 import cv2
 import numpy as np
 
-from core.stacking.io import HAS_RUST, load_image_as_float32, save_frame_float32
+from core.stacking.io import load_image_as_float32, save_frame_float32
 
 
 def _load_chunk_flat(source_arrays, y_start: int, y_end: int, w: int, c: int) -> np.ndarray:
@@ -50,7 +50,6 @@ def stream_stack_auto(
     shape: tuple, 
     chunk_rows: int = 200, 
     kappa: float = 2.2, 
-    max_workers: int = None,
     lp_method: str = "standard",
     lp_strength: float = 0.5,
     weights: np.ndarray = None,
@@ -81,7 +80,7 @@ def stream_stack_auto(
             else np.ones(len(source_arrays), dtype=np.float32)
         )
         ranges = [(y, min(y + chunk_rows, h)) for y in range(0, h, chunk_rows)]
-        use_io_prefetch = is_file_mode and len(ranges) > 1 and (max_workers is None or max_workers > 1)
+        use_io_prefetch = is_file_mode and len(ranges) > 1
 
         if use_io_prefetch:
             # 1 hilo prefetch I/O + 1 hilo Rayon evita 4x RAM y contención de hilos
@@ -413,10 +412,9 @@ def focus_stack_ground_frames(
         if n_frames <= 255:
             winner_idx = cv2.medianBlur(winner_idx.astype(np.uint8), 5).astype(np.uint16)
 
-        # Pass 2: Fusión en Pirámide Laplaciana (Burt-Adelson) acelerada en Rust si está disponible
+        # Pass 2: Fusión en Pirámide Laplaciana (Burt-Adelson) acelerada en Rust
         max_levels = max(1, int(np.floor(np.log2(max(4, min(h, w))))) - 2)
         levels = max(1, min(int(pyramid_levels), max_levels))
-        use_rust_pyr = HAS_RUST and hasattr(astroloom_rs, "MultiBandBlenderRs")
 
         def _load_aligned_for_blend(idx: int) -> np.ndarray:
             if cached_bins[idx] is not None:
@@ -430,90 +428,27 @@ def focus_stack_ground_frames(
                 )
             return arr
 
-        if use_rust_pyr:
-            blender = astroloom_rs.MultiBandBlenderRs(max(1, levels - 1))
-            blender.prepare(w, h)
-            fed_any = False
-            for i in range(n_frames):
-                if cancel_check and cancel_check():
-                    raise InterruptedError("Focus Stack cancelado.")
-
-                mask_u8 = (winner_idx == i).astype(np.uint8)
-                if not np.any(mask_u8):
-                    if progress_callback:
-                        progress_callback(n_frames + i + 1, n_frames * 2, f"Fusionando ({i + 1})")
-                    continue
-
-                img_i = _load_aligned_for_blend(i)
-                blender.feed(np.ascontiguousarray(img_i, dtype=np.float32), mask_u8, 0, 0)
-                fed_any = True
-                del mask_u8, img_i
-                if progress_callback:
-                    progress_callback(n_frames + i + 1, n_frames * 2, f"Fusionando ({i + 1})")
-
-            out = blender.blend() if fed_any else _load_one(frames[0])
-            return np.ascontiguousarray(np.clip(out, 0.0, 1.0), dtype=np.float32)
-
-        def _build_gaussian_pyr(arr: np.ndarray) -> list[np.ndarray]:
-            gp = [arr]
-            cur = arr
-            for _ in range(levels - 1):
-                cur = cv2.pyrDown(cur)
-                gp.append(cur)
-            return gp
-
-        def _build_laplacian_pyr(arr: np.ndarray) -> list[np.ndarray]:
-            gp = _build_gaussian_pyr(arr)
-            lp = []
-            for lv in range(levels - 1):
-                hl, wl = gp[lv].shape[:2]
-                up = cv2.pyrUp(gp[lv + 1], dstsize=(wl, hl))
-                lp.append(gp[lv] - up)
-            lp.append(gp[-1])
-            return lp
-
-        acc_lap: Optional[list[np.ndarray]] = None
-        acc_weight: Optional[list[np.ndarray]] = None
-
+        blender = astroloom_rs.MultiBandBlenderRs(max(1, levels - 1))
+        blender.prepare(w, h)
+        fed_any = False
         for i in range(n_frames):
             if cancel_check and cancel_check():
                 raise InterruptedError("Focus Stack cancelado.")
 
-            mask_i = (winner_idx == i).astype(np.float32)
-            if not np.any(mask_i):
+            mask_u8 = (winner_idx == i).astype(np.uint8)
+            if not np.any(mask_u8):
                 if progress_callback:
                     progress_callback(n_frames + i + 1, n_frames * 2, f"Fusionando ({i + 1})")
                 continue
 
             img_i = _load_aligned_for_blend(i)
-            gp_m = _build_gaussian_pyr(mask_i)
-            lp_img = _build_laplacian_pyr(img_i)
-            del mask_i, img_i
-
-            if acc_lap is None:
-                acc_lap = [lp_img[lv] * gp_m[lv][..., np.newaxis] for lv in range(levels)]
-                acc_weight = [gp_m[lv].copy() for lv in range(levels)]
-            else:
-                for lv in range(levels):
-                    acc_lap[lv] += lp_img[lv] * gp_m[lv][..., np.newaxis]
-                    acc_weight[lv] += gp_m[lv]
-
-            del gp_m, lp_img
+            blender.feed(np.ascontiguousarray(img_i, dtype=np.float32), mask_u8, 0, 0)
+            fed_any = True
+            del mask_u8, img_i
             if progress_callback:
                 progress_callback(n_frames + i + 1, n_frames * 2, f"Fusionando ({i + 1})")
 
-        if acc_lap is None or acc_weight is None:
-            return _load_one(frames[0])
-
-        for lv in range(levels):
-            w_lv = np.maximum(acc_weight[lv], 1e-6)[..., np.newaxis]
-            acc_lap[lv] /= w_lv
-
-        out = acc_lap[-1]
-        for lv in range(levels - 2, -1, -1):
-            hl, wl = acc_lap[lv].shape[:2]
-            out = cv2.pyrUp(out, dstsize=(wl, hl)) + acc_lap[lv]
-
+        out = blender.blend() if fed_any else _load_one(frames[0])
         return np.ascontiguousarray(np.clip(out, 0.0, 1.0), dtype=np.float32)
     finally:
         for bin_path in cached_bins:

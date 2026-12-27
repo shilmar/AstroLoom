@@ -5,7 +5,7 @@ import numpy as np
 import time
 from typing import Optional
 
-from PySide6.QtWidgets import QPushButton, QFileDialog, QMessageBox, QProgressDialog
+from PySide6.QtWidgets import QFileDialog, QMessageBox, QProgressDialog
 from PySide6.QtCore import Qt, QCoreApplication
 
 from core.log_hub import log_hub
@@ -72,8 +72,6 @@ class StackerMaskProjectMixin:
 
     def _apply_brush_target_styles(self, is_refl: bool) -> None:
         """Actualiza textos, tooltips y colores de los botones de pincel y máscara según la región activa."""
-        from gui.theme import ACCENT_RED, BG_CARD_ALT, BG_PANEL, BORDER_BASE, ON_PRIMARY, STATUS_ERROR, STATUS_SUCCESS, TEXT_PRIMARY, TEXT_SECONDARY
-
         if is_refl:
             fg_txt, bg_txt = "Agua (Cian)", "Excluir / Orilla (Magenta)"
             fg_chk = "background-color: #123642; color: #67E8F9; border: 1px solid #22D3EE;"
@@ -184,7 +182,6 @@ class StackerMaskProjectMixin:
 
     def update_brush_slider(self, val):
         self.canvas.set_brush_radius(val)
-        self.lbl_brush.setText(f"{val * 2} px")
         if hasattr(self, 'lbl_tb_brush_val'):
             self.lbl_tb_brush_val.setText(f"{val} px")
         if hasattr(self, 'slider_tb_brush') and self.slider_tb_brush.value() != val:
@@ -196,7 +193,6 @@ class StackerMaskProjectMixin:
         self.slider_brush.blockSignals(True)
         self.slider_brush.setValue(radius)
         self.slider_brush.blockSignals(False)
-        self.lbl_brush.setText(f"{radius * 2} px")
         if hasattr(self, 'slider_tb_brush'):
             self.slider_tb_brush.blockSignals(True)
             self.slider_tb_brush.setValue(radius)

@@ -10,8 +10,6 @@ import tifffile
 
 from core.io_utils import RAW_EXTENSIONS, imread_unicode, is_raw_file as _is_raw_file
 
-HAS_RUST = True
-
 
 def scan_raw_batch_metadata(file_paths: list[str]) -> dict[str, dict]:
     """
@@ -20,96 +18,19 @@ def scan_raw_batch_metadata(file_paths: list[str]) -> dict[str, dict]:
     """
     if not file_paths:
         return {}
-    if HAS_RUST and hasattr(astroloom_rs, "scan_raw_batch_metadata_rs"):
-        try:
-            return astroloom_rs.scan_raw_batch_metadata_rs([str(p) for p in file_paths])
-        except Exception:
-            pass
-
-    results = {}
-    for p in file_paths:
-        p_str = str(p)
-        try:
-            ext = os.path.splitext(p_str)[1].lower()
-            if ext in RAW_EXTENSIONS:
-                with rawpy.imread(p_str) as raw:
-                    raw_h, raw_w = raw.sizes.raw_height, raw.sizes.raw_width
-                    h, w = raw.sizes.height, raw.sizes.width
-                    if getattr(raw.sizes, 'flip', 0) in [5, 6, 7, 8]:
-                        w, h = h, w
-                    bl = float(raw.black_level_per_channel[0]) if hasattr(raw, 'black_level_per_channel') else 512.0
-                    wb = [float(x) for x in raw.camera_whitebalance[:3]] if hasattr(raw, 'camera_whitebalance') else [2.0, 1.0, 1.5]
-                    results[p_str] = {
-                        "filepath": p_str,
-                        "is_valid": True,
-                        "is_raw": True,
-                        "width": w,
-                        "height": h,
-                        "raw_width": raw_w,
-                        "raw_height": raw_h,
-                        "black_level": bl,
-                        "white_balance": wb,
-                        "color_temp": 5500,
-                        "make": "",
-                        "model": "",
-                        "iso": None,
-                        "exposure_time": None,
-                        "orientation": getattr(raw.sizes, 'flip', 1),
-                        "error": None,
-                    }
-            else:
-                h, w = get_image_dimensions(p_str)
-                results[p_str] = {
-                    "filepath": p_str,
-                    "is_valid": h > 0 and w > 0,
-                    "is_raw": False,
-                    "width": w,
-                    "height": h,
-                    "raw_width": w,
-                    "raw_height": h,
-                    "black_level": 0.0,
-                    "white_balance": [1.0, 1.0, 1.0],
-                    "color_temp": 5500,
-                    "make": "",
-                    "model": "",
-                    "iso": None,
-                    "exposure_time": None,
-                    "orientation": 1,
-                    "error": None,
-                }
-        except Exception as e:
-            results[p_str] = {
-                "filepath": p_str,
-                "is_valid": False,
-                "is_raw": _is_raw_file(p_str),
-                "width": 0,
-                "height": 0,
-                "raw_width": 0,
-                "raw_height": 0,
-                "black_level": 0.0,
-                "white_balance": [1.0, 1.0, 1.0],
-                "color_temp": 5500,
-                "make": "",
-                "model": "",
-                "iso": None,
-                "exposure_time": None,
-                "orientation": 1,
-                "error": str(e),
-            }
-    return results
+    return astroloom_rs.scan_raw_batch_metadata_rs([str(p) for p in file_paths])
 
 
 def get_raw_cfa_dimensions(filepath: str) -> tuple[int, int]:
     """Obtiene (alto, ancho) de la matriz pura del sensor (CFA) sin rotación ni interpolación."""
-    if HAS_RUST and hasattr(astroloom_rs, "scan_raw_batch_metadata_rs"):
-        try:
-            meta = astroloom_rs.scan_raw_batch_metadata_rs([filepath])
-            if filepath in meta:
-                info = meta[filepath]
-                if info.get("is_valid") and info.get("raw_height", 0) > 0 and info.get("raw_width", 0) > 0:
-                    return int(info["raw_height"]), int(info["raw_width"])
-        except Exception:
-            pass
+    try:
+        meta = astroloom_rs.scan_raw_batch_metadata_rs([filepath])
+        if filepath in meta:
+            info = meta[filepath]
+            if info.get("is_valid") and info.get("raw_height", 0) > 0 and info.get("raw_width", 0) > 0:
+                return int(info["raw_height"]), int(info["raw_width"])
+    except Exception:
+        pass
     if not os.path.exists(filepath):
         raise FileNotFoundError(f"Archivo no encontrado: {filepath}")
 
@@ -174,54 +95,15 @@ def load_image_as_float32(
                 dark_already_bias_sub = has_dark_2d and has_bias_2d and abs(dark_ped) < 0.25 * max(1.0, abs(bias_ped))
                 apply_bias_2d = has_bias_2d and (not has_dark_2d or dark_already_bias_sub)
 
-                if HAS_RUST and hasattr(astroloom_rs, "calibrate_raw_cfa_inplace_rs"):
-                    astroloom_rs.calibrate_raw_cfa_inplace_rs(
-                        raw.raw_image,
-                        master_dark=np.ascontiguousarray(master_dark, dtype=np.float32) if has_dark_2d else None,
-                        master_flat=np.ascontiguousarray(master_flat, dtype=np.float32) if (master_flat is not None and master_flat.ndim == 2) else None,
-                        master_bias=np.ascontiguousarray(master_bias, dtype=np.float32) if apply_bias_2d else None,
-                        black_level=black_ped,
-                        dark_pedestal=dark_ped,
-                        bias_pedestal=bias_ped if apply_bias_2d else 0.0,
-                    )
-                else:
-                    cfa = raw.raw_image.astype(np.float32)
-
-                    # 1. Sustracción de exceso térmico / píxeles calientes sin perder el pedestal negro del sensor
-                    if has_dark_2d:
-                        cfa -= (master_dark - dark_ped)
-                    if apply_bias_2d:
-                        cfa -= (master_bias - bias_ped)
-
-                    # 2. Corrección de Flat en espacio CFA sobre señal óptica
-                    if master_flat is not None and master_flat.ndim == 2:
-                        bl_arr = getattr(raw, 'black_level_per_channel', None)
-                        raw_colors = getattr(raw, 'raw_colors', None)
-                        if bl_arr is not None and len(bl_arr) >= 4 and raw_colors is not None:
-                            signal = cfa.copy()
-                            for r_idx in (0, 1):
-                                for c_idx in (0, 1):
-                                    ch_idx = int(raw_colors[r_idx, c_idx])
-                                    signal[r_idx::2, c_idx::2] -= float(bl_arr[ch_idx if ch_idx < len(bl_arr) else 0])
-                            safe_flat = np.where(master_flat > 1e-4, master_flat, 1.0)
-                            signal /= safe_flat
-                            for r_idx in (0, 1):
-                                for c_idx in (0, 1):
-                                    ch_idx = int(raw_colors[r_idx, c_idx])
-                                    signal[r_idx::2, c_idx::2] += float(bl_arr[ch_idx if ch_idx < len(bl_arr) else 0])
-                            cfa = signal
-                            del signal, safe_flat
-                        else:
-                            black_pedestal = float(bl_arr[0]) if (bl_arr is not None and len(bl_arr) > 0) else float(np.median(cfa))
-                            signal = cfa - black_pedestal
-                            safe_flat = np.where(master_flat > 1e-4, master_flat, 1.0)
-                            signal /= safe_flat
-                            cfa = signal + black_pedestal
-                            del signal, safe_flat
-
-                    # Inyectar matriz corregida en el buffer C++ de LibRaw
-                    raw.raw_image[:] = np.clip(np.round(cfa), 0, 65535).astype(np.uint16)
-                    del cfa
+                astroloom_rs.calibrate_raw_cfa_inplace_rs(
+                    raw.raw_image,
+                    master_dark=np.ascontiguousarray(master_dark, dtype=np.float32) if has_dark_2d else None,
+                    master_flat=np.ascontiguousarray(master_flat, dtype=np.float32) if (master_flat is not None and master_flat.ndim == 2) else None,
+                    master_bias=np.ascontiguousarray(master_bias, dtype=np.float32) if apply_bias_2d else None,
+                    black_level=black_ped,
+                    dark_pedestal=dark_ped,
+                    bias_pedestal=bias_ped if apply_bias_2d else 0.0,
+                )
 
             rgb = raw.postprocess(
                 gamma=(2.222, 4.5),
@@ -362,15 +244,14 @@ def load_image_as_float32(
 
 def get_image_dimensions(filepath: str) -> tuple[int, int]:
     """Obtiene (alto, ancho) de forma rápida sin procesar la matriz completa."""
-    if HAS_RUST and hasattr(astroloom_rs, "scan_raw_batch_metadata_rs"):
-        try:
-            meta = astroloom_rs.scan_raw_batch_metadata_rs([filepath])
-            if filepath in meta:
-                info = meta[filepath]
-                if info.get("is_valid") and info.get("height", 0) > 0 and info.get("width", 0) > 0:
-                    return int(info["height"]), int(info["width"])
-        except Exception:
-            pass
+    try:
+        meta = astroloom_rs.scan_raw_batch_metadata_rs([filepath])
+        if filepath in meta:
+            info = meta[filepath]
+            if info.get("is_valid") and info.get("height", 0) > 0 and info.get("width", 0) > 0:
+                return int(info["height"]), int(info["width"])
+    except Exception:
+        pass
     if not os.path.exists(filepath):
         raise FileNotFoundError(f"Archivo no encontrado: {filepath}")
 

@@ -63,7 +63,7 @@ def test_stacker_tables_ingest_and_sync(qapp, tmp_path):
         assert tab.table_widget_bias.rowCount() == 1
         assert tab.table_widget_ground.rowCount() == 1
 
-        tab.delete_single_file("Darks", files["dark_1.png"])
+        tab.table_widget_darks.remove_file(files["dark_1.png"])
         assert len(tab.darks_list) == 0
         assert tab.table_widget_darks.rowCount() == 0
     finally:

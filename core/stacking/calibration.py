@@ -11,9 +11,8 @@ import cv2
 import numpy as np
 import rawpy
 
-from core.banding import suppress_cmos_banding
 from core.io_utils import is_raw_file as _is_raw_file
-from core.stacking.io import HAS_RUST, get_image_dimensions, get_raw_cfa_dimensions, load_image_as_float32
+from core.stacking.io import get_image_dimensions, get_raw_cfa_dimensions, load_image_as_float32
 from core.work_gate import estimate_frame_work_bytes, get_global_work_gate
 
 
@@ -112,20 +111,14 @@ def _median_stack_chunked(
                         chunk_buf[f_idx] = mm[y1:y2]
 
                     flat_chunk = np.ascontiguousarray(chunk_buf.reshape(n_frames, -1), dtype=np.float32)
-                    if HAS_RUST:
-                        master[y1:y2] = np.asarray(astroloom_rs.median_kernel(flat_chunk)).reshape((chunk_rows, w))
-                    else:
-                        master[y1:y2] = np.median(chunk_buf, axis=0).astype(np.float32)
+                    master[y1:y2] = np.asarray(astroloom_rs.median_kernel(flat_chunk)).reshape((chunk_rows, w))
                 else:
                     chunk_buf = np.empty((n_frames, chunk_rows, w, c), dtype=np.float32)
                     for f_idx, mm in enumerate(mms):
                         chunk_buf[f_idx] = mm[y1:y2]
 
                     flat_chunk = np.ascontiguousarray(chunk_buf.reshape(n_frames, -1), dtype=np.float32)
-                    if HAS_RUST:
-                        master[y1:y2] = np.asarray(astroloom_rs.median_kernel(flat_chunk)).reshape((chunk_rows, w, c))
-                    else:
-                        master[y1:y2] = np.median(chunk_buf, axis=0).astype(np.float32)
+                    master[y1:y2] = np.asarray(astroloom_rs.median_kernel(flat_chunk)).reshape((chunk_rows, w, c))
                 del chunk_buf
         finally:
             for mm in mms:
@@ -169,7 +162,6 @@ def create_master_bias(
 
 def create_master_dark(
     dark_paths: list,
-    master_bias: np.ndarray = None,
     temp_dir: str = None,
     progress_callback: Any = None,
     abort_flag: Any = None,
@@ -184,8 +176,6 @@ def create_master_dark(
         abort_flag=abort_flag,
         progress_label="dark",
     )
-    if master_bias is not None and master_bias.shape == master_dark.shape:
-        np.subtract(master_dark, master_bias, out=master_dark)
     gc.collect()
     return master_dark
 
@@ -297,15 +287,11 @@ def preprocess_subframe_lp(
     strength: float = 0.5,
     sky_mask: np.ndarray = None,
     ref_stats: dict = None,
-    deband: bool = False
 ) -> np.ndarray:
     """
     Aplica sustracción de gradiente o normalización local in-place canal por canal.
     Pico de asignación en memoria < 95 MiB (cero arrays 3D duplicados).
     """
-    if deband:
-        frame_rgb = suppress_cmos_banding(frame_rgb, direction="horizontal", amount=1.0, sky_mask=sky_mask)
-
     if strength <= 1e-4 or method in ["standard", "min_rejection"]:
         return frame_rgb
 

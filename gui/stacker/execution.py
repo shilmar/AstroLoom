@@ -191,9 +191,6 @@ class StackerExecutionMixin:
             self.canvas_footer.hide_progress()
         self.log_message("[INFO] Proceso detenido con éxito. Recursos y memoria liberados.")
 
-    def _on_stack_lp_changed(self, val: int):
-        self.lbl_lp_str.setText(f"{val}%")
-
     def on_progress_changed(self, value: int):
         if hasattr(self, "_stack_start_time") and value > 3:
             elapsed = time.perf_counter() - self._stack_start_time

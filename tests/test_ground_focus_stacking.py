@@ -256,30 +256,3 @@ def test_stacking_worker_focus_stack_end_to_end(tmp_path):
     assert _laplacian_var(res[56:, 8:56, 0]) > _laplacian_var(g1[56:, 8:56, 0]) * 1.8
     assert _laplacian_var(res[56:, 72:120, 0]) > _laplacian_var(g0[56:, 72:120, 0]) * 1.8
 
-
-def test_focus_stack_ground_python_fallback_parity():
-    """El fallback Python/OpenCV produce un resultado coherente si HAS_RUST está desactivado."""
-    import core.stacking as st
-
-    h, w = 96, 128
-    yy, xx = np.mgrid[0:h, 0:w]
-    tex_l = np.clip(0.35 + 0.25 * np.sin(xx * 0.85) * np.cos(yy * 0.85), 0.05, 0.95).astype(np.float32)
-    tex_r = np.clip(0.35 + 0.25 * np.sin(xx * 0.95 + yy * 0.5), 0.05, 0.95).astype(np.float32)
-
-    f0 = np.full((h, w, 3), 0.15, dtype=np.float32)
-    f0[40:, :64] = tex_l[40:, :64, None]
-    f0[40:, 64:] = cv2.GaussianBlur(tex_r, (13, 13), 3.5)[40:, 64:, None]
-
-    f1 = np.full((h, w, 3), 0.15, dtype=np.float32)
-    f1[40:, :64] = cv2.GaussianBlur(tex_l, (13, 13), 3.5)[40:, :64, None]
-    f1[40:, 64:] = tex_r[40:, 64:, None]
-
-    sky_mask = np.zeros((h, w), dtype=np.float32)
-    sky_mask[:32, :] = 1.0
-
-    out_rs = st.focus_stack_ground_frames([f0, f1], sky_mask=sky_mask, align_frames=False, pyramid_levels=4)
-    with patch.object(st, "HAS_RUST", False):
-        out_py = st.focus_stack_ground_frames([f0, f1], sky_mask=sky_mask, align_frames=False, pyramid_levels=4)
-
-    assert out_py.shape == out_rs.shape == (h, w, 3)
-    assert float(np.mean(np.abs(out_rs - out_py))) < 0.02

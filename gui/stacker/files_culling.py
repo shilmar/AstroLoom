@@ -4,7 +4,7 @@ import numpy as np
 import time
 
 from PySide6.QtWidgets import QFileDialog, QMessageBox
-from PySide6.QtCore import Qt, QCoreApplication
+from PySide6.QtCore import Qt
 
 from core.log_hub import log_hub
 
@@ -123,48 +123,6 @@ class StackerFilesCullingMixin:
         if dlg is not None and dlg.isVisible():
             dlg.set_filepath(self._get_active_inspect_path() or "")
 
-    def _refresh_list_view(self, tab_name: str):
-        if tab_name == "Lights":
-            if hasattr(self, 'table_widget_lights'):
-                if self.table_widget_lights.files_list is not self._lights_list and self._lights_list:
-                    self.table_widget_lights.files_list = self._lights_list
-                self.table_widget_lights._refresh_all_rows()
-                if self.culling_results:
-                    self.table_widget_lights.set_quality_results(self.culling_results)
-            self._update_culling_summary_label()
-        elif tab_name == "Darks":
-            if hasattr(self, 'table_widget_darks'):
-                if self.table_widget_darks.files_list is not self._darks_list and self._darks_list:
-                    self.table_widget_darks.files_list = self._darks_list
-                self.table_widget_darks._refresh_all_rows()
-        elif tab_name == "Flats":
-            if hasattr(self, 'table_widget_flats'):
-                if self.table_widget_flats.files_list is not self._flats_list and self._flats_list:
-                    self.table_widget_flats.files_list = self._flats_list
-                self.table_widget_flats._refresh_all_rows()
-        elif tab_name == "Bias":
-            if hasattr(self, 'table_widget_bias'):
-                if self.table_widget_bias.files_list is not self._bias_list and self._bias_list:
-                    self.table_widget_bias.files_list = self._bias_list
-                self.table_widget_bias._refresh_all_rows()
-        else:
-            if hasattr(self, 'table_widget_ground'):
-                if self.table_widget_ground.files_list is not self._ground_list and self._ground_list:
-                    self.table_widget_ground.files_list = self._ground_list
-                self.table_widget_ground._refresh_all_rows()
-
-    def delete_single_file(self, tab_name: str, filepath: str):
-        if tab_name == "Lights":
-            self.table_widget_lights.remove_file(filepath)
-        elif tab_name == "Darks":
-            self.table_widget_darks.remove_file(filepath)
-        elif tab_name == "Flats":
-            self.table_widget_flats.remove_file(filepath)
-        elif tab_name == "Bias":
-            self.table_widget_bias.remove_file(filepath)
-        else:
-            self.table_widget_ground.remove_file(filepath)
-
     def add_current_tab_files(self):
         idx = self.tabs_files.currentIndex()
         tab_names = ["Lights", "Darks", "Flats", "Bias", "Suelo"]
@@ -267,7 +225,6 @@ class StackerFilesCullingMixin:
             scan_paths = list(new_paths)
 
             def _scan():
-                import time
                 t0 = time.perf_counter()
                 return scan_raw_batch_metadata(scan_paths), time.perf_counter() - t0
 
