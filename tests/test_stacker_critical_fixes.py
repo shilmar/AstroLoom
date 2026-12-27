@@ -529,3 +529,191 @@ def test_2_5_stackloom_persists_mask_lens_signature(qapp, tmp_path):
         assert tab._mask_lens_signature == "lens-sig-abc123"
     finally:
         close_widget(tab, qapp)
+
+
+def test_2_6_set_ui_busy_locks_lens_and_mask_toolbar(qapp):
+    """_set_ui_busy(True) debe bloquear grp_lens y los botones/controles de máscara de la toolbar."""
+    from gui.tab_stacker import StackerTab
+    from tests.conftest import close_widget
+
+    tab = StackerTab()
+    try:
+        attrs = (
+            "grp_lens",
+            "btn_tb_brush_sky",
+            "btn_tb_brush_gnd",
+            "slider_tb_brush",
+            "spin_tb_feather",
+            "spin_tb_iter",
+            "btn_tb_ai_mask",
+            "btn_tb_generate_mask",
+            "btn_tb_load_mask",
+            "btn_tb_clear_scribbles",
+            "btn_tb_delete_mask",
+        )
+        tab._set_ui_busy(True)
+        for attr in attrs:
+            assert getattr(tab, attr).isEnabled() is False, f"{attr} should be disabled while busy"
+
+        tab._set_ui_busy(False)
+        for attr in attrs:
+            assert getattr(tab, attr).isEnabled() is True, f"{attr} should be re-enabled when idle"
+    finally:
+        close_widget(tab, qapp)
+
+
+def test_2_7_save_mask_clips_and_load_mask_handles_corrupt(qapp, tmp_path):
+    """save_mask debe recortar/redondear a uint16 y load_mask no debe fallar si imread_unicode devuelve None."""
+    from gui.tab_stacker import StackerTab
+    from tests.conftest import close_widget
+
+    tab = StackerTab()
+    try:
+        tab.canvas.load_image(np.zeros((4, 4, 3), dtype=np.float32))
+        tab.computed_mask = np.array(
+            [[-0.2, 0.5, 1.3, 0.0]] * 4,
+            dtype=np.float32,
+        )
+        mask_path = str(tmp_path / "mask.png")
+        with patch("gui.stacker.mask_and_project.QFileDialog.getSaveFileName", return_value=(mask_path, "")):
+            tab.save_mask()
+
+        saved = cv2.imread(mask_path, cv2.IMREAD_UNCHANGED)
+        assert saved is not None
+        assert saved.dtype == np.uint16
+        assert int(saved[0, 0]) == 0
+        assert int(saved[0, 1]) == 32768
+        assert int(saved[0, 2]) == 65535
+
+        corrupt_path = str(tmp_path / "corrupt.png")
+        with open(corrupt_path, "wb") as f:
+            f.write(b"not-a-png")
+        prev_mask = tab.computed_mask.copy()
+        warnings = []
+        with (
+            patch("gui.stacker.mask_and_project.QFileDialog.getOpenFileName", return_value=(corrupt_path, "")),
+            patch("gui.stacker.mask_and_project.QMessageBox.warning", side_effect=lambda *a: warnings.append(a)),
+        ):
+            tab.load_mask()
+
+        assert len(warnings) == 1
+        assert np.array_equal(tab.computed_mask, prev_mask)
+    finally:
+        close_widget(tab, qapp)
+
+
+def test_2_8_reset_session_restores_default_ag_radius(qapp):
+    """reset_session debe restaurar spin_ag_radius al valor inicial por defecto (25)."""
+    from gui.tab_stacker import StackerTab
+    from tests.conftest import close_widget
+
+    tab = StackerTab()
+    try:
+        default_val = tab.spin_ag_radius.value()
+        assert default_val == 25
+        tab.spin_ag_radius.setValue(40)
+        tab.reset_session()
+        assert tab.spin_ag_radius.value() == default_val
+    finally:
+        close_widget(tab, qapp)
+
+
+def test_2_9_add_duplicate_lights_logs_zero(qapp, tmp_path):
+    """Al añadir únicamente Lights duplicados, el log debe indicar 0 añadidos."""
+    from gui.tab_stacker import StackerTab
+    from tests.conftest import close_widget
+
+    tab = StackerTab()
+    try:
+        p0 = str(tmp_path / "l0.tif")
+        tifffile.imwrite(p0, np.full((32, 32, 3), 0.2, dtype=np.float32), photometric="rgb")
+        logs = []
+        tab.log_message = logs.append
+        tab.add_files_to_tab("Lights", [p0])
+        logs.clear()
+        tab.add_files_to_tab("Lights", [p0])
+        assert any("Añadidos 0 Lights" in msg for msg in logs), logs
+    finally:
+        close_widget(tab, qapp)
+
+
+def test_2_10_worker_passes_temp_dir_progress_and_abort_to_masters(tmp_path):
+    """StackingWorker debe pasar temp_dir, progress_callback y abort_flag a los creadores de maestros."""
+    h, w = 64, 64
+    p0 = str(tmp_path / "l0.tif")
+    p1 = str(tmp_path / "l1.tif")
+    pb = str(tmp_path / "b0.tif")
+    pd = str(tmp_path / "d0.tif")
+    pf = str(tmp_path / "f0.tif")
+    out = str(tmp_path / "out.tif")
+    for p in (p0, p1, pb, pd, pf):
+        tifffile.imwrite(p, np.full((h, w, 3), 0.3, dtype=np.float32), photometric="rgb")
+
+    seen = {}
+    cancelled = []
+
+    def _spy(name):
+        def _fn(*args, **kwargs):
+            seen[name] = kwargs
+            if name == "bias":
+                # Simular cancelación durante la fase 1
+                worker.cancel()
+                assert kwargs["abort_flag"]() is True
+                raise InterruptedError("cancelled")
+            return np.full((h, w, 3), 0.1, dtype=np.float32)
+        return _fn
+
+    worker = StackingWorker(
+        {
+            "lights": [p0, p1],
+            "bias": [pb],
+            "darks": [pd],
+            "flats": [pf],
+            "output_path": out,
+        }
+    )
+    worker.cancelled.connect(lambda: cancelled.append(True))
+
+    with (
+        patch("gui.worker.create_master_bias", side_effect=_spy("bias")),
+        patch("gui.worker.create_master_dark", side_effect=_spy("dark")),
+        patch("gui.worker.create_master_flat", side_effect=_spy("flat")),
+    ):
+        worker.run()
+
+    assert cancelled == [True]
+    assert seen["bias"]["temp_dir"] is not None
+    assert callable(seen["bias"]["progress_callback"])
+    assert callable(seen["bias"]["abort_flag"])
+    assert "dark" not in seen
+    assert "flat" not in seen
+
+    # Comprobar también los 3 maestros cuando no se cancela
+    seen2 = {}
+
+    def _spy_ok(name):
+        def _fn(*args, **kwargs):
+            seen2[name] = kwargs
+            return np.full((h, w, 3), 0.1 if name != "flat" else 1.0, dtype=np.float32)
+        return _fn
+
+    worker2 = StackingWorker(
+        {
+            "lights": [p0, p1],
+            "bias": [pb],
+            "darks": [pd],
+            "flats": [pf],
+            "output_path": out,
+        }
+    )
+    with (
+        patch("gui.worker.create_master_bias", side_effect=_spy_ok("bias")),
+        patch("gui.worker.create_master_dark", side_effect=_spy_ok("dark")),
+        patch("gui.worker.create_master_flat", side_effect=_spy_ok("flat")),
+    ):
+        worker2.run()
+
+    for name in ("bias", "dark", "flat"):
+        assert seen2[name]["temp_dir"] is not None
+        assert callable(seen2[name]["progress_callback"])
+        assert callable(seen2[name]["abort_flag"])

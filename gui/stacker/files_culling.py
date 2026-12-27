@@ -229,8 +229,7 @@ class StackerFilesCullingMixin:
                     self.lens_widget.detect_from_image(self.lights_list[0])
             self.tabs_files.setCurrentIndex(0)
             self._update_culling_summary_label()
-            added_cnt = len(new_paths) if new_paths else len(paths)
-            self.log_message(f"Añadidos {added_cnt} Lights (Total: {len(self.lights_list)})")
+            self.log_message(f"Añadidos {len(new_paths)} Lights (Total: {len(self.lights_list)})")
 
         elif tab_name == "Darks":
             new_paths = [p for p in paths if p not in self.darks_list]

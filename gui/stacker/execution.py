@@ -250,6 +250,23 @@ class StackerExecutionMixin:
         self.grp_settings.setEnabled(not busy)        
         self.grp_stack_lp.setEnabled(not busy)
         self.grp_mask.setEnabled(not busy)
+        if hasattr(self, "grp_lens"):
+            self.grp_lens.setEnabled(not busy)
+        for attr in (
+            "btn_tb_brush_sky",
+            "btn_tb_brush_gnd",
+            "slider_tb_brush",
+            "spin_tb_feather",
+            "spin_tb_iter",
+            "btn_tb_ai_mask",
+            "btn_tb_generate_mask",
+            "btn_tb_load_mask",
+            "btn_tb_clear_scribbles",
+            "btn_tb_delete_mask",
+        ):
+            w = getattr(self, attr, None)
+            if w is not None:
+                w.setEnabled(not busy)
         if hasattr(self, "btn_send_to_dev"):
             has_output = bool(self.last_stacked_output_path and os.path.exists(self.last_stacked_output_path))
             self.btn_send_to_dev.setEnabled((not busy) and has_output)

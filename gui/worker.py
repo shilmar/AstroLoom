@@ -179,12 +179,26 @@ class StackingWorker(BaseCancelableWorker):
             # ============================================================
             # FASE 1/4: CALIBRACIÓN (BIAS, DARKS, FLATS) (2% -> 10%)
             # ============================================================
+            def _calib_cb(base_pct: int, span: float):
+                def _on_calib(pct: int, msg: str) -> None:
+                    mapped = min(10, base_pct + int((max(0, pct - 5) / 15.0) * span))
+                    self.progress_changed.emit(mapped)
+                    self.status_changed.emit(f"[Fase 1/4] {msg}")
+                return _on_calib
+
+            abort_fn = lambda: self._is_cancelled
+
             master_bias = None
             if bias:
                 t0_bias = time.perf_counter()
                 self.status_changed.emit(f"[Fase 1/4] Generando Master Bias a partir de {len(bias)} tomas...")
-                self.progress_changed.emit(3)
-                master_bias = create_master_bias(bias)
+                self.progress_changed.emit(2)
+                master_bias = create_master_bias(
+                    bias,
+                    temp_dir=temp_dir,
+                    progress_callback=_calib_cb(2, 2.0),
+                    abort_flag=abort_fn,
+                )
                 if self._is_cancelled:
                     self.cancelled.emit()
                     return
@@ -197,8 +211,13 @@ class StackingWorker(BaseCancelableWorker):
             if darks:
                 t0_darks = time.perf_counter()
                 self.status_changed.emit(f"[Fase 1/4] Generando Master Dark a partir de {len(darks)} tomas...")
-                self.progress_changed.emit(5)
-                master_dark = create_master_dark(darks)
+                self.progress_changed.emit(4)
+                master_dark = create_master_dark(
+                    darks,
+                    temp_dir=temp_dir,
+                    progress_callback=_calib_cb(4, 3.0),
+                    abort_flag=abort_fn,
+                )
                 if self._is_cancelled:
                     self.cancelled.emit()
                     return
@@ -211,8 +230,15 @@ class StackingWorker(BaseCancelableWorker):
             if flats:
                 t0_flats = time.perf_counter()
                 self.status_changed.emit(f"[Fase 1/4] Generando Master Flat a partir de {len(flats)} tomas...")
-                self.progress_changed.emit(8)
-                master_flat = create_master_flat(flats, master_dark=master_dark, master_bias=master_bias)
+                self.progress_changed.emit(7)
+                master_flat = create_master_flat(
+                    flats,
+                    master_dark=master_dark,
+                    master_bias=master_bias,
+                    temp_dir=temp_dir,
+                    progress_callback=_calib_cb(7, 3.0),
+                    abort_flag=abort_fn,
+                )
                 if self._is_cancelled:
                     self.cancelled.emit()
                     return

@@ -502,7 +502,7 @@ class StackerMaskProjectMixin:
         p, _ = QFileDialog.getSaveFileName(self, "Exportar Máscara PNG", default_path, "PNG (*.png)")
         if p:
             from core.io_utils import imwrite_unicode
-            imwrite_unicode(p, (target * 65535.0).astype(np.uint16))
+            imwrite_unicode(p, (np.clip(target, 0.0, 1.0) * 65535.0).round().astype(np.uint16))
             self.log_message(f"Máscara exportada en: {os.path.basename(p)}")
 
     def load_mask(self):
@@ -517,6 +517,10 @@ class StackerMaskProjectMixin:
             return
         from core.io_utils import imread_unicode
         raw = imread_unicode(p, cv2.IMREAD_UNCHANGED)
+        if raw is None:
+            self.log_message(f"[ERROR MÁSCARA] No se pudo leer la máscara: {os.path.basename(p)}")
+            QMessageBox.warning(self, "Error al cargar máscara", f"No se pudo leer el archivo:\n{p}")
+            return
         if raw.ndim == 3:
             raw = raw[..., 0]
         h, w = self.canvas.orig_rgb.shape[:2]
@@ -798,7 +802,7 @@ class StackerMaskProjectMixin:
         self.spin_feather.setValue(7)
         self.spin_iter.setValue(3)
         self.chk_anti_ghosting.setChecked(True)
-        self.spin_ag_radius.setValue(12)
+        self.spin_ag_radius.setValue(25)
         self.combo_ag_sens.setCurrentIndex(0)
         if hasattr(self, 'rb_out_single'):
             self.rb_out_single.setChecked(True)
