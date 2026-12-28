@@ -168,7 +168,7 @@ class StackerFilesCullingMixin:
                 self.table_widget_lights.set_reference_index(0)
                 self.load_frame_to_canvas(self.lights_list[0])
                 if hasattr(self, "lens_widget"):
-                    self.lens_widget.detect_from_image(self.lights_list[0])
+                    self.lens_widget.detect_from_image_async(self.lights_list[0])
             self.tabs_files.setCurrentIndex(0)
             self._update_culling_summary_label()
             self.log_message(f"Añadidos {len(new_paths)} Lights (Total: {len(self.lights_list)})")
@@ -495,6 +495,12 @@ class StackerFilesCullingMixin:
         btn = getattr(lens_w, "btn_preview", None) if lens_w is not None else None
         return bool(btn is not None and btn.isChecked())
 
+    def _apply_ref_canvas_image(self, display_img: np.ndarray) -> None:
+        self.canvas.load_image(display_img)
+        if hasattr(self, 'canvas_footer') and display_img is not None:
+            h_img, w_img = display_img.shape[:2]
+            self.canvas_footer.set_image_info(w_img, h_img, "32-bit Float", "RGB")
+
     def _display_ref_image(self, raw_ref: np.ndarray) -> None:
         display_img = raw_ref
         if self._is_lens_preview_active():
@@ -504,10 +510,7 @@ class StackerFilesCullingMixin:
                 preview = apply_lens_correction_to_frame(raw_ref, cfg)
                 np.maximum(preview, 0.0, out=preview)
                 display_img = preview
-        self.canvas.load_image(display_img)
-        if hasattr(self, 'canvas_footer') and display_img is not None:
-            h_img, w_img = display_img.shape[:2]
-            self.canvas_footer.set_image_info(w_img, h_img, "32-bit Float", "RGB")
+        self._apply_ref_canvas_image(display_img)
 
     def load_frame_to_canvas(self, path: str):
         from gui.base_worker import run_latest_wins
@@ -515,12 +518,37 @@ class StackerFilesCullingMixin:
         self.current_ref_path = path
         self.log_message(f"Cargando toma de referencia: {os.path.basename(path)}...")
         self.setCursor(Qt.WaitCursor)
+        lens_cfg = (
+            self.lens_widget.build_lens_config()
+            if (
+                hasattr(self, "_is_lens_preview_active")
+                and self._is_lens_preview_active()
+                and hasattr(self, "lens_widget")
+            )
+            else None
+        )
 
-        def _ok(img):
+        def _load_job():
+            img = load_image_as_float32(path)
+            if img is None:
+                return None, None
+            disp = img
+            if lens_cfg:
+                from core.lens_profiles import apply_lens_correction_to_frame
+                preview = apply_lens_correction_to_frame(img, lens_cfg)
+                np.maximum(preview, 0.0, out=preview)
+                disp = preview
+            return img, disp
+
+        def _ok(res):
+            img, disp = res
             self.unsetCursor()
             self._ref_canvas_raw = img
-            if img is not None:
-                self._display_ref_image(img)
+            if disp is not None:
+                if lens_cfg and hasattr(self, "_apply_ref_canvas_image"):
+                    self._apply_ref_canvas_image(disp)
+                else:
+                    self._display_ref_image(img)
             else:
                 self.canvas.load_image(img)
             self.log_message(f"Vista previa activa: {os.path.basename(path)}")
@@ -530,15 +558,34 @@ class StackerFilesCullingMixin:
             self.log_message(f"[ERROR] Al cargar {os.path.basename(path)}: {msg}")
             QMessageBox.critical(self, "Error al cargar imagen", f"No se pudo cargar {path}:\n{msg}")
 
-        # La lectura RAW/FITS pesada va fuera del hilo UI; solo cuenta la última selección
-        run_latest_wins(self, "ref_preview", lambda: load_image_as_float32(path), _ok, _err)
+        # La lectura RAW/FITS pesada y rectificado de vista previa van fuera del hilo UI
+        run_latest_wins(self, "ref_preview", _load_job, _ok, _err)
 
     def _on_lens_preview_toggled(self, enabled: bool):
         raw_ref = getattr(self, "_ref_canvas_raw", None)
         if raw_ref is None:
             return
-        self.setCursor(Qt.WaitCursor)
-        try:
-            self._display_ref_image(raw_ref)
-        finally:
+        if not self._is_lens_preview_active():
+            self._apply_ref_canvas_image(raw_ref)
+            return
+        cfg = self.lens_widget.build_lens_config() if hasattr(self, "lens_widget") else None
+        if not cfg:
+            self._apply_ref_canvas_image(raw_ref)
+            return
+        from gui.base_worker import run_latest_wins
+
+        def _rectify():
+            from core.lens_profiles import apply_lens_correction_to_frame
+            preview = apply_lens_correction_to_frame(raw_ref, cfg)
+            np.maximum(preview, 0.0, out=preview)
+            return preview
+
+        def _ok(preview):
             self.unsetCursor()
+            self._apply_ref_canvas_image(preview)
+
+        def _err(_msg):
+            self.unsetCursor()
+
+        self.setCursor(Qt.WaitCursor)
+        run_latest_wins(self, "stacker_lens_preview", _rectify, _ok, _err)

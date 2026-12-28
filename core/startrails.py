@@ -771,6 +771,7 @@ def generate_startrail(
         core_recovery = float(color_boost_params.get("core_recovery", 0.5))
 
     video_writer = None
+    async_video_writer = None
     actual_video_path = None
     tw, th = None, None
     ref_ground_tl = None
@@ -807,22 +808,33 @@ def generate_startrail(
         else None
     )
 
+    from core.work_gate import estimate_frame_work_bytes, get_global_work_gate, limit_opencv_threads
+
+    work_gate = get_global_work_gate()
+    first_meta_entry = next(iter(meta_batch.values()), {}) if meta_batch else {}
+    est_w = int(first_meta_entry.get("width") or first_meta_entry.get("raw_width") or 4000)
+    est_h = int(first_meta_entry.get("height") or first_meta_entry.get("raw_height") or 3000)
+    startrail_frame_weight = estimate_frame_work_bytes(est_w, est_h, channels=3, working_multiplier=3.0)
+
     def _worker_load_frame(idx: int) -> np.ndarray:
+        if abort_flag and abort_flag():
+            raise InterruptedError("Procesamiento de trazas cancelado por el usuario.")
         fpath = files[idx]
-        img = load_image_as_float32(
-            fpath,
-            master_dark=master_dark,
-            master_flat=master_flat,
-            demosaic_algorithm=demosaic_algo,
-            dark_pedestal=dark_pedestal,
-        )
-        # load_image_as_float32 ya calibra tanto RAW CFA 2D como no-RAW RGB;
-        # en no-RAW calibrados solo acotamos [0, 1] sin volver a calibrar.
-        if (master_dark is not None or master_flat is not None) and not is_raw_file(fpath):
-            np.clip(img, 0.0, 1.0, out=img)
-        if _apply_lens_fn is not None:
-            img = _apply_lens_fn(img, lens_cfg)
-        return img
+        with work_gate.hold(startrail_frame_weight, cancel_check=abort_flag):
+            img = load_image_as_float32(
+                fpath,
+                master_dark=master_dark,
+                master_flat=master_flat,
+                demosaic_algorithm=demosaic_algo,
+                dark_pedestal=dark_pedestal,
+            )
+            # load_image_as_float32 ya calibra tanto RAW CFA 2D como no-RAW RGB;
+            # en no-RAW calibrados solo acotamos [0, 1] sin volver a calibrar.
+            if (master_dark is not None or master_flat is not None) and not is_raw_file(fpath):
+                np.clip(img, 0.0, 1.0, out=img)
+            if _apply_lens_fn is not None:
+                img = _apply_lens_fn(img, lens_cfg)
+            return img
 
     futures: Dict[int, Any] = {}
     loaded_frames: Dict[int, np.ndarray] = {}
@@ -854,7 +866,7 @@ def generate_startrail(
             mask_tl = None
 
     def _write_timelapse_frame(idx: int):
-        nonlocal video_writer, tw, th, actual_video_path
+        nonlocal video_writer, async_video_writer, tw, th, actual_video_path
         if not timelapse_enabled or sky_acc is None:
             return
 
@@ -874,6 +886,8 @@ def generate_startrail(
                 print(f"[Startrails] Advertencia: No se pudo abrir VideoWriter para '{output_video_path}'")
                 video_writer = None
                 return
+            from core.io_utils import AsyncVideoFrameWriter
+            async_video_writer = AsyncVideoFrameWriter(video_writer, maxsize=4, jpeg_quality=95)
             actual_video_path = output_video_path
 
         # Escalar sky_acc a resolución destino (p. ej. 1080p) ANTES de componer cielo/suelo
@@ -901,15 +915,12 @@ def generate_startrail(
         bgr_u8 = (np.clip(frame_resized, 0.0, 1.0) * 255.0).astype(np.uint8)
         bgr_u8 = cv2.cvtColor(bgr_u8, cv2.COLOR_RGB2BGR)
 
-        video_writer.write(bgr_u8)
+        frame_jpg = os.path.join(frames_dir, f"frame_{idx:05d}.jpg") if (save_frames and frames_dir) else None
+        if async_video_writer is not None:
+            async_video_writer.write(bgr_u8, frame_jpg)
 
-        if save_frames and frames_dir:
-            from core.io_utils import imwrite_unicode
-            frame_path = os.path.join(frames_dir, f"frame_{idx:05d}.jpg")
-            imwrite_unicode(frame_path, bgr_u8, [cv2.IMWRITE_JPEG_QUALITY, 95])
-
-    # Pipeline de precarga multihilo desacoplado (escalado multi-core en C++/LibRaw)
-    max_workers = min(6, max(2, (os.cpu_count() or 4) - 1))
+    # Pipeline de precarga multihilo acotado (evita sobresuscripción con Rayon y picos OOM)
+    max_workers = min(4, max(2, (os.cpu_count() or 4) - 1))
     prefetch_window = max_workers + 1
     prefetch_exec = ThreadPoolExecutor(max_workers=max_workers)
 
@@ -941,6 +952,8 @@ def generate_startrail(
 
         return loaded_frames[idx]
 
+    cv_limit_ctx = limit_opencv_threads(1)
+    cv_limit_ctx.__enter__()
     try:
         prev_weight: float = 1.0
         prev_dilated_stars: Optional[np.ndarray] = None
@@ -1069,7 +1082,13 @@ def generate_startrail(
         loaded_frames.clear()
 
     finally:
+        cv_limit_ctx.__exit__(None, None, None)
         prefetch_exec.shutdown(wait=False, cancel_futures=True)
+        if async_video_writer is not None:
+            try:
+                async_video_writer.close()
+            except Exception as exc:
+                logger.warning(f"Error cerrando escritor de vídeo Time-Lapse: {exc}")
         if video_writer is not None:
             video_writer.release()
 

@@ -1215,7 +1215,7 @@ class MeteorTab(QWidget):
 
         if self.files_list:
             if hasattr(self, "lens_widget"):
-                self.lens_widget.detect_from_image(self.files_list[0])
+                self.lens_widget.detect_from_image_async(self.files_list[0])
             self._preview_frame(self.ref_idx)
 
     def _on_load_series_clicked(self) -> None:
@@ -1316,17 +1316,36 @@ class MeteorTab(QWidget):
             "astrometry": self._astrometry,
             "target_time_ts": self._target_time_ts,
         }
-        try:
+        from gui.export_utils import run_async_export
+
+        ref_mask_snap = self.current_mask
+        frame_masks_snap = dict(self.frame_masks) if self.frame_masks else {}
+
+        def _save_job() -> str:
             save_meteor_session(
                 filepath,
                 session_data,
-                ref_mask=self.current_mask,
-                frame_masks=self.frame_masks,
+                ref_mask=ref_mask_snap,
+                frame_masks=frame_masks_snap,
             )
-            self._session_path = filepath
-            self.log(f"Sesión de meteoros guardada en {os.path.basename(filepath)}.")
-        except Exception as e:
-            QMessageBox.critical(self, "Error al guardar sesión", str(e))
+            return filepath
+
+        def _on_ok(saved_fp: str) -> None:
+            self._session_path = saved_fp
+            if hasattr(self, "canvas_footer"):
+                self.canvas_footer.set_progress(100, f"Sesión guardada: {os.path.basename(saved_fp)}")
+            self.log(f"Sesión de meteoros guardada en {os.path.basename(saved_fp)}.")
+
+        def _on_err(err: str) -> None:
+            QMessageBox.critical(self, "Error al guardar sesión", err)
+
+        run_async_export(
+            self,
+            _save_job,
+            _on_ok,
+            _on_err,
+            status_msg=f"Guardando sesión {os.path.basename(filepath)}...",
+        )
 
     def _on_load_session_clicked(self) -> None:
         default_dir = os.path.dirname(self._session_path) if self._session_path else ""
@@ -1337,16 +1356,49 @@ class MeteorTab(QWidget):
         if not filepath:
             return
 
+        self.setCursor(Qt.WaitCursor)
+        if hasattr(self, "canvas_footer"):
+            self.canvas_footer.set_progress(-1, f"Cargando sesión {os.path.basename(filepath)}...")
         try:
-            data, ref_mask, frame_masks = load_meteor_session(filepath)
+            from gui.developer.async_worker import run_callable_task_modal
+
+            def _load_job():
+                d, r_mask, f_masks = load_meteor_session(filepath)
+                v_files = [f for f in d.get("files", []) if os.path.exists(f)]
+                ex_set = {ex for ex in d.get("excluded_files", []) if ex in v_files}
+                act_files = [f for f in v_files if f not in ex_set]
+                astro = d.get("astrometry")
+                hmap = d.get("homographies", {})
+                p_dict = d.get("parameters", {})
+                if (
+                    astro is None
+                    and p_dict.get("mount_mode", "fixed_tripod") == "fixed_tripod"
+                    and len(hmap) >= 2
+                ):
+                    sc_files = [f for f in d.get("scanned_files", []) if os.path.exists(f)]
+                    a_files = sc_files if sc_files else act_files
+                    sc_ref = d.get("scanned_ref_idx")
+                    a_ref = sc_ref if (sc_ref is not None and 0 <= sc_ref < len(a_files)) else 0
+                    if a_files:
+                        astro = build_astrometry_from_homographies(
+                            files=a_files,
+                            ref_idx=a_ref,
+                            homographies_map=hmap,
+                        )
+                return d, r_mask, f_masks, v_files, astro
+
+            data, ref_mask, frame_masks, files, loaded_astrometry = run_callable_task_modal(self, _load_job)
         except Exception as e:
             QMessageBox.critical(self, "Error al cargar sesión", str(e))
             return
+        finally:
+            if hasattr(self, "canvas_footer"):
+                self.canvas_footer.hide_progress()
+            self.unsetCursor()
 
         self._on_clear_series_clicked()
         self._session_path = filepath
 
-        files = [f for f in data.get("files", []) if os.path.exists(f)]
         if files:
             self.add_series_files(files)
 
@@ -1386,7 +1438,7 @@ class MeteorTab(QWidget):
         self.candidates = data.get("candidates", [])
         self.homographies_map = data.get("homographies", {})
         self.radiant_point = data.get("radiant_point")
-        self._astrometry = data.get("astrometry")
+        self._astrometry = loaded_astrometry
         self._target_time_ts = data.get("target_time_ts")
         self._scanned_files = data.get("scanned_files", [])
         self._scanned_ref_idx = data.get("scanned_ref_idx")
@@ -1397,27 +1449,6 @@ class MeteorTab(QWidget):
             if frame_masks
             else None
         )
-
-        # Retrocompatibilidad: reconstruir astrometría desde homografías si la sesión es anterior al deslizador
-        if (
-            self._astrometry is None
-            and self.combo_mount_mode.currentData() == "fixed_tripod"
-            and len(self.homographies_map) >= 2
-        ):
-            astro_files = [f for f in self._scanned_files if os.path.exists(f)] if self._scanned_files else active_files
-            astro_ref = self._scanned_ref_idx if (self._scanned_ref_idx is not None and 0 <= self._scanned_ref_idx < len(astro_files)) else 0
-            if astro_files:
-                cached_ts = {
-                    i: float(self.table_widget_files.get_timestamp(fp))
-                    for i, fp in enumerate(astro_files)
-                    if (self.table_widget_files.get_timestamp(fp) or 0.0) > 0.0
-                }
-                self._astrometry = build_astrometry_from_homographies(
-                    files=astro_files,
-                    ref_idx=astro_ref,
-                    homographies_map=self.homographies_map,
-                    timestamps_hint=cached_ts,
-                )
 
         self._set_active_mask(ref_mask, "Sesión guardada" if ref_mask is not None else "")
         self._sync_time_slider_bounds()
@@ -1496,8 +1527,19 @@ class MeteorTab(QWidget):
         self.table_widget_files.set_excluded_files(self.excluded_files)
 
     def _on_view_mode_changed(self) -> None:
-        if self.current_preview_img is not None:
-            self._display_image_in_canvas(self.current_preview_img)
+        img = self.current_preview_img
+        if img is None:
+            return
+        if self.combo_view_mode.currentIndex() == 0:
+            self._display_image_in_canvas(img)
+            return
+        from gui.base_worker import run_latest_wins
+
+        def _ok(display_u8):
+            if self.current_preview_img is img:
+                self.canvas.load_image(img, display_stretched=display_u8)
+
+        run_latest_wins(self, "meteor_view_mode", lambda: self._compute_display_image(img), _ok)
 
     def _compute_display_image(self, img: np.ndarray) -> np.ndarray:
         """Calcula la representación en pantalla en uint8 según el modo de visualización elegido."""
@@ -1557,6 +1599,9 @@ class MeteorTab(QWidget):
         if not self.files_list:
             return
         if hasattr(self, "btn_view_composite") and self.btn_view_composite.isChecked():
+            return
+        lens_cfg, _ = self._build_lens_state()
+        if lens_cfg is None and self._canvas_lens_sig is None and self.current_preview_img is not None:
             return
         idx = self._current_preview_idx if self._current_preview_idx is not None else self.ref_idx
         if 0 <= idx < len(self.files_list):
@@ -2079,36 +2124,55 @@ class MeteorTab(QWidget):
         if not self._astrometry:
             return None
         base_img, ref_path, base_is_fast, is_custom = self._get_base_img_for_proxy()
-        if base_img is None:
-            if ref_path:
-                base_img, _ = load_fast_meteor_frame(ref_path)
-                self.base_reference_img = base_img
-                self._base_ref_is_fast_preview = True
-                self._base_ref_path = ref_path
-                base_is_fast = True
-            else:
-                return None
+        if base_img is None and not ref_path:
+            return None
+
+        from gui.base_worker import run_latest_wins
 
         lens_cfg, mask_already_corrected = self._build_lens_state()
-        if lens_cfg is not None and not is_custom and not base_is_fast:
-            from core.lens_profiles import apply_lens_correction_to_frame
-            base_img = apply_lens_correction_to_frame(base_img, lens_cfg)
-        gmask = self.current_mask
-        if lens_cfg is not None and gmask is not None and not mask_already_corrected:
-            from core.lens_profiles import apply_lens_correction_to_mask
-            gmask = apply_lens_correction_to_mask(gmask, lens_cfg)
+        gmask_snap = self.current_mask
+        hmap_snap = dict(self.homographies_map)
+        size_full = self._astrometry.get("size_full")
 
-        self._sky_only_proxy = build_meteor_proxy_cache(
-            base_image=base_img,
-            candidates=[],
-            homographies_map=self.homographies_map,
-            ground_mask=gmask,
-            lens_config=lens_cfg,
-            size_full=self._astrometry.get("size_full"),
-            max_dim=1200,
-            feather_px=10,
-        )
-        return self._sky_only_proxy
+        def _build_sky_proxy():
+            b_img = base_img
+            b_fast = base_is_fast
+            loaded_fast = None
+            if b_img is None and ref_path:
+                b_img, _ = load_fast_meteor_frame(ref_path)
+                loaded_fast = b_img
+                b_fast = True
+            if lens_cfg is not None and not is_custom and not b_fast:
+                from core.lens_profiles import apply_lens_correction_to_frame
+                b_img = apply_lens_correction_to_frame(b_img, lens_cfg)
+            gm = gmask_snap
+            if lens_cfg is not None and gm is not None and not mask_already_corrected:
+                from core.lens_profiles import apply_lens_correction_to_mask
+                gm = apply_lens_correction_to_mask(gm, lens_cfg)
+            proxy = build_meteor_proxy_cache(
+                base_image=b_img,
+                candidates=[],
+                homographies_map=hmap_snap,
+                ground_mask=gm,
+                lens_config=lens_cfg,
+                size_full=size_full,
+                max_dim=1200,
+                feather_px=10,
+            )
+            return proxy, loaded_fast
+
+        def _on_ready(res):
+            proxy, loaded_fast = res
+            if loaded_fast is not None and self.base_reference_img is None:
+                self.base_reference_img = loaded_fast
+                self._base_ref_is_fast_preview = True
+                self._base_ref_path = ref_path
+            self._sky_only_proxy = proxy
+            if self._target_time_ts is not None and self._astrometry:
+                self._render_time_preview_tick()
+
+        run_latest_wins(self, "meteor_sky_proxy", _build_sky_proxy, _on_ready)
+        return None
 
     def _render_time_preview_tick(self) -> None:
         if self._target_time_ts is None or not self._astrometry:
@@ -2695,32 +2759,27 @@ class MeteorTab(QWidget):
             cur_sig = lens_config_signature(lens_cfg)
             self._inflight_ai_lens_sig = cur_sig
             if not (target_from_canvas and self._canvas_lens_sig == cur_sig):
-                if isinstance(target, str):
-                    from gui.base_worker import run_latest_wins
+                from gui.base_worker import run_latest_wins
 
-                    target_path = target
+                target_src = target
 
-                    def _prep_target():
-                        arr = load_image_as_float32(target_path)
-                        return apply_lens_correction_to_frame(
-                            arr.astype(np.float32) / 255.0 if arr.dtype == np.uint8 else arr,
-                            lens_cfg,
-                        )
-
-                    self.btn_detect_ai_mask.setEnabled(False)
-                    self.btn_detect_ai_mask.setText("Cargando toma...")
-                    run_latest_wins(
-                        self,
-                        "meteor_ai_target",
-                        _prep_target,
-                        self._launch_ai_mask_worker,
-                        self._on_ai_mask_target_error,
+                def _prep_target():
+                    arr = load_image_as_float32(target_src) if isinstance(target_src, str) else target_src
+                    return apply_lens_correction_to_frame(
+                        arr.astype(np.float32) / 255.0 if arr.dtype == np.uint8 else arr,
+                        lens_cfg,
                     )
-                    return
-                target = apply_lens_correction_to_frame(
-                    target.astype(np.float32) / 255.0 if target.dtype == np.uint8 else target,
-                    lens_cfg,
+
+                self.btn_detect_ai_mask.setEnabled(False)
+                self.btn_detect_ai_mask.setText("Rectificando toma...")
+                run_latest_wins(
+                    self,
+                    "meteor_ai_target",
+                    _prep_target,
+                    self._launch_ai_mask_worker,
+                    self._on_ai_mask_target_error,
                 )
+                return
 
         self._launch_ai_mask_worker(target)
 
@@ -2960,18 +3019,37 @@ class MeteorTab(QWidget):
         if hasattr(win, "confirm_developer_replace") and not win.confirm_developer_replace():
             return
 
+        from gui.export_utils import run_async_export
+
         export_dir = os.path.abspath("exportaciones")
         os.makedirs(export_dir, exist_ok=True)
         transfer_path = os.path.join(export_dir, "meteoros_transferencia_dev.tif")
 
-        try:
-            save_tiff_with_icc(transfer_path, img.astype(np.float32), color_space="srgb")
-            self.export_to_developer.emit(transfer_path)
-            self.log(f"Compuesto de meteoros transferido al Revelador / Editor ({transfer_path}).")
-        except Exception as e:
+        def _write_transfer() -> str:
+            out_f32 = np.ascontiguousarray(np.clip(img, 0.0, 1.0), dtype=np.float32)
+            save_tiff_with_icc(transfer_path, out_f32, color_space="srgb")
+            return transfer_path
+
+        def _on_ok(path_written: str) -> None:
+            if hasattr(self, "canvas_footer"):
+                self.canvas_footer.hide_progress()
+            self.export_to_developer.emit(path_written)
+            self.log(f"Compuesto de meteoros transferido al Revelador / Editor ({path_written}).")
+
+        def _on_err(err: str) -> None:
             if hasattr(win, "cancel_developer_replace"):
                 win.cancel_developer_replace()
-            QMessageBox.critical(self, "Error", f"No se pudo transferir la imagen: {e}")
+            QMessageBox.critical(self, "Error", f"No se pudo transferir la imagen: {err}")
+
+        worker = run_async_export(
+            self,
+            _write_transfer,
+            _on_ok,
+            _on_err,
+            status_msg="Preparando transferencia al Revelador...",
+        )
+        if worker is None and hasattr(win, "cancel_developer_replace"):
+            win.cancel_developer_replace()
 
     def shutdown(self) -> None:
         stop_qthreads_on(self, ("worker", "proxy_worker", "ai_worker", "_export_worker"))

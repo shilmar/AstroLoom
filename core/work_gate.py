@@ -144,3 +144,33 @@ def get_global_work_gate() -> WorkGate:
         if _GLOBAL_GATE is None:
             _GLOBAL_GATE = WorkGate()
         return _GLOBAL_GATE
+
+
+_CV_THREADS_LOCK = threading.Lock()
+_CV_THREADS_DEPTH = 0
+_CV_THREADS_PREV: Optional[int] = None
+
+
+@contextmanager
+def limit_opencv_threads(num_threads: int = 1) -> Iterator[None]:
+    """Acota hilos internos de OpenCV dentro de pools por frame evitando sobresuscripción CPU/L3."""
+    global _CV_THREADS_DEPTH, _CV_THREADS_PREV
+    try:
+        import cv2
+    except Exception:
+        yield
+        return
+
+    with _CV_THREADS_LOCK:
+        if _CV_THREADS_DEPTH == 0:
+            _CV_THREADS_PREV = int(cv2.getNumThreads())
+            cv2.setNumThreads(max(1, int(num_threads)))
+        _CV_THREADS_DEPTH += 1
+    try:
+        yield
+    finally:
+        with _CV_THREADS_LOCK:
+            _CV_THREADS_DEPTH = max(0, _CV_THREADS_DEPTH - 1)
+            if _CV_THREADS_DEPTH == 0 and _CV_THREADS_PREV is not None:
+                cv2.setNumThreads(_CV_THREADS_PREV)
+                _CV_THREADS_PREV = None

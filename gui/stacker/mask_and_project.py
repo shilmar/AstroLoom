@@ -293,24 +293,21 @@ class StackerMaskProjectMixin:
 
         lens_cfg = self.lens_widget.build_lens_config() if hasattr(self, "lens_widget") else None
         if lens_cfg is not None and img_for_ai is not None:
-            from core.lens_profiles import apply_lens_correction_to_frame, lens_config_signature
-
-            self.log_message("[Óptica] Rectificando referencia antes de detectar horizonte por IA...")
-            rectified = apply_lens_correction_to_frame(img_for_ai, lens_cfg)
-            if (rectified < 0.0).any():
-                rectified = np.where(rectified < 0.0, 0.0, rectified)
-            img_for_ai = rectified
-            self.canvas.load_image(img_for_ai)
+            from core.lens_profiles import lens_config_signature
+            self.log_message("[Óptica] Rectificando referencia en segundo plano antes de detectar horizonte por IA...")
             self._pending_ai_lens_sig = lens_config_signature(lens_cfg)
         else:
             self._pending_ai_lens_sig = None
 
-        self.ai_worker = AIHorizonWorker(
+        worker_kwargs = dict(
             image_rgb=img_for_ai,
             feather_radius=feather,
             force_algorithmic=force_algorithmic,
-            parent=self
+            parent=self,
         )
+        if lens_cfg is not None:
+            worker_kwargs["lens_config"] = lens_cfg
+        self.ai_worker = AIHorizonWorker(**worker_kwargs)
         self.ai_worker.finished_success.connect(self._on_ai_mask_finished)
         self.ai_worker.error_occurred.connect(self._on_ai_mask_error)
         self.ai_worker.start()
@@ -323,6 +320,9 @@ class StackerMaskProjectMixin:
         self.btn_auto_ai_mask.setIcon(get_icon("sparkles", size=15, color=ACCENT_COBALT))
         self.unsetCursor()
 
+        rectified = getattr(getattr(self, "ai_worker", None), "rectified_image", None)
+        if rectified is not None:
+            self.canvas.load_image(rectified)
         self.computed_mask = mask
         self._mask_lens_signature = getattr(self, "_pending_ai_lens_sig", None)
         if self.reflection_mask is not None:
@@ -372,19 +372,25 @@ class StackerMaskProjectMixin:
 
         self.log_message("[MÁSCARA] Iniciando refinamiento con GrabCut asistido...")
         self.setCursor(Qt.WaitCursor)
-        QCoreApplication.processEvents()
+        if hasattr(self, "canvas_footer"):
+            self.canvas_footer.set_progress(-1, "Refinando máscara...")
 
         feather = self.spin_feather.value()
         iters = self.spin_iter.value()
+        orig_rgb = self.canvas.orig_rgb
         t_start = time.perf_counter()
 
         try:
-            refined = refine_mask_guided(
-                self.canvas.orig_rgb,
-                scribbles,
-                feather_radius=feather,
-                iterations=iters,
-                base_mask=current_target,
+            from gui.developer.async_worker import run_callable_task_modal
+            refined = run_callable_task_modal(
+                self,
+                lambda: refine_mask_guided(
+                    orig_rgb,
+                    scribbles,
+                    feather_radius=feather,
+                    iterations=iters,
+                    base_mask=current_target,
+                ),
             )
             if is_refl:
                 self.reflection_mask = self._sanitize_reflection_mask(refined)
@@ -403,6 +409,8 @@ class StackerMaskProjectMixin:
             self.log_message(f"[ERROR MÁSCARA] Falló el refinado: {e}")
             QMessageBox.critical(self, "Error", f"Fallo al refinar la máscara:\n{e}")
         finally:
+            if hasattr(self, "canvas_footer"):
+                self.canvas_footer.hide_progress()
             self.unsetCursor()
 
     def apply_direct_brush(self):
@@ -563,9 +571,32 @@ class StackerMaskProjectMixin:
         if not p:
             return
 
+        self.setCursor(Qt.WaitCursor)
+        if hasattr(self, "canvas_footer"):
+            self.canvas_footer.set_progress(-1, f"Cargando sesión {os.path.basename(p)}...")
         try:
-            data, loaded_mask = self.project_mgr.load(p)
-            loaded_refl_mask = getattr(self.project_mgr, "loaded_reflection_mask", None)
+            from gui.developer.async_worker import run_callable_task_modal
+
+            def _load_job():
+                d, l_mask = self.project_mgr.load(p)
+                l_refl = getattr(self.project_mgr, "loaded_reflection_mask", None)
+                v_lights = [fp for fp in d.get("light_frames", []) if os.path.exists(fp)]
+                v_darks = [fp for fp in d.get("dark_frames", []) if os.path.exists(fp)]
+                v_flats = [fp for fp in d.get("flat_frames", []) if os.path.exists(fp)]
+                v_bias = [fp for fp in d.get("bias_frames", []) if os.path.exists(fp)]
+                v_ground = [fp for fp in d.get("ground_frames", []) if os.path.exists(fp)]
+                return d, l_mask, l_refl, v_lights, v_darks, v_flats, v_bias, v_ground
+
+            (
+                data,
+                loaded_mask,
+                loaded_refl_mask,
+                valid_lights,
+                valid_darks,
+                valid_flats,
+                valid_bias,
+                valid_ground,
+            ) = run_callable_task_modal(self, _load_job)
 
             self.reflection_mask = None
             if hasattr(self, "chk_enable_reflection"):
@@ -577,12 +608,6 @@ class StackerMaskProjectMixin:
             self._pending_ai_lens_sig = None
             if hasattr(self, "lens_widget"):
                 self.lens_widget.reset()
-
-            valid_lights = [fpath for fpath in data.get("light_frames", []) if os.path.exists(fpath)]
-            valid_darks = [fpath for fpath in data.get("dark_frames", []) if os.path.exists(fpath)]
-            valid_flats = [fpath for fpath in data.get("flat_frames", []) if os.path.exists(fpath)]
-            valid_bias = [fpath for fpath in data.get("bias_frames", []) if os.path.exists(fpath)]
-            valid_ground = [fpath for fpath in data.get("ground_frames", []) if os.path.exists(fpath)]
 
             cached_meta = data.get("metadata_cache", {})
             if cached_meta:
@@ -688,6 +713,10 @@ class StackerMaskProjectMixin:
         except Exception as e:
             self.log_message(f"[ERROR] Al abrir sesión: {e}")
             QMessageBox.critical(self, "Error al abrir sesión", str(e))
+        finally:
+            if hasattr(self, "canvas_footer"):
+                self.canvas_footer.hide_progress()
+            self.unsetCursor()
 
     def _do_save(self, filepath: str):
         self.project_mgr.data["light_frames"] = self.lights_list
@@ -744,17 +773,29 @@ class StackerMaskProjectMixin:
             ),
         }
 
-        self.project_mgr.save(
-            filepath,
-            mask_array=self.computed_mask,
-            reflection_mask_array=self.reflection_mask,
-        )
         name = os.path.basename(filepath)
-        self.lbl_session.setText(f"Sesión: {name}")
-        self.session_title_changed.emit(name)
-        self.log_message(f"[PROYECTO] Sesión guardada en: {name}")
+        mask_snap = self.computed_mask
+        refl_snap = self.reflection_mask
+        self.setCursor(Qt.WaitCursor)
         if hasattr(self, 'canvas_footer'):
-            self.canvas_footer.set_progress(100, f"Sesión guardada: {name}")
+            self.canvas_footer.set_progress(-1, f"Guardando sesión {name}...")
+        try:
+            from gui.developer.async_worker import run_callable_task_modal
+            run_callable_task_modal(
+                self,
+                lambda: self.project_mgr.save(
+                    filepath,
+                    mask_array=mask_snap,
+                    reflection_mask_array=refl_snap,
+                ),
+            )
+            self.lbl_session.setText(f"Sesión: {name}")
+            self.session_title_changed.emit(name)
+            self.log_message(f"[PROYECTO] Sesión guardada en: {name}")
+            if hasattr(self, 'canvas_footer'):
+                self.canvas_footer.set_progress(100, f"Sesión guardada: {name}")
+        finally:
+            self.unsetCursor()
 
     def reset_session(self):
         self.table_widget_lights.clear_files()

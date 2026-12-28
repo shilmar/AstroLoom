@@ -106,6 +106,7 @@ class AIHorizonWorker(QThread):
         feather_radius: int = 7,
         threshold: float = 0.5,
         force_algorithmic: bool = False,
+        lens_config: Optional[Dict[str, Any]] = None,
         parent=None
     ):
         super().__init__(parent)
@@ -113,6 +114,8 @@ class AIHorizonWorker(QThread):
         self.feather_radius = feather_radius
         self.threshold = threshold
         self.force_algorithmic = force_algorithmic
+        self.lens_config = dict(lens_config) if isinstance(lens_config, dict) else None
+        self.rectified_image: Optional[np.ndarray] = None
         self._is_cancelled = False
 
     def cancel(self):
@@ -135,6 +138,19 @@ class AIHorizonWorker(QThread):
 
             if target is None:
                 raise ValueError("No se proporciono una imagen valida para la deteccion de horizonte.")
+
+            if self.lens_config is not None:
+                from core.lens_profiles import apply_lens_correction_to_frame
+                src = target.astype(np.float32) / 255.0 if target.dtype == np.uint8 else target
+                rectified = apply_lens_correction_to_frame(src, self.lens_config)
+                if (rectified < 0.0).any():
+                    rectified = np.where(rectified < 0.0, 0.0, rectified)
+                target = rectified
+                self.rectified_image = rectified
+
+            if self._is_cancelled:
+                self.cancelled.emit()
+                return
 
             from core.ai_horizon import auto_detect_sky_mask
             mask, method = auto_detect_sky_mask(

@@ -355,10 +355,8 @@ class LensProfileWidget(QWidget):
 
         self.combo_profile.blockSignals(False)
 
-    def detect_from_image(self, filepath: str) -> None:
-        """Detecta automáticamente el perfil óptico a partir de los metadatos de `filepath`."""
-        self._ensure_indexed()
-        prof, exif = self._manager.resolve_for_image(filepath)
+    def _apply_detected_profile(self, prof: object, exif: object) -> None:
+        """Aplica en el hilo UI el perfil y EXIF resueltos para una imagen."""
         self._last_exif = exif
         self._auto_profile = prof
         self._active_profile = prof
@@ -371,6 +369,32 @@ class LensProfileWidget(QWidget):
             self.btn_preview.setChecked(False)
         self._refresh_ui_state()
         self.config_changed.emit()
+
+    def detect_from_image(self, filepath: str) -> None:
+        """Detecta automáticamente el perfil óptico a partir de los metadatos de `filepath`."""
+        self._ensure_indexed()
+        prof, exif = self._manager.resolve_for_image(filepath)
+        self._apply_detected_profile(prof, exif)
+
+    def detect_from_image_async(self, filepath: str) -> None:
+        """Versión no bloqueante de `detect_from_image`: indexa y resuelve EXIF/LCP fuera del hilo UI."""
+        if not filepath:
+            return
+        from gui.base_worker import run_latest_wins
+
+        def _work():
+            items = self._manager.list_available_profiles() if not self._indexed_loaded else None
+            prof, exif = self._manager.resolve_for_image(filepath)
+            return items, prof, exif
+
+        def _ok(res):
+            items, prof, exif = res
+            if items is not None:
+                self._all_items = items
+                self._indexed_loaded = True
+            self._apply_detected_profile(prof, exif)
+
+        run_latest_wins(self, "lens_detect", _work, _ok, lambda _err: None)
 
     def set_has_master_flat(self, has_flat: bool) -> None:
         """Bloquea el viñeteo del perfil cuando hay un Master Flat activo."""

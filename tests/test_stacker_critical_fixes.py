@@ -194,15 +194,15 @@ def test_1_4_substacking_creates_bias_before_flat_and_passes_it(tmp_path):
     captured_flat_kwargs = {}
     bias_sentinel = np.full((h, w, 3), 0.05, dtype=np.float32)
 
-    def _fake_bias(paths):
+    def _fake_bias(paths, **_kw):
         order.append("bias")
         return bias_sentinel
 
-    def _fake_dark(paths):
+    def _fake_dark(paths, **_kw):
         order.append("dark")
         return np.full((h, w, 3), 0.1, dtype=np.float32)
 
-    def _fake_flat(paths, master_dark=None, master_bias=None):
+    def _fake_flat(paths, master_dark=None, master_bias=None, **_kw):
         order.append("flat")
         captured_flat_kwargs["master_bias"] = master_bias
         captured_flat_kwargs["master_dark"] = master_dark

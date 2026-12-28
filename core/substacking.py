@@ -217,7 +217,9 @@ def compute_adjacent_homographies(
                     print(f"[Substacking] Advertencia homografía {next_pair_idx-1}->{next_pair_idx}: {e}")
             next_pair_idx += 1
 
-    with ThreadPoolExecutor(max_workers=workers) as executor:
+    from core.work_gate import limit_opencv_threads
+
+    with limit_opencv_threads(1), ThreadPoolExecutor(max_workers=workers) as executor:
         in_flight = {}
         next_submit = 0
 
@@ -356,20 +358,52 @@ def run_rolling_substack(
     window_size = max(1, min(window_size, n_files if n_files % 2 != 0 else n_files - 1))
     half_w = window_size // 2
 
-    # 1. Calibración Master
+    # 1. Calibración Master (cancelable y con progreso)
     master_dark = None
     master_flat = None
     master_bias = None
+    calib_temp_dir = tempfile.mkdtemp(prefix="astroloom_subcal_")
 
     if progress_callback:
         progress_callback(2, "Preparando maestros de calibración...")
 
-    if bias_files:
-        master_bias = create_master_bias(bias_files)
-    if dark_files:
-        master_dark = create_master_dark(dark_files)
-    if flat_files:
-        master_flat = create_master_flat(flat_files, master_dark=master_dark, master_bias=master_bias)
+    def _calib_prog(_pct: int, msg: str) -> None:
+        if progress_callback:
+            progress_callback(3, msg)
+
+    try:
+        if abort_flag and abort_flag():
+            raise InterruptedError("Operación cancelada por el usuario.")
+        if bias_files:
+            master_bias = create_master_bias(
+                bias_files,
+                temp_dir=calib_temp_dir,
+                progress_callback=_calib_prog,
+                abort_flag=abort_flag,
+            )
+        if abort_flag and abort_flag():
+            raise InterruptedError("Operación cancelada por el usuario.")
+        if dark_files:
+            master_dark = create_master_dark(
+                dark_files,
+                temp_dir=calib_temp_dir,
+                progress_callback=_calib_prog,
+                abort_flag=abort_flag,
+            )
+        if abort_flag and abort_flag():
+            raise InterruptedError("Operación cancelada por el usuario.")
+        if flat_files:
+            master_flat = create_master_flat(
+                flat_files,
+                master_dark=master_dark,
+                master_bias=master_bias,
+                temp_dir=calib_temp_dir,
+                progress_callback=_calib_prog,
+                abort_flag=abort_flag,
+            )
+    finally:
+        if os.path.exists(calib_temp_dir):
+            shutil.rmtree(calib_temp_dir, ignore_errors=True)
     if master_dark is not None:
         # master_dark no tiene bias restado; evitar recalcular su mediana por toma
         master_bias = None
@@ -499,8 +533,14 @@ def run_rolling_substack(
     weights_base = calculate_temporal_weights(window_size, mode=weighting)
     written_count = 0
 
+    from core.io_utils import AsyncVideoFrameWriter
+    from core.work_gate import limit_opencv_threads
+
     warp_workers = max(1, min(window_size, cpu_workers, os.cpu_count() or 4))
     executor_warp = ThreadPoolExecutor(max_workers=warp_workers)
+    async_writer = AsyncVideoFrameWriter(video_writer, maxsize=3, jpeg_quality=95)
+    cv_limit_ctx = limit_opencv_threads(1)
+    cv_limit_ctx.__enter__()
 
     try:
         for t_idx, target_idx in enumerate(target_indices):
@@ -626,15 +666,15 @@ def run_rolling_substack(
 
             final_composite = np.clip(final_composite, 0.0, 1.0)
 
-            # Escritura en contenedor de vídeo
+            # Escritura asíncrona en contenedor de vídeo (cola acotada)
             bgr_u8 = (final_composite * 255.0).astype(np.uint8)
             bgr_u8 = cv2.cvtColor(bgr_u8, cv2.COLOR_RGB2BGR)
-            video_writer.write(bgr_u8)
-
-            if save_frames and frames_dir:
-                from core.io_utils import imwrite_unicode
-                frame_file = os.path.join(frames_dir, f"frame_{written_count:05d}.jpg")
-                imwrite_unicode(frame_file, bgr_u8, [cv2.IMWRITE_JPEG_QUALITY, 95])
+            frame_file = (
+                os.path.join(frames_dir, f"frame_{written_count:05d}.jpg")
+                if (save_frames and frames_dir)
+                else None
+            )
+            async_writer.write(bgr_u8, frame_file)
 
             written_count += 1
 
@@ -657,9 +697,13 @@ def run_rolling_substack(
                 )
 
     finally:
+        cv_limit_ctx.__exit__(None, None, None)
         executor_warp.shutdown(wait=False, cancel_futures=True)
-        if video_writer is not None:
-            video_writer.release()
+        try:
+            async_writer.close()
+        finally:
+            if video_writer is not None:
+                video_writer.release()
         frame_cache.clear()
         clean_sky_cache.clear()
         if frame_cache_dir and os.path.exists(frame_cache_dir):

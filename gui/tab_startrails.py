@@ -869,8 +869,19 @@ class StartrailsTab(QWidget):
             self.canvas_footer.set_image_info(w, h, "32-bit Float", "sRGB")
 
     def _on_view_mode_changed(self, idx: int) -> None:
-        if getattr(self, 'current_preview_img', None) is not None:
-            self._display_image_in_canvas(self.current_preview_img)
+        img = getattr(self, 'current_preview_img', None)
+        if img is None:
+            return
+        if idx == 0:
+            self._display_image_in_canvas(img)
+            return
+        from gui.base_worker import run_latest_wins
+
+        def _ok(display_u8):
+            if self.current_preview_img is img:
+                self.canvas.load_image(img, display_stretched=display_u8)
+
+        run_latest_wins(self, "startrails_view_mode", lambda: self._compute_display_image(img), _ok)
 
     def keyPressEvent(self, event):
         focused = QApplication.focusWidget()
@@ -931,31 +942,39 @@ class StartrailsTab(QWidget):
         if not new_files:
             return
 
-        # Ingesta concurrente multihilo de cabeceras en Rust (Fase 17)
-        import time
-        t0 = time.perf_counter()
-        meta_batch = scan_raw_batch_metadata(new_files)
-        elapsed = time.perf_counter() - t0
-        if meta_batch:
-            first_meta = next(iter(meta_batch.values()), {})
-            if first_meta.get("is_valid"):
-                cam = f"{first_meta.get('make', '')} {first_meta.get('model', '')}".strip()
-                res_str = f"{first_meta.get('raw_width', 0)}x{first_meta.get('raw_height', 0)}"
-                cam_info = f" [{cam}, {res_str}]" if cam or res_str != "0x0" else ""
-                self.log(f"✓ [INGESTA] {len(new_files)} tomas analizadas en {elapsed:.3f}s{cam_info}")
-
         was_empty = (len(self.files_list) == 0)
-        self.table_widget_lights.add_files(new_files, meta_batch=meta_batch)
+        self.table_widget_lights.add_files(new_files)
         if was_empty and self.files_list:
             self.ref_idx = 0
             self.table_widget_lights.set_reference_index(0)
         self._update_files_summary()
         self.log(f"Añadidas {len(new_files)} tomas para la serie de trazas (Total: {len(self.files_list)}).")
 
+        # Verificación informativa de cabeceras fuera del hilo UI (sin congelar al arrastrar series largas)
+        from gui.base_worker import run_latest_wins
+        scan_sample = [new_files[0]]
+        n_added = len(new_files)
+
+        def _scan():
+            t0 = time.perf_counter()
+            return scan_raw_batch_metadata(scan_sample), time.perf_counter() - t0
+
+        def _on_scan_ok(res):
+            meta_batch, elapsed = res
+            if meta_batch:
+                first_meta = next(iter(meta_batch.values()), {})
+                if first_meta.get("is_valid"):
+                    cam = f"{first_meta.get('make', '')} {first_meta.get('model', '')}".strip()
+                    res_str = f"{first_meta.get('raw_width', 0)}x{first_meta.get('raw_height', 0)}"
+                    cam_info = f" [{cam}, {res_str}]" if cam or res_str != "0x0" else ""
+                    self.log(f"✓ [INGESTA] {n_added} tomas registradas ({elapsed:.3f}s){cam_info}")
+
+        run_latest_wins(self, "startrails_ingest_meta", _scan, _on_scan_ok, lambda _err: None)
+
         # Cargar la primera toma en el visor para previsualización inmediata si estaba vacío
         if was_empty and self.files_list:
             if hasattr(self, "lens_widget"):
-                self.lens_widget.detect_from_image(self.files_list[0])
+                self.lens_widget.detect_from_image_async(self.files_list[0])
             self._load_frame_preview_async(self.files_list[0], err_prefix="Error al previsualizar primera toma")
 
     def _on_load_series_clicked(self) -> None:
@@ -1156,8 +1175,7 @@ class StartrailsTab(QWidget):
         new_files = [f for f in files if f not in self.dark_files]
         if not new_files:
             return
-        meta_batch = scan_raw_batch_metadata(new_files)
-        self.table_widget_darks.add_files(new_files, meta_batch=meta_batch)
+        self.table_widget_darks.add_files(new_files)
         self.log(f"Añadidos {len(new_files)} darks (Total: {len(self.dark_files)}).")
 
     def _on_load_darks_clicked(self) -> None:
@@ -1182,8 +1200,7 @@ class StartrailsTab(QWidget):
         new_files = [f for f in files if f not in self.flat_files]
         if not new_files:
             return
-        meta_batch = scan_raw_batch_metadata(new_files)
-        self.table_widget_flats.add_files(new_files, meta_batch=meta_batch)
+        self.table_widget_flats.add_files(new_files)
         self.log(f"Añadidos {len(new_files)} flats (Total: {len(self.flat_files)}).")
 
     def _on_load_flats_clicked(self) -> None:
@@ -1317,18 +1334,31 @@ class StartrailsTab(QWidget):
     def _run_ai_mask_startrails(self, force_algorithmic: bool = False):
         self.setCursor(Qt.WaitCursor)
         self.log("[IA HORIZONTE] Ejecutando detección de cielo/suelo...")
-        QCoreApplication.processEvents()
+        if hasattr(self, "canvas_footer"):
+            self.canvas_footer.set_progress(-1, "Detectando horizonte...")
         t0 = time.perf_counter()
         try:
             from core.ai_horizon import auto_detect_sky_mask
+            from gui.developer.async_worker import run_callable_task_modal
+
             ref_img = self.canvas.orig_rgb
             lens_cfg = self.lens_widget.build_lens_config() if hasattr(self, "lens_widget") else None
             self._pending_ai_lens_sig = None
             if lens_cfg is not None and ref_img is not None:
-                from core.lens_profiles import apply_lens_correction_to_frame, lens_config_signature
-                ref_img = apply_lens_correction_to_frame(ref_img.astype(np.float32) / 255.0 if ref_img.dtype == np.uint8 else ref_img, lens_cfg)
+                from core.lens_profiles import lens_config_signature
                 self._pending_ai_lens_sig = lens_config_signature(lens_cfg)
-            mask, method = auto_detect_sky_mask(ref_img, force_algorithmic=force_algorithmic)
+
+            def _detect_job():
+                img_work = ref_img
+                if lens_cfg is not None and img_work is not None:
+                    from core.lens_profiles import apply_lens_correction_to_frame
+                    img_work = apply_lens_correction_to_frame(
+                        img_work.astype(np.float32) / 255.0 if img_work.dtype == np.uint8 else img_work,
+                        lens_cfg,
+                    )
+                return auto_detect_sky_mask(img_work, force_algorithmic=force_algorithmic)
+
+            mask, method = run_callable_task_modal(self, _detect_job)
             elapsed = time.perf_counter() - t0
             self.current_mask = (mask * 255.0).astype(np.uint8)
             self.chk_show_mask.setChecked(True)
@@ -1340,6 +1370,8 @@ class StartrailsTab(QWidget):
             self.log(f"[ERROR IA HORIZONTE] Falló la detección tras {elapsed:.2f}s: {e}")
             QMessageBox.critical(self, "Error Detección IA", f"No se pudo completar la segmentación automática:\n{e}")
         finally:
+            if hasattr(self, "canvas_footer"):
+                self.canvas_footer.hide_progress()
             self.unsetCursor()
 
     def _on_load_mask_clicked(self) -> None:
@@ -1610,32 +1642,49 @@ class StartrailsTab(QWidget):
         self.container_star_color.setVisible(checked)
 
     def _on_apply_star_color_live_clicked(self) -> None:
-        """Aplica el realce cromático de forma ultrarrápida (0.4s) sobre la circumpolar ya generada."""
+        """Aplica el realce cromático en segundo plano sobre la circumpolar ya generada."""
         if self.raw_startrail_img is None:
             return
 
+        from gui.base_worker import run_latest_wins
+
         sat = self.slider_star_sat.value() / 100.0
         core_rec = self.slider_core_rec.value() / 100.0
+        enabled = self.chk_star_color.isChecked()
+        raw_snap = self.raw_startrail_img
+        mask_snap = self.current_mask if self.chk_clean_ground.isChecked() else None
 
         self.log(f"Aplicando realce de color estelar (Sat: {sat:.1f}x, Recuperación: {int(core_rec*100)}%)...")
+        if hasattr(self, "canvas_footer"):
+            self.canvas_footer.set_progress(-1, "Aplicando realce de color estelar...")
         t0 = time.perf_counter()
-        try:
-            enhanced = enhance_star_trails_color(
-                self.raw_startrail_img,
-                saturation_boost=sat if self.chk_star_color.isChecked() else 1.0,
-                core_recovery=core_rec if self.chk_star_color.isChecked() else 0.0,
-                sky_mask=self.current_mask if self.chk_clean_ground.isChecked() else None,
-                bg_protect=True
+
+        def _work():
+            return enhance_star_trails_color(
+                raw_snap,
+                saturation_boost=sat if enabled else 1.0,
+                core_recovery=core_rec if enabled else 0.0,
+                sky_mask=mask_snap,
+                bg_protect=True,
             )
+
+        def _ok(enhanced):
             elapsed = time.perf_counter() - t0
             self.final_startrail_img = enhanced
             self._display_image_in_canvas(enhanced)
             self._update_canvas_mask_overlay()
+            if hasattr(self, "canvas_footer"):
+                self.canvas_footer.hide_progress()
             self.log(f"✓ Color estelar actualizado con éxito en el visor ({elapsed:.2f}s).")
-        except Exception as e:
+
+        def _err(err_msg):
             elapsed = time.perf_counter() - t0
-            self.log(f"Error al actualizar color estelar tras {elapsed:.2f}s: {e}")
-            QMessageBox.critical(self, "Error de Color", f"No se pudo aplicar el realce de color:\n{e}")
+            if hasattr(self, "canvas_footer"):
+                self.canvas_footer.hide_progress()
+            self.log(f"Error al actualizar color estelar tras {elapsed:.2f}s: {err_msg}")
+            QMessageBox.critical(self, "Error de Color", f"No se pudo aplicar el realce de color:\n{err_msg}")
+
+        run_latest_wins(self, "startrails_color_boost", _work, _ok, _err)
 
     def _on_timelapse_toggled(self, checked: bool) -> None:
         """Muestra u oculta los ajustes del generador de timelapse."""
@@ -1786,7 +1835,7 @@ class StartrailsTab(QWidget):
         dlg.exec()
 
     def _on_send_to_developer_clicked(self) -> None:
-        """Transfiere la imagen generada directamente al Revelador / Editor."""
+        """Transfiere la imagen generada directamente al Revelador / Editor sin bloquear el hilo UI."""
         img = self._get_best_image()
         if img is None:
             if hasattr(self, "canvas_footer"):
@@ -1797,20 +1846,38 @@ class StartrailsTab(QWidget):
         if hasattr(win, "confirm_developer_replace") and not win.confirm_developer_replace():
             return
 
+        from gui.export_utils import run_async_export
+
         out_dir = os.path.join(os.getcwd(), "exportaciones")
         os.makedirs(out_dir, exist_ok=True)
         temp_path = os.path.join(out_dir, "startrail_processed_32bit.tif")
 
-        try:
+        def _write_transfer() -> str:
             out_f32 = np.ascontiguousarray(np.clip(img, 0.0, 1.0), dtype=np.float32)
             save_tiff_with_icc(temp_path, out_f32, compression='zlib', photometric='rgb')
-            self.log(f"Imagen transferida al Revelador: {temp_path}")
-            self.export_to_developer.emit(temp_path)
-        except Exception as e:
+            return temp_path
+
+        def _on_ok(path_written: str) -> None:
+            if hasattr(self, "canvas_footer"):
+                self.canvas_footer.hide_progress()
+            self.log(f"Imagen transferida al Revelador: {path_written}")
+            self.export_to_developer.emit(path_written)
+
+        def _on_err(err: str) -> None:
             if hasattr(win, "cancel_developer_replace"):
                 win.cancel_developer_replace()
-            self.log(f"ERROR al transferir al Revelador: {e}")
-            QMessageBox.critical(self, "Error de Transferencia", f"No se pudo transferir al Revelador:\n{e}")
+            self.log(f"ERROR al transferir al Revelador: {err}")
+            QMessageBox.critical(self, "Error de Transferencia", f"No se pudo transferir al Revelador:\n{err}")
+
+        worker = run_async_export(
+            self,
+            _write_transfer,
+            _on_ok,
+            _on_err,
+            status_msg="Preparando transferencia al Revelador...",
+        )
+        if worker is None and hasattr(win, "cancel_developer_replace"):
+            win.cancel_developer_replace()
 
     def shutdown(self) -> None:
         stop_qthreads_on(self, ("worker", "download_worker", "_export_worker"))

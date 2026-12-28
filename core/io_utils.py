@@ -131,3 +131,46 @@ def read_zip_entry_limited(zf, entry_name: str, max_bytes: int) -> bytes:
             f"La entrada ZIP '{entry_name}' excede el tamaño máximo descomprimido ({max_bytes} bytes)."
         )
     return data
+
+
+class AsyncVideoFrameWriter:
+    """Escritor asíncrono con cola acotada para solapar codificación MP4/JPEG con el cómputo de frames."""
+
+    def __init__(self, video_writer: Any, maxsize: int = 4, jpeg_quality: int = 95) -> None:
+        import queue
+        import threading
+
+        self._vw = video_writer
+        self._jpeg_quality = int(jpeg_quality)
+        self._q: "queue.Queue[Optional[tuple[np.ndarray, Optional[str]]]]" = queue.Queue(maxsize=max(1, int(maxsize)))
+        self._err: Optional[BaseException] = None
+        self._closed = False
+        self._thread = threading.Thread(target=self._run, name="AstroLoomVideoWriter", daemon=True)
+        self._thread.start()
+
+    def _run(self) -> None:
+        try:
+            while True:
+                item = self._q.get()
+                if item is None:
+                    break
+                bgr_u8, jpg_path = item
+                self._vw.write(bgr_u8)
+                if jpg_path:
+                    imwrite_unicode(jpg_path, bgr_u8, [cv2.IMWRITE_JPEG_QUALITY, self._jpeg_quality])
+        except BaseException as exc:
+            self._err = exc
+
+    def write(self, bgr_u8: np.ndarray, jpg_path: Optional[str] = None) -> None:
+        if self._err is not None:
+            raise self._err
+        self._q.put((bgr_u8, jpg_path))
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        self._q.put(None)
+        self._thread.join()
+        if self._err is not None:
+            raise self._err

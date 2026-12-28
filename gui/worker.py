@@ -535,37 +535,40 @@ class StackingWorker(BaseCancelableWorker):
                 with work_gate.hold(frame_weight, cancel_check=lambda: self._is_cancelled):
                     return align_single_light_task(t_args)
 
+            from core.work_gate import limit_opencv_threads
+
             self._executor = ThreadPoolExecutor(max_workers=safe_workers)
             try:
-                futures = [self._executor.submit(_gated_align_task, t) for t in tasks]
+                with limit_opencv_threads(1):
+                    futures = [self._executor.submit(_gated_align_task, t) for t in tasks]
 
-                for future in as_completed(futures):
-                    if self._is_cancelled:
-                        self.status_changed.emit("Alineación cancelada por el usuario.")
-                        self.cancelled.emit()
-                        return
+                    for future in as_completed(futures):
+                        if self._is_cancelled:
+                            self.status_changed.emit("Alineación cancelada por el usuario.")
+                            self.cancelled.emit()
+                            return
 
-                    res = future.result()
-                    completed_count += 1
-                    pct_align = 15 + int((completed_count / max(1, to_align_count)) * 45)
-                    self.progress_changed.emit(min(60, pct_align))
+                        res = future.result()
+                        completed_count += 1
+                        pct_align = 15 + int((completed_count / max(1, to_align_count)) * 45)
+                        self.progress_changed.emit(min(60, pct_align))
 
-                    aligned_results.append(res)
+                        aligned_results.append(res)
 
-                    if res["success"]:
-                        fit_msg = ""
-                        if res.get("fit_scale") is not None and res.get("fit_offset") is not None:
-                            fit_msg = f" | Fit: a={res['fit_scale'][1]:.2f}, b={res['fit_offset'][1]:+.3f}"
-                        refl_msg = f" | Reflejo: {res['refl_inliers']} inl" if res.get("refl_data") is not None else ""
-                        self.status_changed.emit(
-                            f"[Fase 2/4] [{res['idx']}/{total_lights}] {res['filename']} -> OK "
-                            f"({res['inliers']} inliers | Subpíxel | dx: {res['dx']:.1f}px, dy: {res['dy']:.1f}px{fit_msg}{refl_msg})"
-                        )
-                    else:
-                        discarded_count += 1
-                        self.status_changed.emit(
-                            f"[DESCARTADA] [{res['idx']}/{total_lights}] {res['filename']} -> {res['error']}"
-                        )
+                        if res["success"]:
+                            fit_msg = ""
+                            if res.get("fit_scale") is not None and res.get("fit_offset") is not None:
+                                fit_msg = f" | Fit: a={res['fit_scale'][1]:.2f}, b={res['fit_offset'][1]:+.3f}"
+                            refl_msg = f" | Reflejo: {res['refl_inliers']} inl" if res.get("refl_data") is not None else ""
+                            self.status_changed.emit(
+                                f"[Fase 2/4] [{res['idx']}/{total_lights}] {res['filename']} -> OK "
+                                f"({res['inliers']} inliers | Subpíxel | dx: {res['dx']:.1f}px, dy: {res['dy']:.1f}px{fit_msg}{refl_msg})"
+                            )
+                        else:
+                            discarded_count += 1
+                            self.status_changed.emit(
+                                f"[DESCARTADA] [{res['idx']}/{total_lights}] {res['filename']} -> {res['error']}"
+                            )
             finally:
                 if self._executor is not None:
                     try:
@@ -665,6 +668,10 @@ class StackingWorker(BaseCancelableWorker):
                 lp_strength=lp_strength,
                 weights=sky_weights,
                 clip_output=(ref_bg_low is None),
+                progress_callback=lambda cur, tot: self.progress_changed.emit(
+                    63 + int((cur / max(1, tot)) * max(1, sky_target_pct - 63))
+                ),
+                cancel_check=lambda: self._is_cancelled,
             )
 
             if ref_bg_low is not None and ref_bg_anchor is not None:
@@ -704,6 +711,10 @@ class StackingWorker(BaseCancelableWorker):
                     chunk_rows=200,
                     kappa=kappa,
                     weights=refl_weights,
+                    progress_callback=lambda cur, tot: self.progress_changed.emit(
+                        sky_target_pct + int((cur / max(1, tot)) * 5)
+                    ),
+                    cancel_check=lambda: self._is_cancelled,
                 )
                 refl_frames_collection.clear()
                 gc.collect()
@@ -750,7 +761,11 @@ class StackingWorker(BaseCancelableWorker):
                         (h, w, c), 
                         chunk_rows=200, 
                         kappa=kappa,
-                        stack_method=ground_algo
+                        stack_method=ground_algo,
+                        progress_callback=lambda cur, tot: self.progress_changed.emit(
+                            80 + int((cur / max(1, tot)) * 15)
+                        ),
+                        cancel_check=lambda: self._is_cancelled,
                     )
                     
                     # Liberación inmediata de la colección de suelo de la memoria RAM / disco

@@ -434,14 +434,26 @@ def batch_analyze_frame_quality(
         return []
 
     if max_workers is None:
-        max_workers = max(1, min(8, (os.cpu_count() or 4)))
+        max_workers = max(1, min(6, (os.cpu_count() or 4)))
+
+    from core.work_gate import estimate_frame_work_bytes, get_global_work_gate, limit_opencv_threads
+
+    work_gate = get_global_work_gate()
+    # Preview de cribado (<=2400px RGB float32 + grises temporales)
+    cull_weight = estimate_frame_work_bytes(2400, 1600, channels=3, working_multiplier=3.0)
+
+    def _gated_analyze(path: str) -> FrameQualityResult:
+        if cancel_check and cancel_check():
+            raise InterruptedError("Análisis cancelado por el usuario.")
+        with work_gate.hold(cull_weight, cancel_check=cancel_check):
+            return analyze_single_frame(path, sky_mask, profile_mode)
 
     results: List[Optional[FrameQualityResult]] = [None] * len(file_paths)
     completed_count = 0
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as executor:
+    with limit_opencv_threads(1), concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as executor:
         future_to_idx = {
-            executor.submit(analyze_single_frame, path, sky_mask, profile_mode): idx
+            executor.submit(_gated_analyze, path): idx
             for idx, path in enumerate(file_paths)
         }
 

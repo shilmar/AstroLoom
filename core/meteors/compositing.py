@@ -232,102 +232,165 @@ def compose_meteor_shower_image(
     if total == 0:
         return out_img
 
-    last_loaded: Optional[Tuple[str, np.ndarray]] = None
-    for idx, c in enumerate(active):
+    # Agrupar por filepath para decodificar cada RAW como máximo una vez (productor-consumidor acotado)
+    grouped_files: List[Tuple[str, List[MeteorCandidate]]] = []
+    by_fp_idx: Dict[str, int] = {}
+    for c in active:
+        if c.filepath in by_fp_idx:
+            grouped_files[by_fp_idx[c.filepath]][1].append(c)
+        else:
+            by_fp_idx[c.filepath] = len(grouped_files)
+            grouped_files.append((c.filepath, [c]))
+
+    from concurrent.futures import ThreadPoolExecutor
+    from core.work_gate import estimate_frame_work_bytes, get_global_work_gate
+
+    work_gate = get_global_work_gate()
+    frame_weight = estimate_frame_work_bytes(w_out, h_out, channels=3, working_multiplier=3.0)
+
+    def _produce_file_patches(item: Tuple[str, List[MeteorCandidate]]):
+        fp, cands_in_file = item
         if cancel_check is not None and cancel_check():
             raise InterruptedError("Operación cancelada por el usuario.")
-        if progress_callback:
-            progress_callback(int((idx / total) * 100), f"Fundiendo meteoro {idx + 1}/{total}...")
-
-        try:
-            src_img, last_loaded = _load_meteor_source_frame(c.filepath, lens_config, last_loaded)
-            extracted = _extract_meteor_net_patch(src_img, c, feather_px=feather_px)
-            if extracted is None:
-                continue
-            x1_p, y1_p, x2_p, y2_p, delta, mask_final = extracted
-
-            # Posición equivalente en la imagen base para igualación exacta de pedestal
-            pad = max(24, int(round(c.thickness_px * 2.0)) + feather_px)
-            if reprojected_override and c.id in reprojected_override:
-                p1_ref, p2_ref = reprojected_override[c.id]
-            else:
-                p1_ref = c.reprojected_start or c.start_pt
-                p2_ref = c.reprojected_end or c.end_pt
-            margin = pad + 16
-            bx1 = max(0, int(min(p1_ref[0], p2_ref[0]) - margin))
-            by1 = max(0, int(min(p1_ref[1], p2_ref[1]) - margin))
-            bx2 = min(w_out, int(max(p1_ref[0], p2_ref[0]) + margin))
-            by2 = min(h_out, int(max(p1_ref[1], p2_ref[1]) + margin))
-            base_patch = out_img[by1:by2, bx1:bx2]
-            if base_patch.size == 0:
-                continue
-            if base_patch.size > 25:
-                bg_base = np.percentile(base_patch, 30, axis=(0, 1) if base_patch.ndim > 2 else 0)
-            else:
-                # Submuestreo 8x para evitar particionar 45 MP completos cuando roza el borde
-                sample_out = out_img[::8, ::8] if min(h_out, w_out) >= 64 else out_img
-                bg_base = np.percentile(sample_out, 30, axis=(0, 1) if sample_out.ndim > 2 else 0)
-
-            eff_boost = _resolve_candidate_flux_boost(
-                c.id, getattr(c, "flux_boost", 1.0), boost_flux, flux_boost_map
-            )
-            patch_calibrated = bg_base + delta * eff_boost
-
-            H = homographies_map.get(c.frame_index)
-            if H is not None:
-                T = np.eye(3, dtype=np.float32)
-                T[0, 2] = x1_p
-                T[1, 2] = y1_p
-                H_combined = H @ T
-
-                if HAS_RUST and hasattr(astroloom_rs, "blend_meteor_capsule_lighten_rs") and out_img.ndim == 3:
-                    astroloom_rs.blend_meteor_capsule_lighten_rs(
-                        out_img,
-                        np.ascontiguousarray(patch_calibrated, dtype=np.float32),
-                        np.ascontiguousarray(mask_final, dtype=np.float32),
-                        np.ascontiguousarray(H_combined, dtype=np.float32),
-                        int(x1_p),
-                        int(y1_p)
-                    )
-                else:
-                    warped_patch = cv2.warpPerspective(
-                        patch_calibrated, H_combined, (w_out, h_out),
-                        flags=cv2.INTER_LANCZOS4, borderMode=cv2.BORDER_CONSTANT, borderValue=0.0
-                    )
-                    warped_mask = cv2.warpPerspective(
-                        mask_final, H_combined, (w_out, h_out),
-                        flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0.0
-                    )
-                    warped_mask_3d = warped_mask[..., None] if warped_mask.ndim == 2 and out_img.ndim == 3 else warped_mask
-                    excess = np.maximum(0.0, warped_patch - out_img)
-                    out_img += warped_mask_3d * excess
-                    del warped_patch, warped_mask
-            else:
-                if HAS_RUST and hasattr(astroloom_rs, "blend_meteor_capsule_lighten_rs") and out_img.ndim == 3:
-                    astroloom_rs.blend_meteor_capsule_lighten_rs(
-                        out_img,
-                        np.ascontiguousarray(patch_calibrated, dtype=np.float32),
-                        np.ascontiguousarray(mask_final, dtype=np.float32),
-                        None,
-                        int(x1_p),
-                        int(y1_p)
-                    )
-                else:
-                    warped_patch = np.zeros_like(out_img)
-                    warped_patch[y1_p:y2_p, x1_p:x2_p] = patch_calibrated
-                    warped_mask = np.zeros((h_out, w_out), dtype=np.float32)
-                    warped_mask[y1_p:y2_p, x1_p:x2_p] = mask_final
-                    warped_mask_3d = warped_mask[..., None] if warped_mask.ndim == 2 and out_img.ndim == 3 else warped_mask
-                    excess = np.maximum(0.0, warped_patch - out_img)
-                    out_img += warped_mask_3d * excess
-                    del warped_patch, warped_mask
-
+        with work_gate.hold(frame_weight, cancel_check=cancel_check):
+            src_img, _ = _load_meteor_source_frame(fp, lens_config, None)
+            extracted_list = []
+            for cand in cands_in_file:
+                if cancel_check is not None and cancel_check():
+                    raise InterruptedError("Operación cancelada por el usuario.")
+                ext = _extract_meteor_net_patch(src_img, cand, feather_px=feather_px)
+                if ext is not None:
+                    extracted_list.append((cand, ext))
             del src_img
+            return extracted_list
+
+    def _consume_extracted(c: MeteorCandidate, extracted) -> None:
+        nonlocal out_img
+        x1_p, y1_p, x2_p, y2_p, delta, mask_final = extracted
+
+        # Posición equivalente en la imagen base para igualación exacta de pedestal
+        pad = max(24, int(round(c.thickness_px * 2.0)) + feather_px)
+        if reprojected_override and c.id in reprojected_override:
+            p1_ref, p2_ref = reprojected_override[c.id]
+        else:
+            p1_ref = c.reprojected_start or c.start_pt
+            p2_ref = c.reprojected_end or c.end_pt
+        margin = pad + 16
+        bx1 = max(0, int(min(p1_ref[0], p2_ref[0]) - margin))
+        by1 = max(0, int(min(p1_ref[1], p2_ref[1]) - margin))
+        bx2 = min(w_out, int(max(p1_ref[0], p2_ref[0]) + margin))
+        by2 = min(h_out, int(max(p1_ref[1], p2_ref[1]) + margin))
+        base_patch = out_img[by1:by2, bx1:bx2]
+        if base_patch.size == 0:
+            return
+        if base_patch.size > 25:
+            bg_base = np.percentile(base_patch, 30, axis=(0, 1) if base_patch.ndim > 2 else 0)
+        else:
+            # Submuestreo 8x para evitar particionar 45 MP completos cuando roza el borde
+            sample_out = out_img[::8, ::8] if min(h_out, w_out) >= 64 else out_img
+            bg_base = np.percentile(sample_out, 30, axis=(0, 1) if sample_out.ndim > 2 else 0)
+
+        eff_boost = _resolve_candidate_flux_boost(
+            c.id, getattr(c, "flux_boost", 1.0), boost_flux, flux_boost_map
+        )
+        patch_calibrated = bg_base + delta * eff_boost
+
+        H = homographies_map.get(c.frame_index)
+        if H is not None:
+            T = np.eye(3, dtype=np.float32)
+            T[0, 2] = x1_p
+            T[1, 2] = y1_p
+            H_combined = H @ T
+
+            if HAS_RUST and hasattr(astroloom_rs, "blend_meteor_capsule_lighten_rs") and out_img.ndim == 3:
+                astroloom_rs.blend_meteor_capsule_lighten_rs(
+                    out_img,
+                    np.ascontiguousarray(patch_calibrated, dtype=np.float32),
+                    np.ascontiguousarray(mask_final, dtype=np.float32),
+                    np.ascontiguousarray(H_combined, dtype=np.float32),
+                    int(x1_p),
+                    int(y1_p)
+                )
+            else:
+                warped_patch = cv2.warpPerspective(
+                    patch_calibrated, H_combined, (w_out, h_out),
+                    flags=cv2.INTER_LANCZOS4, borderMode=cv2.BORDER_CONSTANT, borderValue=0.0
+                )
+                warped_mask = cv2.warpPerspective(
+                    mask_final, H_combined, (w_out, h_out),
+                    flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0.0
+                )
+                warped_mask_3d = warped_mask[..., None] if warped_mask.ndim == 2 and out_img.ndim == 3 else warped_mask
+                excess = np.maximum(0.0, warped_patch - out_img)
+                out_img += warped_mask_3d * excess
+                del warped_patch, warped_mask
+        else:
+            if HAS_RUST and hasattr(astroloom_rs, "blend_meteor_capsule_lighten_rs") and out_img.ndim == 3:
+                astroloom_rs.blend_meteor_capsule_lighten_rs(
+                    out_img,
+                    np.ascontiguousarray(patch_calibrated, dtype=np.float32),
+                    np.ascontiguousarray(mask_final, dtype=np.float32),
+                    None,
+                    int(x1_p),
+                    int(y1_p)
+                )
+            else:
+                warped_patch = np.zeros_like(out_img)
+                warped_patch[y1_p:y2_p, x1_p:x2_p] = patch_calibrated
+                warped_mask = np.zeros((h_out, w_out), dtype=np.float32)
+                warped_mask[y1_p:y2_p, x1_p:x2_p] = mask_final
+                warped_mask_3d = warped_mask[..., None] if warped_mask.ndim == 2 and out_img.ndim == 3 else warped_mask
+                excess = np.maximum(0.0, warped_patch - out_img)
+                out_img += warped_mask_3d * excess
+                del warped_patch, warped_mask
+
+    done_cands = 0
+    if len(grouped_files) == 1:
+        try:
+            for c, ext in _produce_file_patches(grouped_files[0]):
+                if cancel_check is not None and cancel_check():
+                    raise InterruptedError("Operación cancelada por el usuario.")
+                if progress_callback:
+                    progress_callback(int((done_cands / total) * 100), f"Fundiendo meteoro {done_cands + 1}/{total}...")
+                _consume_extracted(c, ext)
+                done_cands += 1
         except InterruptedError:
             raise
         except Exception as exc:
             logger.warning(f"Error componiendo fotograma de meteoros, se omite: {exc}")
-            continue
+    else:
+        n_prod = min(2, len(grouped_files))
+        with ThreadPoolExecutor(max_workers=n_prod) as prod_exec:
+            futs = [prod_exec.submit(_produce_file_patches, grouped_files[i]) for i in range(n_prod)]
+            next_idx = n_prod
+            while futs:
+                fut = futs.pop(0)
+                if next_idx < len(grouped_files) and not (cancel_check is not None and cancel_check()):
+                    futs.append(prod_exec.submit(_produce_file_patches, grouped_files[next_idx]))
+                    next_idx += 1
+                try:
+                    extracted_list = fut.result()
+                except InterruptedError:
+                    for rem in futs:
+                        rem.cancel()
+                    raise
+                except Exception as exc:
+                    logger.warning(f"Error componiendo fotograma de meteoros, se omite: {exc}")
+                    continue
+                for c, ext in extracted_list:
+                    if cancel_check is not None and cancel_check():
+                        for rem in futs:
+                            rem.cancel()
+                        raise InterruptedError("Operación cancelada por el usuario.")
+                    if progress_callback:
+                        progress_callback(int((done_cands / total) * 100), f"Fundiendo meteoro {done_cands + 1}/{total}...")
+                    try:
+                        _consume_extracted(c, ext)
+                    except InterruptedError:
+                        raise
+                    except Exception as exc:
+                        logger.warning(f"Error componiendo fotograma de meteoros, se omite: {exc}")
+                    done_cands += 1
 
     gmask = _prepare_ground_mask(ground_mask, out_img.shape[:2], feather_px=feather_px)
     if gmask is not None:

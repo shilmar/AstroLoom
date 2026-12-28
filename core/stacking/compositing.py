@@ -55,6 +55,8 @@ def stream_stack_auto(
     weights: np.ndarray = None,
     stack_method: str = "kappa_sigma",
     clip_output: bool = True,
+    progress_callback: Optional[Callable[[int, int], None]] = None,
+    cancel_check: Optional[Callable[[], bool]] = None,
 ) -> np.ndarray:
     """
     Motor canónico de integración matemática mediante franjas (chunks)
@@ -80,7 +82,8 @@ def stream_stack_auto(
             else np.ones(len(source_arrays), dtype=np.float32)
         )
         ranges = [(y, min(y + chunk_rows, h)) for y in range(0, h, chunk_rows)]
-        use_io_prefetch = is_file_mode and len(ranges) > 1
+        n_ranges = len(ranges)
+        use_io_prefetch = is_file_mode and n_ranges > 1
 
         if use_io_prefetch:
             # 1 hilo prefetch I/O + 1 hilo Rayon evita 4x RAM y contención de hilos
@@ -88,21 +91,30 @@ def stream_stack_auto(
                 y0, y1 = ranges[0]
                 next_fut = io_exec.submit(_load_chunk_flat, source_arrays, y0, y1, w, c)
                 for idx, (y_start, y_end) in enumerate(ranges):
+                    if cancel_check and cancel_check():
+                        next_fut.cancel()
+                        raise InterruptedError("Apilado cancelado por el usuario.")
                     flat_data = next_fut.result()
-                    if idx + 1 < len(ranges):
+                    if idx + 1 < n_ranges and not (cancel_check and cancel_check()):
                         ny0, ny1 = ranges[idx + 1]
                         next_fut = io_exec.submit(_load_chunk_flat, source_arrays, ny0, ny1, w, c)
                     stacked_out[y_start:y_end, :, :] = _run_chunk_kernel(
                         flat_data, y_end - y_start, w, c, kappa, lp_method, lp_strength, weights_arr, stack_method
                     )
                     del flat_data
+                    if progress_callback:
+                        progress_callback(idx + 1, n_ranges)
         else:
-            for y_start, y_end in ranges:
+            for idx, (y_start, y_end) in enumerate(ranges):
+                if cancel_check and cancel_check():
+                    raise InterruptedError("Apilado cancelado por el usuario.")
                 flat_data = _load_chunk_flat(source_arrays, y_start, y_end, w, c)
                 stacked_out[y_start:y_end, :, :] = _run_chunk_kernel(
                     flat_data, y_end - y_start, w, c, kappa, lp_method, lp_strength, weights_arr, stack_method
                 )
                 del flat_data
+                if progress_callback:
+                    progress_callback(idx + 1, n_ranges)
 
     finally:
         # Cierre explícito de descriptores mapeados para evitar bloqueos WinError 32 en Windows
@@ -403,44 +415,54 @@ def focus_stack_ground_frames(
 
         del ref_img
 
-        for i in range(1, n_frames):
-            if cancel_check and cancel_check():
-                raise InterruptedError("Focus Stack cancelado.")
+        # Pass 1 con prefetch I/O de 1 fotograma solapado con ECC + energía de enfoque
+        with ThreadPoolExecutor(max_workers=1) as io_exec:
+            next_fut = io_exec.submit(_load_one, frames[1]) if n_frames > 1 else None
+            for i in range(1, n_frames):
+                if cancel_check and cancel_check():
+                    if next_fut is not None:
+                        next_fut.cancel()
+                    raise InterruptedError("Focus Stack cancelado.")
 
-            img_i = _load_one(frames[i])
-            mov_gray = cv2.cvtColor(img_i, cv2.COLOR_RGB2GRAY)
-            if align_frames and ref_gray is not None:
-                warp_m = _estimate_ground_ecc_affine(ref_gray, mov_gray, roi_u8_full=roi_u8)
-                if warp_m is not None:
-                    warp_matrices[i] = warp_m
-                    img_i = cv2.warpAffine(
-                        img_i, warp_m, (w, h),
-                        flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
-                        borderMode=cv2.BORDER_REFLECT_101,
-                    )
-                    mov_gray = None
+                img_i = next_fut.result()
+                next_fut = (
+                    io_exec.submit(_load_one, frames[i + 1])
+                    if (i + 1 < n_frames and not (cancel_check and cancel_check()))
+                    else None
+                )
+                mov_gray = cv2.cvtColor(img_i, cv2.COLOR_RGB2GRAY)
+                if align_frames and ref_gray is not None:
+                    warp_m = _estimate_ground_ecc_affine(ref_gray, mov_gray, roi_u8_full=roi_u8)
+                    if warp_m is not None:
+                        warp_matrices[i] = warp_m
+                        img_i = cv2.warpAffine(
+                            img_i, warp_m, (w, h),
+                            flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
+                            borderMode=cv2.BORDER_REFLECT_101,
+                        )
+                        mov_gray = None
 
-            if temp_dir and isinstance(frames[i], str):
-                pi = os.path.join(temp_dir, f"fstack_{i:04d}.bin")
-                save_frame_float32(pi, img_i)
-                cached_bins[i] = pi
+                if temp_dir and isinstance(frames[i], str):
+                    pi = os.path.join(temp_dir, f"fstack_{i:04d}.bin")
+                    save_frame_float32(pi, img_i)
+                    cached_bins[i] = pi
 
-            energy_i = _compute_ground_focus_energy(img_i, eval_roi_f32, precomputed_gray=mov_gray)
-            del mov_gray
-            better = energy_i > best_energy
-            np.copyto(best_energy, energy_i, where=better)
-            winner_idx[better] = np.uint16(i)
+                energy_i = _compute_ground_focus_energy(img_i, eval_roi_f32, precomputed_gray=mov_gray)
+                del mov_gray
+                better = energy_i > best_energy
+                np.copyto(best_energy, energy_i, where=better)
+                winner_idx[better] = np.uint16(i)
 
-            del img_i, energy_i, better
-            if progress_callback:
-                progress_callback(i + 1, n_frames * 2, f"Analizando foco ({i + 1})")
+                del img_i, energy_i, better
+                if progress_callback:
+                    progress_callback(i + 1, n_frames * 2, f"Analizando foco ({i + 1})")
 
         del best_energy, ref_gray, roi_u8, eval_roi_f32
 
         if n_frames <= 255:
             winner_idx = cv2.medianBlur(winner_idx.astype(np.uint8), 5).astype(np.uint16)
 
-        # Pass 2: Fusión en Pirámide Laplaciana (Burt-Adelson) acelerada en Rust
+        # Pass 2: Fusión en Pirámide Laplaciana (Burt-Adelson) acelerada en Rust con prefetch I/O
         max_levels = max(1, int(np.floor(np.log2(max(4, min(h, w))))) - 2)
         levels = max(1, min(int(pyramid_levels), max_levels))
 
@@ -456,25 +478,26 @@ def focus_stack_ground_frames(
                 )
             return arr
 
+        active_blend = [i for i in range(n_frames) if np.any(winner_idx == i)]
         blender = astroloom_rs.MultiBandBlenderRs(max(1, levels - 1))
         blender.prepare(w, h)
         fed_any = False
-        for i in range(n_frames):
-            if cancel_check and cancel_check():
-                raise InterruptedError("Focus Stack cancelado.")
-
-            mask_u8 = (winner_idx == i).astype(np.uint8)
-            if not np.any(mask_u8):
-                if progress_callback:
-                    progress_callback(n_frames + i + 1, n_frames * 2, f"Fusionando ({i + 1})")
-                continue
-
-            img_i = _load_aligned_for_blend(i)
-            blender.feed(np.ascontiguousarray(img_i, dtype=np.float32), mask_u8, 0, 0)
-            fed_any = True
-            del mask_u8, img_i
-            if progress_callback:
-                progress_callback(n_frames + i + 1, n_frames * 2, f"Fusionando ({i + 1})")
+        if active_blend:
+            with ThreadPoolExecutor(max_workers=1) as io_exec:
+                next_blend_fut = io_exec.submit(_load_aligned_for_blend, active_blend[0])
+                for pos, i in enumerate(active_blend):
+                    if cancel_check and cancel_check():
+                        next_blend_fut.cancel()
+                        raise InterruptedError("Focus Stack cancelado.")
+                    img_i = next_blend_fut.result()
+                    if pos + 1 < len(active_blend) and not (cancel_check and cancel_check()):
+                        next_blend_fut = io_exec.submit(_load_aligned_for_blend, active_blend[pos + 1])
+                    mask_u8 = (winner_idx == i).astype(np.uint8)
+                    blender.feed(np.ascontiguousarray(img_i, dtype=np.float32), mask_u8, 0, 0)
+                    fed_any = True
+                    del mask_u8, img_i
+                    if progress_callback:
+                        progress_callback(n_frames + i + 1, n_frames * 2, f"Fusionando ({i + 1})")
 
         out = blender.blend() if fed_any else _load_one(frames[0])
         return np.ascontiguousarray(np.clip(out, 0.0, 1.0), dtype=np.float32)

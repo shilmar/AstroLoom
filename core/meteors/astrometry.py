@@ -370,8 +370,40 @@ def resolve_meteor_homographies(
 
         _solve_idx(ref_idx, ref_img_scan, scale_ref)
         if ref_idx in solved_poses:
+            if len(needed) <= 1:
+                for idx in needed:
+                    _solve_idx(idx)
+            else:
+                from concurrent.futures import ThreadPoolExecutor
+                from core.config_manager import get_config_val
+                from core.work_gate import limit_opencv_threads
+
+                ps_lock = threading.Lock()
+
+                def _solve_worker(idx: int):
+                    img_f, sc_f = frame_cache.get_or_load(files[idx])
+                    sky_f = extract_sky_mask(ground_mask, img_f.shape[:2], erode_px=15)
+                    sol_f = None
+                    for cp in cat_paths:
+                        sol_f = solve_frame(
+                            img_f,
+                            sky_mask=sky_f,
+                            focal_px_hint=focal_px_full,
+                            catalog_path=cp,
+                            scale_to_full=sc_f,
+                            filepath=files[idx],
+                        )
+                        if sol_f is not None:
+                            break
+                    if sol_f is not None and "rotation_icrf" in sol_f:
+                        with ps_lock:
+                            solved_poses[idx] = np.asarray(sol_f["rotation_icrf"], dtype=np.float64)
+
+                n_ps = min(4, max(1, int(get_config_val("cpu_workers", 4) or 4)), len(needed))
+                with limit_opencv_threads(1), ThreadPoolExecutor(max_workers=n_ps) as ex:
+                    list(ex.map(_solve_worker, needed))
+
             for idx in needed:
-                _solve_idx(idx)
                 if idx in solved_poses and focal_px_full:
                     H_so3 = homography_from_so3(
                         solved_poses[ref_idx].T @ solved_poses[idx],
@@ -429,8 +461,9 @@ def resolve_meteor_homographies(
         else:
             from concurrent.futures import ThreadPoolExecutor
             from core.config_manager import get_config_val
-            n_workers = max(1, int(get_config_val("cpu_workers", 8) or 8))
-            with ThreadPoolExecutor(max_workers=min(n_workers, len(still_missing))) as ex:
+            from core.work_gate import limit_opencv_threads
+            n_workers = min(4, max(1, int(get_config_val("cpu_workers", 4) or 4)))
+            with limit_opencv_threads(1), ThreadPoolExecutor(max_workers=min(n_workers, len(still_missing))) as ex:
                 for idx_res, H_res in ex.map(_align_direct, still_missing):
                     if H_res is not None:
                         homographies_map[idx_res] = H_res
@@ -439,21 +472,21 @@ def resolve_meteor_homographies(
     still_missing = [idx for idx in needed if idx not in homographies_map]
     if still_missing:
         adj_cache: Dict[Tuple[int, int], Optional[np.ndarray]] = {}
-        if len(still_missing) > 1:
-            pairs_needed: List[Tuple[int, int]] = []
-            seen_pairs = set()
-            for idx in still_missing:
-                step = 1 if idx < ref_idx else -1
-                cur = idx
-                while cur != ref_idx:
-                    nxt = cur + step
-                    if (cur, nxt) not in seen_pairs:
-                        seen_pairs.add((cur, nxt))
-                        pairs_needed.append((cur, nxt))
-                    if homographies_map.get(nxt) is not None:
-                        break
-                    cur = nxt
+        pairs_needed: List[Tuple[int, int]] = []
+        seen_pairs = set()
+        for idx in still_missing:
+            step = 1 if idx < ref_idx else -1
+            cur = idx
+            while cur != ref_idx:
+                nxt = cur + step
+                if (cur, nxt) not in seen_pairs:
+                    seen_pairs.add((cur, nxt))
+                    pairs_needed.append((cur, nxt))
+                if homographies_map.get(nxt) is not None:
+                    break
+                cur = nxt
 
+        if len(pairs_needed) > 1:
             def _compute_adj(pair: Tuple[int, int]) -> Tuple[Tuple[int, int], Optional[np.ndarray]]:
                 c, nx = pair
                 img_cur, sc_cur = frame_cache.get_or_load(files[c])
@@ -464,8 +497,9 @@ def resolve_meteor_homographies(
 
             from concurrent.futures import ThreadPoolExecutor
             from core.config_manager import get_config_val
-            n_workers = max(1, int(get_config_val("cpu_workers", 8) or 8))
-            with ThreadPoolExecutor(max_workers=min(n_workers, len(pairs_needed))) as ex:
+            from core.work_gate import limit_opencv_threads
+            n_workers = min(4, max(1, int(get_config_val("cpu_workers", 4) or 4)))
+            with limit_opencv_threads(1), ThreadPoolExecutor(max_workers=min(n_workers, len(pairs_needed))) as ex:
                 for pair, H_step in ex.map(_compute_adj, pairs_needed):
                     adj_cache[pair] = H_step
 
