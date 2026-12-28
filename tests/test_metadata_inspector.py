@@ -117,10 +117,17 @@ def test_devloom_pipeline_version_and_dialog(qapp, tmp_path):
 
     dlg = MetadataInspectorDialog()
     try:
+        from PySide6.QtCore import QThreadPool
+
+        def _flush():
+            QThreadPool.globalInstance().waitForDone(3000)
+            qapp.processEvents()
+
         dlg.set_sources(
             [("Imagen origen", str(fits_path)), ("Proyecto .devloom", str(dev_path))],
             active_index=0,
         )
+        _flush()
         assert dlg.combo_source.isHidden() is False
         assert dlg.summary_frame.isHidden() is False
         assert "OIII" in dlg.lbl_summary.text()
@@ -137,17 +144,58 @@ def test_devloom_pipeline_version_and_dialog(qapp, tmp_path):
         # Cambiar al manifiesto .devloom
         dlg.edit_filter.setText("")
         dlg.combo_source.setCurrentIndex(1)
+        _flush()
         assert "v2" in dlg.lbl_summary.text()
 
         # Archivo inexistente no lanza excepción
         dlg.set_filepath(str(tmp_path / "no_existe.fits"))
+        _flush()
         assert dlg.table_meta.rowCount() == 0
         assert dlg.summary_frame.isHidden() is True
     finally:
         close_widget(dlg, qapp)
 
 
+def test_metadata_inspector_async_off_ui_thread_and_latest_wins(qapp, tmp_path, monkeypatch):
+    import threading
+    import time
+    from PySide6.QtCore import QThreadPool
+    import gui.dialog_metadata_inspector as mod
+
+    f_slow = tmp_path / "slow.fits"
+    f_fast = tmp_path / "fast.fits"
+    f_slow.write_bytes(b"0")
+    f_fast.write_bytes(b"0")
+
+    ui_tid = threading.get_ident()
+    worker_tids = []
+
+    def _fake_extract(path):
+        worker_tids.append(threading.get_ident())
+        if path == str(f_slow):
+            time.sleep(0.08)
+            return [("FITS", "FILTER", "SLOW_STALE")]
+        return [("FITS", "FILTER", "FAST_LATEST")]
+
+    monkeypatch.setattr(mod, "extract_file_metadata", _fake_extract)
+
+    dlg = MetadataInspectorDialog()
+    try:
+        dlg.set_filepath(str(f_slow))
+        dlg.set_filepath(str(f_fast))
+        QThreadPool.globalInstance().waitForDone(3000)
+        qapp.processEvents()
+
+        assert worker_tids and all(tid != ui_tid for tid in worker_tids)
+        assert dlg.table_meta.rowCount() == 1
+        assert dlg.table_meta.item(0, 2).text() == "FAST_LATEST"
+    finally:
+        close_widget(dlg, qapp)
+
+
 def test_blink_dialog_metadata_inspector_sync_and_shortcut(qapp, tmp_path):
+    from PySide6.QtCore import QThreadPool
+
     f1 = tmp_path / "sub1.fits"
     f2 = tmp_path / "sub2.fits"
     _write_fits(f1, ["SIMPLE  =                    T", "BITPIX  =                   16", "NAXIS   =                    0", "FILTER  = 'Ha'", "END"])
@@ -160,9 +208,13 @@ def test_blink_dialog_metadata_inspector_sync_and_shortcut(qapp, tmp_path):
         meta_dlg = getattr(dlg, "_meta_inspector_dlg", None)
         assert meta_dlg is not None
         assert meta_dlg.isVisible()
+        QThreadPool.globalInstance().waitForDone(3000)
+        qapp.processEvents()
         assert "Ha" in meta_dlg.lbl_summary.text()
 
         dlg.next_frame()
+        QThreadPool.globalInstance().waitForDone(3000)
+        qapp.processEvents()
         assert "SII" in meta_dlg.lbl_summary.text()
 
         dlg._shutdown_executor()
@@ -172,6 +224,7 @@ def test_blink_dialog_metadata_inspector_sync_and_shortcut(qapp, tmp_path):
 
 
 def test_developer_and_stacker_inspector_hooks(qapp, tmp_path):
+    from PySide6.QtCore import QThreadPool
     from gui.tab_developer import DeveloperTab
     from gui.tab_stacker import StackerTab
 
@@ -191,6 +244,8 @@ def test_developer_and_stacker_inspector_hooks(qapp, tmp_path):
         meta_dlg = dev._meta_inspector_dlg
         assert meta_dlg.isVisible()
         assert meta_dlg.combo_source.count() == 2
+        QThreadPool.globalInstance().waitForDone(3000)
+        qapp.processEvents()
         assert "120.0" in meta_dlg.lbl_summary.text()
     finally:
         close_widget(dev, qapp)
@@ -203,10 +258,14 @@ def test_developer_and_stacker_inspector_hooks(qapp, tmp_path):
         stacker.btn_inspect_metadata.click()
         meta_dlg = stacker._meta_inspector_dlg
         assert meta_dlg.isVisible()
+        QThreadPool.globalInstance().waitForDone(3000)
+        qapp.processEvents()
         assert "120.0" in meta_dlg.lbl_summary.text()
 
         # Al cambiar a pestaña Darks, el inspector sigue la tabla activa
         stacker.tabs_files.setCurrentIndex(1)
+        QThreadPool.globalInstance().waitForDone(3000)
+        qapp.processEvents()
         assert "300.0" in meta_dlg.lbl_summary.text()
     finally:
         close_widget(stacker, qapp)

@@ -177,10 +177,34 @@ class MetadataInspectorDialog(QDialog):
         self.lbl_file.setToolTip(path)
         self.setWindowTitle(f"Inspector de Metadatos — {os.path.basename(path)}")
 
-        # shortcut: synchronous header read (<1 ms warm for FITS/TIFF/NEF/devloom); move to QRunnable if rawpy .CR3/.RAF or network paths stall UI
-        self._rows = extract_file_metadata(path)
-        self._update_summary_strip()
-        self._apply_filter()
+        self._rows = []
+        self.summary_frame.setVisible(False)
+        self.table_meta.setRowCount(0)
+        self.lbl_count.setText("Cargando metadatos...")
+
+        from gui.base_worker import run_latest_wins
+
+        def _on_loaded(rows: List[Tuple[str, str, str]]) -> None:
+            if path != self._current_path:
+                return
+            self._rows = rows
+            self._update_summary_strip()
+            self._apply_filter()
+
+        def _on_err(_msg: str) -> None:
+            if path != self._current_path:
+                return
+            self._rows = []
+            self.summary_frame.setVisible(False)
+            self._apply_filter()
+
+        run_latest_wins(
+            self,
+            "metadata_inspector",
+            lambda: extract_file_metadata(path),
+            _on_loaded,
+            _on_err,
+        )
 
     def _update_summary_strip(self) -> None:
         summary = extract_metadata_summary(self._rows)

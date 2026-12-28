@@ -598,6 +598,23 @@ def test_2_7_save_mask_clips_and_load_mask_handles_corrupt(qapp, tmp_path):
 
         assert len(warnings) == 1
         assert np.array_equal(tab.computed_mask, prev_mask)
+
+        # expand_ground debe ejecutarse fuera del hilo UI y erosionar/dilatar correctamente
+        import threading
+        ui_tid = threading.get_ident()
+        morph_tids = []
+        orig_erode = cv2.erode
+
+        def _spy_erode(*args, **kwargs):
+            morph_tids.append(threading.get_ident())
+            return orig_erode(*args, **kwargs)
+
+        tab.computed_mask = np.zeros((16, 16), dtype=np.float32)
+        tab.computed_mask[:8, :] = 1.0
+        with patch("gui.stacker.mask_and_project.cv2.erode", side_effect=_spy_erode):
+            tab.expand_ground(2)
+        assert morph_tids and morph_tids[0] != ui_tid
+        assert float(tab.computed_mask[7, 8]) == 0.0
     finally:
         close_widget(tab, qapp)
 

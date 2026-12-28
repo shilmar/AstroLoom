@@ -434,7 +434,24 @@ class StackerMaskProjectMixin:
         base_m = self.reflection_mask if is_refl else self.computed_mask
         if is_refl and base_m is None:
             base_m = np.zeros(scribbles.shape[:2], dtype=np.float32)
-        updated = apply_direct_brush_to_mask(base_m, scribbles, feather_radius=max(1, feather // 2))
+        base_snap = base_m.copy()
+        scrib_snap = scribbles.copy()
+        radius = max(1, feather // 2)
+
+        self.setCursor(Qt.WaitCursor)
+        try:
+            from gui.developer.async_worker import run_callable_task_modal
+            updated = run_callable_task_modal(
+                self,
+                lambda: apply_direct_brush_to_mask(base_snap, scrib_snap, feather_radius=radius),
+            )
+        except Exception as e:
+            self.log_message(f"[ERROR MÁSCARA] Falló al aplicar pincel: {e}")
+            QMessageBox.critical(self, "Error", f"Fallo al aplicar pincel a la máscara:\n{e}")
+            return
+        finally:
+            self.unsetCursor()
+
         if is_refl:
             self.reflection_mask = self._sanitize_reflection_mask(updated)
         else:
@@ -456,13 +473,26 @@ class StackerMaskProjectMixin:
             if hasattr(self, "canvas_footer"):
                 self.canvas_footer.show_notice("Genera o carga primero la máscara activa.")
             return
+        target_snap = target.copy()
         k_size = 2 * abs(pixels) + 1
-        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k_size, k_size))
+
+        def _morph_job():
+            kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k_size, k_size))
+            return cv2.erode(target_snap, kernel) if pixels > 0 else cv2.dilate(target_snap, kernel)
+
+        self.setCursor(Qt.WaitCursor)
+        try:
+            from gui.developer.async_worker import run_callable_task_modal
+            updated = run_callable_task_modal(self, _morph_job)
+        except Exception as e:
+            self.log_message(f"[ERROR MÁSCARA] Falló al ajustar contorno: {e}")
+            return
+        finally:
+            self.unsetCursor()
+
         if pixels > 0:
-            updated = cv2.erode(target, kernel)
             self.log_message(f"✓ Contorno no-cielo/orilla expandido +{pixels}px.")
         else:
-            updated = cv2.dilate(target, kernel)
             self.log_message(f"✓ Contorno no-cielo/orilla contraído {abs(pixels)}px.")
         if is_refl:
             self.reflection_mask = self._sanitize_reflection_mask(updated)
@@ -505,8 +535,22 @@ class StackerMaskProjectMixin:
 
         p, _ = QFileDialog.getSaveFileName(self, "Exportar Máscara PNG", default_path, "PNG (*.png)")
         if p:
-            from core.io_utils import imwrite_unicode
-            imwrite_unicode(p, (np.clip(target, 0.0, 1.0) * 65535.0).round().astype(np.uint16))
+            target_snap = target.copy()
+
+            def _save_job():
+                from core.io_utils import imwrite_unicode
+                imwrite_unicode(p, (np.clip(target_snap, 0.0, 1.0) * 65535.0).round().astype(np.uint16))
+
+            self.setCursor(Qt.WaitCursor)
+            try:
+                from gui.developer.async_worker import run_callable_task_modal
+                run_callable_task_modal(self, _save_job)
+            except Exception as e:
+                self.log_message(f"[ERROR MÁSCARA] No se pudo guardar la máscara: {e}")
+                QMessageBox.critical(self, "Error al guardar máscara", f"No se pudo guardar el archivo:\n{e}")
+                return
+            finally:
+                self.unsetCursor()
             self.log_message(f"Máscara exportada en: {os.path.basename(p)}")
 
     def load_mask(self):
@@ -519,19 +563,35 @@ class StackerMaskProjectMixin:
         p, _ = QFileDialog.getOpenFileName(self, "Cargar Máscara PNG", default_dir, "Imágenes (*.png *.tif *.tiff)")
         if not p:
             return
-        from core.io_utils import imread_unicode
-        raw = imread_unicode(p, cv2.IMREAD_UNCHANGED)
-        if raw is None:
+        h, w = self.canvas.orig_rgb.shape[:2]
+
+        def _load_job():
+            from core.io_utils import imread_unicode
+            raw = imread_unicode(p, cv2.IMREAD_UNCHANGED)
+            if raw is None:
+                return None
+            if raw.ndim == 3:
+                raw = raw[..., 0]
+            if raw.shape != (h, w):
+                raw = cv2.resize(raw, (w, h))
+            max_v = 65535.0 if raw.dtype == np.uint16 else 255.0
+            return np.clip(raw.astype(np.float32) / max_v, 0.0, 1.0)
+
+        self.setCursor(Qt.WaitCursor)
+        try:
+            from gui.developer.async_worker import run_callable_task_modal
+            loaded = run_callable_task_modal(self, _load_job)
+        except Exception as e:
+            self.log_message(f"[ERROR MÁSCARA] Falló al cargar la máscara: {e}")
+            QMessageBox.warning(self, "Error al cargar máscara", f"No se pudo leer el archivo:\n{p}\n{e}")
+            return
+        finally:
+            self.unsetCursor()
+
+        if loaded is None:
             self.log_message(f"[ERROR MÁSCARA] No se pudo leer la máscara: {os.path.basename(p)}")
             QMessageBox.warning(self, "Error al cargar máscara", f"No se pudo leer el archivo:\n{p}")
             return
-        if raw.ndim == 3:
-            raw = raw[..., 0]
-        h, w = self.canvas.orig_rgb.shape[:2]
-        if raw.shape != (h, w):
-            raw = cv2.resize(raw, (w, h))
-        max_v = 65535.0 if raw.dtype == np.uint16 else 255.0
-        loaded = np.clip(raw.astype(np.float32) / max_v, 0.0, 1.0)
         if is_refl:
             self.reflection_mask = self._sanitize_reflection_mask(loaded)
         else:
