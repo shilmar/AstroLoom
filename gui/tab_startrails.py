@@ -17,32 +17,30 @@ import tifffile
 import numpy as np
 import cv2
 
-from PySide6.QtCore import Qt, QThread, Signal, QCoreApplication, QUrl
-from PySide6.QtGui import QColor, QKeySequence, QShortcut, QDesktopServices
+from PySide6.QtCore import Qt, Signal, QUrl
+from PySide6.QtGui import QKeySequence, QShortcut, QDesktopServices
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QGroupBox, QLabel,
-    QPushButton, QFileDialog, QMessageBox, QSlider, QRadioButton,
-    QButtonGroup, QComboBox, QCheckBox, QTableWidget, QTableWidgetItem,
-    QHeaderView, QAbstractItemView, QProgressBar, QScrollArea,
-    QSplitter, QFrame, QSizePolicy, QProgressDialog, QApplication,
+    QWidget, QVBoxLayout, QHBoxLayout, QLabel,
+    QPushButton, QFileDialog, QMessageBox, QRadioButton,
+    QComboBox, QCheckBox, QScrollArea,
+    QSplitter, QFrame, QProgressDialog, QApplication,
     QLineEdit, QTextEdit, QPlainTextEdit, QDoubleSpinBox, QSpinBox,
-    QTabWidget, QListWidget, QListWidgetItem
+    QTabWidget
 )
 
 from core.log_hub import log_hub
 
 from core.stacking import load_image_as_float32, scan_raw_batch_metadata
-from core.startrails import generate_startrail, enhance_star_trails_color, extract_shot_exif
+from core.startrails import generate_startrail, enhance_star_trails_color
 from core.icc_manager import save_tiff_with_icc
 from gui.canvas import MaskCanvas
 from gui.widgets.viewer_toolbar import ViewerToolbar, CanvasFooterBar
-from gui.widgets.drop_widgets import DropTableWidget, DropListWidget
 from gui.widgets.series_table_widget import SeriesFilesTableWidget
 from gui.widgets.mask_layers.layer_thumbnails import LayerListResizeHandle
 from gui.theme import (
-    ACCENT_COBALT, BG_CANVAS, BG_CARD, BG_INPUT, BG_PANEL, BORDER_BASE, ON_PRIMARY, STATUS_SUCCESS, STYLE_RUN_ACTIVE, STYLE_RUN_CANCELLING, STYLE_RUN_IDLE, STYLE_SECONDARY_BTN, STYLE_SPECIAL_ACTION_BTN, STYLE_TRANSFER_BTN, TEXT_PRIMARY, TEXT_SECONDARY
+    ACCENT_COBALT, BG_CANVAS, BG_CARD, BG_INPUT, BG_PANEL, BORDER_BASE, ON_PRIMARY, STATUS_SUCCESS, STYLE_RUN_ACTIVE, STYLE_RUN_CANCELLING, STYLE_RUN_IDLE, STYLE_SECONDARY_BTN, STYLE_SPECIAL_ACTION_BTN, TEXT_PRIMARY, TEXT_SECONDARY
 )
-from gui.icons import get_icon, ICON_COLOR_DEFAULT, ICON_COLOR_ACTIVE, ICON_COLOR_MUTED
+from gui.icons import get_icon
 from gui.widgets.collapsible_section import CollapsibleSection
 from gui.widgets.lens_profile_widget import LensProfileWidget
 from gui.widgets.precision_slider import PrecisionSliderRow
@@ -123,7 +121,6 @@ class StartrailsTab(QWidget):
         self.last_timelapse_path: Optional[str] = None
 
         self._setup_ui()
-        self._apply_styles()
 
     def set_stacker_mask_provider(self, provider: Callable[[], Optional[np.ndarray]]) -> None:
         """Establece una función proveedora para importar directamente la máscara calculada en el Apilador."""
@@ -178,12 +175,6 @@ class StartrailsTab(QWidget):
         self.btn_clear_files.setStyleSheet(STYLE_SECONDARY_BTN)
         self.btn_clear_files.setToolTip("Descarta los archivos de la pestaña activa")
         self.btn_clear_files.clicked.connect(self._on_clear_current_tab_files)
-
-        # Aliases retrocompatibles
-        self.btn_load_series = self.btn_add_files
-        self.btn_clear_series = self.btn_clear_files
-        self.btn_load_darks = self.btn_add_files
-        self.btn_clear_darks = self.btn_clear_files
 
         self.btn_set_ref = QPushButton("Marcar REF")
         self.btn_set_ref.setIcon(get_icon("target", size=13, color=TEXT_SECONDARY))
@@ -273,7 +264,6 @@ class StartrailsTab(QWidget):
         self.table_widget_darks = SeriesFilesTableWidget(mode="darks")
         self.table_widget_darks.setMinimumHeight(140)
         self.table_darks = self.table_widget_darks.table
-        self.list_darks = self.table_darks  # alias retrocompatible
         self.dark_files = self.table_widget_darks.files_list
         self.table_widget_darks.files_changed.connect(self._on_darks_files_changed)
         self.table_widget_darks.file_removed.connect(lambda p: self.log(f"Eliminado Dark: {os.path.basename(p)}"))
@@ -294,7 +284,6 @@ class StartrailsTab(QWidget):
         self.table_widget_flats = SeriesFilesTableWidget(mode="flats")
         self.table_widget_flats.setMinimumHeight(140)
         self.table_flats = self.table_widget_flats.table
-        self.list_flats = self.table_flats  # alias retrocompatible
         self.flat_files = self.table_widget_flats.files_list
         self.table_widget_flats.files_changed.connect(self._on_flats_files_changed)
         self.table_widget_flats.file_removed.connect(lambda p: self.log(f"Eliminado Flat: {os.path.basename(p)}"))
@@ -387,9 +376,6 @@ class StartrailsTab(QWidget):
             step=1,
             unit=" px"
         )
-        self.lbl_feather_val = QLabel("5 px")
-        self.lbl_feather_val.setVisible(False)
-        self.slider_feather.valueChanged.connect(lambda v: self.lbl_feather_val.setText(f"{v} px"))
         gnd_sub_layout.addWidget(self.slider_feather)
 
         self.chk_show_mask = QCheckBox("Superponer máscara en el visor")
@@ -432,9 +418,6 @@ class StartrailsTab(QWidget):
             step=1,
             unit="%"
         )
-        self.lbl_tail_val = QLabel("35%")
-        self.lbl_tail_val.setVisible(False)
-        self.slider_tail.valueChanged.connect(lambda v: self.lbl_tail_val.setText(f"{v}%"))
         comet_layout.addWidget(self.slider_tail)
 
         # Perfil de decaimiento
@@ -470,9 +453,6 @@ class StartrailsTab(QWidget):
             step=1,
             unit="%"
         )
-        self.lbl_floor_val = QLabel("0%")
-        self.lbl_floor_val.setVisible(False)
-        self.slider_floor.valueChanged.connect(lambda v: self.lbl_floor_val.setText(f"{v}%"))
         comet_layout.addWidget(self.slider_floor)
 
         modes_layout.addWidget(self.container_comet)
@@ -539,9 +519,6 @@ class StartrailsTab(QWidget):
             step=1,
             unit=" px"
         )
-        self.lbl_gap_radius_val = QLabel("2 px")
-        self.lbl_gap_radius_val.setVisible(False)
-        self.slider_gap_radius.valueChanged.connect(lambda v: self.lbl_gap_radius_val.setText(f"{v} px"))
         gaps_layout.addWidget(self.slider_gap_radius)
 
         lbl_gap_hint = QLabel("Nota: 1–2 px cierra huecos sin engrosar trazas; valores mayores ensanchan las estrellas.")
@@ -587,9 +564,6 @@ class StartrailsTab(QWidget):
             decimals=1,
             unit="x"
         )
-        self.lbl_star_sat_val = QLabel("1.5x")
-        self.lbl_star_sat_val.setVisible(False)
-        self.slider_star_sat.valueChanged.connect(lambda v: self.lbl_star_sat_val.setText(f"{v/100.0:.1f}x"))
         color_layout.addWidget(self.slider_star_sat)
 
         # Recuperación de núcleos (Core Recovery)
@@ -601,9 +575,6 @@ class StartrailsTab(QWidget):
             step=1,
             unit="%"
         )
-        self.lbl_core_rec_val = QLabel("50%")
-        self.lbl_core_rec_val.setVisible(False)
-        self.slider_core_rec.valueChanged.connect(lambda v: self.lbl_core_rec_val.setText(f"{v}%"))
         color_layout.addWidget(self.slider_core_rec)
 
         # Botón para reajuste rápido sin recalcular todo
@@ -734,11 +705,6 @@ class StartrailsTab(QWidget):
             "• Desplegable (▼) o Ctrl+Alt+W: Acceso directo a formatos y Exportar para Web / Redes Sociales (sRGB 8-bit, Lanczos, WebP/JPEG/PNG)."
         )
 
-        # Aliases de compatibilidad hacia atrás
-        self.btn_save = self.btn_save_tiff
-        self.btn_save_tiff_16 = self.btn_save_tiff
-        self.btn_save_tiff_32 = self.btn_save_tiff
-
         self.btn_send_to_dev = QPushButton("Enviar al Revelador")
         self.btn_send_to_dev.setIcon(get_icon("sliders", size=13, color=ACCENT_COBALT))
         self.btn_send_to_dev.setFixedHeight(36)
@@ -781,10 +747,6 @@ class StartrailsTab(QWidget):
         from gui.widgets.viewer_toolbar import bind_collapsible_left_panel
         bind_collapsible_left_panel(self.splitter, self.left_container, self.toolbar)
         self.toolbar.view_mode_changed.connect(self._on_view_mode_changed)
-
-        self.lbl_view_status = QLabel("")
-        self.lbl_view_status.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
-        self.toolbar.add_widget(self.lbl_view_status)
 
         self.canvas = MaskCanvas(self, enable_masking=False)
         self.canvas.files_dropped.connect(self.add_series_files)
@@ -903,10 +865,6 @@ class StartrailsTab(QWidget):
             event.accept()
             return
         super().keyPressEvent(event)
-
-    def _apply_styles(self) -> None:
-        """Los estilos base provienen de gui.theme (Cosmic Dark Pro)."""
-        pass
 
     def log(self, message: str) -> None:
         """Registra un mensaje en el registro de actividad central."""
@@ -1154,27 +1112,6 @@ class StartrailsTab(QWidget):
         new_files = [f for f in files if f not in self.dark_files]
         if not new_files:
             return
-        self.dark_files.extend(new_files)
-        self._refresh_calibration_list("Darks")
-        self.log(f"Añadidas {len(new_files)} tomas dark (Total: {len(self.dark_files)}).")
-
-    def _on_load_darks_clicked(self) -> None:
-        """Carga tomas oscuras para la sustracción de píxeles calientes."""
-        files, _ = QFileDialog.getOpenFileNames(
-            self, "Seleccionar Tomas Dark",
-            os.getcwd(),
-            "Imágenes (*.nef *.cr2 *.cr3 *.arw *.dng *.raw *.tif *.tiff *.fits);;Todos (*.*)"
-        )
-        if files:
-            self.add_darks_files(files)
-
-    def add_darks_files(self, files: List[str]) -> None:
-        """Añade tomas dark deduplicando."""
-        if not files:
-            return
-        new_files = [f for f in files if f not in self.dark_files]
-        if not new_files:
-            return
         self.table_widget_darks.add_files(new_files)
         self.log(f"Añadidos {len(new_files)} darks (Total: {len(self.dark_files)}).")
 
@@ -1217,23 +1154,6 @@ class StartrailsTab(QWidget):
         """Descarta las tomas flat."""
         self.table_widget_flats.clear_files()
         self.log("Flats descartados.")
-
-    def _refresh_darks_table(self) -> None:
-        """Actualiza la tabla de tomas Dark con metadatos de exposición e ISO."""
-        self.table_widget_darks._refresh_all_rows()
-        self._on_darks_files_changed(self.dark_files)
-
-    def _refresh_flats_table(self) -> None:
-        """Actualiza la tabla de tomas Flat con metadatos de exposición, ISO y apertura."""
-        self.table_widget_flats._refresh_all_rows()
-        self._on_flats_files_changed(self.flat_files)
-
-    def _refresh_calibration_list(self, tab_name: str) -> None:
-        """Actualiza la tabla de calibración según la pestaña activa."""
-        if tab_name == "Darks":
-            self._refresh_darks_table()
-        else:
-            self._refresh_flats_table()
 
     def _on_tabs_height_adjusted(self, delta_y: int) -> None:
         """Ajuste continuo de la altura de las tablas mediante el tirador de arrastre."""

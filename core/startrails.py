@@ -14,12 +14,12 @@ Hoja de Ruta (Futuras funcionalidades anotadas):
 - Fase 2: Generación y exportación de secuencia acumulativa de fotogramas (Time-Lapse / Vídeo).
 """
 import os
-import gc
 import time
 import datetime
 import logging
 from typing import Optional, Callable, Dict, Any, List, Tuple
 from concurrent.futures import ThreadPoolExecutor
+import astroloom_rs
 import cv2
 import numpy as np
 from core.io_utils import is_raw_file
@@ -31,13 +31,6 @@ from core.stacking import (
 )
 
 logger = logging.getLogger("AstroLoom.Startrails")
-
-# Aceleración nativa en Rust vía PyO3 / Rayon
-try:
-    import astroloom_rs
-    HAS_RUST = True
-except ImportError:
-    HAS_RUST = False
 
 
 def _eval_decay_factor(r: float, decay_type: str) -> float:
@@ -385,7 +378,6 @@ def clean_frame_streaks(
     # 6. Detección de trazas lineales por Hough y/o Morfología
     min_dim = min(ph, pw)
     mask_hough = np.zeros((h, w), dtype=np.uint8)
-    hough_streak_count = 0
 
     if method in ("hough", "hybrid"):
         if min_line_length is not None:
@@ -414,10 +406,8 @@ def clean_frame_streaks(
                 else:
                     fx1, fy1, fx2, fy2 = int(x1), int(y1), int(x2), int(y2)
                 cv2.line(mask_hough, (fx1, fy1), (fx2, fy2), 255, thickness=thick)
-            hough_streak_count = len(lines)
 
     mask_morph = np.zeros((h, w), dtype=np.uint8)
-    morph_streak_count = 0
 
     if method in ("morphological", "hybrid"):
         k_close = cv2.getStructuringElement(cv2.MORPH_RECT, (3, 3))
@@ -451,7 +441,6 @@ def clean_frame_streaks(
                                 cv2.fillPoly(mask_morph, [box_full], 255)
                             else:
                                 mask_morph[y:y+ch_m, x:x+cw_m][patch_lbl == lbl] = 255
-                            morph_streak_count += 1
 
     if method == "hough":
         final_mask = mask_hough
@@ -473,7 +462,7 @@ def clean_frame_streaks(
     streak_mask_dilated = cv2.dilate(final_mask, k_dilate)
 
     # 8. Inpainting / Sustitución selectiva de los píxeles de la traza por el fondo limpio
-    if current_img.ndim == 3 and HAS_RUST and hasattr(astroloom_rs, "replace_streaks_rs"):
+    if current_img.ndim == 3:
         cleaned_img = astroloom_rs.replace_streaks_rs(
             np.ascontiguousarray(current_img, dtype=np.float32),
             np.ascontiguousarray(streak_mask_dilated, dtype=np.uint8),
@@ -518,8 +507,6 @@ def extract_dilated_stars(
         kernel is None
         and img.ndim == 3
         and img.shape[2] == 3
-        and HAS_RUST
-        and hasattr(astroloom_rs, "extract_dilated_stars_rs")
     ):
         sm_arg = (
             np.ascontiguousarray(sky_mask_bool, dtype=bool)
@@ -606,25 +593,24 @@ def enhance_star_trails_color(
     if saturation_boost <= 1.0 and core_recovery <= 0.0:
         return img_rgb
 
-    if HAS_RUST and hasattr(astroloom_rs, "recover_star_trail_colors_rs"):
-        m2d = None
-        if sky_mask is not None:
-            sm = sky_mask.astype(np.float32)
-            if sm.max() > 1.05:
-                sm /= 255.0
-            if sm.ndim == 3:
-                sm = sm[..., 0]
-            if sm.shape[:2] != img_rgb.shape[:2]:
-                sm = cv2.resize(sm, (img_rgb.shape[1], img_rgb.shape[0]), interpolation=cv2.INTER_LINEAR)
-            m2d = np.ascontiguousarray(sm, dtype=np.float32)
+    m2d = None
+    if sky_mask is not None:
+        sm = sky_mask.astype(np.float32)
+        if sm.max() > 1.05:
+            sm /= 255.0
+        if sm.ndim == 3:
+            sm = sm[..., 0]
+        if sm.shape[:2] != img_rgb.shape[:2]:
+            sm = cv2.resize(sm, (img_rgb.shape[1], img_rgb.shape[0]), interpolation=cv2.INTER_LINEAR)
+        m2d = np.ascontiguousarray(sm, dtype=np.float32)
 
-        return astroloom_rs.recover_star_trail_colors_rs(
-            np.ascontiguousarray(np.clip(img_rgb, 0.0, 1.0), dtype=np.float32),
-            saturation_boost=float(saturation_boost),
-            core_recovery=float(core_recovery),
-            sky_mask=m2d,
-            bg_protect=bool(bg_protect)
-        )
+    return astroloom_rs.recover_star_trail_colors_rs(
+        np.ascontiguousarray(np.clip(img_rgb, 0.0, 1.0), dtype=np.float32),
+        saturation_boost=float(saturation_boost),
+        core_recovery=float(core_recovery),
+        sky_mask=m2d,
+        bg_protect=bool(bg_protect)
+    )
 
 
 def generate_startrail(
@@ -1148,19 +1134,7 @@ def generate_startrail(
             ground_sum /= float(n_files)
             ground_clean = ground_sum
         else:
-            # Modo toma de referencia única
-            if ref_frame is not None:
-                ground_clean = ref_frame
-            else:
-                ground_clean = load_image_as_float32(files[ref_idx])
-                if master_dark is not None and master_dark.shape == ground_clean.shape:
-                    ground_clean = np.maximum(0.0, ground_clean - master_dark)
-                if master_flat is not None and master_flat.shape == ground_clean.shape:
-                    safe_flat = np.where(master_flat > 1e-4, master_flat, 1.0)
-                    ground_clean = np.clip(ground_clean / safe_flat, 0.0, 1.0)
-                if lens_cfg is not None:
-                    from core.lens_profiles import apply_lens_correction_to_frame
-                    ground_clean = apply_lens_correction_to_frame(ground_clean, lens_cfg)
+            ground_clean = ref_frame
 
         sky_acc = np.ascontiguousarray(sky_acc, dtype=np.float32)
         astroloom_rs.blend_sky_ground_inplace_rs(
