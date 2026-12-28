@@ -24,11 +24,9 @@ def scan_raw_batch_metadata(file_paths: list[str]) -> dict[str, dict]:
 def get_raw_cfa_dimensions(filepath: str) -> tuple[int, int]:
     """Obtiene (alto, ancho) de la matriz pura del sensor (CFA) sin rotación ni interpolación."""
     try:
-        meta = astroloom_rs.scan_raw_batch_metadata_rs([filepath])
-        if filepath in meta:
-            info = meta[filepath]
-            if info.get("is_valid") and info.get("raw_height", 0) > 0 and info.get("raw_width", 0) > 0:
-                return int(info["raw_height"]), int(info["raw_width"])
+        info = astroloom_rs.scan_raw_metadata_rs(filepath)
+        if info.get("is_valid") and info.get("raw_height", 0) > 0 and info.get("raw_width", 0) > 0:
+            return int(info["raw_height"]), int(info["raw_width"])
     except Exception:
         pass
     if not os.path.exists(filepath):
@@ -245,11 +243,9 @@ def load_image_as_float32(
 def get_image_dimensions(filepath: str) -> tuple[int, int]:
     """Obtiene (alto, ancho) de forma rápida sin procesar la matriz completa."""
     try:
-        meta = astroloom_rs.scan_raw_batch_metadata_rs([filepath])
-        if filepath in meta:
-            info = meta[filepath]
-            if info.get("is_valid") and info.get("height", 0) > 0 and info.get("width", 0) > 0:
-                return int(info["height"]), int(info["width"])
+        info = astroloom_rs.scan_raw_metadata_rs(filepath)
+        if info.get("is_valid") and info.get("height", 0) > 0 and info.get("width", 0) > 0:
+            return int(info["height"]), int(info["width"])
     except Exception:
         pass
     if not os.path.exists(filepath):

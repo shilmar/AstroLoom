@@ -1915,7 +1915,7 @@ fn parse_jpeg_metadata(buf: &[u8]) -> Option<RawFileMetadata> {
     })
 }
 
-pub fn parse_file_metadata(path_str: &str) -> RawFileMetadata {
+fn parse_file_metadata_with_buf(path_str: &str, buf: &mut [u8]) -> RawFileMetadata {
     let is_raw_ext = is_raw_extension(path_str);
     let mut file = match File::open(path_str) {
         Ok(f) => f,
@@ -1932,8 +1932,7 @@ pub fn parse_file_metadata(path_str: &str) -> RawFileMetadata {
         }
     };
 
-    let mut buf = vec![0u8; 262144];
-    let n = match file.read(&mut buf) {
+    let n = match file.read(buf) {
         Ok(n) => n,
         Err(e) => {
             return RawFileMetadata {
@@ -1947,12 +1946,12 @@ pub fn parse_file_metadata(path_str: &str) -> RawFileMetadata {
             };
         }
     };
-    buf.truncate(n);
+    let slice = &buf[..n];
 
-    let mut meta = parse_tiff_metadata_with_file(&buf, Some(&mut file), is_raw_ext)
-        .or_else(|| parse_fits_metadata_with_file(&buf, Some(&mut file)))
-        .or_else(|| parse_png_metadata(&buf))
-        .or_else(|| parse_jpeg_metadata(&buf))
+    let mut meta = parse_tiff_metadata_with_file(slice, Some(&mut file), is_raw_ext)
+        .or_else(|| parse_fits_metadata_with_file(slice, Some(&mut file)))
+        .or_else(|| parse_png_metadata(slice))
+        .or_else(|| parse_jpeg_metadata(slice))
         .unwrap_or_else(|| RawFileMetadata {
             filepath: path_str.to_string(),
             is_valid: is_raw_ext,
@@ -1970,6 +1969,11 @@ pub fn parse_file_metadata(path_str: &str) -> RawFileMetadata {
 
     meta.filepath = path_str.to_string();
     meta
+}
+
+pub fn parse_file_metadata(path_str: &str) -> RawFileMetadata {
+    let mut buf = vec![0u8; 262144];
+    parse_file_metadata_with_buf(path_str, &mut buf)
 }
 
 fn metadata_to_pydict<'py>(py: Python<'py>, meta: &RawFileMetadata) -> PyResult<Bound<'py, PyDict>> {
@@ -2010,10 +2014,13 @@ pub fn scan_raw_batch_metadata_rs(
     let results: Vec<(String, RawFileMetadata)> = py.allow_threads(|| {
         file_paths
             .par_iter()
-            .map(|p| {
-                let meta = parse_file_metadata(p);
-                (p.clone(), meta)
-            })
+            .map_init(
+                || vec![0u8; 262144],
+                |buf, p| {
+                    let meta = parse_file_metadata_with_buf(p, buf);
+                    (p.clone(), meta)
+                },
+            )
             .collect()
     });
 
@@ -2088,5 +2095,34 @@ mod tests {
         let jmeta = parse_jpeg_metadata(&jpeg).expect("valid JPEG SOF0");
         assert_eq!((jmeta.width, jmeta.height), (640, 480));
         assert!(parse_jpeg_metadata(b"\xFF\xD8").is_none());
+    }
+
+    #[test]
+    fn parse_file_metadata_with_buf_reuses_buffer_without_stale_bytes() {
+        let dir = std::env::temp_dir();
+        let pid = std::process::id();
+        let fits_path = dir.join(format!("astroloom_buf_reuse_{}.fits", pid));
+        let short_path = dir.join(format!("astroloom_buf_reuse_{}.png", pid));
+
+        let mut fits_bytes = Vec::new();
+        fits_bytes.extend_from_slice(&fits_card("SIMPLE  =                    T"));
+        fits_bytes.extend_from_slice(&fits_card("NAXIS1  =                  320"));
+        fits_bytes.extend_from_slice(&fits_card("NAXIS2  =                  240"));
+        fits_bytes.extend_from_slice(&fits_card("END"));
+        std::fs::write(&fits_path, &fits_bytes).unwrap();
+        // Shorter invalid file written after the larger valid FITS must not read stale FITS bytes.
+        std::fs::write(&short_path, b"SHORT").unwrap();
+
+        let mut shared_buf = vec![0u8; 262144];
+        let m1 = parse_file_metadata_with_buf(fits_path.to_str().unwrap(), &mut shared_buf);
+        let m2 = parse_file_metadata_with_buf(short_path.to_str().unwrap(), &mut shared_buf);
+
+        let _ = std::fs::remove_file(&fits_path);
+        let _ = std::fs::remove_file(&short_path);
+
+        assert!(m1.is_valid);
+        assert_eq!((m1.width, m1.height), (320, 240));
+        assert!(!m2.is_valid);
+        assert_eq!((m2.width, m2.height), (0, 0));
     }
 }

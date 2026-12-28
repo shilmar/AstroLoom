@@ -97,32 +97,53 @@ def _median_stack_chunked(
         master = np.empty(shape_master, dtype=np.float32)
         n_frames = len(tmp_files)
 
-        # 3. Mediana por bloques de filas con mapeo de memoria directo (uint16 en CFA -> 50% menos I/O y RAM)
+        # 3. Mediana por bloques de filas con mapeo de memoria directo y prefetch I/O acotado
+        # (uint16 en CFA -> 50% menos I/O y RAM)
         shape_mm = (h, w) if is_cfa else (h, w, c)
         mm_dtype = np.uint16 if is_cfa else np.float32
         mms = [np.memmap(tf, dtype=mm_dtype, mode="r", shape=shape_mm) for tf in tmp_files]
+        ranges = [(y, min(h, y + chunk_size)) for y in range(0, h, chunk_size)]
+
+        def _load_calib_chunk(y1: int, y2: int) -> np.ndarray:
+            chunk_rows = y2 - y1
+            if is_cfa:
+                chunk_buf = np.empty((n_frames, chunk_rows, w), dtype=np.uint16)
+                for f_idx, mm in enumerate(mms):
+                    chunk_buf[f_idx] = mm[y1:y2]
+                return np.ascontiguousarray(chunk_buf.reshape(n_frames, -1), dtype=np.uint16)
+            chunk_buf = np.empty((n_frames, chunk_rows, w, c), dtype=np.float32)
+            for f_idx, mm in enumerate(mms):
+                chunk_buf[f_idx] = mm[y1:y2]
+            return np.ascontiguousarray(chunk_buf.reshape(n_frames, -1), dtype=np.float32)
+
+        def _write_median_chunk(y1: int, y2: int, flat_chunk: np.ndarray) -> None:
+            chunk_rows = y2 - y1
+            if is_cfa:
+                master[y1:y2] = np.asarray(astroloom_rs.median_kernel_u16(flat_chunk)).reshape((chunk_rows, w))
+            else:
+                master[y1:y2] = np.asarray(astroloom_rs.median_kernel(flat_chunk)).reshape((chunk_rows, w, c))
+
         try:
-            for y1 in range(0, h, chunk_size):
-                if abort_flag and abort_flag():
-                    raise InterruptedError("Procesamiento cancelado por el usuario.")
-                y2 = min(h, y1 + chunk_size)
-                chunk_rows = y2 - y1
-
-                if is_cfa:
-                    chunk_buf = np.empty((n_frames, chunk_rows, w), dtype=np.uint16)
-                    for f_idx, mm in enumerate(mms):
-                        chunk_buf[f_idx] = mm[y1:y2]
-
-                    flat_chunk = np.ascontiguousarray(chunk_buf.reshape(n_frames, -1), dtype=np.uint16)
-                    master[y1:y2] = np.asarray(astroloom_rs.median_kernel_u16(flat_chunk)).reshape((chunk_rows, w))
-                else:
-                    chunk_buf = np.empty((n_frames, chunk_rows, w, c), dtype=np.float32)
-                    for f_idx, mm in enumerate(mms):
-                        chunk_buf[f_idx] = mm[y1:y2]
-
-                    flat_chunk = np.ascontiguousarray(chunk_buf.reshape(n_frames, -1), dtype=np.float32)
-                    master[y1:y2] = np.asarray(astroloom_rs.median_kernel(flat_chunk)).reshape((chunk_rows, w, c))
-                del chunk_buf
+            if len(ranges) > 1:
+                with ThreadPoolExecutor(max_workers=1) as io_exec:
+                    next_fut = io_exec.submit(_load_calib_chunk, ranges[0][0], ranges[0][1])
+                    for idx, (y1, y2) in enumerate(ranges):
+                        if abort_flag and abort_flag():
+                            next_fut.cancel()
+                            raise InterruptedError("Procesamiento cancelado por el usuario.")
+                        flat_chunk = next_fut.result()
+                        if idx + 1 < len(ranges) and not (abort_flag and abort_flag()):
+                            ny1, ny2 = ranges[idx + 1]
+                            next_fut = io_exec.submit(_load_calib_chunk, ny1, ny2)
+                        _write_median_chunk(y1, y2, flat_chunk)
+                        del flat_chunk
+            else:
+                for y1, y2 in ranges:
+                    if abort_flag and abort_flag():
+                        raise InterruptedError("Procesamiento cancelado por el usuario.")
+                    flat_chunk = _load_calib_chunk(y1, y2)
+                    _write_median_chunk(y1, y2, flat_chunk)
+                    del flat_chunk
         finally:
             for mm in mms:
                 if hasattr(mm, "_mmap") and mm._mmap is not None:

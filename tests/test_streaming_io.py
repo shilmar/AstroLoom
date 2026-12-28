@@ -79,3 +79,62 @@ def test_zero_byte_and_unicode_paths(tmp_path):
     assert res[zero_path]["error"] is not None
     assert res[uni_path]["is_valid"] is True
     assert (res[uni_path]["height"], res[uni_path]["width"]) == (16, 24)
+
+
+def test_dimension_helpers_use_single_file_rust_scanner(tmp_path, monkeypatch):
+    """get_image_dimensions y get_raw_cfa_dimensions deben usar scan_raw_metadata_rs."""
+    from core.stacking.io import get_raw_cfa_dimensions
+
+    tif_path = str(tmp_path / "dims.tif")
+    tifffile.imwrite(tif_path, np.zeros((20, 30, 3), dtype=np.uint16), photometric="rgb")
+
+    single_calls = []
+    orig_single = astroloom_rs.scan_raw_metadata_rs
+
+    def _spy_single(path):
+        single_calls.append(path)
+        return orig_single(path)
+
+    def _forbid_batch(_paths):
+        raise AssertionError("No debe llamarse a scan_raw_batch_metadata_rs para un solo archivo")
+
+    monkeypatch.setattr(astroloom_rs, "scan_raw_metadata_rs", _spy_single)
+    monkeypatch.setattr(astroloom_rs, "scan_raw_batch_metadata_rs", _forbid_batch)
+
+    assert get_image_dimensions(tif_path) == (20, 30)
+    assert get_raw_cfa_dimensions(tif_path) == (20, 30)
+    assert single_calls == [tif_path, tif_path]
+
+
+def test_median_stack_chunked_prefetch_multichunk_and_cancel(tmp_path):
+    """Verifica mediana exacta con prefetch multi-franja y limpieza de temporales al cancelar."""
+    import pytest
+    from core.stacking.calibration import _median_stack_chunked
+
+    vals = [0.2, 0.5, 0.9]
+    paths = []
+    for idx, v in enumerate(vals):
+        p = str(tmp_path / f"f_{idx}.tif")
+        arr = np.full((35, 16, 3), v, dtype=np.float32)
+        tifffile.imwrite(p, arr, photometric="rgb")
+        paths.append(p)
+
+    work_dir = tmp_path / "work"
+    work_dir.mkdir()
+
+    # chunk_size=10 fuerza 4 franjas (activa el hilo de prefetch I/O)
+    res = _median_stack_chunked(paths, chunk_size=10, temp_dir=str(work_dir))
+    assert res.shape == (35, 16, 3)
+    assert np.allclose(res, 0.5, atol=1e-4)
+    assert list(work_dir.glob("calib_tmp_*.bin")) == []
+
+    # Cancelación a mitad del prefetch: debe abortar sin bloquear ni dejar temporales
+    calls = {"n": 0}
+
+    def _abort_midway():
+        calls["n"] += 1
+        return calls["n"] >= 9
+
+    with pytest.raises(InterruptedError):
+        _median_stack_chunked(paths, chunk_size=10, temp_dir=str(work_dir), abort_flag=_abort_midway)
+    assert list(work_dir.glob("calib_tmp_*.bin")) == []
