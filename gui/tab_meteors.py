@@ -17,17 +17,16 @@ import time
 from collections import OrderedDict
 from typing import Optional, List, Dict, Any, Callable, Tuple, Set
 from concurrent.futures import ThreadPoolExecutor, as_completed
-import tifffile
 import numpy as np
 import cv2
 
-from PySide6.QtCore import Qt, QThread, QTimer, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QGroupBox, QLabel,
     QPushButton, QFileDialog, QMessageBox, QComboBox, QCheckBox,
     QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView,
-    QProgressBar, QScrollArea, QSplitter, QFrame, QSizePolicy,
+    QScrollArea, QSplitter, QFrame,
     QApplication, QLineEdit, QTextEdit, QPlainTextEdit, QDoubleSpinBox, QSpinBox, QSlider
 )
 
@@ -37,7 +36,6 @@ from gui.widgets.viewer_toolbar import ViewerToolbar, CanvasFooterBar
 from core.stacking import load_image_as_float32
 from core.meteors import (
     MeteorCandidate,
-    MeteorSessionConfig,
     detect_streaks_in_frame,
     resolve_meteor_homographies,
     rebase_meteor_homographies,
@@ -54,7 +52,6 @@ from core.meteors import (
     export_meteor_layered_psd,
     load_fast_meteor_frame,
     ThreadSafeFrameCache,
-    extract_frame_timestamp,
     save_meteor_session,
     load_meteor_session,
 )
@@ -64,10 +61,9 @@ from core.icc_manager import save_tiff_with_icc
 from core.work_gate import get_global_work_gate, estimate_frame_work_bytes
 from gui.canvas import MaskCanvas
 from gui.ai_workers import AIHorizonWorker
-from gui.widgets.drop_widgets import DropTableWidget
 from gui.widgets.series_table_widget import SeriesFilesTableWidget
 from gui.theme import (
-    ACCENT_COBALT, BG_CARD, BORDER_BASE, CHART_GREEN, ON_PRIMARY, OVERLAY_ACTIVE, OVERLAY_WARN, STATUS_ERROR, STATUS_INFO, STATUS_SUCCESS, STYLE_RUN_ACTIVE, STYLE_RUN_CANCELLING, STYLE_RUN_IDLE, STYLE_SECONDARY_BTN, STYLE_SPECIAL_ACTION_BTN, STYLE_TRANSFER_BTN, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY, apply_compact_table_style
+    ACCENT_COBALT, BG_CARD, BORDER_BASE, CHART_GREEN, ON_PRIMARY, OVERLAY_ACTIVE, OVERLAY_WARN, STATUS_ERROR, STATUS_INFO, STATUS_SUCCESS, STYLE_RUN_ACTIVE, STYLE_RUN_IDLE, STYLE_SECONDARY_BTN, STYLE_SPECIAL_ACTION_BTN, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY, apply_compact_table_style
 )
 from gui.icons import get_icon
 from gui.widgets.collapsible_section import CollapsibleSection
@@ -890,9 +886,6 @@ class MeteorTab(QWidget):
             "• Clic principal: Formatos maestros (TIFF 16/32-bit, PSD en capas, PNG, JPEG directo).\n"
             "• Desplegable (▼) o Ctrl+Alt+W: Acceso directo a formatos y Exportar para Web / Redes Sociales (sRGB 8-bit, Lanczos, WebP/JPEG/PNG)."
         )
-
-        # Alias de compatibilidad hacia atrás
-        self.btn_save_psd = self.btn_save_tiff
 
         self.btn_send_dev = QPushButton("Enviar al Revelador")
         self.btn_send_dev.setIcon(get_icon("sliders", color=ACCENT_COBALT))

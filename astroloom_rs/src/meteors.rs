@@ -539,28 +539,8 @@ pub fn blend_meteor_capsule_lighten_rs<'py>(
                         }
                     });
             }
-        } else if x_offset == 0 && y_offset == 0 && (h_p, w_p) == (h_out, w_out) {
-            // Caso 2: Imágenes del mismo tamaño (ej. parche pre-proyectado)
-            out_slice
-                .par_chunks_mut(w_out * 3)
-                .zip(patch_slice.par_chunks(w_out * 3))
-                .zip(mask_slice.par_chunks(w_out))
-                .for_each(|((out_row, patch_row), mask_row)| {
-                    for x in 0..w_out {
-                        let m = mask_row[x];
-                        if m > 1e-5 {
-                            let base_idx = x * 3;
-                            for ch in 0..3 {
-                                let diff = patch_row[base_idx + ch] - out_row[base_idx + ch];
-                                if diff > 0.0 {
-                                    out_row[base_idx + ch] += m * diff;
-                                }
-                            }
-                        }
-                    }
-                });
         } else {
-            // Caso 3: Inserción directa con offset (x_offset, y_offset) acotada a filas activas
+            // Caso 2: Inserción directa con offset (x_offset, y_offset) acotada a filas activas
             let max_y = (y_offset + h_p).min(h_out);
             let max_x = (x_offset + w_p).min(w_out);
             let valid_w = max_x.saturating_sub(x_offset);

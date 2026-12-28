@@ -1,12 +1,12 @@
 """Detección automática de trazas meteóricas y segmentación de cielo."""
 import os
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import List, Optional, Tuple
 
 import astroloom_rs
 import cv2
 import numpy as np
 
-from core.meteors.models import HAS_RUST, MeteorCandidate, extract_frame_timestamp, logger
+from core.meteors.models import MeteorCandidate
 
 
 def merge_collinear_segments(
@@ -21,86 +21,16 @@ def merge_collinear_segments(
     """
     if not segments:
         return []
-    if HAS_RUST and hasattr(astroloom_rs, "merge_collinear_segments_rs"):
-        segs_norm = [
-            ((float(p1[0]), float(p1[1])), (float(p2[0]), float(p2[1])), float(l), float(w))
-            for p1, p2, l, w in segments
-        ]
-        return astroloom_rs.merge_collinear_segments_rs(
-            segs_norm,
-            float(max_gap),
-            float(angle_tol),
-            float(min_seed_len),
-        )
-
-    items = []
-    for p1, p2, l, w in segments:
-        dx = p2[0] - p1[0]
-        dy = p2[1] - p1[1]
-        length = float(np.hypot(dx, dy))
-        ang = float(np.degrees(np.arctan2(dy, dx))) % 180.0
-        items.append({
-            'p1': p1, 'p2': p2, 'ang': ang, 'len': length, 'w': w,
-            'pts': [p1, p2]
-        })
-
-    merged = []
-    used = set()
-    for i in range(len(items)):
-        if i in used:
-            continue
-        cur = items[i]
-        used.add(i)
-        track_pts = list(cur['pts'])
-        ang_base = cur['ang']
-        max_w = cur['w']
-
-        changed = True
-        while changed:
-            changed = False
-            p_arr = np.array(track_pts, dtype=np.float32)
-            dists = np.linalg.norm(p_arr[:, None, :] - p_arr[None, :, :], axis=-1)
-            im, jm = np.unravel_index(np.argmax(dists), dists.shape)
-            p_start = p_arr[im]
-            p_end = p_arr[jm]
-            curr_len = float(np.hypot(p_end[0] - p_start[0], p_end[1] - p_start[1]))
-
-            for j in range(len(items)):
-                if j in used:
-                    continue
-                cand = items[j]
-                ang_diff = abs(cand['ang'] - ang_base)
-                if ang_diff > 90:
-                    ang_diff = 180 - ang_diff
-                if ang_diff > angle_tol:
-                    continue
-
-                d_end1 = float(np.hypot(cand['p1'][0] - p_end[0], cand['p1'][1] - p_end[1]))
-                d_end2 = float(np.hypot(cand['p2'][0] - p_end[0], cand['p2'][1] - p_end[1]))
-                d_start1 = float(np.hypot(cand['p1'][0] - p_start[0], cand['p1'][1] - p_start[1]))
-                d_start2 = float(np.hypot(cand['p2'][0] - p_start[0], cand['p2'][1] - p_start[1]))
-                min_d = min(d_end1, d_end2, d_start1, d_start2)
-
-                # Evitar unir dos pequeñas estrellas/ruidos dispersos a través de cielo oscuro
-                if min_d > 4.0 and curr_len < min_seed_len and cand['len'] < min_seed_len:
-                    continue
-
-                if min_d <= max_gap:
-                    track_pts.extend(cand['pts'])
-                    used.add(j)
-                    max_w = max(max_w, cand['w'])
-                    changed = True
-                    break
-
-        p_arr = np.array(track_pts, dtype=np.float32)
-        dists = np.linalg.norm(p_arr[:, None, :] - p_arr[None, :, :], axis=-1)
-        im, jm = np.unravel_index(np.argmax(dists), dists.shape)
-        pt_start = (float(p_arr[im][0]), float(p_arr[im][1]))
-        pt_end = (float(p_arr[jm][0]), float(p_arr[jm][1]))
-        tot_len = float(np.hypot(pt_end[0] - pt_start[0], pt_end[1] - pt_start[1]))
-        merged.append((pt_start, pt_end, tot_len, max_w, track_pts))
-
-    return merged
+    segs_norm = [
+        ((float(p1[0]), float(p1[1])), (float(p2[0]), float(p2[1])), float(l), float(w))
+        for p1, p2, l, w in segments
+    ]
+    return astroloom_rs.merge_collinear_segments_rs(
+        segs_norm,
+        float(max_gap),
+        float(angle_tol),
+        float(min_seed_len),
+    )
 
 
 def extract_sky_mask(

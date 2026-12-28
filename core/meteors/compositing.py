@@ -1,22 +1,18 @@
 """Fusión fotométrica de flujo neto, caché proxy de tiempo virtual y exportación PSD multicapa."""
-import gc
-import os
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import astroloom_rs
 import cv2
 import numpy as np
 
-from core.meteors.astrometry import compute_virtual_time_homographies
 from core.meteors.models import (
     HAS_PYTOSHOP,
-    HAS_RUST,
     MeteorCandidate,
     _pkg_attr,
     load_fast_meteor_frame,
     logger,
 )
-from core.stacking import get_image_dimensions, load_image_as_float32
+from core.stacking import load_image_as_float32
 
 
 def _load_meteor_source_frame(
@@ -146,7 +142,7 @@ def _extract_meteor_net_patch(
     p_end = (int(round(cand.end_pt[0] * coord_scale - x1_p)), int(round(cand.end_pt[1] * coord_scale - y1_p)))
     thick = max(4 if coord_scale < 0.99 else 6, int(round(cand.thickness_px * coord_scale * 1.5)) + (2 if coord_scale < 0.99 else 4))
 
-    if patch.ndim == 3 and patch.shape[2] == 3 and HAS_RUST and hasattr(astroloom_rs, "extract_meteor_net_patch_rs"):
+    if patch.ndim == 3 and patch.shape[2] == 3:
         delta, mask_final = astroloom_rs.extract_meteor_net_patch_rs(
             np.ascontiguousarray(patch, dtype=np.float32),
             (float(p_start[0]), float(p_start[1])),
@@ -303,7 +299,7 @@ def compose_meteor_shower_image(
             T[1, 2] = y1_p
             H_combined = H @ T
 
-            if HAS_RUST and hasattr(astroloom_rs, "blend_meteor_capsule_lighten_rs") and out_img.ndim == 3:
+            if out_img.ndim == 3:
                 astroloom_rs.blend_meteor_capsule_lighten_rs(
                     out_img,
                     np.ascontiguousarray(patch_calibrated, dtype=np.float32),
@@ -326,7 +322,7 @@ def compose_meteor_shower_image(
                 out_img += warped_mask_3d * excess
                 del warped_patch, warped_mask
         else:
-            if HAS_RUST and hasattr(astroloom_rs, "blend_meteor_capsule_lighten_rs") and out_img.ndim == 3:
+            if out_img.ndim == 3:
                 astroloom_rs.blend_meteor_capsule_lighten_rs(
                     out_img,
                     np.ascontiguousarray(patch_calibrated, dtype=np.float32),
@@ -708,7 +704,7 @@ def render_meteor_proxy_at_time(
 
     gmask_p = proxy_cache.get("gmask_p")
     if gmask_p is not None:
-        if out_img.ndim == 3 and HAS_RUST and hasattr(astroloom_rs, "blend_sky_ground_inplace_rs"):
+        if out_img.ndim == 3:
             sky_mask_p = proxy_cache.get("_sky_mask_p")
             if sky_mask_p is None:
                 sky_mask_p = np.ascontiguousarray(1.0 - gmask_p, dtype=np.float32)

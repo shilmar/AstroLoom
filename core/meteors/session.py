@@ -9,11 +9,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import cv2
 import numpy as np
 
-from core.meteors.models import (
-    MeteorCandidate,
-    MeteorSessionConfig,
-    logger,
-)
+from core.meteors.models import MeteorCandidate
 
 
 def _serialize_astrometry(astrometry: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:

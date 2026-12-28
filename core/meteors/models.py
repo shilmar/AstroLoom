@@ -3,17 +3,15 @@ import logging
 import os
 import sys
 import threading
-import time
-from dataclasses import asdict, dataclass, field
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from dataclasses import dataclass
+from typing import Any, Dict, Optional, Tuple
 
 import astroloom_rs
 import cv2
 import numpy as np
 
-from core.stacking import get_image_dimensions, load_image_as_float32
+from core.stacking import load_image_as_float32
 
-HAS_RUST = True
 HAS_PYTOSHOP = hasattr(astroloom_rs, "write_psd_file")
 logger = logging.getLogger("AstroLoom.Meteors")
 
@@ -50,21 +48,6 @@ class MeteorCandidate:
     divergence_angle_deg: Optional[float] = None
     line_continuity: float = 1.0                           # Fracción [0.0, 1.0] de iluminación continua a lo largo del haz
     flux_boost: float = 1.0                                # Multiplicador individual de brillo (preserva el gradiente)
-
-
-@dataclass
-class MeteorSessionConfig:
-    shower_name: str = "Perseidas"
-    ref_frame_idx: int = 0
-    sensitivity_sigma: float = 4.2        # Sensibilidad de detección (3.0 a 6.0)
-    min_length_px: float = 24.0           # Longitud mínima de la traza para ser candidata
-    max_length_px: float = 2500.0         # Longitud máxima
-    filter_airplanes: bool = True         # Descarte automático de balizas rojas/verdes
-    filter_satellites: bool = True        # Descarte de trazas uniformes ultra-largas
-    radiant_tolerance_deg: float = 7.0    # Tolerancia de divergencia hacia el radiante
-    include_sporadics: bool = False       # Si se incluyen o excluyen meteoros esporádicos en el compuesto
-    boost_flux: float = 1.0               # Multiplicador de realce de brillo de meteoros
-    feather_px: int = 12                  # Radio de desvanecimiento suave de bordes del parche
 
 
 # =============================================================================

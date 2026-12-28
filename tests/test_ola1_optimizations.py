@@ -137,9 +137,10 @@ def test_thread_safe_frame_cache_true_lru_inflight_dedup_and_seed(monkeypatch):
 
 def test_detect_streaks_skips_unconditional_timestamp_read(monkeypatch):
     import core.meteors.detection as det_mod
+    import core.meteors.models as models_mod
 
     monkeypatch.setattr(
-        det_mod,
+        models_mod,
         "extract_frame_timestamp",
         lambda _p: (_ for _ in ()).throw(AssertionError("No debe leer EXIF/timestamp por frame en detección")),
     )
