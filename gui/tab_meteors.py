@@ -159,6 +159,7 @@ class MeteorWorker(BaseCancelableWorker):
             eff_workers = min(max(2, cpu_cnt - 1), 8, total)
 
         frame_cache = ThreadSafeFrameCache(max_items=max(eff_workers * 2, 8), lens_config=lens_cfg)
+        frame_cache.seed(files[ref_idx], ref_img_scan, scale_ref)
         work_gate = get_global_work_gate()
         meteor_frame_weight = estimate_frame_work_bytes(w_ref_scan, h_ref_scan, channels=3, working_multiplier=3.5)
 
@@ -2187,6 +2188,7 @@ class MeteorTab(QWidget):
             sky_src_override=sky_src_override,
             H_sky_override_full=H_sky_override,
             flux_boost_map={c.id: float(getattr(c, "flux_boost", 1.0)) for c in self.candidates},
+            active_ids={c.id for c in self.candidates if c.is_meteor},
         )
 
         self._effective_homographies = eff_hmap
@@ -2320,12 +2322,23 @@ class MeteorTab(QWidget):
         self.table_cull.blockSignals(False)
         self._on_preview_params_changed()
 
+    def _invalidate_proxy_if_missing_active(self) -> None:
+        """Reconstruye _proxy_cache solo si se activó algún candidato no presente en cand_patches."""
+        if self._proxy_cache is None:
+            return
+        cached_ids = self._proxy_cache.get("cached_cand_ids")
+        if cached_ids is None:
+            self._invalidate_proxy_cache()
+            return
+        if any(c.is_meteor and c.id not in cached_ids for c in self.candidates):
+            self._invalidate_proxy_cache()
+
     def _on_cull_item_changed(self, item: QTableWidgetItem) -> None:
         if item.column() == 0:
             row = item.row()
             if row < len(self.candidates):
                 self.candidates[row].is_meteor = (item.checkState() == Qt.Checked)
-                self._invalidate_proxy_cache()
+                self._invalidate_proxy_if_missing_active()
                 active_count = sum(1 for c in self.candidates if c.is_meteor)
                 self.lbl_cand_summary.setText(f"{active_count}/{len(self.candidates)} meteoros seleccionados")
                 if self._is_time_preview_active:
@@ -2473,7 +2486,7 @@ class MeteorTab(QWidget):
                 c.is_meteor = state
             elif filter_type == "sporadics" and c.is_sporadic:
                 c.is_meteor = state
-        self._invalidate_proxy_cache()
+        self._invalidate_proxy_if_missing_active()
         self._refresh_cull_table()
         if self._is_time_preview_active:
             self._time_preview_timer.start()

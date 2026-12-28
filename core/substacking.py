@@ -28,6 +28,8 @@ from typing import Optional, List, Dict, Any, Callable, Tuple
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
 from core.stacking import (
+    build_eroded_star_mask,
+    compute_sky_ground_sdf,
     load_image_as_float32,
     get_image_dimensions,
     detect_sky_stars,
@@ -35,7 +37,7 @@ from core.stacking import (
     create_master_flat,
     create_master_bias,
     save_frame_float32,
-    compose_sky_ground_with_anti_ghosting
+    compose_sky_ground_with_anti_ghosting,
 )
 from core.startrails import compute_target_video_dims
 
@@ -83,6 +85,7 @@ def _detect_single_frame_features(
     target_dims: Optional[Tuple[int, int]] = None,
     frame_cache_dir: Optional[str] = None,
     cached_frame_paths: Optional[Dict[int, str]] = None,
+    pre_eroded_mask: Optional[np.ndarray] = None,
 ) -> Tuple[int, Optional[List[Any]], Optional[np.ndarray], Optional[np.ndarray]]:
     """
     Tarea multihilo: carga y calibra la toma, detecta estrellas en el cielo y devuelve keypoints/descriptores.
@@ -103,13 +106,16 @@ def _detect_single_frame_features(
             from core.lens_profiles import apply_lens_correction_to_frame
             calibrated = apply_lens_correction_to_frame(calibrated, lens_config)
 
-        # Redimensionar máscara al tamaño de la toma si difiere
         h, w = calibrated.shape[:2]
-        cur_mask = sky_mask
-        if cur_mask is not None and cur_mask.shape[:2] != (h, w):
-            cur_mask = cv2.resize(cur_mask, (w, h), interpolation=cv2.INTER_LINEAR)
-
-        curr_kps, curr_desc, _ = detect_sky_stars(calibrated, sky_mask=cur_mask, max_stars=3000)
+        if pre_eroded_mask is not None and pre_eroded_mask.shape[:2] == (h, w):
+            curr_kps, curr_desc, _ = detect_sky_stars(
+                calibrated, sky_mask=None, max_stars=3000, pre_eroded_mask=pre_eroded_mask
+            )
+        else:
+            cur_mask = sky_mask
+            if cur_mask is not None and cur_mask.shape[:2] != (h, w):
+                cur_mask = cv2.resize(cur_mask, (w, h), interpolation=cv2.INTER_LINEAR)
+            curr_kps, curr_desc, _ = detect_sky_stars(calibrated, sky_mask=cur_mask, max_stars=3000)
         curr_gray = (np.clip(cv2.cvtColor(calibrated, cv2.COLOR_RGB2GRAY), 0.0, 1.0) * 255.0).astype(np.uint8)
 
         if frame_cache_dir is not None and cached_frame_paths is not None and target_dims is not None:
@@ -157,6 +163,15 @@ def compute_adjacent_homographies(
 
     workers = max(1, min(cpu_workers, os.cpu_count() or 4, n_files))
     frame_features: Dict[int, Tuple[List[Any], np.ndarray, np.ndarray]] = {}
+
+    pre_eroded_mask = None
+    if sky_mask is not None:
+        try:
+            h0, w0 = get_image_dimensions(files[0])
+            if h0 > 0 and w0 > 0:
+                pre_eroded_mask = build_eroded_star_mask(sky_mask, (h0, w0))
+        except Exception:
+            pre_eroded_mask = None
 
     if progress_callback:
         progress_callback(5, f"Analizando estrellas en {n_files} tomas ({workers} hilos concurrentes)...")
@@ -210,7 +225,7 @@ def compute_adjacent_homographies(
             fut = executor.submit(
                 _detect_single_frame_features,
                 next_submit, files[next_submit], sky_mask, master_dark, master_flat, master_bias, lens_config,
-                dark_pedestal, bias_pedestal, target_dims, frame_cache_dir, cached_frame_paths,
+                dark_pedestal, bias_pedestal, target_dims, frame_cache_dir, cached_frame_paths, pre_eroded_mask,
             )
             in_flight[fut] = next_submit
             next_submit += 1
@@ -240,7 +255,7 @@ def compute_adjacent_homographies(
                     nfut = executor.submit(
                         _detect_single_frame_features,
                         next_submit, files[next_submit], sky_mask, master_dark, master_flat, master_bias, lens_config,
-                        dark_pedestal, bias_pedestal, target_dims, frame_cache_dir, cached_frame_paths,
+                        dark_pedestal, bias_pedestal, target_dims, frame_cache_dir, cached_frame_paths, pre_eroded_mask,
                     )
                     in_flight[nfut] = next_submit
                     next_submit += 1
@@ -475,6 +490,9 @@ def run_rolling_substack(
     sky_sel = (mask_2d > 0.5) if (has_mask and mask_2d is not None) else None
     has_sky_pixels = bool(sky_sel is not None and np.any(sky_sel))
     mask_3d = mask_2d[..., np.newaxis] if (has_mask and mask_2d is not None) else None
+    precomputed_sdf = None
+    if has_mask and mask_2d is not None and use_anti_ghosting:
+        mask_2d, precomputed_sdf = compute_sky_ground_sdf(mask_2d, (th, tw))
     target_indices = list(range(0, n_files, max(1, stride)))
     total_frames_to_write = len(target_indices)
 
@@ -593,13 +611,15 @@ def run_rolling_substack(
             else:
                 ground_accum = anchor_frame
 
-            # Fusión final de Cielo y Suelo con Anti-Ghosting adaptado
+            # Fusión final de Cielo y Suelo con Anti-Ghosting adaptado (SDF precalculado + in-place)
             if has_mask and mask_2d is not None:
                 final_composite = compose_sky_ground_with_anti_ghosting(
                     sky_final, ground_accum, mask_2d,
                     enable_anti_ghosting=use_anti_ghosting,
                     boundary_radius=ag_radius_scaled,
-                    tree_sensitivity=ag_sensitivity
+                    tree_sensitivity=ag_sensitivity,
+                    in_place=True,
+                    precomputed_sdf=precomputed_sdf,
                 )
             else:
                 final_composite = sky_final

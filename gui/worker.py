@@ -327,23 +327,11 @@ class StackingWorker(BaseCancelableWorker):
                     has_reflection = False
                     refl_mask = None
 
-            # Persistencia temporal de maestros en .bin (Cero sobrecarga IPC)
-            p_mb = os.path.join(temp_dir, "master_bias.bin") if master_bias is not None else None
-            if p_mb and master_bias is not None:
-                master_bias.astype(np.float32).tofile(p_mb)
-
-            p_md = os.path.join(temp_dir, "master_dark.bin") if master_dark is not None else None
-            if p_md and master_dark is not None:
-                master_dark.astype(np.float32).tofile(p_md)
-
-            p_mf = os.path.join(temp_dir, "master_flat.bin") if master_flat is not None else None
-            if p_mf and master_flat is not None:
-                master_flat.astype(np.float32).tofile(p_mf)
-
-            # Persistir máscara de cielo temporalmente
-            p_mask = os.path.join(temp_dir, "sky_mask.bin") if sky_mask is not None else None
-            if p_mask and sky_mask is not None:
-                sky_mask.astype(np.float32).tofile(p_mask)
+            # Compartir maestros y máscaras directamente en memoria (ThreadPool) sin volcado .bin a disco
+            shared_mb = np.ascontiguousarray(master_bias, dtype=np.float32) if master_bias is not None else None
+            shared_md = np.ascontiguousarray(master_dark, dtype=np.float32) if master_dark is not None else None
+            shared_mf = np.ascontiguousarray(master_flat, dtype=np.float32) if master_flat is not None else None
+            shared_mask = np.ascontiguousarray(sky_mask, dtype=np.float32) if sky_mask is not None else None
 
             # ref_raw ya viene calibrada por load_image_as_float32 (CFA en RAW o calibrate_light en no-RAW)
             ref_sky = ref_raw
@@ -354,12 +342,18 @@ class StackingWorker(BaseCancelableWorker):
             # Estadísticas de cielo excluyendo suelo cuando hay sky_mask (evita sesgar local_norm)
             ref_stats = compute_sky_background_stats(ref_sky, sky_mask)
 
-            # Liberar arrays maestros de la memoria principal
+            # Liberar referencias duplicadas en el ámbito principal (los buffers contiguos viven durante Fase 2)
             del master_bias, master_dark, master_flat
-            gc.collect()
+
+            from core.stacking.alignment import build_eroded_star_mask
+            pre_eroded_mask = build_eroded_star_mask(sky_mask, (h, w))
 
             self.status_changed.emit("[Fase 2/4] Extrayendo estrellas de la referencia...")
-            ref_kp, ref_desc, norm_type = detect_sky_stars(ref_sky, sky_mask=sky_mask)
+            ref_kp, ref_desc, norm_type = detect_sky_stars(
+                ref_sky,
+                sky_mask=sky_mask,
+                pre_eroded_mask=pre_eroded_mask,
+            )
             self.status_changed.emit(f"-> Estrellas base detectadas: {len(ref_kp)}")
 
             if ref_desc is None or len(ref_kp) < 15:
@@ -367,12 +361,8 @@ class StackingWorker(BaseCancelableWorker):
 
             # Conversión ligera a escala de grises: de RGB float32 a GRAY float32 (24 MB) y luego uint8
             ref_gray_f32 = cv2.cvtColor(ref_sky, cv2.COLOR_RGB2GRAY)
-            ref_gray = np.clip(ref_gray_f32 * 255.0, 0, 255).astype(np.uint8)
+            ref_gray = np.ascontiguousarray(np.clip(ref_gray_f32 * 255.0, 0, 255), dtype=np.uint8)
             del ref_gray_f32
-
-            p_ref_gray = os.path.join(temp_dir, "ref_gray.bin")
-            ref_gray.tofile(p_ref_gray)
-            del ref_gray
 
             # Preparar 3.ª región (Reflejo en agua) antes de que LP modifique ref_sky
             refl_ctx = None
@@ -381,8 +371,7 @@ class StackingWorker(BaseCancelableWorker):
                 ref_refl_pts, _ = detect_reflection_stars(ref_sky, refl_mask)
                 self.status_changed.emit(f"-> [REFLEJO] Estrellas detectadas en agua (ref): {len(ref_refl_pts)}")
                 if len(ref_refl_pts) >= 8:
-                    p_refl_mask = os.path.join(temp_dir, "refl_mask.bin")
-                    refl_mask.astype(np.float32).tofile(p_refl_mask)
+                    shared_refl_mask = np.ascontiguousarray(refl_mask, dtype=np.float32)
 
                     # Erosión simple de 2-3 px desde la envolvente >0.05 para evitar sangrado de orilla
                     # sin dejar píxeles sin datos (0.0) dentro del borde suavizado de refl_mask.
@@ -392,9 +381,7 @@ class StackingWorker(BaseCancelableWorker):
                     )
                     if not np.any(safe_refl_env):
                         safe_refl_env = (refl_mask > 0.05).astype(np.uint8)
-                    p_safe_refl = os.path.join(temp_dir, "safe_refl.bin")
-                    safe_refl_env.astype(np.uint8).tofile(p_safe_refl)
-                    del safe_refl_env
+                    safe_refl_env = np.ascontiguousarray(safe_refl_env, dtype=np.uint8)
 
                     refl_stats = compute_sky_background_stats(ref_sky, refl_mask)
                     refl_stats["linear_fit"] = linear_fit_enabled
@@ -410,8 +397,8 @@ class StackingWorker(BaseCancelableWorker):
                         del ref_refl_frame
 
                     refl_ctx = {
-                        "p_refl_mask": p_refl_mask,
-                        "p_safe_refl": p_safe_refl,
+                        "p_refl_mask": shared_refl_mask,
+                        "p_safe_refl": safe_refl_env,
                         "ref_refl_pts": ref_refl_pts,
                         "refl_stats": refl_stats,
                     }
@@ -443,17 +430,16 @@ class StackingWorker(BaseCancelableWorker):
                 self.status_changed.emit(f"-> [FOTOMETRÍA] Base Linear Fit fijada: Mediana={med_str}, MAD={mad_str}")
 
             # Envolvente cerrada del suelo para tomas móviles y nivelación de gradiente 2D en trípode fijo
-            p_safe_sky = None
+            shared_safe_sky = None
             ref_bg_low = None
             ref_bg_anchor = None
             if sky_mask is not None:
                 ref_guide_gray = cv2.cvtColor(ref_sky, cv2.COLOR_RGB2GRAY) if ref_sky.ndim == 3 else ref_sky
                 safe_sky_env = build_sky_exclusion_mask(sky_mask, guide_gray=ref_guide_gray)
                 del ref_guide_gray
-                p_safe_sky = os.path.join(temp_dir, "safe_sky.bin")
-                safe_sky_env.astype(np.uint8).tofile(p_safe_sky)
+                shared_safe_sky = np.ascontiguousarray(safe_sky_env, dtype=np.uint8)
                 if mode == "fixed_tripod":
-                    ref_bg_low = estimate_smooth_sky_background(ref_sky_processed, safe_sky_env)
+                    ref_bg_low = estimate_smooth_sky_background(ref_sky_processed, shared_safe_sky)
                     if ref_bg_low is not None:
                         ref_bg_anchor = np.asarray(ref_stats["median"], dtype=np.float32)
                         apply_sky_gradient_offset(
@@ -512,15 +498,21 @@ class StackingWorker(BaseCancelableWorker):
 
             ref_kps_pts = [(kp.pt[0], kp.pt[1]) for kp in ref_kp]
 
+            shared_align_ctx = {
+                "icc_profile": icc_profile,
+                "pre_eroded_mask": pre_eroded_mask,
+                "raw_shape": None,
+            }
+
             tasks = []
             for idx, path in enumerate(lights[1:], start=2):
                 task_args = (
                     idx, path, total_lights, temp_dir, mode,
-                    p_md, p_mf, p_mb, p_mask, p_ref_gray,
+                    shared_md, shared_mf, shared_mb, shared_mask, ref_gray,
                     ref_kps_pts, ref_desc, norm_type,
                     w, h, lp_method, lp_strength, ref_stats,
-                    use_ram_buffer, lens_config, p_safe_sky, ref_bg_anchor,
-                    refl_ctx, calib_pedestals, need_stack_ground,
+                    use_ram_buffer, lens_config, shared_safe_sky, ref_bg_anchor,
+                    refl_ctx, calib_pedestals, need_stack_ground, shared_align_ctx,
                 )
                 tasks.append(task_args)
 
@@ -599,7 +591,9 @@ class StackingWorker(BaseCancelableWorker):
                         refl_frames_collection.append(res["refl_data"])
                         integrated_refl_paths.append(lights[res["idx"] - 1])
 
-            del aligned_results
+            # Liberar buffers compartidos de Fase 2 antes del apilado de Fase 3
+            del aligned_results, tasks, shared_align_ctx, pre_eroded_mask
+            del shared_md, shared_mf, shared_mb, shared_mask, ref_gray, shared_safe_sky, refl_ctx
             gc.collect()
 
             dt_align = time.perf_counter() - t0_align
@@ -850,6 +844,7 @@ class StackingWorker(BaseCancelableWorker):
                     enable_anti_ghosting=use_ag,
                     boundary_radius=ag_rad,
                     tree_sensitivity=ag_sens,
+                    in_place=True,
                 )
 
                 if ground_layer is not None:

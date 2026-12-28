@@ -120,6 +120,32 @@ def stream_stack_auto(
     return stacked_out
 
 
+def compute_sky_ground_sdf(
+    sky_mask: np.ndarray,
+    shape_hw: tuple[int, int],
+) -> tuple[np.ndarray, np.ndarray]:
+    """Calcula `(raw_mask, sdf)` una sola vez para reutilizar en series/time-lapse sin repetir distanceTransform."""
+    h, w = shape_hw
+    if sky_mask.dtype == np.float32:
+        if sky_mask.size and (float(np.min(sky_mask)) < 0.0 or float(np.max(sky_mask)) > 1.0):
+            raw_mask = np.clip(sky_mask, 0.0, 1.0)
+        else:
+            raw_mask = sky_mask
+    else:
+        raw_mask = np.clip(sky_mask.astype(np.float32), 0.0, 1.0)
+    if raw_mask.shape[:2] != (h, w):
+        raw_mask = cv2.resize(raw_mask, (w, h), interpolation=cv2.INTER_LINEAR)
+
+    bin_mask = (raw_mask > 0.5).astype(np.uint8)
+    dist_to_gnd = cv2.distanceTransform(bin_mask, cv2.DIST_L2, 5)
+    bin_mask ^= 1
+    dist_to_sky = cv2.distanceTransform(bin_mask, cv2.DIST_L2, 5)
+    del bin_mask
+    dist_to_gnd -= dist_to_sky  # >0 en cielo, <0 en suelo
+    del dist_to_sky
+    return raw_mask, dist_to_gnd
+
+
 def compose_sky_ground_with_anti_ghosting(
     sky_stacked: np.ndarray,
     ground_layer: np.ndarray,
@@ -128,6 +154,7 @@ def compose_sky_ground_with_anti_ghosting(
     boundary_radius: int = 25,
     tree_sensitivity: float = 0.5,
     in_place: bool = False,
+    precomputed_sdf: Optional[np.ndarray] = None,
 ) -> np.ndarray:
     """
     Composición avanzada cielo/suelo con transición óptica y protección de follaje fino.
@@ -140,31 +167,30 @@ def compose_sky_ground_with_anti_ghosting(
     :param boundary_radius: Radio en píxeles de la franja de seguridad en el cielo (ej. 10 a 25 px).
     :param tree_sensitivity: Factor de modulación de silueta vegetal [0.1 a 1.0].
     :param in_place: Si es True, escribe el resultado sobre `sky_stacked` (nunca muta `sky_mask`).
+    :param precomputed_sdf: SDF precalculado con `compute_sky_ground_sdf` (evita recalcular `distanceTransform`).
     """
     h, w = sky_stacked.shape[:2]
-    if sky_mask.dtype == np.float32:
-        if sky_mask.size and (float(np.min(sky_mask)) < 0.0 or float(np.max(sky_mask)) > 1.0):
-            raw_mask = np.clip(sky_mask, 0.0, 1.0)
-        else:
-            raw_mask = sky_mask
-    else:
-        raw_mask = np.clip(sky_mask.astype(np.float32), 0.0, 1.0)
-    if raw_mask.shape[:2] != (h, w):
-        raw_mask = cv2.resize(raw_mask, (w, h), interpolation=cv2.INTER_LINEAR)
-
     if not enable_anti_ghosting:
+        if sky_mask.dtype == np.float32:
+            raw_mask = np.clip(sky_mask, 0.0, 1.0) if (sky_mask.size and (float(np.min(sky_mask)) < 0.0 or float(np.max(sky_mask)) > 1.0)) else sky_mask
+        else:
+            raw_mask = np.clip(sky_mask.astype(np.float32), 0.0, 1.0)
+        if raw_mask.shape[:2] != (h, w):
+            raw_mask = cv2.resize(raw_mask, (w, h), interpolation=cv2.INTER_LINEAR)
         smooth_mask = cv2.GaussianBlur(raw_mask, (5, 5), sigmaX=0.8)
         mask_3d = smooth_mask[..., np.newaxis]
         return (sky_stacked * mask_3d) + (ground_layer * (1.0 - mask_3d))
 
-    bin_mask = (raw_mask > 0.5).astype(np.uint8)
-    dist_to_gnd = cv2.distanceTransform(bin_mask, cv2.DIST_L2, 5)
-    bin_mask ^= 1
-    dist_to_sky = cv2.distanceTransform(bin_mask, cv2.DIST_L2, 5)
-    del bin_mask
-    dist_to_gnd -= dist_to_sky  # >0 en cielo, <0 en suelo
-    del dist_to_sky
-    sdf = dist_to_gnd
+    if precomputed_sdf is not None and precomputed_sdf.shape[:2] == (h, w):
+        if sky_mask.dtype == np.float32:
+            raw_mask = np.clip(sky_mask, 0.0, 1.0) if (sky_mask.size and (float(np.min(sky_mask)) < 0.0 or float(np.max(sky_mask)) > 1.0)) else sky_mask
+        else:
+            raw_mask = np.clip(sky_mask.astype(np.float32), 0.0, 1.0)
+        if raw_mask.shape[:2] != (h, w):
+            raw_mask = cv2.resize(raw_mask, (w, h), interpolation=cv2.INTER_LINEAR)
+        sdf = precomputed_sdf
+    else:
+        raw_mask, sdf = compute_sky_ground_sdf(sky_mask, (h, w))
 
     if in_place and hasattr(astroloom_rs, "compose_sky_ground_sdf_inplace_rs"):
         sky_c = np.ascontiguousarray(sky_stacked, dtype=np.float32)
@@ -196,6 +222,7 @@ def compose_three_region_with_anti_ghosting(
     enable_anti_ghosting: bool = True,
     boundary_radius: int = 25,
     tree_sensitivity: float = 0.5,
+    in_place: bool = False,
 ) -> np.ndarray:
     """
     Composición de hasta 3 regiones (cielo, suelo estático y reflejo en agua) reutilizando
@@ -209,6 +236,7 @@ def compose_three_region_with_anti_ghosting(
             enable_anti_ghosting=enable_anti_ghosting,
             boundary_radius=boundary_radius,
             tree_sensitivity=tree_sensitivity,
+            in_place=in_place,
         )
     else:
         base_comp = sky_stacked

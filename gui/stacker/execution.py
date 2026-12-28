@@ -366,8 +366,7 @@ class StackerExecutionMixin:
     def on_substack_success(self, video_path: str, stats: dict):
         self._reset_run_button()
         if hasattr(self, 'canvas_footer'):
-            self.canvas_footer.set_progress(100, "Vídeo completado")
-            self.canvas_footer.hide_progress()
+            self.canvas_footer.set_progress(100, f"Vídeo completado: {os.path.basename(video_path)}")
 
         if hasattr(self, '_stack_start_time') and self._stack_start_time is not None:
             elapsed = time.perf_counter() - self._stack_start_time
@@ -383,27 +382,6 @@ class StackerExecutionMixin:
 
         self.log_message(f"[COMPLETADO] Vídeo Time-Lapse exportado: {video_path}")
         self.log_message(f"             Total fotogramas: {total_frames} | Res: {res} | FPS: {fps}")
-
-        msg_box = QMessageBox(self)
-        msg_box.setWindowTitle("Vídeo Time-Lapse Generado")
-        msg_box.setText(
-            f"¡Vídeo Time-Lapse completado con éxito!\n\n"
-            f"• Archivo: {os.path.basename(video_path)}\n"
-            f"• Fotogramas: {total_frames}\n"
-            f"• Resolución: {res} @ {fps} fps\n\n"
-            f"Guardado en:\n{video_path}"
-        )
-        btn_open_folder = msg_box.addButton("Abrir Carpeta", QMessageBox.ActionRole)
-        msg_box.addButton(QMessageBox.Ok)
-        msg_box.exec()
-
-        if msg_box.clickedButton() == btn_open_folder:
-            import subprocess
-            if os.name == 'nt':
-                subprocess.Popen(['explorer', '/select,', os.path.normpath(video_path)])
-            else:
-                folder = os.path.dirname(os.path.abspath(video_path))
-                subprocess.Popen(['xdg-open', folder])
 
     def cancel_stacking(self):
         """Solicita la detención inmediata del proceso."""

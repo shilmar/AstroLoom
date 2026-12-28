@@ -24,6 +24,27 @@ _POW_06_LUT = np.clip(
 ).astype(np.uint8)
 
 
+def build_eroded_star_mask(
+    sky_mask: Optional[np.ndarray],
+    shape_hw: tuple[int, int],
+) -> np.ndarray:
+    """Precalcula la máscara binaria uint8 erosionada de cielo para reutilizarla en `detect_sky_stars`."""
+    h, w = shape_hw
+    if sky_mask is None:
+        return np.full((h, w), 255, dtype=np.uint8)
+    sm = sky_mask
+    if sm.shape[:2] != (h, w):
+        sm = cv2.resize(np.squeeze(sm).astype(np.float32, copy=False), (w, h), interpolation=cv2.INTER_LINEAR)
+    mask_u8 = ((sm > 0.4) * 255).astype(np.uint8)
+    if max(h, w) >= 512:
+        sw, sh = max(16, w // 4), max(16, h // 4)
+        m_s = cv2.resize(mask_u8, (sw, sh), interpolation=cv2.INTER_NEAREST)
+        m_s = cv2.erode(m_s, cv2.getStructuringElement(cv2.MORPH_RECT, (7, 7)))
+        return cv2.resize(m_s, (w, h), interpolation=cv2.INTER_NEAREST)
+    kernel_erode = cv2.getStructuringElement(cv2.MORPH_RECT, (25, 25))
+    return cv2.erode(mask_u8, kernel_erode)
+
+
 def detect_sky_stars(
     image_rgb: np.ndarray,
     sky_mask: np.ndarray = None,
@@ -33,20 +54,10 @@ def detect_sky_stars(
     h, w = image_rgb.shape[:2]
     gray = cv2.cvtColor(image_rgb, cv2.COLOR_RGB2GRAY)
 
-    if pre_eroded_mask is not None:
+    if pre_eroded_mask is not None and pre_eroded_mask.shape[:2] == (h, w):
         mask_clean = pre_eroded_mask
-    elif sky_mask is not None:
-        mask_u8 = ((sky_mask > 0.4) * 255).astype(np.uint8)
-        if max(h, w) >= 512:
-            sw, sh = max(16, w // 4), max(16, h // 4)
-            m_s = cv2.resize(mask_u8, (sw, sh), interpolation=cv2.INTER_NEAREST)
-            m_s = cv2.erode(m_s, cv2.getStructuringElement(cv2.MORPH_RECT, (7, 7)))
-            mask_clean = cv2.resize(m_s, (w, h), interpolation=cv2.INTER_NEAREST)
-        else:
-            kernel_erode = cv2.getStructuringElement(cv2.MORPH_RECT, (25, 25))
-            mask_clean = cv2.erode(mask_u8, kernel_erode)
     else:
-        mask_clean = np.full((h, w), 255, dtype=np.uint8)
+        mask_clean = build_eroded_star_mask(sky_mask, (h, w))
 
     masked_gray = cv2.bitwise_and(gray, gray, mask=mask_clean)
     lut_idx = np.clip(masked_gray * np.float32(4095.0), 0, 4095).astype(np.uint16)
@@ -528,8 +539,12 @@ def align_single_light_task(args: tuple) -> dict:
     need_stack_ground = (
         bool(args[24])
         if len(args) > 24
-        else (mode == "fixed_tripod" and (bool(p_mask) or refl_ctx is not None))
+        else (mode == "fixed_tripod" and (p_mask is not None or refl_ctx is not None))
     )
+    shared_ctx = args[25] if len(args) > 25 and isinstance(args[25], dict) else {}
+    icc_profile = shared_ctx.get("icc_profile")
+    pre_eroded_mask = shared_ctx.get("pre_eroded_mask")
+    shared_raw_shape = shared_ctx.get("raw_shape")
 
     filename = os.path.basename(path)
     res = {
@@ -548,17 +563,52 @@ def align_single_light_task(args: tuple) -> dict:
         "fit_offset": None
     }
 
+    opened_mmaps = []
+
+    def _resolve_master(src, raw_shp):
+        if src is None:
+            return None
+        if isinstance(src, np.ndarray):
+            return src
+        if isinstance(src, str) and os.path.exists(src):
+            mm = _load_memmap_master(src, h, w, raw_shp)
+            if isinstance(mm, np.memmap):
+                opened_mmaps.append(mm)
+            return mm
+        return None
+
+    def _resolve_2d(src, dtype):
+        if src is None:
+            return None
+        if isinstance(src, np.ndarray):
+            return src
+        if isinstance(src, str) and os.path.exists(src):
+            mm = np.memmap(src, dtype=dtype, mode='r', shape=(h, w))
+            opened_mmaps.append(mm)
+            return mm
+        return None
+
     try:
-        # Carga instantánea por mapeo de memoria sin ocupar memoria en heap
-        raw_shape = get_raw_cfa_dimensions(path) if _is_raw_file(path) else None
-        master_dark = _load_memmap_master(p_md, h, w, raw_shape)
-        master_bias = _load_memmap_master(p_mb, h, w, raw_shape) if (p_mb and os.path.exists(p_mb)) else None
-        master_flat = _load_memmap_master(p_mf, h, w, raw_shape)
-        sky_mask = np.memmap(p_mask, dtype=np.float32, mode='r', shape=(h, w)) if (p_mask and os.path.exists(p_mask)) else None
-        ref_gray = np.asarray(np.memmap(p_ref_gray, dtype=np.uint8, mode='r', shape=(h, w))) if (p_ref_gray and os.path.exists(p_ref_gray)) else None
+        # Carga en memoria compartida (ThreadPool) o memmap si se recibieron rutas .bin
+        raw_shape = (
+            shared_raw_shape
+            if shared_raw_shape is not None
+            else (
+                get_raw_cfa_dimensions(path)
+                if (_is_raw_file(path) and any(isinstance(x, str) for x in (p_md, p_mf, p_mb)))
+                else None
+            )
+        )
+        master_dark = _resolve_master(p_md, raw_shape)
+        master_bias = _resolve_master(p_mb, raw_shape)
+        master_flat = _resolve_master(p_mf, raw_shape)
+        sky_mask = _resolve_2d(p_mask, np.float32)
+        ref_gray_src = _resolve_2d(p_ref_gray, np.uint8)
+        ref_gray = np.asarray(ref_gray_src) if ref_gray_src is not None else None
 
         calibrated_frame = load_image_as_float32(
             path,
+            color_space=icc_profile,
             master_dark=master_dark,
             master_flat=master_flat,
             master_bias=master_bias,
@@ -571,7 +621,11 @@ def align_single_light_task(args: tuple) -> dict:
             from core.lens_profiles import apply_lens_correction_to_frame
             calibrated_frame = apply_lens_correction_to_frame(calibrated_frame, lens_config)
 
-        curr_kp, curr_desc, _ = detect_sky_stars(calibrated_frame, sky_mask=sky_mask)
+        curr_kp, curr_desc, _ = detect_sky_stars(
+            calibrated_frame,
+            sky_mask=sky_mask,
+            pre_eroded_mask=pre_eroded_mask,
+        )
         if curr_desc is None or len(curr_kp) < 15:
             raise RuntimeError(f"Solo se detectaron {len(curr_kp) if curr_kp else 0} estrellas.")
 
@@ -641,14 +695,13 @@ def align_single_light_task(args: tuple) -> dict:
             p_safe_refl = refl_ctx.get("p_safe_refl")
             ref_refl_pts = refl_ctx.get("ref_refl_pts")
             refl_stats = refl_ctx.get("refl_stats")
-            refl_mask_arr = (
-                np.memmap(p_refl_mask, dtype=np.float32, mode='r', shape=(h, w))
-                if (p_refl_mask and os.path.exists(p_refl_mask)) else None
-            )
-            safe_refl_arr = (
-                np.fromfile(p_safe_refl, dtype=np.uint8).reshape((h, w))
-                if (p_safe_refl and os.path.exists(p_safe_refl)) else None
-            )
+            refl_mask_arr = _resolve_2d(p_refl_mask, np.float32)
+            if isinstance(p_safe_refl, np.ndarray):
+                safe_refl_arr = p_safe_refl
+            elif isinstance(p_safe_refl, str) and os.path.exists(p_safe_refl):
+                safe_refl_arr = np.fromfile(p_safe_refl, dtype=np.uint8).reshape((h, w))
+            else:
+                safe_refl_arr = None
             if refl_mask_arr is not None:
                 warped_refl, r_inl = _align_reflection_region(
                     calibrated_frame,
@@ -693,7 +746,9 @@ def align_single_light_task(args: tuple) -> dict:
 
         # 3. Envolvente segura del suelo + nivelación de gradiente 2D pre-warp (evita bandas y ringing)
         safe_sky = None
-        if p_safe_sky and os.path.exists(p_safe_sky):
+        if isinstance(p_safe_sky, np.ndarray):
+            safe_sky = p_safe_sky
+        elif isinstance(p_safe_sky, str) and os.path.exists(p_safe_sky):
             safe_sky = np.fromfile(p_safe_sky, dtype=np.uint8).reshape((h, w))
         elif sky_mask is not None:
             safe_sky = build_sky_exclusion_mask(sky_mask)
@@ -779,5 +834,13 @@ def align_single_light_task(args: tuple) -> dict:
 
     except Exception as exc:
         res["error"] = str(exc)
+    finally:
+        for mm in opened_mmaps:
+            if hasattr(mm, "_mmap") and mm._mmap is not None:
+                try:
+                    mm._mmap.close()
+                except Exception:
+                    pass
+        opened_mmaps.clear()
 
     return res

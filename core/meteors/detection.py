@@ -186,7 +186,7 @@ def detect_streaks_in_frame(
 
     contours, _ = cv2.findContours(bin_closed, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     fname = os.path.basename(filepath)
-    ts = extract_frame_timestamp(filepath)
+    ts = 0.0
 
     raw_segments = []
     for cnt in contours:

@@ -130,30 +130,55 @@ def load_fast_meteor_frame(filepath: str, max_dim: int = 2400) -> Tuple[np.ndarr
 
 
 class ThreadSafeFrameCache:
-    """Caché LRU concurrente con hilo seguro para tomas de previsualización/escaneo."""
+    """Caché LRU concurrente con deduplicación in-flight para tomas de previsualización/escaneo."""
     def __init__(self, max_items: int = 12, lens_config: Optional[Dict[str, Any]] = None):
+        from collections import OrderedDict
         self.lock = threading.Lock()
-        self.max_items = max_items
+        self.max_items = max(1, int(max_items))
         self.lens_config = dict(lens_config) if lens_config else None
-        self.cache: Dict[str, Tuple[np.ndarray, float]] = {}
-        self.order: List[str] = []
+        self.cache: OrderedDict[str, Tuple[np.ndarray, float]] = OrderedDict()
+        self._in_flight: Dict[str, threading.Event] = {}
+
+    def seed(self, path: str, img: np.ndarray, scale: float) -> None:
+        """Pre-siembra un fotograma ya decodificado/rectificado para evitar doble carga."""
+        with self.lock:
+            self.cache[path] = (img, float(scale))
+            self.cache.move_to_end(path)
+            while len(self.cache) > self.max_items:
+                self.cache.popitem(last=False)
 
     def get_or_load(self, path: str) -> Tuple[np.ndarray, float]:
-        with self.lock:
-            if path in self.cache:
-                return self.cache[path]
+        while True:
+            with self.lock:
+                cached = self.cache.get(path)
+                if cached is not None:
+                    self.cache.move_to_end(path)
+                    return cached
+                inflight_ev = self._in_flight.get(path)
+                if inflight_ev is None:
+                    inflight_ev = threading.Event()
+                    self._in_flight[path] = inflight_ev
+                    is_loader = True
+                else:
+                    is_loader = False
 
-        # Decodificación fuera del lock para liberar concurrencia de otros hilos
-        img, scale = _pkg_attr("load_fast_meteor_frame", load_fast_meteor_frame)(path)
-        if self.lens_config is not None:
-            from core.lens_profiles import apply_lens_correction_to_frame
-            img = apply_lens_correction_to_frame(img, self.lens_config)
+            if not is_loader:
+                inflight_ev.wait()
+                continue
 
-        with self.lock:
-            if path not in self.cache:
-                self.cache[path] = (img, scale)
-                self.order.append(path)
-                while len(self.order) > self.max_items:
-                    old = self.order.pop(0)
-                    self.cache.pop(old, None)
-            return self.cache[path]
+            try:
+                # Decodificación fuera del lock para liberar concurrencia de otros hilos
+                img, scale = _pkg_attr("load_fast_meteor_frame", load_fast_meteor_frame)(path)
+                if self.lens_config is not None:
+                    from core.lens_profiles import apply_lens_correction_to_frame
+                    img = apply_lens_correction_to_frame(img, self.lens_config)
+                with self.lock:
+                    self.cache[path] = (img, scale)
+                    self.cache.move_to_end(path)
+                    while len(self.cache) > self.max_items:
+                        self.cache.popitem(last=False)
+                    return self.cache[path]
+            finally:
+                with self.lock:
+                    self._in_flight.pop(path, None)
+                    inflight_ev.set()

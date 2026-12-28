@@ -259,10 +259,14 @@ def compose_meteor_shower_image(
             bx2 = min(w_out, int(max(p1_ref[0], p2_ref[0]) + margin))
             by2 = min(h_out, int(max(p1_ref[1], p2_ref[1]) + margin))
             base_patch = out_img[by1:by2, bx1:bx2]
+            if base_patch.size == 0:
+                continue
             if base_patch.size > 25:
                 bg_base = np.percentile(base_patch, 30, axis=(0, 1) if base_patch.ndim > 2 else 0)
             else:
-                bg_base = np.percentile(out_img, 30, axis=(0, 1) if out_img.ndim > 2 else 0)
+                # Submuestreo 8x para evitar particionar 45 MP completos cuando roza el borde
+                sample_out = out_img[::8, ::8] if min(h_out, w_out) >= 64 else out_img
+                bg_base = np.percentile(sample_out, 30, axis=(0, 1) if sample_out.ndim > 2 else 0)
 
             eff_boost = _resolve_candidate_flux_boost(
                 c.id, getattr(c, "flux_boost", 1.0), boost_flux, flux_boost_map
@@ -534,6 +538,7 @@ def build_meteor_proxy_cache(
         "has_shower": has_shower,
         "has_sporadics": has_sporadics,
         "cand_patches": cand_patches,
+        "cached_cand_ids": {p["id"] for p in cand_patches},
         "_pad_boost_sig": tuple((p["id"], round(p["flux_boost"], 4)) for p in cand_patches),
     }
 
@@ -546,6 +551,7 @@ def render_meteor_proxy_at_time(
     sky_src_override: Optional[np.ndarray] = None,
     H_sky_override_full: Optional[np.ndarray] = None,
     flux_boost_map: Optional[Dict[int, float]] = None,
+    active_ids: Optional[set] = None,
 ) -> np.ndarray:
     """Renderiza en RAM el preview compuesto proxy en O(1) rotando el cielo y la capa precompuesta.
 
@@ -579,11 +585,15 @@ def render_meteor_proxy_at_time(
     T_pad_to_ref_p = np.array([[1.0, 0.0, float(ox)], [0.0, 1.0, float(oy)], [0.0, 0.0, 1.0]], dtype=np.float64)
     H_pad_to_t = (H_sky_p @ T_pad_to_ref_p).astype(np.float32)
 
-    # Re-componer pads en RAM (<2 ms) solo si cambió algún multiplicador individual
+    # Re-componer pads en RAM (<2 ms) solo si cambió algún multiplicador individual o filtro activo
     cand_patches = proxy_cache.get("cand_patches")
-    if flux_boost_map is not None and cand_patches:
+    if (flux_boost_map is not None or active_ids is not None) and cand_patches:
         new_sig = tuple(
-            (p["id"], round(max(0.0, float(flux_boost_map.get(p["id"], p["flux_boost"]))), 4))
+            (
+                p["id"],
+                (active_ids is None or p["id"] in active_ids),
+                round(max(0.0, float(flux_boost_map.get(p["id"], p["flux_boost"]) if flux_boost_map is not None else p["flux_boost"])), 4),
+            )
             for p in cand_patches
         )
         if new_sig != proxy_cache.get("_pad_boost_sig"):
@@ -591,11 +601,21 @@ def render_meteor_proxy_at_time(
             sporadic_pad = proxy_cache["sporadic_flux_pad"]
             shower_pad.fill(0.0)
             sporadic_pad.fill(0.0)
-            for p, (_, mult) in zip(cand_patches, new_sig):
+            has_sh_now = False
+            has_sp_now = False
+            for p, (_, is_on, mult) in zip(cand_patches, new_sig):
+                if not is_on or mult <= 0.0:
+                    continue
                 target = sporadic_pad if p["is_sporadic"] else shower_pad
                 roi = target[p["ry1"]:p["ry2"], p["rx1"]:p["rx2"]]
                 patch_f = p["flux"] if abs(mult - 1.0) < 1e-6 else (p["flux"] * mult)
                 np.maximum(roi, patch_f, out=roi)
+                if p["is_sporadic"]:
+                    has_sp_now = True
+                else:
+                    has_sh_now = True
+            proxy_cache["has_shower"] = has_sh_now
+            proxy_cache["has_sporadics"] = has_sp_now
             proxy_cache["_pad_boost_sig"] = new_sig
 
     has_shower = proxy_cache.get("has_shower", False)
@@ -688,18 +708,50 @@ def export_meteor_layered_psd(
                     net_flux = net_flux * mask_final
 
                 H = homographies_map.get(c.frame_index)
+                pad_layer = 16
                 if H is not None:
-                    T = np.eye(3, dtype=np.float32)
-                    T[0, 2] = x1_p
-                    T[1, 2] = y1_p
-                    H_c = H @ T
-                    warped = cv2.warpPerspective(net_flux, H_c, (w, h), flags=cv2.INTER_LANCZOS4, borderMode=cv2.BORDER_CONSTANT, borderValue=0.0)
+                    T = np.eye(3, dtype=np.float64)
+                    T[0, 2] = float(x1_p)
+                    T[1, 2] = float(y1_p)
+                    H_c = H.astype(np.float64) @ T
+                    ph, pw = net_flux.shape[:2]
+                    corners = np.array(
+                        [[[0.0, 0.0]], [[float(pw), 0.0]], [[float(pw), float(ph)]], [[0.0, float(ph)]]],
+                        dtype=np.float64,
+                    )
+                    wc = cv2.perspectiveTransform(corners, H_c)[:, 0, :]
+                    if not np.all(np.isfinite(wc)):
+                        continue
+                    rx1 = max(0, int(np.floor(np.min(wc[:, 0]))) - pad_layer)
+                    ry1 = max(0, int(np.floor(np.min(wc[:, 1]))) - pad_layer)
+                    rx2 = min(w, int(np.ceil(np.max(wc[:, 0]))) + pad_layer + 1)
+                    ry2 = min(h, int(np.ceil(np.max(wc[:, 1]))) + pad_layer + 1)
+                    rw, rh = rx2 - rx1, ry2 - ry1
+                    if rw <= 0 or rh <= 0:
+                        continue
+                    T_roi = np.array(
+                        [[1.0, 0.0, float(-rx1)], [0.0, 1.0, float(-ry1)], [0.0, 0.0, 1.0]],
+                        dtype=np.float64,
+                    )
+                    warped_roi = cv2.warpPerspective(
+                        net_flux,
+                        (T_roi @ H_c).astype(np.float32),
+                        (rw, rh),
+                        flags=cv2.INTER_LANCZOS4,
+                        borderMode=cv2.BORDER_CONSTANT,
+                        borderValue=0.0,
+                    )
                 else:
-                    warped = np.zeros_like(base_image)
-                    warped[y1_p:y2_p, x1_p:x2_p] = net_flux
+                    rx1 = max(0, int(x1_p))
+                    ry1 = max(0, int(y1_p))
+                    rx2 = min(w, int(x2_p))
+                    ry2 = min(h, int(y2_p))
+                    if rx2 <= rx1 or ry2 <= ry1:
+                        continue
+                    warped_roi = net_flux[(ry1 - y1_p):(ry2 - y1_p), (rx1 - x1_p):(rx2 - x1_p)]
 
-                # Acotar el tamaño de la capa al área real del meteoro para un PSD ligero y manejable
-                active_mask = (warped > 0.001)
+                # Acotar el tamaño de la capa al área real del meteoro dentro de su ROI
+                active_mask = (warped_roi > 0.001)
                 if active_mask.ndim == 3:
                     active_mask = np.any(active_mask, axis=2)
 
@@ -707,13 +759,21 @@ def export_meteor_layered_psd(
                 if len(ys) == 0:
                     continue
 
-                pad_layer = 16
-                top = max(0, int(np.min(ys)) - pad_layer)
-                bottom = min(h, int(np.max(ys)) + pad_layer + 1)
-                left = max(0, int(np.min(xs)) - pad_layer)
-                right = min(w, int(np.max(xs)) + pad_layer + 1)
+                top = max(0, ry1 + int(np.min(ys)) - pad_layer)
+                bottom = min(h, ry1 + int(np.max(ys)) + pad_layer + 1)
+                left = max(0, rx1 + int(np.min(xs)) - pad_layer)
+                right = min(w, rx1 + int(np.max(xs)) + pad_layer + 1)
 
-                cropped_layer = warped[top:bottom, left:right]
+                # Copiar región recortada sobre el lienzo acotado (top..bottom, left..right)
+                ch_shape = (bottom - top, right - left, warped_roi.shape[2]) if warped_roi.ndim == 3 else (bottom - top, right - left)
+                cropped_layer = np.zeros(ch_shape, dtype=np.float32)
+                oy0 = max(top, ry1)
+                oy1 = min(bottom, ry2)
+                ox0 = max(left, rx1)
+                ox1 = min(right, rx2)
+                cropped_layer[(oy0 - top):(oy1 - top), (ox0 - left):(ox1 - left)] = warped_roi[
+                    (oy0 - ry1):(oy1 - ry1), (ox0 - rx1):(ox1 - rx1)
+                ]
                 m_layer = {
                     "name": f"Meteoro #{c.id:02d} ({c.filename})",
                     "top": top, "left": left, "bottom": bottom, "right": right,

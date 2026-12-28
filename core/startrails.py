@@ -22,8 +22,8 @@ from typing import Optional, Callable, Dict, Any, List, Tuple
 from concurrent.futures import ThreadPoolExecutor
 import cv2
 import numpy as np
+from core.io_utils import is_raw_file
 from core.stacking import (
-    calibrate_light,
     create_master_dark,
     create_master_flat,
     load_image_as_float32,
@@ -773,83 +773,8 @@ def generate_startrail(
     video_writer = None
     actual_video_path = None
     tw, th = None, None
-    ref_ground = None
-
-    if timelapse_enabled and use_clean_ground and mask_3c is not None:
-        try:
-            ref_ground = load_image_as_float32(files[ref_idx])
-            if master_dark is not None and master_dark.shape == ref_ground.shape:
-                ref_ground = np.maximum(0.0, ref_ground - master_dark)
-            if master_flat is not None and master_flat.shape == ref_ground.shape:
-                safe_flat = np.where(master_flat > 1e-4, master_flat, 1.0)
-                ref_ground = np.clip(ref_ground / safe_flat, 0.0, 1.0)
-            if lens_cfg is not None:
-                from core.lens_profiles import apply_lens_correction_to_frame
-                ref_ground = apply_lens_correction_to_frame(ref_ground, lens_cfg)
-        except Exception as e:
-            print(f"[Startrails] Error al precargar referencia para suelo de timelapse: {e}")
-            ref_ground = None
-
-    def _write_timelapse_frame(idx: int):
-        nonlocal video_writer, tw, th, actual_video_path
-        if not timelapse_enabled or sky_acc is None:
-            return
-
-        if video_writer is None:
-            h_acc, w_acc = sky_acc.shape[:2]
-            tw, th = compute_target_video_dims(w_acc, h_acc, res_mode)
-            out_dir = os.path.dirname(os.path.abspath(output_video_path))
-            if out_dir:
-                os.makedirs(out_dir, exist_ok=True)
-            if save_frames and frames_dir:
-                os.makedirs(frames_dir, exist_ok=True)
-
-            fourcc = cv2.VideoWriter_fourcc(*'mp4v')
-            video_writer = cv2.VideoWriter(output_video_path, fourcc, float(fps), (tw, th))
-            if not video_writer.isOpened():
-                print(f"[Startrails] Advertencia: No se pudo abrir VideoWriter para '{output_video_path}'")
-                video_writer = None
-                return
-            actual_video_path = output_video_path
-
-        if use_clean_ground and mask_3c is not None and ref_ground is not None:
-            gh, gw = sky_acc.shape[:2]
-            cur_mask = mask_3c
-            if cur_mask.shape[:2] != (gh, gw):
-                cur_mask = cv2.resize(cur_mask, (gw, gh), interpolation=cv2.INTER_LINEAR)
-                if cur_mask.ndim == 2:
-                    cur_mask = cur_mask[:, :, np.newaxis]
-            cur_ref = ref_ground
-            if cur_ref.shape[:2] != (gh, gw):
-                cur_ref = cv2.resize(cur_ref, (gw, gh), interpolation=cv2.INTER_LINEAR)
-            tl_frame = (sky_acc * cur_mask) + (cur_ref * (1.0 - cur_mask))
-        else:
-            tl_frame = sky_acc
-
-        if (tw, th) != (tl_frame.shape[1], tl_frame.shape[0]):
-            interp = cv2.INTER_AREA if (tw < tl_frame.shape[1] and th < tl_frame.shape[0]) else cv2.INTER_LINEAR
-            frame_resized = cv2.resize(tl_frame, (tw, th), interpolation=interp)
-        else:
-            frame_resized = tl_frame
-
-        if color_boost_enabled:
-            frame_resized = enhance_star_trails_color(
-                frame_resized,
-                saturation_boost=sat_boost,
-                core_recovery=core_recovery,
-                sky_mask=None,
-                bg_protect=True
-            )
-
-        bgr_u8 = (np.clip(frame_resized, 0.0, 1.0) * 255.0).astype(np.uint8)
-        bgr_u8 = cv2.cvtColor(bgr_u8, cv2.COLOR_RGB2BGR)
-
-        video_writer.write(bgr_u8)
-
-        if save_frames and frames_dir:
-            from core.io_utils import imwrite_unicode
-            frame_path = os.path.join(frames_dir, f"frame_{idx:05d}.jpg")
-            imwrite_unicode(frame_path, bgr_u8, [cv2.IMWRITE_JPEG_QUALITY, 95])
+    ref_ground_tl = None
+    mask_tl = None
 
     # 6. Acumulación progresiva streaming con precarga concurrente multihilo
     sky_acc = None
@@ -872,13 +797,9 @@ def generate_startrail(
     except Exception:
         demosaic_algo = None
 
-    # Pipeline de precarga multihilo desacoplado (escalado multi-core en C++/LibRaw)
-    max_workers = min(6, max(2, (os.cpu_count() or 4) - 1))
-    prefetch_window = max_workers + 1
-    prefetch_exec = ThreadPoolExecutor(max_workers=max_workers)
-
-    futures: Dict[int, Any] = {}
-    loaded_frames: Dict[int, np.ndarray] = {}
+    _apply_lens_fn = None
+    if lens_cfg is not None:
+        from core.lens_profiles import apply_lens_correction_to_frame as _apply_lens_fn
 
     dark_pedestal = (
         float(np.median(master_dark))
@@ -887,24 +808,110 @@ def generate_startrail(
     )
 
     def _worker_load_frame(idx: int) -> np.ndarray:
+        fpath = files[idx]
         img = load_image_as_float32(
-            files[idx],
+            fpath,
             master_dark=master_dark,
             master_flat=master_flat,
             demosaic_algorithm=demosaic_algo,
             dark_pedestal=dark_pedestal,
         )
-        if master_dark is not None or master_flat is not None:
-            # Maestros 2D (CFA RAW) ya se aplicaron en load_image_as_float32; calibrate_light los omite.
-            dark_arg = master_dark if (master_dark is not None and (master_dark.ndim == 2 or master_dark.shape == img.shape)) else None
-            flat_arg = master_flat if (master_flat is not None and (master_flat.ndim == 2 or master_flat.shape == img.shape)) else None
-            if dark_arg is not None or flat_arg is not None:
-                img = calibrate_light(img, master_dark=dark_arg, master_flat=flat_arg)
-                np.clip(img, 0.0, 1.0, out=img)
-        if lens_cfg is not None:
-            from core.lens_profiles import apply_lens_correction_to_frame
-            img = apply_lens_correction_to_frame(img, lens_cfg)
+        # load_image_as_float32 ya calibra tanto RAW CFA 2D como no-RAW RGB;
+        # en no-RAW calibrados solo acotamos [0, 1] sin volver a calibrar.
+        if (master_dark is not None or master_flat is not None) and not is_raw_file(fpath):
+            np.clip(img, 0.0, 1.0, out=img)
+        if _apply_lens_fn is not None:
+            img = _apply_lens_fn(img, lens_cfg)
         return img
+
+    futures: Dict[int, Any] = {}
+    loaded_frames: Dict[int, np.ndarray] = {}
+
+    if timelapse_enabled and use_clean_ground and mask_feathered is not None:
+        try:
+            ref_ground_full = _worker_load_frame(ref_idx)
+            gh_ref, gw_ref = ref_ground_full.shape[:2]
+            tw, th = compute_target_video_dims(gw_ref, gh_ref, res_mode)
+            interp_ref = cv2.INTER_AREA if (tw < gw_ref and th < gh_ref) else cv2.INTER_LINEAR
+            ref_ground_tl = (
+                cv2.resize(ref_ground_full, (tw, th), interpolation=interp_ref)
+                if (tw, th) != (gw_ref, gh_ref)
+                else ref_ground_full.copy()
+            )
+            mask_tl = (
+                cv2.resize(mask_feathered, (tw, th), interpolation=cv2.INTER_LINEAR)
+                if mask_feathered.shape[:2] != (th, tw)
+                else mask_feathered
+            )
+            # Reutilizar toma 0 ya decodificada/calibrada sin retener un frame full-res extra si ref_idx > 0
+            if ref_idx == 0:
+                loaded_frames[0] = ref_ground_full
+            else:
+                del ref_ground_full
+        except Exception as e:
+            print(f"[Startrails] Error al precargar referencia para suelo de timelapse: {e}")
+            ref_ground_tl = None
+            mask_tl = None
+
+    def _write_timelapse_frame(idx: int):
+        nonlocal video_writer, tw, th, actual_video_path
+        if not timelapse_enabled or sky_acc is None:
+            return
+
+        if video_writer is None:
+            if tw is None or th is None:
+                h_acc, w_acc = sky_acc.shape[:2]
+                tw, th = compute_target_video_dims(w_acc, h_acc, res_mode)
+            out_dir = os.path.dirname(os.path.abspath(output_video_path))
+            if out_dir:
+                os.makedirs(out_dir, exist_ok=True)
+            if save_frames and frames_dir:
+                os.makedirs(frames_dir, exist_ok=True)
+
+            fourcc = cv2.VideoWriter_fourcc(*'mp4v')
+            video_writer = cv2.VideoWriter(output_video_path, fourcc, float(fps), (tw, th))
+            if not video_writer.isOpened():
+                print(f"[Startrails] Advertencia: No se pudo abrir VideoWriter para '{output_video_path}'")
+                video_writer = None
+                return
+            actual_video_path = output_video_path
+
+        # Escalar sky_acc a resolución destino (p. ej. 1080p) ANTES de componer cielo/suelo
+        if (tw, th) != (sky_acc.shape[1], sky_acc.shape[0]):
+            interp = cv2.INTER_AREA if (tw < sky_acc.shape[1] and th < sky_acc.shape[0]) else cv2.INTER_LINEAR
+            sky_tl = cv2.resize(sky_acc, (tw, th), interpolation=interp)
+        else:
+            sky_tl = sky_acc
+
+        if use_clean_ground and mask_tl is not None and ref_ground_tl is not None:
+            m3 = mask_tl[:, :, np.newaxis]
+            frame_resized = (sky_tl * m3) + (ref_ground_tl * (1.0 - m3))
+        else:
+            frame_resized = sky_tl
+
+        if color_boost_enabled:
+            frame_resized = enhance_star_trails_color(
+                frame_resized,
+                saturation_boost=sat_boost,
+                core_recovery=core_recovery,
+                sky_mask=(mask_tl if (use_clean_ground and mask_tl is not None) else None),
+                bg_protect=True
+            )
+
+        bgr_u8 = (np.clip(frame_resized, 0.0, 1.0) * 255.0).astype(np.uint8)
+        bgr_u8 = cv2.cvtColor(bgr_u8, cv2.COLOR_RGB2BGR)
+
+        video_writer.write(bgr_u8)
+
+        if save_frames and frames_dir:
+            from core.io_utils import imwrite_unicode
+            frame_path = os.path.join(frames_dir, f"frame_{idx:05d}.jpg")
+            imwrite_unicode(frame_path, bgr_u8, [cv2.IMWRITE_JPEG_QUALITY, 95])
+
+    # Pipeline de precarga multihilo desacoplado (escalado multi-core en C++/LibRaw)
+    max_workers = min(6, max(2, (os.cpu_count() or 4) - 1))
+    prefetch_window = max_workers + 1
+    prefetch_exec = ThreadPoolExecutor(max_workers=max_workers)
 
     def _enqueue(idx: int):
         if idx < n_files and idx not in futures and idx not in loaded_frames:

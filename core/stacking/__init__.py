@@ -22,6 +22,7 @@ from core.stacking.alignment import (
     _is_sane_homography,
     align_single_light_task,
     apply_sky_gradient_offset,
+    build_eroded_star_mask,
     build_sky_exclusion_mask,
     compute_tps_remap_grid,
     detect_reflection_stars,
@@ -31,6 +32,7 @@ from core.stacking.alignment import (
     refine_star_centroids,
 )
 from core.stacking.compositing import (
+    compute_sky_ground_sdf,
     compose_sky_ground_with_anti_ghosting,
     compose_three_region_with_anti_ghosting,
     focus_stack_ground_frames,
