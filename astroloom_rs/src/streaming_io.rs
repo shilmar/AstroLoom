@@ -131,7 +131,7 @@ pub fn calibrate_raw_cfa_inplace_rs(
 // ----------------------------------------------------------------------------
 
 #[pyfunction]
-#[pyo3(signature = (sky_acc, frame_img, weight=1.0, prev_dilated=None, curr_dilated=None, w_bridge=1.0))]
+#[pyo3(signature = (sky_acc, frame_img, weight=1.0, prev_dilated=None, curr_dilated=None, w_bridge=1.0, ground_acc=None))]
 pub fn accumulate_startrail_step_rs(
     py: Python<'_>,
     mut sky_acc: PyReadwriteArray3<f32>,
@@ -140,6 +140,7 @@ pub fn accumulate_startrail_step_rs(
     prev_dilated: Option<PyReadonlyArray3<f32>>,
     curr_dilated: Option<PyReadonlyArray3<f32>>,
     w_bridge: f32,
+    mut ground_acc: Option<PyReadwriteArray3<f32>>,
 ) -> PyResult<()> {
     let acc_slice = sky_acc.as_slice_mut().map_err(|e| {
         pyo3::exceptions::PyValueError::new_err(format!("sky_acc must be C-contiguous: {:?}", e))
@@ -147,26 +148,71 @@ pub fn accumulate_startrail_step_rs(
     let frame_slice = frame_img.as_slice().map_err(|e| {
         pyo3::exceptions::PyValueError::new_err(format!("frame_img must be C-contiguous: {:?}", e))
     })?;
+    if frame_slice.len() != acc_slice.len() {
+        return Err(pyo3::exceptions::PyValueError::new_err(format!(
+            "frame_img length ({}) != sky_acc length ({})",
+            frame_slice.len(),
+            acc_slice.len()
+        )));
+    }
 
     let pd_slice = prev_dilated.as_ref().and_then(|p| p.as_slice().ok());
     let cd_slice = curr_dilated.as_ref().and_then(|c| c.as_slice().ok());
+    let g_slice = match ground_acc.as_mut() {
+        Some(g) => {
+            let s = g.as_slice_mut().map_err(|e| {
+                pyo3::exceptions::PyValueError::new_err(format!(
+                    "ground_acc must be C-contiguous: {:?}",
+                    e
+                ))
+            })?;
+            if s.len() != acc_slice.len() {
+                return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                    "ground_acc length ({}) != sky_acc length ({})",
+                    s.len(),
+                    acc_slice.len()
+                )));
+            }
+            Some(s)
+        }
+        None => None,
+    };
 
     py.allow_threads(|| {
         // Bloque de trabajo óptimo para saturar la caché L1/L2 (16.384 floats = 64 KB).
-        // Mantiene los streams de datos simultáneos dentro de la caché rápida de la CPU
-        // eliminando el cache-thrashing contra la memoria RAM principal.
+        // Fusionar ground_acc += frame_img en el mismo bucle evita una segunda lectura full-frame de RAM.
         const CHUNK_SIZE: usize = 16384;
 
-        if let (Some(pd), Some(cd)) = (pd_slice, cd_slice) {
-            if pd.len() == acc_slice.len() && cd.len() == acc_slice.len() {
+        let has_bridge = matches!((pd_slice, cd_slice), (Some(pd), Some(cd)) if pd.len() == acc_slice.len() && cd.len() == acc_slice.len());
+
+        match (has_bridge, g_slice) {
+            (true, Some(gnd)) => {
+                let (pd, cd) = (pd_slice.unwrap(), cd_slice.unwrap());
+                acc_slice
+                    .par_chunks_mut(CHUNK_SIZE)
+                    .zip(gnd.par_chunks_mut(CHUNK_SIZE))
+                    .zip(frame_slice.par_chunks(CHUNK_SIZE))
+                    .zip(pd.par_chunks(CHUNK_SIZE))
+                    .zip(cd.par_chunks(CHUNK_SIZE))
+                    .for_each(|((((acc_c, gnd_c), frame_c), pd_c), cd_c)| {
+                        for i in 0..acc_c.len() {
+                            let fv = frame_c[i];
+                            gnd_c[i] += fv;
+                            let f_val = fv * weight;
+                            let m_val = pd_c[i].min(cd_c[i]);
+                            let b_val = if m_val >= 0.005 { m_val * w_bridge } else { 0.0 };
+                            acc_c[i] = acc_c[i].max(f_val).max(b_val);
+                        }
+                    });
+            }
+            (true, None) => {
+                let (pd, cd) = (pd_slice.unwrap(), cd_slice.unwrap());
                 acc_slice
                     .par_chunks_mut(CHUNK_SIZE)
                     .zip(frame_slice.par_chunks(CHUNK_SIZE))
                     .zip(pd.par_chunks(CHUNK_SIZE))
                     .zip(cd.par_chunks(CHUNK_SIZE))
                     .for_each(|(((acc_c, frame_c), pd_c), cd_c)| {
-                        // Bucle completamente libre de saltos (branchless) para auto-vectorización SIMD
-                        // (emisión directa de vmulps, vminps, vcmpgeps, vmaxps en AVX2/AVX-512)
                         for i in 0..acc_c.len() {
                             let f_val = frame_c[i] * weight;
                             let m_val = pd_c[i].min(cd_c[i]);
@@ -174,18 +220,92 @@ pub fn accumulate_startrail_step_rs(
                             acc_c[i] = acc_c[i].max(f_val).max(b_val);
                         }
                     });
-                return;
+            }
+            (false, Some(gnd)) => {
+                acc_slice
+                    .par_chunks_mut(CHUNK_SIZE)
+                    .zip(gnd.par_chunks_mut(CHUNK_SIZE))
+                    .zip(frame_slice.par_chunks(CHUNK_SIZE))
+                    .for_each(|((acc_c, gnd_c), frame_c)| {
+                        for i in 0..acc_c.len() {
+                            let fv = frame_c[i];
+                            gnd_c[i] += fv;
+                            acc_c[i] = acc_c[i].max(fv * weight);
+                        }
+                    });
+            }
+            (false, None) => {
+                acc_slice
+                    .par_chunks_mut(CHUNK_SIZE)
+                    .zip(frame_slice.par_chunks(CHUNK_SIZE))
+                    .for_each(|(acc_c, frame_c)| {
+                        for i in 0..acc_c.len() {
+                            acc_c[i] = acc_c[i].max(frame_c[i] * weight);
+                        }
+                    });
             }
         }
+    });
 
-        // Vía rápida sin puente de estrellas (solo acumulación directa ponderada)
-        acc_slice
-            .par_chunks_mut(CHUNK_SIZE)
-            .zip(frame_slice.par_chunks(CHUNK_SIZE))
-            .for_each(|(acc_c, frame_c)| {
-                for i in 0..acc_c.len() {
-                    let f_val = frame_c[i] * weight;
-                    acc_c[i] = acc_c[i].max(f_val);
+    Ok(())
+}
+
+/// Fusión alfa cielo/suelo in-place sobre `sky_acc` usando máscara 2D (evita expandir mask_3c y buffers temporales).
+#[pyfunction]
+#[pyo3(signature = (sky_acc, ground_clean, mask_2d))]
+pub fn blend_sky_ground_inplace_rs(
+    py: Python<'_>,
+    mut sky_acc: PyReadwriteArray3<f32>,
+    ground_clean: PyReadonlyArray3<f32>,
+    mask_2d: PyReadonlyArray2<f32>,
+) -> PyResult<()> {
+    let (h, w, ch) = sky_acc.as_array().dim();
+    if ground_clean.as_array().dim() != (h, w, ch) {
+        return Err(pyo3::exceptions::PyValueError::new_err(format!(
+            "ground_clean shape {:?} != sky_acc shape ({}, {}, {})",
+            ground_clean.as_array().dim(),
+            h,
+            w,
+            ch
+        )));
+    }
+    if mask_2d.as_array().dim() != (h, w) {
+        return Err(pyo3::exceptions::PyValueError::new_err(format!(
+            "mask_2d shape {:?} != ({}, {})",
+            mask_2d.as_array().dim(),
+            h,
+            w
+        )));
+    }
+    if h == 0 || w == 0 || ch == 0 {
+        return Ok(());
+    }
+
+    let sky_slice = sky_acc.as_slice_mut().map_err(|e| {
+        pyo3::exceptions::PyValueError::new_err(format!("sky_acc must be C-contiguous: {:?}", e))
+    })?;
+    let gnd_slice = ground_clean.as_slice().map_err(|e| {
+        pyo3::exceptions::PyValueError::new_err(format!("ground_clean must be C-contiguous: {:?}", e))
+    })?;
+    let mask_slice = mask_2d.as_slice().map_err(|e| {
+        pyo3::exceptions::PyValueError::new_err(format!("mask_2d must be C-contiguous: {:?}", e))
+    })?;
+
+    let row_elems = w * ch;
+    py.allow_threads(|| {
+        sky_slice
+            .par_chunks_exact_mut(row_elems)
+            .zip(gnd_slice.par_chunks_exact(row_elems))
+            .zip(mask_slice.par_chunks_exact(w))
+            .for_each(|((sky_row, gnd_row), mask_row)| {
+                for x in 0..w {
+                    let m = mask_row[x].clamp(0.0, 1.0);
+                    let inv_m = 1.0 - m;
+                    let base = x * ch;
+                    for c in 0..ch {
+                        sky_row[base + c] =
+                            (sky_row[base + c] * m + gnd_row[base + c] * inv_m).clamp(0.0, 1.0);
+                    }
                 }
             });
     });
@@ -193,11 +313,306 @@ pub fn accumulate_startrail_step_rs(
     Ok(())
 }
 
+/// Extrae estrellas sobre umbral adaptativo (mediana + MAD submuestreado 1:8) y dilata con kernel elíptico.
+/// Recorre solo píxeles estelares activos en la dilatación (skip de cielo vacío ~99%).
+#[pyfunction]
+#[pyo3(signature = (img_rgb, radius=3, threshold_factor=3.0, sky_mask=None))]
+pub fn extract_dilated_stars_rs<'py>(
+    py: Python<'py>,
+    img_rgb: PyReadonlyArray3<'py, f32>,
+    radius: usize,
+    threshold_factor: f32,
+    sky_mask: Option<PyReadonlyArray2<'py, bool>>,
+) -> PyResult<Bound<'py, PyArray3<f32>>> {
+    let img_arr = img_rgb.as_array();
+    let (h, w, ch) = img_arr.dim();
+    if ch != 3 {
+        return Err(pyo3::exceptions::PyValueError::new_err(format!(
+            "extract_dilated_stars_rs requires 3 channels, got {}",
+            ch
+        )));
+    }
+    if h == 0 || w == 0 {
+        return Ok(Array3::<f32>::zeros((h, w, 3)).into_pyarray(py));
+    }
+
+    let img_std = img_arr.as_standard_layout();
+    let img_slice = img_std.as_slice().unwrap();
+
+    let mask_view = sky_mask.as_ref().map(|m| m.as_array());
+    if let Some(ref ma) = mask_view {
+        if ma.dim() != (h, w) {
+            return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                "sky_mask shape {:?} != ({}, {})",
+                ma.dim(),
+                h,
+                w
+            )));
+        }
+    }
+    let mask_std = mask_view.as_ref().map(|ma| ma.as_standard_layout());
+    let mask_slice = mask_std.as_ref().and_then(|m| m.as_slice());
+
+    let out = py.allow_threads(|| {
+        // 1. Muestreo 1:8 directo de luminancia (sin reservar buffer full-res de luma)
+        let cap = h.div_ceil(8) * w.div_ceil(8);
+        let mut sample = Vec::with_capacity(cap);
+        if let Some(ms) = mask_slice {
+            for r in (0..h).step_by(8) {
+                let row_m = r * w;
+                let row_i = r * w * 3;
+                for c in (0..w).step_by(8) {
+                    if ms[row_m + c] {
+                        let base = row_i + c * 3;
+                        sample.push(
+                            0.299 * img_slice[base]
+                                + 0.587 * img_slice[base + 1]
+                                + 0.114 * img_slice[base + 2],
+                        );
+                    }
+                }
+            }
+        }
+        if sample.is_empty() {
+            for r in (0..h).step_by(8) {
+                let row_i = r * w * 3;
+                for c in (0..w).step_by(8) {
+                    let base = row_i + c * 3;
+                    sample.push(
+                        0.299 * img_slice[base]
+                            + 0.587 * img_slice[base + 1]
+                            + 0.114 * img_slice[base + 2],
+                    );
+                }
+            }
+        }
+
+        let bg = median_f32_slice(&mut sample);
+        for v in sample.iter_mut() {
+            *v = (*v - bg).abs();
+        }
+        let mad = 1.4826 * median_f32_slice(&mut sample);
+        let thresh = bg + (mad * threshold_factor).max(0.015);
+
+        // 2. Umbralizado y lista dispersa de columnas activas por fila
+        let mut stars = scratch::take::<f32>(h * w * 3);
+        let mut row_nz: Vec<Vec<u32>> = vec![Vec::new(); h];
+
+        stars
+            .par_chunks_exact_mut(w * 3)
+            .zip(row_nz.par_iter_mut())
+            .enumerate()
+            .for_each(|(r, (s_row, nz_cols))| {
+                let in_row = &img_slice[r * w * 3..(r + 1) * w * 3];
+                let m_row = mask_slice.map(|ms| &ms[r * w..(r + 1) * w]);
+                for c in 0..w {
+                    let base = c * 3;
+                    if let Some(mr) = m_row {
+                        if !mr[c] {
+                            s_row[base] = 0.0;
+                            s_row[base + 1] = 0.0;
+                            s_row[base + 2] = 0.0;
+                            continue;
+                        }
+                    }
+                    let sr = (in_row[base] - thresh).max(0.0);
+                    let sg = (in_row[base + 1] - thresh).max(0.0);
+                    let sb = (in_row[base + 2] - thresh).max(0.0);
+                    s_row[base] = sr;
+                    s_row[base + 1] = sg;
+                    s_row[base + 2] = sb;
+                    if sr > 0.0 || sg > 0.0 || sb > 0.0 {
+                        nz_cols.push(c as u32);
+                    }
+                }
+            });
+
+        // 3. Dilatación elíptica paralela por fila de salida recorriendo solo píxeles estelares activos
+        let r_eff = radius.max(1) as isize;
+        let r_f = r_eff as f64;
+        let inv_r2 = 1.0 / (r_f * r_f);
+        let dx_bounds: Vec<(isize, isize)> = (-r_eff..=r_eff)
+            .map(|dy| {
+                let dy_f = dy as f64;
+                let dx_max = ((1.0 - dy_f * dy_f * inv_r2).max(0.0).sqrt() * r_f).round() as isize;
+                (dy, dx_max)
+            })
+            .collect();
+
+        let mut out_vec = vec![0.0f32; h * w * 3];
+        let h_i = h as isize;
+        let w_i = w as isize;
+
+        out_vec
+            .par_chunks_exact_mut(w * 3)
+            .enumerate()
+            .for_each(|(y_out, out_row)| {
+                let y_out_i = y_out as isize;
+                for &(dy, dx_max) in &dx_bounds {
+                    let y_in = y_out_i + dy;
+                    if y_in < 0 || y_in >= h_i {
+                        continue;
+                    }
+                    let y_in_u = y_in as usize;
+                    let nz = &row_nz[y_in_u];
+                    if nz.is_empty() {
+                        continue;
+                    }
+                    let src_row = &stars[y_in_u * w * 3..(y_in_u + 1) * w * 3];
+                    for &x_in_u32 in nz {
+                        let x_in = x_in_u32 as usize;
+                        let sb_idx = x_in * 3;
+                        let sr = src_row[sb_idx];
+                        let sg = src_row[sb_idx + 1];
+                        let sb = src_row[sb_idx + 2];
+
+                        let x0 = (x_in as isize - dx_max).max(0) as usize;
+                        let x1 = (x_in as isize + dx_max).min(w_i - 1) as usize;
+                        for x_out in x0..=x1 {
+                            let ob = x_out * 3;
+                            if sr > out_row[ob] {
+                                out_row[ob] = sr;
+                            }
+                            if sg > out_row[ob + 1] {
+                                out_row[ob + 1] = sg;
+                            }
+                            if sb > out_row[ob + 2] {
+                                out_row[ob + 2] = sb;
+                            }
+                        }
+                    }
+                }
+            });
+
+        Array3::from_shape_vec((h, w, 3), out_vec).unwrap()
+    });
+
+    Ok(out.into_pyarray(py))
+}
+
+/// Sustituye únicamente los píxeles marcados en `streak_mask_u8 > 0` por `min(prev, next)` (o el vecino disponible),
+/// evitando reservar y calcular `np.minimum(prev_img, next_img)` sobre todo el fotograma.
+#[pyfunction]
+#[pyo3(signature = (curr_img, streak_mask_u8, prev_img=None, next_img=None))]
+pub fn replace_streaks_rs<'py>(
+    py: Python<'py>,
+    curr_img: PyReadonlyArray3<'py, f32>,
+    streak_mask_u8: PyReadonlyArray2<'py, u8>,
+    prev_img: Option<PyReadonlyArray3<'py, f32>>,
+    next_img: Option<PyReadonlyArray3<'py, f32>>,
+) -> PyResult<Bound<'py, PyArray3<f32>>> {
+    let curr_arr = curr_img.as_array();
+    let (h, w, ch) = curr_arr.dim();
+    let mask_arr = streak_mask_u8.as_array();
+    if mask_arr.dim() != (h, w) {
+        return Err(pyo3::exceptions::PyValueError::new_err(format!(
+            "streak_mask_u8 shape {:?} != ({}, {})",
+            mask_arr.dim(),
+            h,
+            w
+        )));
+    }
+    let curr_std = curr_arr.as_standard_layout();
+    let curr_slice = curr_std.as_slice().unwrap();
+    let mask_std = mask_arr.as_standard_layout();
+    let mask_slice = mask_std.as_slice().unwrap();
+
+    let prev_view = prev_img.as_ref().map(|p| p.as_array());
+    if let Some(ref pa) = prev_view {
+        if pa.dim() != (h, w, ch) {
+            return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                "prev_img shape {:?} != ({}, {}, {})",
+                pa.dim(),
+                h,
+                w,
+                ch
+            )));
+        }
+    }
+    let next_view = next_img.as_ref().map(|n| n.as_array());
+    if let Some(ref na) = next_view {
+        if na.dim() != (h, w, ch) {
+            return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                "next_img shape {:?} != ({}, {}, {})",
+                na.dim(),
+                h,
+                w,
+                ch
+            )));
+        }
+    }
+    let prev_std = prev_view.as_ref().map(|pa| pa.as_standard_layout());
+    let next_std = next_view.as_ref().map(|na| na.as_standard_layout());
+    let prev_slice = prev_std.as_ref().and_then(|p| p.as_slice());
+    let next_slice = next_std.as_ref().and_then(|n| n.as_slice());
+
+    let out = py.allow_threads(|| {
+        let mut out_vec = vec![0.0f32; h * w * ch];
+        if h == 0 || w == 0 || ch == 0 {
+            return Array3::from_shape_vec((h, w, ch), out_vec).unwrap();
+        }
+        let row_elems = w * ch;
+        out_vec
+            .par_chunks_exact_mut(row_elems)
+            .enumerate()
+            .for_each(|(r, out_row)| {
+                let r_off = r * row_elems;
+                let curr_row = &curr_slice[r_off..r_off + row_elems];
+                out_row.copy_from_slice(curr_row);
+
+                let m_row = &mask_slice[r * w..(r + 1) * w];
+                if !m_row.iter().any(|&v| v > 0) {
+                    return;
+                }
+
+                match (prev_slice, next_slice) {
+                    (Some(ps), Some(ns)) => {
+                        let p_row = &ps[r_off..r_off + row_elems];
+                        let n_row = &ns[r_off..r_off + row_elems];
+                        for x in 0..w {
+                            if m_row[x] > 0 {
+                                let base = x * ch;
+                                for c in 0..ch {
+                                    out_row[base + c] = p_row[base + c].min(n_row[base + c]);
+                                }
+                            }
+                        }
+                    }
+                    (Some(ps), None) => {
+                        let p_row = &ps[r_off..r_off + row_elems];
+                        for x in 0..w {
+                            if m_row[x] > 0 {
+                                let base = x * ch;
+                                out_row[base..base + ch].copy_from_slice(&p_row[base..base + ch]);
+                            }
+                        }
+                    }
+                    (None, Some(ns)) => {
+                        let n_row = &ns[r_off..r_off + row_elems];
+                        for x in 0..w {
+                            if m_row[x] > 0 {
+                                let base = x * ch;
+                                out_row[base..base + ch].copy_from_slice(&n_row[base..base + ch]);
+                            }
+                        }
+                    }
+                    (None, None) => {}
+                }
+            });
+
+        Array3::from_shape_vec((h, w, ch), out_vec).unwrap()
+    });
+
+    Ok(out.into_pyarray(py))
+}
+
 // ----------------------------------------------------------------------------
 // 3. Recuperación y Realce de Color Estelar (Star Color Recovery & Boost)
 // ----------------------------------------------------------------------------
 
-use crate::common::{gaussian_blur_2d_separable, median_f32 as median_f32_slice};
+use crate::common::median_f32 as median_f32_slice;
+use crate::scratch;
+use crate::spatial_filters::blur::fast_gaussian_blur_2d;
 
 #[pyfunction]
 #[pyo3(signature = (img_rgb, saturation_boost=1.5, core_recovery=0.5, sky_mask=None, bg_protect=true))]
@@ -236,40 +651,40 @@ pub fn recover_star_trail_colors_rs<'py>(
         }
     }
 
-    let out = py.allow_threads(|| {
-        // 1. Luminancia y cálculo de fondo estelar (paralelo)
-        let mut lum = vec![0.0f32; h * w];
-        lum.par_chunks_exact_mut(w)
-            .enumerate()
-            .for_each(|(r, row)| {
-                for c in 0..w {
-                    let r_val = img[[r, c, 0]];
-                    let g_val = img[[r, c, 1]];
-                    let b_val = img[[r, c, 2]];
-                    row[c] = 0.299 * r_val + 0.587 * g_val + 0.114 * b_val;
-                }
-            });
+    let img_std = img.as_standard_layout();
+    let img_slice = img_std.as_slice().unwrap();
+    let mask_std = mask_view.as_ref().map(|m| m.as_standard_layout());
+    let mask_slice = mask_std.as_ref().and_then(|m| m.as_slice());
 
-        // Muestreo subpixel (cada 8 píxeles) para estimar mediana y MAD
-        let mut sample = Vec::with_capacity((h / 8 + 1) * (w / 8 + 1));
+    let out = py.allow_threads(|| {
+        // 1. Muestreo subpixel 1:8 directo de luminancia (sin reservar buffer full-res `lum`)
+        let mut sample = Vec::with_capacity(h.div_ceil(8) * w.div_ceil(8));
         for r in (0..h).step_by(8) {
-            let row_offset = r * w;
+            let row_off = r * w * ch;
             for c in (0..w).step_by(8) {
-                sample.push(lum[row_offset + c]);
+                let base = row_off + c * ch;
+                sample.push(
+                    0.299 * img_slice[base]
+                        + 0.587 * img_slice[base + 1]
+                        + 0.114 * img_slice[base + 2],
+                );
             }
         }
 
         let med_bg = median_f32_slice(&mut sample);
-        let mut dev: Vec<f32> = sample.iter().map(|&v| (v - med_bg).abs()).collect();
-        let mad_bg = 1.4826 * median_f32_slice(&mut dev);
+        for v in sample.iter_mut() {
+            *v = (*v - med_bg).abs();
+        }
+        let mad_bg = 1.4826 * median_f32_slice(&mut sample);
 
         let star_thresh = med_bg + (mad_bg * 2.5).max(0.025);
 
-        // 2. Máscara de peso estelar suave y conversión HSV (paralelo)
-        let mut star_weight = vec![0.0f32; h * w];
-        let mut h_chan = vec![0.0f32; h * w];
-        let mut s_chan = vec![0.0f32; h * w];
-        let mut v_chan = vec![0.0f32; h * w];
+        // 2. Máscara de peso estelar suave y conversión HSV (buffers reciclados del scratch pool)
+        let n_pix = h * w;
+        let mut star_weight = scratch::take::<f32>(n_pix);
+        let mut h_chan = scratch::take::<f32>(n_pix);
+        let mut s_chan = scratch::take::<f32>(n_pix);
+        let mut v_chan = scratch::take::<f32>(n_pix);
 
         let has_core_flag = std::sync::atomic::AtomicBool::new(false);
         let has_valid_flag = std::sync::atomic::AtomicBool::new(false);
@@ -281,11 +696,16 @@ pub fn recover_star_trail_colors_rs<'py>(
             .zip(v_chan.par_chunks_exact_mut(w))
             .enumerate()
             .for_each(|(r, (((sw_row, h_row), s_row), v_row))| {
-                let row_offset = r * w;
+                let row_i = r * w * ch;
+                let m_row = mask_slice.map(|ms| &ms[r * w..(r + 1) * w]);
                 let mut local_core = false;
                 let mut local_valid = false;
                 for c in 0..w {
-                    let l = lum[row_offset + c];
+                    let base = row_i + c * ch;
+                    let raw_r = img_slice[base];
+                    let raw_g = img_slice[base + 1];
+                    let raw_b = img_slice[base + 2];
+                    let l = 0.299 * raw_r + 0.587 * raw_g + 0.114 * raw_b;
 
                     let mut sw = if bg_protect {
                         let w_norm = ((l - star_thresh) / star_thresh.max(0.04)).clamp(0.0, 1.0);
@@ -294,8 +714,8 @@ pub fn recover_star_trail_colors_rs<'py>(
                         1.0
                     };
 
-                    if let Some(ref m) = mask_view {
-                        let mut sm_val = m[[r, c]];
+                    if let Some(mr) = m_row {
+                        let mut sm_val = mr[c];
                         if sm_val > 1.05 {
                             sm_val /= 255.0;
                         }
@@ -303,9 +723,9 @@ pub fn recover_star_trail_colors_rs<'py>(
                     }
                     sw_row[c] = sw;
 
-                    let red = img[[r, c, 0]].clamp(0.0, 1.0);
-                    let grn = img[[r, c, 1]].clamp(0.0, 1.0);
-                    let blu = img[[r, c, 2]].clamp(0.0, 1.0);
+                    let red = raw_r.clamp(0.0, 1.0);
+                    let grn = raw_g.clamp(0.0, 1.0);
+                    let blu = raw_b.clamp(0.0, 1.0);
 
                     let max_val = red.max(grn).max(blu);
                     let min_val = red.min(grn).min(blu);
@@ -347,16 +767,14 @@ pub fn recover_star_trail_colors_rs<'py>(
                 }
             });
 
-        drop(lum);
-
         let has_core = has_core_flag.load(std::sync::atomic::Ordering::Relaxed);
         let has_valid_star = has_valid_flag.load(std::sync::atomic::Ordering::Relaxed);
 
-        // 3. Recuperación de color en núcleos quemados (Core Recovery)
+        // 3. Recuperación de color en núcleos quemados (Core Recovery con fast_gaussian_blur_2d O(1))
         if core_recovery > 0.0 && has_core && has_valid_star {
-            let mut u_src = vec![0.0f32; h * w];
-            let mut v_src = vec![0.0f32; h * w];
-            let mut norm_src = vec![0.0f32; h * w];
+            let mut u_src = scratch::take_zeroed::<f32>(n_pix);
+            let mut v_src = scratch::take_zeroed::<f32>(n_pix);
+            let mut norm_src = scratch::take_zeroed::<f32>(n_pix);
 
             u_src
                 .par_iter_mut()
@@ -381,9 +799,9 @@ pub fn recover_star_trail_colors_rs<'py>(
             }
             let sigma = k_size as f32 / 2.5;
 
-            let u_diffused = gaussian_blur_2d_separable(&u_src, h, w, k_size, sigma);
-            let v_diffused = gaussian_blur_2d_separable(&v_src, h, w, k_size, sigma);
-            let norm_diffused = gaussian_blur_2d_separable(&norm_src, h, w, k_size, sigma);
+            let u_diffused = fast_gaussian_blur_2d(&u_src, h, w, sigma);
+            let v_diffused = fast_gaussian_blur_2d(&v_src, h, w, sigma);
+            let norm_diffused = fast_gaussian_blur_2d(&norm_src, h, w, sigma);
 
             h_chan
                 .par_iter_mut()
@@ -437,6 +855,8 @@ pub fn recover_star_trail_colors_rs<'py>(
             .enumerate()
             .for_each(|(r, out_row)| {
                 let row_offset = r * w;
+                let row_i = r * w * ch;
+                let m_row = mask_slice.map(|ms| &ms[row_offset..row_offset + w]);
                 for c in 0..w {
                     let idx = row_offset + c;
                     let mut s = s_chan[idx];
@@ -471,15 +891,16 @@ pub fn recover_star_trail_colors_rs<'py>(
                     let mut final_g = (g1 + m).clamp(0.0, 1.0);
                     let mut final_b = (b1 + m).clamp(0.0, 1.0);
 
-                    if let Some(ref mask) = mask_view {
-                        let mut sm_val = mask[[r, c]];
+                    if let Some(mr) = m_row {
+                        let mut sm_val = mr[c];
                         if sm_val > 1.05 {
                             sm_val /= 255.0;
                         }
                         sm_val = sm_val.clamp(0.0, 1.0);
-                        let orig_r = img[[r, c, 0]];
-                        let orig_g = img[[r, c, 1]];
-                        let orig_b = img[[r, c, 2]];
+                        let orig_base = row_i + c * ch;
+                        let orig_r = img_slice[orig_base];
+                        let orig_g = img_slice[orig_base + 1];
+                        let orig_b = img_slice[orig_base + 2];
                         final_r = final_r * sm_val + orig_r * (1.0 - sm_val);
                         final_g = final_g * sm_val + orig_g * (1.0 - sm_val);
                         final_b = final_b * sm_val + orig_b * (1.0 - sm_val);

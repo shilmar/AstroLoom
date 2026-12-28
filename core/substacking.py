@@ -21,6 +21,7 @@ import os
 import gc
 import shutil
 import tempfile
+import astroloom_rs
 import cv2
 import time
 import numpy as np
@@ -618,10 +619,11 @@ def run_rolling_substack(
             # Ejecución concurrente multihilo de las deformaciones Lanczos
             warp_results = list(executor_warp.map(_warp_single_sky_window_frame, warp_tasks))
 
-            # Acumulación de Cielo y Suelo
+            # Acumulación de Cielo y Suelo en una pasada Rust FMA in-place
             sky_accum = np.zeros((th, tw, 3), dtype=np.float32)
             sky_weight_accum = np.zeros((th, tw, 1), dtype=np.float32)
-            ground_accum = np.zeros((th, tw, 3), dtype=np.float32)
+            want_gnd_avg = (ground_mode == "temporal_average")
+            ground_accum = np.zeros((th, tw, 3), dtype=np.float32) if want_gnd_avg else None
             gnd_weight_sum = 0.0
 
             for w_pos, warped_sky, warped_mask in warp_results:
@@ -629,24 +631,28 @@ def run_rolling_substack(
                 idx = curr_window_indices[w_pos]
                 frame_j = frame_cache[idx]
 
-                if has_mask and warped_mask is not None:
-                    # Supresión de fantasmas: sólo acumular cielo donde no había suelo en la toma fuente
-                    wm_3d = warped_mask[..., np.newaxis]
-                    sky_accum += (warped_sky * wm_3d) * w
-                    sky_weight_accum += wm_3d * w
-                else:
-                    sky_accum += warped_sky * w
-                    sky_weight_accum += w
-
-                if ground_mode == "temporal_average":
-                    ground_accum += frame_j * w
+                astroloom_rs.accumulate_weighted_window_inplace_rs(
+                    sky_accum,
+                    sky_weight_accum,
+                    np.ascontiguousarray(warped_sky, dtype=np.float32),
+                    w,
+                    warped_mask=(
+                        np.ascontiguousarray(warped_mask, dtype=np.float32)
+                        if (has_mask and warped_mask is not None)
+                        else None
+                    ),
+                    ground_accum=ground_accum,
+                    frame_j=(np.ascontiguousarray(frame_j, dtype=np.float32) if want_gnd_avg else None),
+                )
+                if want_gnd_avg:
                     gnd_weight_sum += w
 
-            # Normalización del cielo
-            sky_final = sky_accum / np.maximum(sky_weight_accum, 1e-5)
+            # Normalización in-place del cielo
+            np.divide(sky_accum, np.maximum(sky_weight_accum, 1e-5), out=sky_accum)
+            sky_final = sky_accum
 
             # Normalización del suelo
-            if ground_mode == "temporal_average" and gnd_weight_sum > 0:
+            if want_gnd_avg and ground_accum is not None and gnd_weight_sum > 0:
                 ground_accum /= gnd_weight_sum
             else:
                 ground_accum = anchor_frame

@@ -146,6 +146,16 @@ def _extract_meteor_net_patch(
     p_end = (int(round(cand.end_pt[0] * coord_scale - x1_p)), int(round(cand.end_pt[1] * coord_scale - y1_p)))
     thick = max(4 if coord_scale < 0.99 else 6, int(round(cand.thickness_px * coord_scale * 1.5)) + (2 if coord_scale < 0.99 else 4))
 
+    if patch.ndim == 3 and patch.shape[2] == 3 and HAS_RUST and hasattr(astroloom_rs, "extract_meteor_net_patch_rs"):
+        delta, mask_final = astroloom_rs.extract_meteor_net_patch_rs(
+            np.ascontiguousarray(patch, dtype=np.float32),
+            (float(p_start[0]), float(p_start[1])),
+            (float(p_end[0]), float(p_end[1])),
+            float(thick),
+            float(f_px),
+        )
+        return x1_p, y1_p, x2_p, y2_p, delta, mask_final
+
     mask_capsule_f = astroloom_rs.compute_meteor_capsule_mask_rs(
         patch.shape[0], patch.shape[1],
         (float(p_start[0]), float(p_start[1])),
@@ -156,22 +166,13 @@ def _extract_meteor_net_patch(
     mask_capsule = (mask_capsule_f > 0.5).astype(np.uint8)
 
     is_sky = (mask_capsule == 0)
-    if HAS_RUST and hasattr(astroloom_rs, "estimate_channel_percentile_rs") and patch.ndim == 3:
-        bg_src = np.array(astroloom_rs.estimate_channel_percentile_rs(
-            np.ascontiguousarray(patch, dtype=np.float32),
-            np.ascontiguousarray(mask_capsule, dtype=np.uint8),
-            30.0,
-        ), dtype=np.float32)
-    elif np.sum(is_sky) > 25:
+    if np.sum(is_sky) > 25:
         bg_src = np.percentile(patch[is_sky], 30, axis=0)
     else:
         bg_src = np.percentile(patch, 25, axis=(0, 1) if patch.ndim > 2 else 0)
 
     delta = patch - bg_src
-    if delta.ndim == 3 and delta.shape[2] == 3:
-        delta_lum = 0.299 * delta[..., 0] + 0.587 * delta[..., 1] + 0.114 * delta[..., 2]
-    else:
-        delta_lum = delta.squeeze() if delta.ndim == 3 else delta
+    delta_lum = delta.squeeze() if delta.ndim == 3 else delta
     sky_delta_lum = delta_lum[is_sky] if np.sum(is_sky) > 25 else delta_lum
 
     neg_sky = sky_delta_lum[sky_delta_lum < 0]
@@ -700,10 +701,25 @@ def render_meteor_proxy_at_time(
                 flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0.0,
             )
             np.maximum(flux_accum, flux_sp, out=flux_accum)
-        out_img = out_img + np.maximum(0.0, flux_accum) * float(boost_flux)
+        np.maximum(flux_accum, 0.0, out=flux_accum)
+        if abs(float(boost_flux) - 1.0) > 1e-6:
+            flux_accum *= float(boost_flux)
+        out_img += flux_accum
 
     gmask_p = proxy_cache.get("gmask_p")
     if gmask_p is not None:
+        if out_img.ndim == 3 and HAS_RUST and hasattr(astroloom_rs, "blend_sky_ground_inplace_rs"):
+            sky_mask_p = proxy_cache.get("_sky_mask_p")
+            if sky_mask_p is None:
+                sky_mask_p = np.ascontiguousarray(1.0 - gmask_p, dtype=np.float32)
+                proxy_cache["_sky_mask_p"] = sky_mask_p
+            out_img = np.ascontiguousarray(out_img, dtype=np.float32)
+            astroloom_rs.blend_sky_ground_inplace_rs(
+                out_img,
+                np.ascontiguousarray(proxy_cache["proxy_base"], dtype=np.float32),
+                sky_mask_p,
+            )
+            return out_img
         g3 = gmask_p[..., None] if out_img.ndim == 3 else gmask_p
         out_img = out_img * (1.0 - g3) + proxy_cache["proxy_base"] * g3
 

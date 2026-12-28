@@ -34,8 +34,11 @@ fn astroloom_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(stacking::kappa_sigma_kernel, m)?)?;
     m.add_function(wrap_pyfunction!(stacking::percentile_kernel, m)?)?;
     m.add_function(wrap_pyfunction!(stacking::median_kernel, m)?)?;
+    m.add_function(wrap_pyfunction!(stacking::median_kernel_u16, m)?)?;
     m.add_function(wrap_pyfunction!(stacking::subframe_bg_offset_inplace_rs, m)?)?;
     m.add_function(wrap_pyfunction!(stacking::apply_affine_clamp_inplace_rs, m)?)?;
+    m.add_function(wrap_pyfunction!(stacking::prepare_star_detection_u8_rs, m)?)?;
+    m.add_function(wrap_pyfunction!(stacking::accumulate_weighted_window_inplace_rs, m)?)?;
 
     // 2. Motor RBF y Neutralización de Fondo (core/background_extraction.py)
     m.add_function(wrap_pyfunction!(background::fit_and_eval_rbf_proxy, m)?)?;
@@ -75,8 +78,10 @@ fn astroloom_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
 
     // 6. Detección y Fusión de Lluvias de Meteoros - Prioridad 4 (core/meteors.py)
     m.add_function(wrap_pyfunction!(meteors::meteor_positive_diff_and_stats_rs, m)?)?;
+    m.add_function(wrap_pyfunction!(meteors::meteor_detect_preprocess_rs, m)?)?;
     m.add_function(wrap_pyfunction!(meteors::compute_meteor_capsule_mask_rs, m)?)?;
     m.add_function(wrap_pyfunction!(meteors::estimate_channel_percentile_rs, m)?)?;
+    m.add_function(wrap_pyfunction!(meteors::extract_meteor_net_patch_rs, m)?)?;
     m.add_function(wrap_pyfunction!(meteors::blend_meteor_capsule_lighten_rs, m)?)?;
     m.add_function(wrap_pyfunction!(meteors::merge_collinear_segments_rs, m)?)?;
 
@@ -155,6 +160,9 @@ fn astroloom_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // 12. Calibración CFA uint16, Startrails e ICC Bradford - Prioridad 10 (core/stacking.py, core/startrails.py y core/icc_manager.py)
     m.add_function(wrap_pyfunction!(streaming_io::calibrate_raw_cfa_inplace_rs, m)?)?;
     m.add_function(wrap_pyfunction!(streaming_io::accumulate_startrail_step_rs, m)?)?;
+    m.add_function(wrap_pyfunction!(streaming_io::blend_sky_ground_inplace_rs, m)?)?;
+    m.add_function(wrap_pyfunction!(streaming_io::extract_dilated_stars_rs, m)?)?;
+    m.add_function(wrap_pyfunction!(streaming_io::replace_streaks_rs, m)?)?;
     m.add_function(wrap_pyfunction!(streaming_io::recover_star_trail_colors_rs, m)?)?;
     m.add_function(wrap_pyfunction!(streaming_io::convert_colorspace_bradford_rs, m)?)?;
     m.add_function(wrap_pyfunction!(streaming_io::convert_colorspace_u16_bradford_rs, m)?)?;

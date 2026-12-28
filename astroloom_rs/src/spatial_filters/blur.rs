@@ -11,7 +11,7 @@ pub(super) use crate::common::{
 // ----------------------------------------------------------------------------
 // 2D Gaussian Blur (3x3)
 // ----------------------------------------------------------------------------
-pub(super) fn gaussian_blur_3x3(src: &[f32], h: usize, w: usize) -> Vec<f32> {
+pub(crate) fn gaussian_blur_3x3(src: &[f32], h: usize, w: usize) -> Vec<f32> {
     let mut temp = scratch::take::<f32>(h * w);
     let mut out = vec![0.0f32; h * w];
 
@@ -105,7 +105,7 @@ pub(crate) fn box_blur_v(src: &[f32], dst: &mut [f32], h: usize, w: usize, r: us
 }
 
 /// Fast O(1) Gaussian approximation via 3-pass separable box blur.
-pub(super) fn fast_gaussian_blur_2d(src: &[f32], h: usize, w: usize, sigma: f32) -> scratch::Buf<f32> {
+pub(crate) fn fast_gaussian_blur_2d(src: &[f32], h: usize, w: usize, sigma: f32) -> scratch::Buf<f32> {
     if sigma < 0.5 || h <= 1 || w <= 1 {
         return scratch::take_slice(src);
     }

@@ -99,18 +99,18 @@ def extract_bright_stars(
 def build_star_asterisms(
     pts: np.ndarray,
     k_neighbors: int = 6
-) -> Tuple[np.ndarray, List[Tuple[int, int, int, int]]]:
+) -> Tuple[np.ndarray, np.ndarray]:
     """
     Construye asterismos de 4 estrellas (quads) normalizados respecto a la base de
     máxima separación, invariantes a escala, traslación y rotación 2D.
-    Retorna (features (M, 4), quads con índices en pts).
+    Retorna (features (M, 4), quads (M, 4) int32 con índices en pts).
     """
     if len(pts) < 4:
-        return np.empty((0, 4), dtype=np.float32), []
+        return np.empty((0, 4), dtype=np.float32), np.empty((0, 4), dtype=np.int32)
 
     pts_c = np.ascontiguousarray(pts, dtype=np.float32)
     feats, quads_arr = astroloom_rs.build_star_asterisms_rs(pts_c, k_neighbors)
-    return feats, [tuple(q) for q in quads_arr]
+    return feats, np.ascontiguousarray(quads_arr, dtype=np.int32)
 
 
 def match_star_asterisms(

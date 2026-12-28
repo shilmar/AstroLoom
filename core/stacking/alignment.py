@@ -50,18 +50,26 @@ def detect_sky_stars(
     sky_mask: np.ndarray = None,
     max_stars: int = 3500,
     pre_eroded_mask: Optional[np.ndarray] = None,
+    return_gray_u8: bool = False,
 ):
     h, w = image_rgb.shape[:2]
-    gray = cv2.cvtColor(image_rgb, cv2.COLOR_RGB2GRAY)
 
     if pre_eroded_mask is not None and pre_eroded_mask.shape[:2] == (h, w):
         mask_clean = pre_eroded_mask
     else:
         mask_clean = build_eroded_star_mask(sky_mask, (h, w))
 
-    masked_gray = cv2.bitwise_and(gray, gray, mask=mask_clean)
-    lut_idx = np.clip(masked_gray * np.float32(4095.0), 0, 4095).astype(np.uint16)
-    stretched = _POW_06_LUT[lut_idx]
+    if image_rgb.ndim == 3 and image_rgb.shape[2] == 3 and image_rgb.dtype == np.float32:
+        gray_u8, stretched = astroloom_rs.prepare_star_detection_u8_rs(
+            np.ascontiguousarray(image_rgb, dtype=np.float32),
+            np.ascontiguousarray(mask_clean, dtype=np.uint8),
+        )
+    else:
+        gray = cv2.cvtColor(image_rgb, cv2.COLOR_RGB2GRAY) if image_rgb.ndim == 3 else image_rgb
+        gray_u8 = np.clip(gray * np.float32(255.0), 0, 255).astype(np.uint8) if return_gray_u8 else None
+        masked_gray = cv2.bitwise_and(gray, gray, mask=mask_clean)
+        lut_idx = np.clip(masked_gray * np.float32(4095.0), 0, 4095).astype(np.uint16)
+        stretched = _POW_06_LUT[lut_idx]
 
     kernel_tophat = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
     stars_isolated = cv2.morphologyEx(stretched, cv2.MORPH_TOPHAT, kernel_tophat)
@@ -75,6 +83,8 @@ def detect_sky_stars(
         fastThreshold=6
     )
     kps, descs = detector.detectAndCompute(stars_thresholded, mask=mask_clean)
+    if return_gray_u8:
+        return kps, descs, cv2.NORM_HAMMING, gray_u8
     return kps, descs, cv2.NORM_HAMMING
 
 
@@ -621,11 +631,17 @@ def align_single_light_task(args: tuple) -> dict:
             from core.lens_profiles import apply_lens_correction_to_frame
             calibrated_frame = apply_lens_correction_to_frame(calibrated_frame, lens_config)
 
-        curr_kp, curr_desc, _ = detect_sky_stars(
+        det_res = detect_sky_stars(
             calibrated_frame,
             sky_mask=sky_mask,
             pre_eroded_mask=pre_eroded_mask,
+            return_gray_u8=True,
         )
+        if len(det_res) == 4:
+            curr_kp, curr_desc, _, curr_gray = det_res
+        else:
+            curr_kp, curr_desc, _ = det_res
+            curr_gray = None
         if curr_desc is None or len(curr_kp) < 15:
             raise RuntimeError(f"Solo se detectaron {len(curr_kp) if curr_kp else 0} estrellas.")
 
@@ -636,10 +652,10 @@ def align_single_light_task(args: tuple) -> dict:
         if len(good) < 10:
             raise RuntimeError(f"Correspondencias insuficientes con la referencia ({len(good)} pares).")
 
-        # Conversión directa y ligera a escala de grises (24 MB en lugar de 300 MB)
-        curr_gray_f32 = cv2.cvtColor(calibrated_frame, cv2.COLOR_RGB2GRAY)
-        curr_gray = np.clip(curr_gray_f32 * 255.0, 0, 255).astype(np.uint8)
-        del curr_gray_f32
+        if curr_gray is None:
+            curr_gray_f32 = cv2.cvtColor(calibrated_frame, cv2.COLOR_RGB2GRAY)
+            curr_gray = np.clip(curr_gray_f32 * 255.0, 0, 255).astype(np.uint8)
+            del curr_gray_f32
 
         ref_matched_kps = [cv2.KeyPoint(ref_kps_pts[m.queryIdx][0], ref_kps_pts[m.queryIdx][1], 1.0) for m in good]
         curr_matched_kps = [curr_kp[m.trainIdx] for m in good]

@@ -150,33 +150,20 @@ def detect_streaks_in_frame(
     Inmune al desplazamiento estelar por rotación terrestre gracias a estimación de ruido robusta (MAD).
     """
     h, w = img_curr.shape[:2]
-    # 1. Luminancia en escala de grises
-    if img_curr.ndim == 3:
-        gray_curr = cv2.cvtColor(img_curr, cv2.COLOR_RGB2GRAY)
-        gray_bg = cv2.cvtColor(img_bg, cv2.COLOR_RGB2GRAY) if img_bg.ndim == 3 else img_bg
-    else:
-        gray_curr = img_curr
-        gray_bg = img_bg
+    bg_aligned = img_bg
+    if bg_aligned.shape[:2] != (h, w):
+        bg_aligned = cv2.resize(bg_aligned, (w, h), interpolation=cv2.INTER_LINEAR)
 
-    if gray_curr.shape != gray_bg.shape:
-        gray_bg = cv2.resize(gray_bg, (gray_curr.shape[1], gray_curr.shape[0]), interpolation=cv2.INTER_LINEAR)
-
-    # 2. Estimación robusta del ruido del cielo (inmune a estrellas desplazadas por rotación terrestre)
-    c_contig = np.ascontiguousarray(gray_curr, dtype=np.float32)
-    b_contig = np.ascontiguousarray(gray_bg, dtype=np.float32)
-    diff, _, _, med, mad = astroloom_rs.meteor_positive_diff_and_stats_rs(c_contig, b_contig)
-    sigma_robust = float(1.4826 * mad)
-    thresh_val = med + (sensitivity_sigma * 0.72) * max(sigma_robust, 0.0025)
-
-    # 3. Procesar máscara de exclusión de suelo / horizonte
+    # 1-3. Procesar máscara de cielo y ejecutar preprocesado fusionado en Rust
+    # (RGB->Gray + diff positiva + mediana/MAD paso 4 + sky_mask + GaussianBlur 3x3 + umbral binario u8)
     sky_mask_u8 = extract_sky_mask(ground_mask, (h, w), erode_px=15)
-
-    if sky_mask_u8 is not None:
-        diff *= sky_mask_u8
-
-    diff_smooth = cv2.GaussianBlur(diff, (3, 3), 0.8)
-    _, bin_mask = cv2.threshold(diff_smooth, thresh_val, 255.0, cv2.THRESH_BINARY)
-    bin_u8 = bin_mask.astype(np.uint8)
+    diff, bin_u8, med, mad, thresh_val = astroloom_rs.meteor_detect_preprocess_rs(
+        np.ascontiguousarray(img_curr, dtype=np.float32),
+        np.ascontiguousarray(bg_aligned, dtype=np.float32),
+        sky_mask_u8=(np.ascontiguousarray(sky_mask_u8, dtype=np.uint8) if sky_mask_u8 is not None else None),
+        sensitivity_sigma=float(sensitivity_sigma),
+    )
+    sigma_robust = float(1.4826 * mad)
 
     # Conectar trazas rotas con elemento morfológico elíptico
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))

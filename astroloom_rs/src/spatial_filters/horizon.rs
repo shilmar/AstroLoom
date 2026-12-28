@@ -300,15 +300,19 @@ fn compute_sky_ground_weights(
     let (h, w, _) = sky.dim();
     let total = h * w;
 
-    // 1. Estimate local horizontal sky luminances in ground_layer (invariant to LP subtraction on sky_stacked)
+    // 1. Estimate local horizontal sky luminances in ground_layer (subsampled 4x for low RAM & speed)
     const N_BINS: usize = 16;
-    let mut gnd_sky_bins: Vec<Vec<f32>> = (0..N_BINS).map(|_| Vec::new()).collect();
-    let mut gnd_sky_all = Vec::new();
-    let mut gnd_lum_samples = Vec::new();
+    let step = if h >= 32 && w >= 32 { 4 } else { 1 };
+    let est_samples = (h / step + 1) * (w / step + 1);
+    let mut gnd_sky_bins: Vec<Vec<f32>> = (0..N_BINS)
+        .map(|_| Vec::with_capacity(est_samples / N_BINS + 16))
+        .collect();
+    let mut gnd_sky_all = Vec::with_capacity(est_samples / 2 + 16);
+    let mut gnd_lum_samples = Vec::with_capacity(est_samples / 2 + 16);
     let w_safe = w.max(1);
 
-    for y in 0..h {
-        for x in 0..w {
+    for y in (0..h).step_by(step) {
+        for x in (0..w).step_by(step) {
             let m = unsafe { *mask.uget((y, x)) };
             if m > 0.6 {
                 let r_g = unsafe { *gnd.uget((y, x, 0)) };
@@ -354,107 +358,122 @@ fn compute_sky_ground_weights(
 
     let mut w_smooth = vec![0.0f32; total];
     let mut dark_branch = vec![0.0f32; total];
-    let mut has_branch = false;
+    let has_branch_atomic = std::sync::atomic::AtomicBool::new(false);
 
-    for y in 0..h {
-        for x in 0..w {
-            let idx = y * w + x;
-            let s_val = unsafe { *sdf.uget((y, x)) };
-
-            // Geometric cosine feather baseline
-            let w_lin = ((s_val / 5.0) + 0.5).clamp(0.0, 1.0);
-            let w_geo = 0.5 - 0.5 * (std::f32::consts::PI * w_lin).cos();
-
-            let need_gnd_lum = (s_val > -2.5 && s_val < 2.5)
-                || (s_val > 0.0 && s_val <= rad && tree_sensitivity > 0.05);
-
-            if !need_gnd_lum {
-                w_smooth[idx] = w_geo;
-                continue;
-            }
-
-            let r_g = unsafe { *gnd.uget((y, x, 0)) };
-            let g_g = unsafe { *gnd.uget((y, x, 1)) };
-            let b_g = unsafe { *gnd.uget((y, x, 2)) };
-            let lum_g = 0.299 * r_g + 0.587 * g_g + 0.114 * b_g;
-            let bin = (x * N_BINS / w_safe).min(N_BINS - 1);
-            let gnd_sky_local = gnd_sky_ref[bin];
-            let contrast = gnd_sky_local - gnd_ref_val;
-
-            // Luminance-guided edge matting: keeps dark leaves opaque (no sky wash-out)
-            // and pure sky outside leaves at 1.0 (no bright halo from ground_layer).
-            if s_val > -2.5 && s_val < 2.5 && contrast > 0.015 {
-                let alpha_phys = ((lum_g - gnd_ref_val) / contrast).clamp(0.0, 1.0);
-                w_smooth[idx] = if s_val < 0.0 {
-                    w_geo.min(alpha_phys)
-                } else {
-                    w_geo.max(alpha_phys)
-                };
-            } else {
-                w_smooth[idx] = w_geo;
-            }
-
-            if s_val > 0.0 && s_val <= rad && tree_sensitivity > 0.05 {
-                let r_s = unsafe { *sky.uget((y, x, 0)) };
-                let g_s = unsafe { *sky.uget((y, x, 1)) };
-                let b_s = unsafe { *sky.uget((y, x, 2)) };
-                let lum_s = 0.299 * r_s + 0.587 * g_s + 0.114 * b_s;
-
-                let thresh = gnd_ref_val + contrast.max(0.0) * blend_ratio;
-                if lum_g < thresh && lum_g < (lum_s - 0.005) {
-                    dark_branch[idx] = 1.0;
-                    has_branch = true;
-                }
-            }
-        }
-    }
-
-    if has_branch {
-        // Suppress isolated 1-pixel noise speckles not touching horizon or another branch pixel
-        let mut dark_clean = vec![0.0f32; total];
-        let mut has_clean = false;
-        for y in 0..h {
+    w_smooth
+        .par_chunks_exact_mut(w)
+        .zip(dark_branch.par_chunks_exact_mut(w))
+        .enumerate()
+        .for_each(|(y, (w_row, db_row))| {
+            let mut local_branch = false;
             for x in 0..w {
-                let idx = y * w + x;
-                if dark_branch[idx] <= 0.5 {
-                    continue;
-                }
                 let s_val = unsafe { *sdf.uget((y, x)) };
-                if s_val <= 1.5 {
-                    dark_clean[idx] = 1.0;
-                    has_clean = true;
+
+                // Geometric cosine feather baseline
+                let w_lin = ((s_val / 5.0) + 0.5).clamp(0.0, 1.0);
+                let w_geo = 0.5 - 0.5 * (std::f32::consts::PI * w_lin).cos();
+
+                let need_gnd_lum = (s_val > -2.5 && s_val < 2.5)
+                    || (s_val > 0.0 && s_val <= rad && tree_sensitivity > 0.05);
+
+                if !need_gnd_lum {
+                    w_row[x] = w_geo;
                     continue;
                 }
-                let y0 = y.saturating_sub(1);
-                let y1 = (y + 1).min(h - 1);
-                let x0 = x.saturating_sub(1);
-                let x1 = (x + 1).min(w - 1);
-                let mut has_nbr = false;
-                'nbr_loop: for ny in y0..=y1 {
-                    for nx in x0..=x1 {
-                        if (ny != y || nx != x) && dark_branch[ny * w + nx] > 0.5 {
-                            has_nbr = true;
-                            break 'nbr_loop;
-                        }
+
+                let r_g = unsafe { *gnd.uget((y, x, 0)) };
+                let g_g = unsafe { *gnd.uget((y, x, 1)) };
+                let b_g = unsafe { *gnd.uget((y, x, 2)) };
+                let lum_g = 0.299 * r_g + 0.587 * g_g + 0.114 * b_g;
+                let bin = (x * N_BINS / w_safe).min(N_BINS - 1);
+                let gnd_sky_local = gnd_sky_ref[bin];
+                let contrast = gnd_sky_local - gnd_ref_val;
+
+                if s_val > -2.5 && s_val < 2.5 && contrast > 0.015 {
+                    let alpha_phys = ((lum_g - gnd_ref_val) / contrast).clamp(0.0, 1.0);
+                    w_row[x] = if s_val < 0.0 {
+                        w_geo.min(alpha_phys)
+                    } else {
+                        w_geo.max(alpha_phys)
+                    };
+                } else {
+                    w_row[x] = w_geo;
+                }
+
+                if s_val > 0.0 && s_val <= rad && tree_sensitivity > 0.05 {
+                    let r_s = unsafe { *sky.uget((y, x, 0)) };
+                    let g_s = unsafe { *sky.uget((y, x, 1)) };
+                    let b_s = unsafe { *sky.uget((y, x, 2)) };
+                    let lum_s = 0.299 * r_s + 0.587 * g_s + 0.114 * b_s;
+
+                    let thresh = gnd_ref_val + contrast.max(0.0) * blend_ratio;
+                    if lum_g < thresh && lum_g < (lum_s - 0.005) {
+                        db_row[x] = 1.0;
+                        local_branch = true;
                     }
                 }
-                if has_nbr {
-                    dark_clean[idx] = 1.0;
-                    has_clean = true;
+            }
+            if local_branch {
+                has_branch_atomic.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+        });
+
+    if has_branch_atomic.load(std::sync::atomic::Ordering::Relaxed) {
+        // Suppress isolated 1-pixel noise speckles in parallel
+        let mut dark_clean = vec![0.0f32; total];
+        let has_clean_atomic = std::sync::atomic::AtomicBool::new(false);
+        dark_clean
+            .par_chunks_exact_mut(w)
+            .enumerate()
+            .for_each(|(y, dc_row)| {
+                let row_off = y * w;
+                let mut local_clean = false;
+                for x in 0..w {
+                    if dark_branch[row_off + x] <= 0.5 {
+                        continue;
+                    }
+                    let s_val = unsafe { *sdf.uget((y, x)) };
+                    if s_val <= 1.5 {
+                        dc_row[x] = 1.0;
+                        local_clean = true;
+                        continue;
+                    }
+                    let y0 = y.saturating_sub(1);
+                    let y1 = (y + 1).min(h - 1);
+                    let x0 = x.saturating_sub(1);
+                    let x1 = (x + 1).min(w - 1);
+                    let mut has_nbr = false;
+                    'nbr_loop: for ny in y0..=y1 {
+                        let n_off = ny * w;
+                        for nx in x0..=x1 {
+                            if (ny != y || nx != x) && dark_branch[n_off + nx] > 0.5 {
+                                has_nbr = true;
+                                break 'nbr_loop;
+                            }
+                        }
+                    }
+                    if has_nbr {
+                        dc_row[x] = 1.0;
+                        local_clean = true;
+                    }
                 }
-            }
-        }
+                if local_clean {
+                    has_clean_atomic.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+            });
         drop(dark_branch);
-        if has_clean {
+        if has_clean_atomic.load(std::sync::atomic::Ordering::Relaxed) {
             let branch_smooth = gaussian_blur_3x3(&dark_clean, h, w);
-            for i in 0..total {
-                let branch_cover = dark_clean[i].max(branch_smooth[i]);
-                w_smooth[i] = w_smooth[i].min(1.0 - branch_cover);
-            }
-            drop(dark_clean);
-        } else {
-            drop(dark_clean);
+            w_smooth
+                .par_iter_mut()
+                .zip(dark_clean.par_iter())
+                .zip(branch_smooth.par_iter())
+                .for_each(|((w_out, &dc), &bs)| {
+                    let branch_cover = dc.max(bs);
+                    *w_out = w_out.min(1.0 - branch_cover);
+                });
         }
+        drop(dark_clean);
     }
 
     w_smooth

@@ -472,7 +472,16 @@ def clean_frame_streaks(
     k_dilate = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, k_size)
     streak_mask_dilated = cv2.dilate(final_mask, k_dilate)
 
-    # 8. Inpainting / Sustitución de los píxeles de la traza por el fondo limpio en RGB
+    # 8. Inpainting / Sustitución selectiva de los píxeles de la traza por el fondo limpio
+    if current_img.ndim == 3 and HAS_RUST and hasattr(astroloom_rs, "replace_streaks_rs"):
+        cleaned_img = astroloom_rs.replace_streaks_rs(
+            np.ascontiguousarray(current_img, dtype=np.float32),
+            np.ascontiguousarray(streak_mask_dilated, dtype=np.uint8),
+            prev_img=(np.ascontiguousarray(prev_img, dtype=np.float32) if prev_img is not None else None),
+            next_img=(np.ascontiguousarray(next_img, dtype=np.float32) if next_img is not None else None),
+        )
+        return cleaned_img, found_streaks
+
     if prev_img is not None and next_img is not None:
         ref_bg = np.minimum(prev_img, next_img)
     elif prev_img is not None:
@@ -505,6 +514,25 @@ def extract_dilated_stars(
     :return: Matriz float32 RGB con las estrellas dilatadas.
     """
     h, w = img.shape[:2]
+    if (
+        kernel is None
+        and img.ndim == 3
+        and img.shape[2] == 3
+        and HAS_RUST
+        and hasattr(astroloom_rs, "extract_dilated_stars_rs")
+    ):
+        sm_arg = (
+            np.ascontiguousarray(sky_mask_bool, dtype=bool)
+            if (sky_mask_bool is not None and sky_mask_bool.shape[:2] == (h, w))
+            else None
+        )
+        return astroloom_rs.extract_dilated_stars_rs(
+            np.ascontiguousarray(img, dtype=np.float32),
+            radius=int(radius),
+            threshold_factor=float(threshold_factor),
+            sky_mask=sm_arg,
+        )
+
     lum = cv2.cvtColor(img, cv2.COLOR_RGB2GRAY)
 
     if sky_mask_bool is not None and sky_mask_bool.shape[:2] == (h, w):
@@ -709,7 +737,7 @@ def generate_startrail(
         comet_weights = compute_comet_weights(n_files, tail_frames, decay_type, direction, min_floor)
 
     # 3. Preparación de la máscara de horizonte si el suelo limpio está activo o para gap/streaks
-    mask_3c = None
+    mask_feathered = None
     sky_mask_bool = None
     if mask is not None:
         mask_f = mask.astype(np.float32)
@@ -728,15 +756,9 @@ def generate_startrail(
             else:
                 mask_feathered = mask_f
 
-            mask_feathered = np.clip(mask_feathered, 0.0, 1.0)
-            mask_3c = np.repeat(mask_feathered[:, :, np.newaxis], 3, axis=2)
+            mask_feathered = np.ascontiguousarray(np.clip(mask_feathered, 0.0, 1.0), dtype=np.float32)
 
         sky_mask_bool = (mask_f > 0.3)
-
-    gap_kernel = None
-    if fill_gaps:
-        k_size = max(3, int(gap_fill_radius * 2 + 1))
-        gap_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k_size, k_size))
 
     # 4. Configuración opcional de Time-Lapse
     timelapse_enabled = False
@@ -1021,30 +1043,36 @@ def generate_startrail(
                 ref_frame = work_img.copy()
 
             curr_weight = comet_weights[i] if comet_weights is not None else 1.0
+            want_gnd_avg = bool(use_clean_ground and mask_feathered is not None and ground_mode == "average")
+            work_c = np.ascontiguousarray(work_img, dtype=np.float32)
 
             t0_step_acc = time.perf_counter()
             if sky_acc is None:
-                sky_acc = (work_img * curr_weight).astype(np.float32) if comet_weights is not None else work_img.copy()
+                sky_acc = (work_c * curr_weight).astype(np.float32) if comet_weights is not None else work_c.copy()
+                if want_gnd_avg:
+                    ground_sum = work_c.copy()
             else:
                 curr_dilated_stars = None
                 if fill_gaps:
                     t0_gap = time.perf_counter()
                     curr_dilated_stars = extract_dilated_stars(
-                        work_img,
+                        work_c,
                         radius=gap_fill_radius,
                         threshold_factor=gap_fill_threshold_factor,
                         sky_mask_bool=sky_mask_bool,
-                        kernel=gap_kernel
                     )
                     t_gap_fill += time.perf_counter() - t0_gap
                 w_bridge = (0.5 * (prev_weight + curr_weight)) if comet_weights is not None else 1.0
+                if want_gnd_avg and ground_sum is None:
+                    ground_sum = np.zeros_like(work_c, dtype=np.float32)
                 astroloom_rs.accumulate_startrail_step_rs(
                     sky_acc,
-                    np.ascontiguousarray(work_img, dtype=np.float32),
+                    work_c,
                     weight=float(curr_weight),
                     prev_dilated=prev_dilated_stars,
                     curr_dilated=curr_dilated_stars,
-                    w_bridge=float(w_bridge)
+                    w_bridge=float(w_bridge),
+                    ground_acc=(ground_sum if want_gnd_avg else None),
                 )
                 if fill_gaps:
                     prev_dilated_stars = curr_dilated_stars
@@ -1052,11 +1080,10 @@ def generate_startrail(
             if fill_gaps and prev_dilated_stars is None:
                 t0_gap = time.perf_counter()
                 prev_dilated_stars = extract_dilated_stars(
-                    work_img,
+                    work_c,
                     radius=gap_fill_radius,
                     threshold_factor=gap_fill_threshold_factor,
                     sky_mask_bool=sky_mask_bool,
-                    kernel=gap_kernel
                 )
                 t_gap_fill += time.perf_counter() - t0_gap
 
@@ -1067,14 +1094,6 @@ def generate_startrail(
                 t0_tl = time.perf_counter()
                 _write_timelapse_frame(i)
                 t_timelapse += time.perf_counter() - t0_tl
-
-            if use_clean_ground and mask_3c is not None and ground_mode == "average":
-                t0_gnd = time.perf_counter()
-                if ground_sum is None:
-                    ground_sum = work_img.astype(np.float64)
-                else:
-                    ground_sum += work_img
-                t_ground += time.perf_counter() - t0_gnd
 
             if not suppress_streaks and i in loaded_frames:
                 del loaded_frames[i]
@@ -1110,22 +1129,24 @@ def generate_startrail(
         )
         t_color_boost = time.perf_counter() - t0_cb
 
-    # 8. Fusión con suelo limpio o retorno directo
+    # 8. Fusión con suelo limpio o retorno directo (in-place en Rust sin expandir mask_3c)
     t_fusion = 0.0
-    if use_clean_ground and mask_3c is not None:
+    if use_clean_ground and mask_feathered is not None:
         if progress_callback:
             progress_callback(92, "Fusionando cielo de trazas con suelo anti-ruido...")
         t0_fus = time.perf_counter()
 
         # Verificar dimensiones de la máscara respecto a la imagen
         h, w = sky_acc.shape[:2]
-        if mask_3c.shape[:2] != (h, w):
-            mask_3c = cv2.resize(mask_3c, (w, h), interpolation=cv2.INTER_LINEAR)
-            if mask_3c.ndim == 2:
-                mask_3c = mask_3c[:, :, np.newaxis]
+        if mask_feathered.shape[:2] != (h, w):
+            mask_feathered = np.ascontiguousarray(
+                cv2.resize(mask_feathered, (w, h), interpolation=cv2.INTER_LINEAR),
+                dtype=np.float32,
+            )
 
         if ground_mode == "average" and ground_sum is not None:
-            ground_clean = (ground_sum / float(n_files)).astype(np.float32)
+            ground_sum /= float(n_files)
+            ground_clean = ground_sum
         else:
             # Modo toma de referencia única
             if ref_frame is not None:
@@ -1141,13 +1162,16 @@ def generate_startrail(
                     from core.lens_profiles import apply_lens_correction_to_frame
                     ground_clean = apply_lens_correction_to_frame(ground_clean, lens_cfg)
 
-        # Fusión alfa ponderada
-        final_img = (sky_acc * mask_3c) + (ground_clean * (1.0 - mask_3c))
+        sky_acc = np.ascontiguousarray(sky_acc, dtype=np.float32)
+        astroloom_rs.blend_sky_ground_inplace_rs(
+            sky_acc,
+            np.ascontiguousarray(ground_clean, dtype=np.float32),
+            mask_feathered,
+        )
+        final_img = sky_acc
         t_fusion = time.perf_counter() - t0_fus
     else:
-        final_img = sky_acc
-
-    final_img = np.clip(final_img, 0.0, 1.0).astype(np.float32)
+        final_img = np.clip(sky_acc, 0.0, 1.0).astype(np.float32)
 
     if actual_video_path and os.path.exists(actual_video_path):
         if os.path.getsize(actual_video_path) == 0:

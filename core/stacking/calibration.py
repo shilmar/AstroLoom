@@ -74,16 +74,18 @@ def _median_stack_chunked(
             with work_gate.hold(calib_weight):
                 if abort_flag and abort_flag():
                     raise InterruptedError("Procesamiento cancelado por el usuario.")
+                tmp_p = os.path.join(work_dir, f"calib_tmp_{pid}_{i:04d}.bin")
                 if is_cfa:
+                    # raw.raw_image es una vista respaldada por el búfer C de libraw:
+                    # volcar a disco ANTES de salir del `with` evita use-after-free y ahorra una copia en RAM.
                     with rawpy.imread(p) as raw:
-                        img = raw.raw_image.astype(np.float32)
+                        np.ascontiguousarray(raw.raw_image, dtype=np.uint16).tofile(tmp_p)
                 else:
                     img = load_image_as_float32(p)
-                tmp_p = os.path.join(work_dir, f"calib_tmp_{pid}_{i:04d}.bin")
-                img.tofile(tmp_p)
+                    img.tofile(tmp_p)
+                    del img
                 with created_lock:
                     created_files.append(tmp_p)
-                del img
                 return tmp_p
 
         max_workers = min(4, max(1, (os.cpu_count() or 4) - 1), len(file_paths))
@@ -95,9 +97,10 @@ def _median_stack_chunked(
         master = np.empty(shape_master, dtype=np.float32)
         n_frames = len(tmp_files)
 
-        # 3. Mediana por bloques de filas con mapeo de memoria directo
+        # 3. Mediana por bloques de filas con mapeo de memoria directo (uint16 en CFA -> 50% menos I/O y RAM)
         shape_mm = (h, w) if is_cfa else (h, w, c)
-        mms = [np.memmap(tf, dtype=np.float32, mode="r", shape=shape_mm) for tf in tmp_files]
+        mm_dtype = np.uint16 if is_cfa else np.float32
+        mms = [np.memmap(tf, dtype=mm_dtype, mode="r", shape=shape_mm) for tf in tmp_files]
         try:
             for y1 in range(0, h, chunk_size):
                 if abort_flag and abort_flag():
@@ -106,12 +109,12 @@ def _median_stack_chunked(
                 chunk_rows = y2 - y1
 
                 if is_cfa:
-                    chunk_buf = np.empty((n_frames, chunk_rows, w), dtype=np.float32)
+                    chunk_buf = np.empty((n_frames, chunk_rows, w), dtype=np.uint16)
                     for f_idx, mm in enumerate(mms):
                         chunk_buf[f_idx] = mm[y1:y2]
 
-                    flat_chunk = np.ascontiguousarray(chunk_buf.reshape(n_frames, -1), dtype=np.float32)
-                    master[y1:y2] = np.asarray(astroloom_rs.median_kernel(flat_chunk)).reshape((chunk_rows, w))
+                    flat_chunk = np.ascontiguousarray(chunk_buf.reshape(n_frames, -1), dtype=np.uint16)
+                    master[y1:y2] = np.asarray(astroloom_rs.median_kernel_u16(flat_chunk)).reshape((chunk_rows, w))
                 else:
                     chunk_buf = np.empty((n_frames, chunk_rows, w, c), dtype=np.float32)
                     for f_idx, mm in enumerate(mms):
