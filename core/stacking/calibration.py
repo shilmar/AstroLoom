@@ -104,15 +104,15 @@ def _median_stack_chunked(
         mms = [np.memmap(tf, dtype=mm_dtype, mode="r", shape=shape_mm) for tf in tmp_files]
         ranges = [(y, min(h, y + chunk_size)) for y in range(0, h, chunk_size)]
 
-        def _load_calib_chunk(y1: int, y2: int) -> np.ndarray:
+        def _load_calib_chunk(y1: int, y2: int, memmaps: list) -> np.ndarray:
             chunk_rows = y2 - y1
             if is_cfa:
                 chunk_buf = np.empty((n_frames, chunk_rows, w), dtype=np.uint16)
-                for f_idx, mm in enumerate(mms):
+                for f_idx, mm in enumerate(memmaps):
                     chunk_buf[f_idx] = mm[y1:y2]
                 return np.ascontiguousarray(chunk_buf.reshape(n_frames, -1), dtype=np.uint16)
             chunk_buf = np.empty((n_frames, chunk_rows, w, c), dtype=np.float32)
-            for f_idx, mm in enumerate(mms):
+            for f_idx, mm in enumerate(memmaps):
                 chunk_buf[f_idx] = mm[y1:y2]
             return np.ascontiguousarray(chunk_buf.reshape(n_frames, -1), dtype=np.float32)
 
@@ -126,7 +126,7 @@ def _median_stack_chunked(
         try:
             if len(ranges) > 1:
                 with ThreadPoolExecutor(max_workers=1) as io_exec:
-                    next_fut = io_exec.submit(_load_calib_chunk, ranges[0][0], ranges[0][1])
+                    next_fut = io_exec.submit(_load_calib_chunk, ranges[0][0], ranges[0][1], mms)
                     for idx, (y1, y2) in enumerate(ranges):
                         if abort_flag and abort_flag():
                             next_fut.cancel()
@@ -134,14 +134,14 @@ def _median_stack_chunked(
                         flat_chunk = next_fut.result()
                         if idx + 1 < len(ranges) and not (abort_flag and abort_flag()):
                             ny1, ny2 = ranges[idx + 1]
-                            next_fut = io_exec.submit(_load_calib_chunk, ny1, ny2)
+                            next_fut = io_exec.submit(_load_calib_chunk, ny1, ny2, mms)
                         _write_median_chunk(y1, y2, flat_chunk)
                         del flat_chunk
             else:
                 for y1, y2 in ranges:
                     if abort_flag and abort_flag():
                         raise InterruptedError("Procesamiento cancelado por el usuario.")
-                    flat_chunk = _load_calib_chunk(y1, y2)
+                    flat_chunk = _load_calib_chunk(y1, y2, mms)
                     _write_median_chunk(y1, y2, flat_chunk)
                     del flat_chunk
         finally:
