@@ -13,6 +13,7 @@ jobs:
   verify:
     name: Verify (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -72,4 +73,4 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
-          python -m pytest -q --tb=short -m "not local_data"
+          python -m pytest -q --tb=short -o faulthandler_timeout=60 -m "not local_data"
