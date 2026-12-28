@@ -10,7 +10,7 @@
 
 **Suite integral de posprocesado para astrofotografía de paisaje, cielo profundo y eventos astronómicos**
 
-[![Version](https://img.shields.io/badge/version-v0.23.0-blue.svg)](https://github.com/shilmar/AstroLoom/releases)
+[![Version](https://img.shields.io/badge/version-v0.24.0-blue.svg)](https://github.com/shilmar/AstroLoom/releases)
 [![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12%20%7C%203.13-blue)](https://www.python.org/)
 [![Rust](https://img.shields.io/badge/rust-2021%20edition-orange.svg)](https://www.rust-lang.org/)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-lightgrey.svg)]()
@@ -98,35 +98,28 @@ Su arquitectura híbrida combina una interfaz reactiva en **Python (`PySide6`)**
 
 ---
 
-## Rendimiento en cifras (v0.23.0)
+## Rendimiento en cifras (v0.24.0)
 
-| `3,84×` más rápido | `6,24×` más rápido | `98,3 → 33,5 ms` | `~65 MB` más ligero |
+| `~144 FPS` | `107–115 FPS` | `4,1×` más rápido | `50%` menos RAM/I/O |
 | :---: | :---: | :---: | :---: |
-| Compositor CPU fusionado en Rust (`67,2 → 17,5 ms`) | Composición GPU con caché VRAM (`10,8 ms`) | *Scrub* interactivo en Zoom `1:1` | `_internal` en portable Windows (`411,7 → 346,9 MB`) |
+| Fit GHS + WGPU + viewport GPU (`~6,95 ms`, readback `u8`) | *Scrub* capa TOP en Preview y Zoom `1:1` (`8,7–9,3 ms`) | `Texture Clarity` (`7,3 ms`) y `Refinar bordes` (`10,5 ms`) | Calibración CFA `uint16` + tiling L1 en Rust |
 
 ---
 
-## Novedades de la versión v0.23.0
+## Novedades de la versión v0.24.0
 
-- **Inspector flotante de metadatos FITS / EXIF / `.devloom`**: Ventana no modal de solo lectura (`Info` / `Alt+I` en Revelador, `Info / FITS` en Apilador y tecla `I` en Blink) con tira resumen (`EXPTIME`, `GAIN`, `ISO`, `CCD-TEMP`, filtro, `RA`/`DEC`), buscador en vivo, copia TSV y soporte FITS `HIERARCH`/`CONTINUE`.
-- **Auto-STF no destructivo, *Stamp Visible* y nuevos presets adaptativos**: Botón `Auto-STF` (solo pantalla, sin alterar deslizadores ni exportación; compatible con Fit, `1:1` y Split View), acción `Estampar visible` (`Ctrl+Alt+Shift+E`) para fusionar la pila en una capa ráster a resolución nativa y 3 presets de fábrica v1.2 (*Núcleo Sagitario Dorado*, *Paisaje Nocturno Equilibrado* sin StarNet++ y *Vía Láctea Invernal / Cygnus*).
-- **Orden unificado de capas (`Revelador v2`) y fondo bloqueado**: Los proyectos nuevos evalúan las capas de abajo hacia arriba (coincidiendo con la UI y PSD) con el fondo fijo en la base; los `.devloom` antiguos conservan el comportamiento previo y ofrecen migración reversible con `Ctrl+Z`.
-- **Auto-nivelación de horizonte y regla interactiva en el Recorte**: Nuevo botón `Auto-nivelar` (ajuste RANSAC sobre máscara de cielo o detección Hough de líneas) y herramienta `Regla` (`Ctrl + arrastrar`) con detección automática de eje `H`/`V` para nivelar en uno o varios trazos.
-- **Salto de rendimiento en el Revelador Multicapa**: Compositor CPU fusionado en Rust (`compose_layers_fused_rs`, `3,84×` más rápido), composición GPU en un único envío con caché VRAM (`6,24×`), deconvolución Richardson-Lucy separable SIMD y optimización de filtros/cachés (scrub en Zoom `1:1` de `98,3` a `33,5 ms`).
+- **Motor GPU `WgpuSessionRs` avanzado y salto de fluidez (`~144 FPS`)**: PCC residente en GPU, especialización de shaders WGSL (`// #if`), división por bandas `row_offset` anti-TDR (`GpuPacer` + transferencias de 16 MB en doble búfer), readback `u8` en vista Fit, onda progresiva al entrar en Zoom `1:1` y recuperación automática ante `OutOfMemory` (`Reintentar GPU`).
+- **Scopes en vivo, Focus Peaking, Óptica Física e Inpainting libre**: Modos `Waveform`, `RGB Parade` y `Vectorscopio` ponderables por `Máscara`, lecturas RGB/L ancladas (`Ctrl + Clic Derecho`), `Focus Peaking` (`Foco` / `Shift+F`), nueva sección **Óptica Física** (*Bloom / Halación / Difusión* con selector de ámbito) y **Pincel Trazas** + **Nuevo Donante** (`Alt+Clic`).
+- **CLI Headless, *Overwrite if changed* y Linux AppImage**: Exportación por lotes desde terminal sin `PySide6` (`python run_app.py export ...`), caché `blake2b` + escritura atómica que preserva `mtime` si la salida no cambia (también activable en `9. Configuración`) y paquete portable **AppImage** para Linux.
+- **Optimización integral de Apilador, Startrails y Meteoros (Olas 1–4)**: Kernels nativos Rust con tiling L1 y calibración CFA `uint16`, desbloqueo asíncrono de UI con cancelación cooperativa y `WorkGate`, brillo individual por meteoro (`0.25x`–`3.00x`) con fusión cancelable, y modos creativos *Fade In/Out* y *Flash In/Out* en Startrails.
+- **Gradientes/LP renovados, Panorámicas fotométricas RGB y NRGF sin sesgo**: Revisión integral de ABE/DBE (*Thin-Plate Spline*), extracción polinómica y cúpula 2D; ajuste fotométrico conjunto RGB + viñeteado radial (`Auto (Medir)`) en Panorámicas; y filtro coronal NRGF continuo con spline `Hermite`/`PCHIP` libre de anillos.
 
 <details>
-<summary>Ver las otras 10 novedades de v0.23.0</summary>
+<summary>Ver más mejoras y correcciones de v0.24.0</summary>
 
-- **Visor Blink más fluido y asíncrono**: Carga proxy previa con LUT de 4096 entradas, reproducción no bloqueante con precarga ampliada (`+8 / -2`), caché de fondo en la línea de tiempo, selector `1 / 3 / 5 / 10 fps` (`1 fps` por defecto) y Auto-Estirado desactivado por defecto.
-- **Panel de Historial Visual y salto multi-paso**: Sección colapsable `Historial` encima del histograma con etiquetas legibles por operación, fusión de ajustes consecutivos y salto directo atrás o adelante (`Deshacer / Rehacer N pasos hasta aquí`).
-- **Focus Stack de Suelo en el Apilador**: Apilado de enfoque para primer plano en `Trípode Fijo` usando las tomas marcadas (`Usar`) de la pestaña **Suelo**, con compensación de *focus breathing* mediante ECC en `1 - sky_mask` y fusión piramidal Laplaciana en Rust.
-- **Alineación de reflejos en agua (3.ª región en el Apilador)**: Registro y apilado opcional de estrellas reflejadas en lagos o mar mediante prior especular, asterismos en Rust, deformación TPS local y máscara independiente cian/magenta.
-- **Deslizador `Instante Cielo` en Lluvias de Meteoros**: Selección continua del momento de la noche en `Trípode Fijo` por interpolación `SO(3)`, con previsualización proxy *O*(1) en tiempo real sobre paisaje estático, corrección óptica `.lcp`/Lensfun integrada y fusión nativa `1:1`.
-- **Máscaras de recorte en capas de ajuste y borde de horizonte**: Máscara secundaria independiente en capas de Gradiente Radial/Lineal, Luminancia y Color HSV (doble miniatura `+ M`), limitador Cielo/Suelo extendido a todas las capas, deslizador `Suavizado Frontera` y botón `Inspeccionar Borde 1:1`.
-- **Exportación comparativa y binning exacto en `WebExportDialog`**: Salida en **imagen partida 50/50** o **carrusel de 2 imágenes** (*Foto limpia vs Anotaciones*, *Sin revelar vs Revelado* o toma externa), además de reducción `50%` (`2×2`) y `25%` (`4×4`) sin interpolación ni halos en estrellas.
-- **Mejoras Eclipse HDR**: Igualación fotométrica entre exposiciones, límite interno automático para proteger limbo y protuberancias H-alfa, MGN de orden 2 sin halos, rechazo temporal de píxeles calientes y centrado subpíxel más estable.
-- **Exportación PSB v2 en streaming y sesiones ZIP autocontenidas**: Escritura PSD directa a disco con promoción automática a **PSB v2** (>1,95 GB o 30 000 px) y capas proyectadas en Panorámicas; formatos `.meteorloom` y `.stackloom` unificados en un único ZIP (con retrocompatibilidad).
-- **Traducción ES ↔ EN en caliente, portable más ligero y actualizaciones**: Cambio de idioma sin reiniciar, modo portable autocontenido ~65 MB más ligero en `_internal`, lector EXIF rápido compartido, proxy HTTP/HTTPS para descargas, preparación offline en un clic y comprobador discreto de nuevas versiones.
+- **Ergonomía del Revelador**: Deslizadores con zona muerta de 4 px y ajuste fino `1/10` manteniendo `Shift`, consolidación de arrastres largos en un único paso de historial, *hover preview* de máscaras y presets, histograma de entrada pre-curva en `CurveWidget` y notificaciones *toast* por ranura.
+- **Robustez IA y gestión de memoria extrema**: Validación de finitud `fp16` anti-`NaN` en NAFNet, relleno local de horizonte sin halos en StarNet++/NAFNet (con solape opcional de 128 px), deduplicación `blake2b` al guardar `.devloom`, *spill* LZ4 de snapshots antiguos en `undo_stack`, `MemoryCoordinator` por prioridades, reloj global de interacción e hilo `"dropper"`.
+- **Auditoría del Apilador y arquitectura modular**: Corrección de hallazgos críticos, altos y medios en el Apilador, alineación de claves EXIF rápidas en Rust, log estructurado por etapa (`AstroLoom.Pipeline`), migración de `DeveloperTab` a composición pura y división de los monolitos de `core` en subpaquetes.
 
 </details>
 
@@ -142,7 +135,7 @@ En la página de [Releases](https://github.com/shilmar/AstroLoom/releases) tiene
 
 - **Windows (Instalador)**: `AstroLoom-Setup-x64.exe` (instalación por usuario, sin permisos de administrador; guarda `logs/` en la carpeta de la aplicación con respaldo en `%LOCALAPPDATA%\AstroLoom\logs` si es de solo lectura).
 - **Windows (Portable)**: `AstroLoom-windows-x64-portable.zip` (descomprimir y ejecutar `AstroLoom.exe`; incluye `portable.flag` para conservar `config.json`, `logs/`, `models/`, `presets/` y sesiones dentro de su propia carpeta, admite apertura directa vía línea de comandos / *«Abrir con...»* y migración de ajustes/presets desde `9. Configuración`).
-- **Linux (`x86_64`)**: `AstroLoom-linux-x86_64.tar.gz` (extraer y ejecutar `./AstroLoom`).
+- **Linux (`x86_64`)**: `AstroLoom-linux-x86_64.AppImage` (ejecutable portable directo) o `AstroLoom-linux-x86_64.tar.gz` (extraer y ejecutar `./AstroLoom`).
 
 > [!NOTE]
 > El paquete **portable** incluye `portable.flag` y guarda configuración, logs, modelos, presets y sesiones dentro de su propia carpeta. La aceleración GPU (`wgpu` sobre Vulkan/DX12/Metal) viene integrada en `astroloom_rs` y **no requiere CUDA ni CuPy**.

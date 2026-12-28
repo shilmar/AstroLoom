@@ -10,7 +10,7 @@
 
 **All-in-one post-processing suite for landscape astrophotography, deep sky, and astronomical events**
 
-[![Version](https://img.shields.io/badge/version-v0.23.0-blue.svg)](https://github.com/shilmar/AstroLoom/releases)
+[![Version](https://img.shields.io/badge/version-v0.24.0-blue.svg)](https://github.com/shilmar/AstroLoom/releases)
 [![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12%20%7C%203.13-blue)](https://www.python.org/)
 [![Rust](https://img.shields.io/badge/rust-2021%20edition-orange.svg)](https://www.rust-lang.org/)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-lightgrey.svg)]()
@@ -53,7 +53,7 @@ Its hybrid architecture pairs a responsive **Python (`PySide6`)** interface with
 | :--- | :--- |
 | **Stacker**<br>Dual sky/ground stacking, foreground *Focus Stack* (Rust Laplacian pyramid), optional 3rd region for water reflections, subpixel alignment, TPS, and Kappa-Sigma rejection. | **Developer**<br>Non-destructive 32-bit editing: Generalized Hyperbolic Stretch (GHS), bottom-up layers (`v2`), light-pollution removal (RBF 2D), Gaia PCC, and Dual-Band OSC palettes. |
 | **HDR Eclipses**<br>Anti-ringing HDR fusion for solar and lunar bracketing, coronal filters (Steerable G2, Larson-Sekanina, SWAP, WOW, NAFE, NRGF, MGN), and 16-bit PSD/PSB export. | **Eclipse Collage**<br>Automated chronological phase composition over landscapes with geometric trajectories (diagonal, arc, diamond) and seamless blending. |
-| **Startrails**<br>Continuous or comet-effect star trails in *O*(1) streaming, satellite/aircraft removal, gap filling, star color recovery, and 4K video export. | **Meteor Showers**<br>Bolide detection, `.lcp`/Lensfun correction, interactive culling, `Sky Instant` `SO(3)` slider, aircraft filtering, and radiant reprojection. |
+| **Startrails**<br>Continuous, comet-effect, and creative (*Fade*/*Flash*) star trails in *O*(1) streaming, satellite/aircraft removal, gap filling, star color recovery, and 4K video export. | **Meteor Showers**<br>Bolide detection, `.lcp`/Lensfun correction, interactive culling with per-meteor brightness boost, `Sky Instant` `SO(3)` slider, aircraft filtering, and radiant reprojection. |
 | **Panoramas**<br>Multi-row 2D stitching with Rust asterism alignment, joint radial fitting, `SO(3)` leveling, *Dual-Zone* multiband blending, and rectangular auto-crop. | **Viewer**<br>Fast multi-format and `.devloom` viewer, metadata inspector (EXIF, FITS, XISF, TIFF), GPU STF stretch, smooth zoom, and A/B comparator. |
 
 > [!TIP]
@@ -98,35 +98,28 @@ Its hybrid architecture pairs a responsive **Python (`PySide6`)** interface with
 
 ---
 
-## Performance highlights (v0.23.0)
+## Performance highlights (v0.24.0)
 
-| `3.84×` faster | `6.24×` faster | `98.3 → 33.5 ms` | `~65 MB` smaller |
+| `~144 FPS` | `107–115 FPS` | `4.1×` faster | `50%` less RAM/I/O |
 | :---: | :---: | :---: | :---: |
-| Fused Rust CPU layer composer (`67.2 → 17.5 ms`) | GPU composition with VRAM cache (`10.8 ms`) | Interactive `1:1` Zoom scrubbing | `_internal` in Windows portable (`411.7 → 346.9 MB`) |
+| Fit GHS + WGPU + GPU viewport (`~6.95 ms`, `u8` readback) | TOP-layer scrub in Preview & `1:1` Zoom (`8.7–9.3 ms`) | `Texture Clarity` (`7.3 ms`) & `Refine Edges` (`10.5 ms`) | `uint16` CFA calibration + L1 tiling in Rust |
 
 ---
 
-## What's new in v0.23.0
+## What's new in v0.24.0
 
-- **Floating FITS / EXIF / `.devloom` metadata inspector**: Non-modal read-only window (`Info` / `Alt+I` in Developer, `Info / FITS` in Stacker, and `I` in Blink) with a summary strip (`EXPTIME`, `GAIN`, `ISO`, `CCD-TEMP`, filter, `RA`/`DEC`), live search, TSV copy, and FITS `HIERARCH`/`CONTINUE` support.
-- **Non-destructive Auto-STF, *Stamp Visible*, and new adaptive presets**: Display-only `Auto-STF` toggle (compatible with Fit, `1:1`, and Split View), `Stamp Visible` (`Ctrl+Alt+Shift+E`) to flatten the stack into a full-res raster layer, and 3 built-in v1.2 presets (*Núcleo Sagitario Dorado*, *Paisaje Nocturno Equilibrado* without StarNet++, and *Vía Láctea Invernal / Cygnus*).
-- **Unified bottom-up layer order (`Developer v2`) and locked base**: New projects evaluate layers bottom-to-top (matching the UI list and PSD export) with a locked base layer; legacy `.devloom` projects keep their original order and offer reversible migration via `Ctrl+Z`.
-- **Horizon auto-leveling and interactive Crop ruler**: New `Auto-level` button (RANSAC fit on sky mask or Hough line detection) and `Ruler` tool (`Ctrl + drag`) with automatic `H`/`V` axis detection for single or multi-stroke leveling.
-- **Major multi-layer Developer speedup**: Fused Rust CPU composer (`compose_layers_fused_rs`, `3.84×` faster), single-submit GPU composition with VRAM caching (`6.24×`), separable SIMD Richardson-Lucy deconvolution, and filter/cache optimizations (`1:1` Zoom scrub from `98.3` to `33.5 ms`).
+- **Advanced `WgpuSessionRs` GPU engine and fluidity leap (`~144 FPS`)**: GPU-resident PCC, WGSL shader specialization (`// #if`), anti-TDR `row_offset` banding (`GpuPacer` + 16 MB double-buffered transfers), `u8` readback for Fit view, progressive wave on `1:1` Zoom entry, and automatic `OutOfMemory` recovery (`Retry GPU`).
+- **Live scopes, Focus Peaking, Physical Optics, and freehand inpainting**: `Waveform`, `RGB Parade`, and `Vectorscope` modes with `Mask` weighting, pinned RGB/L readouts (`Ctrl + Right-Click`), `Focus Peaking` (`Focus` / `Shift+F`), new **Physical Optics** section (*Bloom / Halation / Diffusion* with target scopes), and **Trail Brush** + **New Donor** (`Alt+Click`).
+- **Headless CLI, *Overwrite if changed*, and Linux AppImage**: Batch export from the terminal without `PySide6` (`python run_app.py export ...`), `blake2b` cache + atomic write preserving `mtime` when unchanged (also toggleable in `9. Settings`), and a portable **Linux AppImage** package.
+- **End-to-end Stacker, Startrails, and Meteors optimization (Waves 1–4)**: Native Rust kernels with L1 tiling and `uint16` CFA calibration, async UI unblocking with cooperative cancellation and `WorkGate`, per-meteor brightness boost (`0.25x`–`3.00x`) with cancelable fusion, and creative *Fade In/Out* and *Flash In/Out* Startrails modes.
+- **Overhauled gradients/LP, joint RGB Panorama photometry, and unbiased NRGF**: Reworked ABE/DBE (*Thin-Plate Spline*), polynomial extraction, and 2D LP dome; joint RGB photometric gains + shared radial vignetting (`Auto (Measure)`) in Panoramas; and continuous `Hermite`/`PCHIP` NRGF coronal filtering free of concentric rings.
 
 <details>
-<summary>Show the other 10 v0.23.0 improvements</summary>
+<summary>Show more v0.24.0 improvements and fixes</summary>
 
-- **Smoother async Blink viewer**: Pre-decoded proxy frames with a 4096-entry LUT, non-blocking playback with expanded prefetch (`+8 / -2`), cached timeline background, `1 / 3 / 5 / 10 fps` selector (`1 fps` default), and Auto-Stretch off by default.
-- **Visual History panel and multi-step jump**: Collapsible `History` section above the histogram with readable per-operation labels, consecutive adjustment coalescing, and direct backward/forward jumping (`Undo / Redo N steps to here`).
-- **Ground Focus Stack in Stacker**: Foreground focus stacking in `Fixed Tripod` mode using frames checked (`Use`) in the **Ground** tab, with ECC *focus breathing* compensation on `1 - sky_mask` and Rust Laplacian pyramid blending.
-- **Water reflection alignment (3rd region in Stacker)**: Optional registration and stacking of stars reflected in lakes or sea using a specular prior, Rust asterisms, local TPS warping, and an independent cyan/magenta mask.
-- **`Sky Instant` slider in Meteor Showers**: Continuous time selection in `Fixed Tripod` mode via `SO(3)` interpolation, real-time *O*(1) proxy preview over the static ground, built-in `.lcp`/Lensfun correction, and native `1:1` fusion.
-- **Adjustment layer clipping masks and horizon edge tools**: Independent secondary mask on Radial/Linear Gradient, Luminance, and HSV Color layers (dual `+ M` thumbnail), Sky/Ground limiter on all layers, `Edge Feather` slider, and `Inspect Edge 1:1` button.
-- **Comparison export and exact binning in `WebExportDialog`**: Output as a **50/50 split image** or a **2-image carousel** (*Clean vs Annotated*, *Unstretched vs Developed*, or external frame), plus halo-free `50%` (`2×2`) and `25%` (`4×4`) integer binning.
-- **HDR Eclipse improvements**: Photometric gain matching across exposures, automatic inner limit protecting limb and H-alpha prominences, unbiased 2nd-order MGN, temporal hot-pixel rejection, and steadier subpixel centering.
-- **Streaming PSB v2 export and single-ZIP sessions**: Direct-to-disk PSD writing with automatic **PSB v2** promotion (>1.95 GB or 30,000 px) and projected layers in Panoramas; `.meteorloom` and `.stackloom` unified into a single ZIP container (backward compatible).
-- **Live ES ↔ EN translation, lighter portable, and updates**: Restart-free language switching, self-contained portable ~65 MB lighter in `_internal`, shared fast EXIF reader, HTTP/HTTPS download proxy, one-click offline prep, and discreet update checker.
+- **Developer ergonomics**: Precision sliders with a 4 px deadzone and `1/10` fine drag while holding `Shift`, single-step undo consolidation across long drags, mask and preset hover previews, pre-curve input histogram in `CurveWidget`, and slotted toast notifications.
+- **AI robustness and extreme-memory scaling**: `fp16` finiteness guard against `NaN` in NAFNet, local horizon sky fill without halos in StarNet++/NAFNet (plus optional 128 px overlap), `blake2b` deduplication in `.devloom`, LZ4 undo spill, priority `MemoryCoordinator`, global interaction clock, and background `"dropper"` thread.
+- **Stacker audit and modular architecture**: Critical, high, and medium Stacker audit fixes, unified Rust fast-path EXIF keys, structured per-stage pipeline timing logs (`AstroLoom.Pipeline`), `DeveloperTab` migration from mixins to composition, and splitting of `core` monoliths into subpackages.
 
 </details>
 
@@ -142,7 +135,7 @@ Ready-to-run packages without installing Python or Rust are available on [Releas
 
 - **Windows (Installer)**: `AstroLoom-Setup-x64.exe` (per-user install, no admin rights required; stores `logs/` inside the app folder with fallback to `%LOCALAPPDATA%\AstroLoom\logs` if read-only).
 - **Windows (Portable)**: `AstroLoom-windows-x64-portable.zip` (unzip and run `AstroLoom.exe`; includes `portable.flag` to keep `config.json`, `logs/`, `models/`, `presets/`, and sessions self-contained, supports CLI / *Open with...* launching, and migration from `9. Settings`).
-- **Linux (`x86_64`)**: `AstroLoom-linux-x86_64.tar.gz` (extract and run `./AstroLoom`).
+- **Linux (`x86_64`)**: `AstroLoom-linux-x86_64.AppImage` (direct portable executable) or `AstroLoom-linux-x86_64.tar.gz` (extract and run `./AstroLoom`).
 
 > [!NOTE]
 > The **portable** build ships with `portable.flag` and keeps settings, logs, models, presets, and sessions inside its own folder. GPU acceleration (`wgpu` over Vulkan/DX12/Metal) is built into `astroloom_rs` and **does not require CUDA or CuPy**.
