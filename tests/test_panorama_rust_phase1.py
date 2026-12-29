@@ -225,9 +225,8 @@ def test_panorama_activity_logging(qapp):
         close_widget(tab, qapp)
 
 
-def test_panorama_draft_preview_ui_and_settings(qapp, monkeypatch):
+def test_panorama_draft_preview_ui_and_settings(qapp, monkeypatch, tmp_path):
     """Verifica que Borrador Rápido configura preview_scale=0.25 en PanoramaSettings y Alta Resolución 1.0."""
-    import tempfile, os
     import gui.tab_panorama as tab_pano_mod
     from gui.tab_panorama import PanoramaTab
     from tests.conftest import close_widget
@@ -253,17 +252,14 @@ def test_panorama_draft_preview_ui_and_settings(qapp, monkeypatch):
     tab = PanoramaTab()
     try:
         assert "25%" in tab.btn_preview.text()
-        with tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as f1, \
-             tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as f2:
-            p1, p2 = f1.name, f2.name
-        try:
-            tab.load_filepaths([p1, p2])
-            tab.btn_preview.click()
-            tab.btn_stitch.click()
-            assert captured_scales == [0.25, 1.0]
-        finally:
-            os.remove(p1)
-            os.remove(p2)
+        p1 = tmp_path / "p1.jpg"
+        p2 = tmp_path / "p2.jpg"
+        p1.write_bytes(b"")
+        p2.write_bytes(b"")
+        tab.load_filepaths([str(p1), str(p2)])
+        tab.btn_preview.click()
+        tab.btn_stitch.click()
+        assert captured_scales == [0.25, 1.0]
     finally:
         close_widget(tab, qapp)
 
