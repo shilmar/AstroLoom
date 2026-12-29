@@ -253,7 +253,10 @@ def test_p2_15_caches_bounded_gpu_lock_and_worker_cancel(tmp_path):
     tab = DeveloperTab()
     try:
         tab.image_32bit = _make_sample_rgb(64, 64)
-        with patch("gui.developer.ai_workers_controller.StarNetWorker") as mock_sn:
+        with (
+            patch("core.starnet_onnx.is_starnet_onnx_available", return_value=True),
+            patch("gui.developer.ai_workers_controller.StarNetWorker") as mock_sn,
+        ):
             fake_worker = mock_sn.return_value
             tab.run_starnet()
             assert mock_sn.call_args.kwargs.get("parent") is tab
