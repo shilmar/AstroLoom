@@ -920,7 +920,7 @@ class PresetManagerDialog(QDialog):
     def _schedule_next_preset_thumb(self, idx: int, token: int) -> None:
         if token != getattr(self, "_thumb_gen_token", 0) or idx >= len(self.card_widgets):
             return
-        QTimer.singleShot(0, lambda i=idx, t=token: self._render_preset_thumb_step(i, t))
+        QTimer.singleShot(0, self, lambda i=idx, t=token: self._render_preset_thumb_step(i, t))
 
     def _render_preset_thumb_step(self, idx: int, token: int) -> None:
         if token != getattr(self, "_thumb_gen_token", 0) or idx >= len(self.card_widgets):
@@ -1134,6 +1134,11 @@ class PresetManagerDialog(QDialog):
         self._reset_hover_preview()
         self._thumb_gen_token = getattr(self, "_thumb_gen_token", 0) + 1
         super().done(result)
+
+    def closeEvent(self, event):
+        self._reset_hover_preview()
+        self._thumb_gen_token = getattr(self, "_thumb_gen_token", 0) + 1
+        super().closeEvent(event)
 
     def _on_export_clicked(self):
         if not self.selected_preset:
